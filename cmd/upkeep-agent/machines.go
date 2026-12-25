@@ -1,37 +1,23 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
-	"os/user"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
-	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
-	"github.com/kabsdk/upkeep/internal/machines"
-	"github.com/kabsdk/upkeep/internal/scrape"
 	"github.com/kabsdk/upkeep/internal/setup"
 )
 
 // thisMachine is what key and add work on. Tests replace it.
 var thisMachine = func() setup.Machine {
-	m := setup.Machine{Program: "upkeep", Kind: keys.Agent, Config: agentconfig.DefaultPath, Other: setup.ServerConfig, Files: agentconfig.Machine,
-		AgentKey: keys.AgentFile, ServerKey: keys.ServerFile, List: machines.Path, Lock: setup.Lock,
-		InUse: func() error { return inUse(agentconfig.Machine, agentconfig.StateDir) },
-		Runs:  func() (bool, error) { return scrape.Active(context.Background(), "upkeep-agent.service") },
-	}
-	if u, err := user.Lookup(keys.ServerUser); err == nil { // the server is on this machine too
-		if id, err := strconv.ParseUint(u.Uid, 10, 32); err == nil {
-			m.ServerUser = uint32(id)
-		}
-	}
+	m := setup.Agent()
+	m.InUse = func() error { return inUse(agentconfig.Machine, agentconfig.StateDir) }
 	return m
 }
 

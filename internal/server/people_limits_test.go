@@ -98,8 +98,10 @@ func TestPlacesOfOneCaller(t *testing.T) {
 		c.shown("one") // with its next request
 		one = append(one, c)
 	}
+	var another []*placed
 	for range 5 {
-		take().shown("another")
+		another = append(another, take())
+		another[len(another)-1].shown("another")
 	}
 	for i, c := range one {
 		if out := i >= 3; c.gone != out {
@@ -116,6 +118,15 @@ func TestPlacesOfOneCaller(t *testing.T) {
 	}
 	if p.kept["one"] != 2 || len(p.extra) != 2 {
 		t.Errorf("after one closed: %d extra, kept: %v", len(p.extra), p.kept)
+	}
+	another[1].Close() // the one that showed it last keeps its place from then on
+	if p.kept["another"] != 3 || len(p.extra) != 1 || another[3].who != "another" || another[4].who != "" {
+		t.Errorf("after one of the others closed: %d extra, kept: %v", len(p.extra), p.kept)
+	}
+	another[4].Close()
+	another[2].Close()
+	if p.kept["another"] != 2 || len(p.extra) != 0 || p.all != 4 {
+		t.Errorf("at the end: %d places taken, %d extra, kept: %v", p.all, len(p.extra), p.kept)
 	}
 }
 

@@ -35,7 +35,7 @@ func TestAbortedTakeKeepsForgottenLease(t *testing.T) {
 		one.fills("runs/" + id.String() + "/run.json")
 		_ = one.Abort(t.Context(), id, "kabs as root") // it says that it can't be written down
 		n.set(func(n *network) { n.cut = "" })
-		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: two.name, To: one.name, Lease: old})
+		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name, Lease: old})
 		one.room()
 		one.Wait()
 		time.Sleep(10 * time.Second)
@@ -57,12 +57,12 @@ func TestMadeUpLeaseCanBeCleared(t *testing.T) {
 				n := newGroup(t, 3)
 				defer n.down()
 				one, two, three := n.all[0], n.all[1], n.all[2]
-				n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: three.name, To: one.name,
+				n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: three.name, To: one.name,
 					Lease: lease.Lease{ID: "neverwas", Run: runner.RunID{Job: job, Number: runner.MaxNumber}, By: "root", Since: time.Now()}})
 				time.Sleep(10 * time.Second)
 				g := *one.cfg.Group
 				g.Members = slices.Clone(g.Members[:2])
-				for _, m := range []*member{one, two} { // its certificates are revoked, and it is taken out
+				for _, m := range []*member{one, two} { // it is taken out of both configs and lists
 					m.down()
 					m.cfg.Group = &g
 					m.up()

@@ -551,10 +551,9 @@ func TestPageAPI(t *testing.T) {
 	var srv struct {
 		Name              string
 		Agents, Connected int
-		Certificates      []CertInfo
 	}
 	get("/api/v1/server", &srv)
-	if srv.Name != pp.srv.cfg.Name || srv.Agents != 3 || srv.Connected != 0 || len(srv.Certificates) == 0 || srv.Certificates[0].Use != "server" || srv.Certificates[0].Until < at {
+	if srv.Name != pp.srv.cfg.Name || srv.Agents != 3 || srv.Connected != 0 {
 		t.Errorf("the server: %+v", srv)
 	}
 	// When it was last out: when it last ended the lease of its group.

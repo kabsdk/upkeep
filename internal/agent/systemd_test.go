@@ -239,6 +239,42 @@ func TestSystemdService(t *testing.T) {
 	says(t, "abort", 1, "no job is running") // and the first one still answers
 }
 
+// The agent goes by the key and the list of machines that it read when it started: it says when they are others now, and logs what is wrong
+// with them.
+func TestSystemdMachines(t *testing.T) {
+	needs(t, "agent")
+	const key, list = "/etc/upkeep/agent.key", "/etc/upkeep/machines"
+	t.Cleanup(func() { sh(t, "rm", "-f", key, list) })
+	setUp(t)
+	changed := func() bool {
+		out, _ := sh(t, "/usr/bin/upkeep", "status")
+		return strings.Contains(out, "Changed:")
+	}
+	restart := func(files string) {
+		t.Helper()
+		says(t, "status", 0, "Changed:  "+files+" changed, and the agent doesn't use that yet. To use it: sudo upkeep check-config && sudo systemctl restart upkeep-agent")
+		must(t, "systemctl", "restart", service)
+		if changed() {
+			t.Error("it asks for a restart after the restart")
+		}
+	}
+	must(t, "/usr/bin/upkeep", "key")
+	restart(key)
+	server := "server patch01.example.com sha256//" + strings.Repeat("A", 43) + "=\n"
+	write(t, list, server, 0o644)
+	restart(list)
+	write(t, list, server+"agent app01.infra.example.com sha256//cut\n", 0o644)
+	if changed() {
+		t.Error("it asks for a restart for a line that the agent has no use for")
+	}
+	must(t, "systemctl", "restart", service)
+	if log := jobLog(t); !strings.Contains(log, list+", line 2: the key's hash has 11 characters, and not 52: its end is missing") {
+		t.Errorf("the log doesn't say what is wrong with the list:\n%s", log)
+	}
+	write(t, list, "# nobody\n", 0o644)
+	restart(list)
+}
+
 // upkeep-connect reaches the agent on a socket of its own, as its own user and as nobody else (decision 32).
 func TestSystemdConnect(t *testing.T) {
 	needs(t, "agent")
@@ -264,9 +300,8 @@ func TestSystemdConnect(t *testing.T) {
 	if out := must(t, "stat", "-c", "%U %G %a", "/run/upkeep", "/run/upkeep/connect.sock"); out != "root root 711\nroot upkeep-connect 660\n" {
 		t.Errorf("the socket for upkeep-connect and its directory: %q", out)
 	}
-	// The machine has no certificates, which comes before whether upkeep-connect has connected.
-	says(t, "status", 0, "Server:   not connected since ", ": this machine's certificate or key for the connection, /etc/upkeep/tls/agent.pem or "+
-		"/etc/upkeep/tls/agent.key, can't be used: ")
+	// The machine has no key, which comes before whether upkeep-connect has connected.
+	says(t, "status", 0, "Server:   not connected since ", ": there is no /etc/upkeep/agent.key: sudo upkeep key makes it, and prints this machine's line for the others")
 
 	// Nobody else can open the socket. One in its group is refused by user ID.
 	connect := func(group string) string {
@@ -285,7 +320,7 @@ func TestSystemdConnect(t *testing.T) {
 		t.Errorf("the agent's journal: %s", log)
 	}
 
-	// upkeep-connect itself connects, and gets its settings. This machine has no certificates, and the agent says so.
+	// upkeep-connect itself connects, and gets its settings. This machine has no key, and the agent says so.
 	cmd := osexec.Command("setpriv", "--reuid=upkeep-connect", "--regid=upkeep-connect", "--clear-groups", "/usr/libexec/upkeep-agent/upkeep-connect", "daemon")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -299,8 +334,7 @@ func TestSystemdConnect(t *testing.T) {
 		out := must(t, "journalctl", "-u", service, "-o", "cat")
 		return strings.Contains(out, fmt.Sprintf("upkeep-connect connected to the agent, as PID %d", cmd.Process.Pid))
 	})
-	says(t, "status", 0, "Server:   not connected since ", ": this machine's certificate or key for the connection, /etc/upkeep/tls/agent.pem or "+
-		"/etc/upkeep/tls/agent.key, can't be used: ")
+	says(t, "status", 0, "Server:   not connected since ", ": there is no /etc/upkeep/agent.key: sudo upkeep key makes it, and prints this machine's line for the others")
 }
 
 // The agent's metrics get to Prometheus through a file, and through a process that isn't the agent (decision 62).

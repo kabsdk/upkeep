@@ -3,18 +3,15 @@
 //
 //	upkeep-server daemon               run the server, as the upkeep-server service does
 //	upkeep-server check-config [FILE]  check the config, /etc/upkeep/server.yaml if no FILE is given, or stdin for -
-//	upkeep-server certificates         how it is with the server's certificate; with --requests, what has to be signed;
-//	                                   with --install, put in place what the CA signed
 //	upkeep-server key [--new | --pem]  print this server's line for the agents' lists, and make its key if there is none
-//	upkeep-server add [LINE] [--new]   put agents' lines into the list of machines
+//	upkeep-server add [LINE] [--new]   put agents' lines into the list of machines, and have the running server read it
 //	upkeep-server backup FILE          write a copy of its database to FILE, also while it runs
 //	upkeep-server restore FILE         put such a copy in place, while it is stopped
 //	upkeep-server metrics              answer Prometheus with the server's metrics, as the upkeep-server-metrics service does
 //	upkeep-server version              print the version
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
-// read the file. certificates exits 0 when all is well or it could say what to sign, 1 when not, and 2 when the
-// config or the key can't be read.
+// read the file.
 //
 // upkeep-server metrics-port and upkeep-server ports are for the package alone. See scrape.Source.Port, and ports.
 package main
@@ -44,6 +41,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/machines"
 	"github.com/kabsdk/upkeep/internal/scrape"
 	"github.com/kabsdk/upkeep/internal/server"
+	"github.com/kabsdk/upkeep/internal/setup"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
@@ -57,12 +55,6 @@ const usage = `Usage:
   upkeep-server add [LINE]            put an agent's line into ` + machines.Path + `; without LINE, any number of them
                                       from stdin
       --new                           also a line that takes the place of another
-  upkeep-server certificates          show until when the CA and the server's certificate are good, and what is revoked
-  upkeep-server certificates --requests [--dry-run]
-                                      make the server's key if there is none, and print as JSON what the CA has to
-                                      sign; with --dry-run, make nothing and say only what it would ask for
-  upkeep-server certificates --install < SIGNED
-                                      check what upkeep-ca sign --server printed, and put it where the config says
   upkeep-server backup FILE           write a copy of the server's database to FILE, or to stdout for -; the server may
                                       run meanwhile
   upkeep-server restore FILE          put such a copy in place of the database, which it keeps beside it; the
@@ -105,9 +97,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		defer stop()
 		signal.Ignore(syscall.SIGPIPE) // a write to stderr while the journal is stopped
 		log := journal.Logger(stderr, os.Getenv, "upkeep-server")
-		euid := uint32(os.Geteuid())
-		files := agentconfig.Files{FS: agentconfig.OS, Owner: owner, Top: top, KeyOwner: &euid}
-		if err := daemon(ctx, server.DefaultPath, files, log); err != nil {
+		m := setup.Server(server.DefaultPath, uint32(os.Geteuid()))
+		m.Files = agentconfig.Files{FS: agentconfig.OS, Owner: owner, Top: top, KeyOwner: &m.ServerUser}
+		if err := daemon(ctx, m, log); err != nil {
 			log.Error("the Upkeep server can't run", "error", err)
 			return 1
 		}
@@ -147,16 +139,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return code
-	case "certificates":
-		if len(args) == 2 && args[1] == "--install" {
-			return install(server.DefaultPath, checking(), stdin, stdout, stderr)
-		}
-		ask, dryRun := len(args) > 1 && args[1] == "--requests", len(args) > 2 && args[2] == "--dry-run"
-		if len(args) > 3 || len(args) > 1 && !ask || len(args) > 2 && !dryRun {
-			fmt.Fprint(stderr, usage)
-			return 2
-		}
-		return certificates(server.DefaultPath, checking(), ask, dryRun, stdout, stderr)
 	case "backup", "restore":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 			fmt.Fprint(stdout, usage)
@@ -182,16 +164,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-// daemon serves until ctx ends. Without a config, its certificates or its port, it can't.
-func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog.Logger) error {
-	cfg, err := server.ReadConfig(path, files)
+// daemon serves until ctx ends. Without a config, its key or its port, it can't.
+func daemon(ctx context.Context, m setup.Machine, log *slog.Logger) error {
+	path := m.Config
+	cfg, err := server.ReadConfig(path, m.Files)
 	if err != nil && !strings.HasPrefix(err.Error(), path) {
 		err = fmt.Errorf("%s: %w", path, err)
 	}
 	if err != nil {
 		return err
 	}
-	s, err := server.New(cfg, files, log)
+	s, err := server.New(cfg, m, time.Now, log)
 	if err != nil {
 		return err
 	}
@@ -221,7 +204,7 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	if cfg.People == nil {
-		sayUp(log, cfg, "listen", l.Addr().String(), "agents", len(cfg.Agents), "version", version.Version)
+		sayUp(log, cfg, "listen", l.Addr().String(), "agents", s.Agents(), "version", version.Version)
 		defer forRoot(ctx, stop, s, log)()
 		return s.Serve(ctx, l)
 	}
@@ -235,7 +218,7 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 		signIn = cfg.People.SignIn.Issuer
 	}
 	sayUp(log, cfg, "listen", l.Addr().String(), "people", pl.Addr().String(),
-		"agents", len(cfg.Agents), "tokens", len(cfg.People.Tokens), "sign_in", signIn, "version", version.Version)
+		"agents", s.Agents(), "tokens", len(cfg.People.Tokens), "sign_in", signIn, "version", version.Version)
 	defer forRoot(ctx, stop, s, log)()
 	people := make(chan error, 1)
 	go func() {
@@ -440,7 +423,6 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		return 2
 	}
 	var problems, warnings []string
-	var until time.Time
 	if draft != "" {
 		warnings = append(warnings, draft)
 	}
@@ -448,7 +430,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		problems = strings.Split(err.Error(), "\n")
 	} else {
 		var more []string
-		problems, more, until = server.Check(c, files)
+		problems, more = server.Check(c, files, time.Now())
 		warnings = append(warnings, more...)
 		// Whoever wrote the files may have given them modes that root can read through and the server can't.
 		if abs, _ := filepath.Abs(path); abs == installed {
@@ -456,7 +438,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 				warnings = append(warnings, fmt.Sprintf("there is no user %s, which the service runs as: make it, a system user "+
 					"and group with no shell and no home", server.User))
 			} else {
-				read := []string{path, c.TLS.CA, c.TLS.CRL, c.TLS.Cert, c.TLS.Key}
+				read := []string{path}
 				if p := c.People; p != nil && p.TLS != nil {
 					read = append(read, p.TLS.Cert, p.TLS.Key)
 				}
@@ -477,11 +459,19 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 			warnings = append(warnings, closed...)
 		}
 	}
+	agents, other := "", []string(nil)                  // what is wrong with the key and the list
 	if abs, _ := filepath.Abs(path); abs == installed { // whatever is wrong with the config
 		if m, err := thisMachine(); err == nil {
-			warnings = append(warnings, m.Check()...)
-			if a, ok := serverAccount(); ok {
-				warnings = append(warnings, a.cannotRead(m.List, m.ServerKey)...)
+			if data, err := m.ReadList(); err == nil {
+				agents = fmt.Sprintf("  agents  %d, in %s\n", len(machines.Read(data).Agents), m.List)
+			}
+			var warn []string
+			warn, other = m.Check()
+			warnings = append(warnings, warn...)
+			for _, f := range []string{m.List, m.ServerKey} {
+				if a, ok := serverAccount(); ok && !slices.ContainsFunc(other, func(p string) bool { return strings.HasPrefix(p, f+" ") }) {
+					other = append(other, a.cannotRead(f)...)
+				}
 			}
 		}
 	}
@@ -494,15 +484,12 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		for _, p := range problems {
 			fmt.Fprintf(stderr, "  %s\n", p)
 		}
+		printOther(stderr, other)
 		printWarnings(stderr, warnings)
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s: ok\n", path)
-	fmt.Fprintf(stdout, "  server  %s, on %s\n", c.Name, c.Listen)
-	fmt.Fprintf(stdout, "  agents  %d\n", len(c.Agents))
-	if !until.IsZero() {
-		fmt.Fprintf(stdout, "  cert    good until %s\n", until.Local().Format(time.DateTime))
-	}
+	fmt.Fprintf(stdout, "  server  %s, on %s\n%s", c.Name, c.Listen, agents)
 	if p := c.People; p != nil {
 		fmt.Fprintf(stdout, "  people  on %s, %d tokens\n", p.Listen, len(p.Tokens))
 		if p.SignIn != nil {
@@ -520,8 +507,21 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	if abs, _ := filepath.Abs(path); abs == server.DefaultPath {
 		scrape.Server.Report(context.Background(), stdout, stderr)
 	}
+	printOther(stderr, other)
 	printWarnings(stderr, warnings)
+	if len(other) > 0 {
+		return 1
+	}
 	return 0
+}
+
+func printOther(w io.Writer, problems []string) {
+	if len(problems) > 0 {
+		fmt.Fprintln(w, "the server couldn't start again, or would let nobody in:")
+	}
+	for _, p := range problems {
+		fmt.Fprintf(w, "  %s\n", p)
+	}
 }
 
 // account is the server's own user, with its groups.
@@ -573,8 +573,11 @@ func (a account) cannotRead(paths ...string) []string {
 				}
 			}
 			if ok, why := a.may(at, bit); !ok {
-				problems = append(problems, fmt.Sprintf("%s: user %s can't %s %s, %s; the server runs as that user", p,
-					server.User, need, at, why))
+				of := ""
+				if at != p {
+					of = p + ": "
+				}
+				problems = append(problems, fmt.Sprintf("%suser %s can't %s %s, %s; the server runs as that user", of, server.User, need, at, why))
 				break
 			}
 		}

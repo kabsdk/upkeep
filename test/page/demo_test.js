@@ -336,7 +336,7 @@ test("who may do what, and what a change needs", async () => {
   for (const [why, error] of [["now\u202eton", 'a character that can\'t be shown, U+202E, after "now"; leave it out'], ["one\ntwo", 'a line break after "one"'], ["\ufeffx", 'a character that can\'t be shown, U+FEFF, after ""; leave it out']]) {
     assert.deepEqual(await d.does(a + "/pause", { reason: why }), [400, { error: "a reason is one line of text, and this one has " + error }]);
   }
-  await is("/agents/nobody/pause", 404, "nobody isn't in the Upkeep server's list of agents");
+  await is("/agents/nobody/pause", 404, "nobody isn't in the Upkeep server's list of machines");
   await is("/schedules/none/pause", 404, "there is no schedule none");
   await is(a + "/runs/patch/abort", 404, "patch isn't a run's name, such as patch-15");
   await is(a + "/jobs/Wipe/run", 404, "Wipe isn't a job's name, such as patch");
@@ -708,7 +708,7 @@ test("each control does what it says", async () => {
       const { differ } = (await d.get("/groups")).groups.find((g) => g.name === "ldap");
       assert.deepEqual(differ.map((x) => x.peer_check.length), [2, 1]);
       assert.deepEqual([(await d.agent("ldap01")).status, (await d.agent("ldap01")).differs_in], ["config differs", "ldap"]);
-      assert.match(await d.ends(await d.run("ldap01", "patch")), /needs the lease, and the group block in the config of ldap02\S* isn't the same as this machine's\./);
+      assert.match(await d.ends(await d.run("ldap01", "patch")), /needs the lease, and the group block in the config of ldap02\S*, or the key of a member in its list of machines, isn't the same as here\./);
       const { file } = await d.get(`/agents/${long("ldap02")}/config`);
       press();
       d.on(3 * SEC);
@@ -750,14 +750,16 @@ test("each control does what it says", async () => {
       assert.match((await d.says(again)).at(-1), /^the agent stays blocked: aborted by the Upkeep server, for visitor\. Look at the machine/);
       assert.equal((await d.agent("chat01")).status, "blocked");
     }),
-    on("certificate", async (d, press) => {
+    on("key", async (d, press) => {
       press();
-      assert.match((await d.feed())[0], /^disconnected: the certificate of ldap02\S+ isn't good any more: it is revoked$/);
+      assert.match((await d.feed())[0], /^disconnected: ldap02\S+: the list of machines has no key \(none\) for it$/);
+      const out = await d.agent("ldap02");
+      assert.deepEqual([out.status, out.no_key, out.refused.why], ["lost", true, "the list of machines has no key (none) for it"]);
       assert.match(await d.ends(await d.run("ldap01", "patch")), /needs the lease, and ldap02\S+ didn't answer\. Nobody gets/);
       press();
       d.on(MIN);
-      const { status, certificate } = await d.agent("ldap02");
-      assert.deepEqual([status, Math.round((certificate.until - d.now()) / DAY)], ["online", 365]);
+      const { status, no_key, refused } = await d.agent("ldap02");
+      assert.deepEqual([status, no_key, refused], ["online", undefined, undefined]);
     }),
     on("updates", async (d, press) => {
       press();
@@ -833,11 +835,11 @@ test("a lease that ends while its holder is cut off is still noted, and a group 
   d.be("admin");
   let r = await d.run("ldap02", "patch");
   await d.until(async () => (await d.agent("ldap02")).lease?.held, MIN);
-  d.press("certificate");
+  d.press("key");
   d.on(3 * HOUR);
   const noted = (host, run) => new RegExp(`^deferred after 1m\\S*: step \\S+ needs the lease, and ${long(host)} didn't answer; this machine noted that ${long(host)} has the lease since .* UTC, for ${run}, asked for by .*, and hasn't heard that it is over[.;]`);
   assert.match(await d.ends(await d.run("ldap01", "patch")), noted("ldap02", r.run.replace("-", " #")));
-  d.press("certificate");
+  d.press("key");
   d.on(MIN);
   assert.match((await d.says(r)).at(-1), /^(succeeded|reboot pending|nothing to do) after/);
   assert.match(await d.ends(await d.run("ldap01", "patch")), /^(succeeded|reboot pending|nothing to do) after/);
@@ -936,9 +938,9 @@ test("a control says what happens at that moment, or why it can't be pressed", a
   await d.ends(r);
   assert.match(c("boot"), new RegExp(`^Then run reboot on ldap02 after ${hhmm(d.machine("ldap02").booted + 2 * HOUR)}, as it was booted less than 2 hours ago\\. ldap02 keeps the lease`));
   d.on(3 * HOUR);
-  d.press("certificate");
+  d.press("key");
   assert.deepEqual(["boot", "config"].map(c), Array(2).fill("ldap02 isn't connected"));
-  d.press("certificate");
+  d.press("key");
   d.on(MIN);
   d.press("config");
   d.on(3 * SEC);
@@ -947,11 +949,11 @@ test("a control says what happens at that moment, or why it can't be pressed", a
   d.be("admin");
   await d.asks(`/agents/${long("ldap02")}/quarantine`);
   assert.deepEqual(["boot", "config"].map(c), Array(2).fill("ldap02 is quarantined"));
-  d.press("certificate"); // also one that isn't connected
+  d.press("key"); // also one that isn't connected
   await d.asks(`/agents/${long("ldap02")}/quarantine/end`);
   d.on(MIN);
   assert.equal((await d.agent("ldap02")).status, "lost");
-  d.press("certificate");
+  d.press("key");
   d.on(MIN);
   assert.equal((await d.agent("ldap02")).status, "online");
 
@@ -985,6 +987,8 @@ const NEVER = [
   /^\/activity\.dropped\b/, // the server has dropped nothing
   /^\/(runs|agents\/\{agent\}\/runs)\.left_out\b/, // no agent has that many more runs than the others
   /\/config\.now\.why$/, // every agent says which config it has
+  /\/config\.member_keys$|\.keys_differ\b/, // its lists of machines are the same everywhere
+  /^\/(server|agents)\.list_/, // and right
   /^\/find\.(cut|back_to)$/, // the server hasn't too much output to look through all of it
 ];
 test("the demo sends every other field, so that a new one, or one with another name, is noticed", () => {

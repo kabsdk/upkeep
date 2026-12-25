@@ -157,7 +157,7 @@ func (*AgentMsg_Runs) isAgentMsg_Msg() {}
 
 func (*AgentMsg_Status) isAgentMsg_Msg() {}
 
-// What the Upkeep server sends. Later also Crl.
+// What the Upkeep server sends.
 type ServerMsg struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Msg:
@@ -288,7 +288,7 @@ func (*ServerMsg_Abort) isServerMsg_Msg() {}
 
 func (*ServerMsg_Ack) isServerMsg_Msg() {}
 
-// Who the agent is: the name in its certificate, which has to be the same, and the boot it is in. last_seq is the number
+// Who the agent is: its name, which has to be the one that its key is for, and the boot it is in. last_seq is the number
 // of the last job request that the agent has answered, so the next one has the number after it.
 type Hello struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -383,7 +383,9 @@ type AgentConfig struct {
 	SharedCheck  []string `protobuf:"bytes,9,rep,name=shared_check,json=sharedCheck,proto3" json:"shared_check,omitempty"`
 	RebootWindow string   `protobuf:"bytes,10,opt,name=reboot_window,json=rebootWindow,proto3" json:"reboot_window,omitempty"` // reboot_limit.window, as remote_window below, or empty for any time; to show, too
 	// SHA-256 of the file as the agent read it, also of one that it doesn't send: a run names its config by it. An older agent doesn't say it.
-	FileSha256    []byte `protobuf:"bytes,11,opt,name=file_sha256,json=fileSha256,proto3" json:"file_sha256,omitempty"`
+	FileSha256 []byte `protobuf:"bytes,11,opt,name=file_sha256,json=fileSha256,proto3" json:"file_sha256,omitempty"`
+	// The keys by which it knows the members, in their order, each as sha256//HASH, or none. To show which two members differ in.
+	MemberKeys    []string `protobuf:"bytes,12,rep,name=member_keys,json=memberKeys,proto3" json:"member_keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -491,6 +493,13 @@ func (x *AgentConfig) GetRebootWindow() string {
 func (x *AgentConfig) GetFileSha256() []byte {
 	if x != nil {
 		return x.FileSha256
+	}
+	return nil
+}
+
+func (x *AgentConfig) GetMemberKeys() []string {
+	if x != nil {
+		return x.MemberKeys
 	}
 	return nil
 }
@@ -1416,12 +1425,11 @@ type AgentStatus struct {
 	Reboot           *PendingReboot         `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"`                                                // the reboot that the machine still needs, if it does
 	Lease            *LeaseState            `protobuf:"bytes,4,opt,name=lease,proto3" json:"lease,omitempty"`                                                  // the lease that this machine has in its group, or asks for
 	RebootingSinceMs int64                  `protobuf:"varint,5,opt,name=rebooting_since_ms,json=rebootingSinceMs,proto3" json:"rebooting_since_ms,omitempty"` // the agent asked systemd to reboot the machine then, in the run going on
-	Certificates     []*CertExpiry          `protobuf:"bytes,6,rep,name=certificates,proto3" json:"certificates,omitempty"`                                    // the certificates that the agent started with
 	// Each job with a remote_limit.min_interval that the server may start, except one of which the agent can't tell when it ran
 	// last, and each other one that has had its starts of the hour. An older agent sends none.
 	Again []*StartsAgain `protobuf:"bytes,7,rep,name=again,proto3" json:"again,omitempty"`
-	// Why no run may have the lease now, or empty: this machine's certificate for lease messages can't be used, or it said yes to the
-	// lease of a machine that has left the group since, and may be down. An older agent doesn't say it.
+	// Why no run may have the lease now, or empty: this machine has no key, or none of another member, or it said yes to the lease of a
+	// machine that has left the group since, and may be down. An older agent doesn't say it.
 	NoLease       string `protobuf:"bytes,8,opt,name=no_lease,json=noLease,proto3" json:"no_lease,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1490,13 +1498,6 @@ func (x *AgentStatus) GetRebootingSinceMs() int64 {
 		return x.RebootingSinceMs
 	}
 	return 0
-}
-
-func (x *AgentStatus) GetCertificates() []*CertExpiry {
-	if x != nil {
-		return x.Certificates
-	}
-	return nil
 }
 
 func (x *AgentStatus) GetAgain() []*StartsAgain {
@@ -1774,74 +1775,21 @@ func (x *StartsAgain) GetRun() string {
 	return ""
 }
 
-// When one of the agent's certificates expires: use is connection, lease or ca.
-type CertExpiry struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Use           string                 `protobuf:"bytes,1,opt,name=use,proto3" json:"use,omitempty"`
-	UntilMs       int64                  `protobuf:"varint,2,opt,name=until_ms,json=untilMs,proto3" json:"until_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *CertExpiry) Reset() {
-	*x = CertExpiry{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[21]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *CertExpiry) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*CertExpiry) ProtoMessage() {}
-
-func (x *CertExpiry) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[21]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use CertExpiry.ProtoReflect.Descriptor instead.
-func (*CertExpiry) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{21}
-}
-
-func (x *CertExpiry) GetUse() string {
-	if x != nil {
-		return x.Use
-	}
-	return ""
-}
-
-func (x *CertExpiry) GetUntilMs() int64 {
-	if x != nil {
-		return x.UntilMs
-	}
-	return 0
-}
-
 // A lease message, sealed by its sender (decision 38). The server passes it on to the agent named in `to`, and reads
 // nothing else of it. The agent that gets it checks the seal, and that it is for itself.
 type LeaseMsg struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	To            string                 `protobuf:"bytes,1,opt,name=to,proto3" json:"to,omitempty"`
 	Body          []byte                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
-	Cert          []byte                 `protobuf:"bytes,3,opt,name=cert,proto3" json:"cert,omitempty"`
 	Sig           []byte                 `protobuf:"bytes,4,opt,name=sig,proto3" json:"sig,omitempty"`
+	Key           []byte                 `protobuf:"bytes,5,opt,name=key,proto3" json:"key,omitempty"` // the sender's public key
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *LeaseMsg) Reset() {
 	*x = LeaseMsg{}
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[22]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1853,7 +1801,7 @@ func (x *LeaseMsg) String() string {
 func (*LeaseMsg) ProtoMessage() {}
 
 func (x *LeaseMsg) ProtoReflect() protoreflect.Message {
-	mi := &file_upkeep_v1_upkeep_proto_msgTypes[22]
+	mi := &file_upkeep_v1_upkeep_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1866,7 +1814,7 @@ func (x *LeaseMsg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LeaseMsg.ProtoReflect.Descriptor instead.
 func (*LeaseMsg) Descriptor() ([]byte, []int) {
-	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{22}
+	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *LeaseMsg) GetTo() string {
@@ -1883,16 +1831,16 @@ func (x *LeaseMsg) GetBody() []byte {
 	return nil
 }
 
-func (x *LeaseMsg) GetCert() []byte {
+func (x *LeaseMsg) GetSig() []byte {
 	if x != nil {
-		return x.Cert
+		return x.Sig
 	}
 	return nil
 }
 
-func (x *LeaseMsg) GetSig() []byte {
+func (x *LeaseMsg) GetKey() []byte {
 	if x != nil {
-		return x.Sig
+		return x.Key
 	}
 	return nil
 }
@@ -1921,7 +1869,7 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\aboot_id\x18\x02 \x01(\tR\x06bootId\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x19\n" +
 	"\blast_seq\x18\x04 \x01(\x04R\alastSeq\x12.\n" +
-	"\x06config\x18\x05 \x01(\v2\x16.upkeep.v1.AgentConfigR\x06config\"\xe1\x02\n" +
+	"\x06config\x18\x05 \x01(\v2\x16.upkeep.v1.AgentConfigR\x06config\"\x82\x03\n" +
 	"\vAgentConfig\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\tR\amembers\x12&\n" +
@@ -1936,7 +1884,9 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\rreboot_window\x18\n" +
 	" \x01(\tR\frebootWindow\x12\x1f\n" +
 	"\vfile_sha256\x18\v \x01(\fR\n" +
-	"fileSha256\"\xe7\x01\n" +
+	"fileSha256\x12\x1f\n" +
+	"\vmember_keys\x18\f \x03(\tR\n" +
+	"memberKeys\"\xe7\x01\n" +
 	"\aJobInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06remote\x18\x02 \x01(\bR\x06remote\x12\x14\n" +
@@ -2007,16 +1957,15 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\aunended\x18\x03 \x01(\bR\aunended\"F\n" +
 	"\aWelcome\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12!\n" +
-	"\ftakes_status\x18\x02 \x01(\bR\vtakesStatus\"\xef\x02\n" +
+	"\ftakes_status\x18\x02 \x01(\bR\vtakesStatus\"\xc8\x02\n" +
 	"\vAgentStatus\x12,\n" +
 	"\ablocked\x18\x01 \x03(\v2\x12.upkeep.v1.BlockedR\ablocked\x12!\n" +
 	"\fmore_blocked\x18\x02 \x01(\rR\vmoreBlocked\x120\n" +
 	"\x06reboot\x18\x03 \x01(\v2\x18.upkeep.v1.PendingRebootR\x06reboot\x12+\n" +
 	"\x05lease\x18\x04 \x01(\v2\x15.upkeep.v1.LeaseStateR\x05lease\x12,\n" +
-	"\x12rebooting_since_ms\x18\x05 \x01(\x03R\x10rebootingSinceMs\x129\n" +
-	"\fcertificates\x18\x06 \x03(\v2\x15.upkeep.v1.CertExpiryR\fcertificates\x12,\n" +
+	"\x12rebooting_since_ms\x18\x05 \x01(\x03R\x10rebootingSinceMs\x12,\n" +
 	"\x05again\x18\a \x03(\v2\x16.upkeep.v1.StartsAgainR\x05again\x12\x19\n" +
-	"\bno_lease\x18\b \x01(\tR\anoLease\"\\\n" +
+	"\bno_lease\x18\b \x01(\tR\anoLeaseJ\x04\b\x06\x10\aR\fcertificates\"\\\n" +
 	"\aBlocked\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x10\n" +
 	"\x03why\x18\x02 \x01(\tR\x03why\x12\x19\n" +
@@ -2035,16 +1984,12 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\vStartsAgain\x12\x10\n" +
 	"\x03job\x18\x01 \x01(\tR\x03job\x12\x17\n" +
 	"\afrom_ms\x18\x02 \x01(\x03R\x06fromMs\x12\x10\n" +
-	"\x03run\x18\x03 \x01(\tR\x03run\"9\n" +
-	"\n" +
-	"CertExpiry\x12\x10\n" +
-	"\x03use\x18\x01 \x01(\tR\x03use\x12\x19\n" +
-	"\buntil_ms\x18\x02 \x01(\x03R\auntilMs\"T\n" +
+	"\x03run\x18\x03 \x01(\tR\x03run\"^\n" +
 	"\bLeaseMsg\x12\x0e\n" +
 	"\x02to\x18\x01 \x01(\tR\x02to\x12\x12\n" +
-	"\x04body\x18\x02 \x01(\fR\x04body\x12\x12\n" +
-	"\x04cert\x18\x03 \x01(\fR\x04cert\x12\x10\n" +
-	"\x03sig\x18\x04 \x01(\fR\x03sig2B\n" +
+	"\x04body\x18\x02 \x01(\fR\x04body\x12\x10\n" +
+	"\x03sig\x18\x04 \x01(\fR\x03sig\x12\x10\n" +
+	"\x03key\x18\x05 \x01(\fR\x03keyJ\x04\b\x03\x10\x04R\x04cert2B\n" +
 	"\x06Upkeep\x128\n" +
 	"\aSession\x12\x13.upkeep.v1.AgentMsg\x1a\x14.upkeep.v1.ServerMsg(\x010\x01B9Z7github.com/kabsdk/upkeep/internal/api/upkeepv1;upkeepv1b\x06proto3"
 
@@ -2060,7 +2005,7 @@ func file_upkeep_v1_upkeep_proto_rawDescGZIP() []byte {
 	return file_upkeep_v1_upkeep_proto_rawDescData
 }
 
-var file_upkeep_v1_upkeep_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_upkeep_v1_upkeep_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_upkeep_v1_upkeep_proto_goTypes = []any{
 	(*AgentMsg)(nil),      // 0: upkeep.v1.AgentMsg
 	(*ServerMsg)(nil),     // 1: upkeep.v1.ServerMsg
@@ -2083,17 +2028,16 @@ var file_upkeep_v1_upkeep_proto_goTypes = []any{
 	(*PendingReboot)(nil), // 18: upkeep.v1.PendingReboot
 	(*LeaseState)(nil),    // 19: upkeep.v1.LeaseState
 	(*StartsAgain)(nil),   // 20: upkeep.v1.StartsAgain
-	(*CertExpiry)(nil),    // 21: upkeep.v1.CertExpiry
-	(*LeaseMsg)(nil),      // 22: upkeep.v1.LeaseMsg
+	(*LeaseMsg)(nil),      // 21: upkeep.v1.LeaseMsg
 }
 var file_upkeep_v1_upkeep_proto_depIdxs = []int32{
 	2,  // 0: upkeep.v1.AgentMsg.hello:type_name -> upkeep.v1.Hello
-	22, // 1: upkeep.v1.AgentMsg.lease:type_name -> upkeep.v1.LeaseMsg
+	21, // 1: upkeep.v1.AgentMsg.lease:type_name -> upkeep.v1.LeaseMsg
 	7,  // 2: upkeep.v1.AgentMsg.answer:type_name -> upkeep.v1.Answer
 	9,  // 3: upkeep.v1.AgentMsg.runs:type_name -> upkeep.v1.RunMsgs
 	16, // 4: upkeep.v1.AgentMsg.status:type_name -> upkeep.v1.AgentStatus
 	15, // 5: upkeep.v1.ServerMsg.welcome:type_name -> upkeep.v1.Welcome
-	22, // 6: upkeep.v1.ServerMsg.lease:type_name -> upkeep.v1.LeaseMsg
+	21, // 6: upkeep.v1.ServerMsg.lease:type_name -> upkeep.v1.LeaseMsg
 	6,  // 7: upkeep.v1.ServerMsg.request:type_name -> upkeep.v1.JobRequest
 	8,  // 8: upkeep.v1.ServerMsg.abort:type_name -> upkeep.v1.Abort
 	14, // 9: upkeep.v1.ServerMsg.ack:type_name -> upkeep.v1.Ack
@@ -2107,15 +2051,14 @@ var file_upkeep_v1_upkeep_proto_depIdxs = []int32{
 	17, // 17: upkeep.v1.AgentStatus.blocked:type_name -> upkeep.v1.Blocked
 	18, // 18: upkeep.v1.AgentStatus.reboot:type_name -> upkeep.v1.PendingReboot
 	19, // 19: upkeep.v1.AgentStatus.lease:type_name -> upkeep.v1.LeaseState
-	21, // 20: upkeep.v1.AgentStatus.certificates:type_name -> upkeep.v1.CertExpiry
-	20, // 21: upkeep.v1.AgentStatus.again:type_name -> upkeep.v1.StartsAgain
-	0,  // 22: upkeep.v1.Upkeep.Session:input_type -> upkeep.v1.AgentMsg
-	1,  // 23: upkeep.v1.Upkeep.Session:output_type -> upkeep.v1.ServerMsg
-	23, // [23:24] is the sub-list for method output_type
-	22, // [22:23] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	20, // 20: upkeep.v1.AgentStatus.again:type_name -> upkeep.v1.StartsAgain
+	0,  // 21: upkeep.v1.Upkeep.Session:input_type -> upkeep.v1.AgentMsg
+	1,  // 22: upkeep.v1.Upkeep.Session:output_type -> upkeep.v1.ServerMsg
+	22, // [22:23] is the sub-list for method output_type
+	21, // [21:22] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_upkeep_v1_upkeep_proto_init() }
@@ -2148,7 +2091,7 @@ func file_upkeep_v1_upkeep_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_upkeep_v1_upkeep_proto_rawDesc), len(file_upkeep_v1_upkeep_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   23,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

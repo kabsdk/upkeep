@@ -184,9 +184,9 @@ func (e *Engine) carryOn() (err error) {
 		return err
 	}
 	e.date()
-	g := lease.Group{Members: []string{e.cfg.AgentName}} // a single is one too, so that all of this works the same there
+	g := lease.Group{Members: []string{e.cfg.AgentName}, Keys: e.cfg.Keys} // a single is one too, so that all of this works the same there
 	if e.cfg.Group != nil {
-		g = lease.Group{Members: e.cfg.Group.Members, Block: e.cfg.Group.Hash()}
+		g.Members, g.Block = e.cfg.Group.Members, e.cfg.GroupHash()
 	}
 	e.lease, err = lease.Join(filepath.Join(e.state, "lease.json"), e.cfg.AgentName, e.bootID, g, e.wire, e.log, e.forgot)
 	if err != nil {

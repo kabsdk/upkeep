@@ -11,14 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/sealed"
 )
 
 func TestLink(t *testing.T) {
 	var b bytes.Buffer
 	settings := Msg{Settings: &Settings{Name: "ldap01.example.com", Server: "patch01.example.com", Address: "patch01.example.com:8443",
-		Cert: "-----BEGIN CERTIFICATE-----\n", Keepalive: 20 * time.Second}}
-	sealed := Msg{Lease: &Lease{To: "ldap02.example.com", Message: sealed.Message{Body: []byte(`{"kind":"ask"}`), Cert: []byte{1, 2}, Sig: []byte{3}}}}
+		Certificate: []byte{1, 2}, ServerKeys: []keys.Hash{{3}, {4}}, Keepalive: 20 * time.Second}}
+	sealed := Msg{Lease: &Lease{To: "ldap02.example.com", Message: sealed.Message{Body: []byte(`{"kind":"ask"}`), Key: []byte{1, 2}, Sig: []byte{3}}}}
 	state := Msg{State: &State{Why: "can't reach patch01.example.com:8443"}}
 	for _, m := range []Msg{settings, sealed, state} {
 		if err := Write(&b, m); err != nil {
@@ -59,7 +60,7 @@ func TestLinkRefuses(t *testing.T) {
 		{"cut off", `{"state":{"up":true}}`, "unexpected EOF"},
 		{"too long", long, "too long"},
 		{"a lease message for nobody", `{"lease":{"body":"e30="}}` + "\n", "for nobody"},
-		{"a lease message that is too long", `{"lease":{"to":"b","sig":"` + strings.Repeat("A", 400) + `"}}` + "\n", "too long"},
+		{"a lease message that is too long", `{"lease":{"to":"b","sig":"` + strings.Repeat("A", 8000) + `"}}` + "\n", "too long"},
 		{"a } too many", `{"state":{"up":true}}}` + "\n", "isn't written as this protocol writes it"},
 		{"keys in capitals", `{"STATE":{"UP":true}}` + "\n", "isn't written as this protocol writes it"},
 		{"a key twice", `{"state":{"up":false,"why":"a"},"state":{"up":true}}` + "\n", "isn't written as this protocol writes it"},
@@ -79,7 +80,7 @@ func TestLinkRefuses(t *testing.T) {
 // The agent's status reaches upkeep-connect whole, and one that is too long, or has one part too many, doesn't.
 func TestLinkStatus(t *testing.T) {
 	full := &Status{Reboot: &Reboot{Run: "patch-15", Step: "reboot", Since: 1}, Lease: &LeaseState{Run: "patch-15", Held: true, Since: 2},
-		Rebooting: 3, Certificates: []CertUntil{{"connection", 4}, {"lease", 5}, {"ca", 6}}}
+		Rebooting: 3}
 	for range MaxBlocked {
 		full.Blocked = append(full.Blocked, Blocked{Run: "patch-14", Step: "post-check", Why: strings.Repeat("x", MaxStatusText), Since: 7})
 	}
@@ -110,8 +111,6 @@ func TestLinkStatus(t *testing.T) {
 		{"a long step", func(s *Status) { s.Reboot.Step = strings.Repeat("a", MaxName+1) }},
 		{"a lease without a run", func(s *Status) { s.Lease.Run = "" }},
 		{"a long wait", func(s *Status) { s.Lease.Waits = strings.Repeat("x", MaxStatusText+1) }},
-		{"a certificate of another use", func(s *Status) { s.Certificates[0].Use = "server" }},
-		{"a certificate twice", func(s *Status) { s.Certificates[1].Use = "connection" }},
 		{"a long reason for no lease", func(s *Status) { s.NoLease += "x" }},
 		{"one job too many that may start again", func(s *Status) { s.Again = append(s.Again, s.Again[0]) }},
 		{"a job that may start again without a name", func(s *Status) { s.Again[1].Job = "" }},
@@ -120,7 +119,7 @@ func TestLinkStatus(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := *full
-			s.Blocked, s.Certificates, s.Again = slices.Clone(full.Blocked), slices.Clone(full.Certificates), slices.Clone(full.Again)
+			s.Blocked, s.Again = slices.Clone(full.Blocked), slices.Clone(full.Again)
 			r, l := *full.Reboot, *full.Lease
 			s.Reboot, s.Lease = &r, &l
 			c.change(&s)

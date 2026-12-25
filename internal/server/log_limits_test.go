@@ -130,18 +130,16 @@ func TestLogOfOneAgent(t *testing.T) {
 	t.Run("streams", func(t *testing.T) {
 		w := newWorld(t, "a.example.com", "b.example.com")
 		w.start()
-		s := w.srv
+		s, conn := w.srv, w.open("a.example.com").conn
 		for range sent {
-			sess := s.open(t.Context(), "a.example.com", nil, "192.0.2.1:1", &upkeepv1.Hello{})
+			sess := s.open(t.Context(), conn, &upkeepv1.Hello{})
 			s.close(sess, nil)
 		}
 		w.connect("b.example.com")
+		w.expectLog("b.example.com connected") // one agent's streams don't hide another's
 		l := w.logs.String()
 		if n := strings.Count(l, "a.example.com's stream ended"); n != perMinute {
 			t.Errorf("%d streams of one agent made %d lines", sent, n)
-		}
-		if !strings.Contains(l, "b.example.com connected") {
-			t.Error("one agent's streams hid another's")
 		}
 	})
 }

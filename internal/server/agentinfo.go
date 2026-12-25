@@ -14,6 +14,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/link"
 )
 
@@ -36,6 +37,8 @@ type AgentConfig struct {
 	FileSHA256  string   `json:"file_sha256,omitempty"` // of the file on the machine; none from an agent that is older than that
 	PeerCheck   []string `json:"peer_check,omitempty"`
 	SharedCheck []string `json:"shared_check,omitempty"`
+	// The keys by which it knows the members, in their order, or none for one without; nothing from an agent that is older than keys.
+	MemberKeys []string `json:"member_keys,omitempty"`
 }
 
 // JobInfo is one of an agent's jobs, as far as schedules need it.
@@ -135,6 +138,17 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 	}
 	if len(slices.Compact(slices.Sorted(slices.Values(out.Members)))) != len(out.Members) {
 		return nil, errors.New("a member listed twice")
+	}
+	if ks := c.GetMemberKeys(); len(ks) > 0 {
+		if len(ks) != len(out.Members) {
+			return nil, errors.New("not one key for each member")
+		}
+		for _, k := range ks {
+			if _, err := keys.ParseHash(k); err != nil && k != "none" {
+				return nil, errors.New("a member's key that isn't one")
+			}
+		}
+		out.MemberKeys = ks
 	}
 	bt, err := duration(c.GetBootTimeoutMs())
 	if err != nil || bt == 0 {

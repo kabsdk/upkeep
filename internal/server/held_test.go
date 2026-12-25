@@ -13,8 +13,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-
-	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 )
 
 // A schedule skips an agent that somebody paused, also if that happens while it waits for its turn, and goes on.
@@ -107,7 +105,7 @@ func TestQuarantineBeforeHello(t *testing.T) {
 	w := newWorld(t, "a.example.com", "b.example.com")
 	w.start()
 	b := w.connect("b.example.com")
-	a, err := w.dial(w.cert("a.example.com"))
+	a, err := w.dial(w.key("a.example.com"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +115,7 @@ func TestQuarantineBeforeHello(t *testing.T) {
 	}
 	a.Send(hello("a.example.com"))
 	a.Send(leaseTo("b.example.com", "yes"))
-	if _, err := a.Recv(); status.Code(err) != codes.PermissionDenied || strings.Contains(err.Error(), "kabs") || strings.Contains(err.Error(), "stolen") {
+	if _, err := a.Recv(); err == nil || !strings.Contains(err.Error(), "quarantined") || strings.Contains(err.Error(), "kabs") || strings.Contains(err.Error(), "stolen") {
 		t.Errorf("a's late stream: %v", err)
 	}
 	if strings.Contains(w.logs.String(), "a.example.com connected") {
@@ -146,7 +144,7 @@ func TestQuarantine(t *testing.T) {
 	w.start()
 	refused := func(name string) {
 		t.Helper()
-		s, err := w.dial(w.cert(name))
+		s, err := w.dial(w.key(name))
 		if err == nil {
 			s.Send(hello(name))
 			_, err = s.Recv()
@@ -179,7 +177,7 @@ func TestQuarantine(t *testing.T) {
 func TestQuarantinedStreamIsAskedNothing(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	pp.srv.held = map[string]Held{}
-	sess := pp.srv.open(t.Context(), "a.example.com", nil, "", &upkeepv1.Hello{})
+	sess := pp.open("a.example.com")
 	if err := pp.srv.hold("a.example.com", func(h *Held) error { h.Quarantined = &Action{By: "root", Reason: "its key is out"}; return nil }); err != nil {
 		t.Fatal(err)
 	}

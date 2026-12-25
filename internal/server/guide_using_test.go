@@ -40,8 +40,8 @@ func without(s string) string {
 // has ended.
 func TestGuideStatuses(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
-	s, now, day := pp.srv, pp.clock().UnixMilli(), int64(24*60*60*1000)
-	st := &agentStatus{blocked: []BlockInfo{{Run: "patch-1"}}, reboot: &RebootInfo{Run: "patch-1"}, rebooting: now, expires: &CertInfo{Until: now + day}}
+	s, now := pp.srv, pp.clock().UnixMilli()
+	st := &agentStatus{blocked: []BlockInfo{{Run: "patch-1"}}, reboot: &RebootInfo{Run: "patch-1"}, rebooting: now}
 	s.mu.Lock()
 	s.configs["a.example.com"] = &AgentConfig{BootTimeout: Duration(time.Hour)}
 	s.statuses["a.example.com"] = st
@@ -55,7 +55,6 @@ func TestGuideStatuses(t *testing.T) {
 		func() { st.blocked = nil },
 		func() { differs = "" },
 		func() { info.Running = nil },
-		func() { st.expires = nil },
 		func() { delete(s.statuses, "a.example.com") }, // as only what an agent says of itself has a reboot
 		func() { delete(s.held, "a.example.com") },
 		func() { s.statuses["a.example.com"] = &agentStatus{} },

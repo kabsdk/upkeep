@@ -320,7 +320,8 @@ func (s *Server) noteConnection(e Entry) {
 func (s *Server) noteCame(agent, bootID, version string) {
 	now := s.now()
 	s.mu.Lock()
-	went, again := s.gone[agent]
+	left, again := s.gone[agent]
+	again = again && !left.newer
 	delete(s.gone, agent) // or the next time would be counted from this one
 	was := s.boots[agent]
 	s.boots[agent] = bootID
@@ -334,7 +335,7 @@ func (s *Server) noteCame(agent, bootID, version string) {
 	case !again && !came && now.Sub(s.started) < startFor:
 		e.Kind = actStart
 	case again:
-		away := now.Sub(went)
+		away := now.Sub(left.at)
 		e.Away = max(away.Milliseconds(), 1)
 		e.Text = fmt.Sprintf("reconnected after %s, version %s", away.Round(time.Second), short(version))
 		if was != bootID {
@@ -352,7 +353,7 @@ func (s *Server) noteCame(agent, bootID, version string) {
 func (s *Server) noteStart(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
-	for len(s.cfg.Agents) > 0 {
+	for len(s.list.Load().expected()) > 0 {
 		select {
 		case <-ctx.Done():
 			return
@@ -369,8 +370,9 @@ func (s *Server) noteStart(ctx context.Context) {
 func (s *Server) allCame() (Entry, bool) {
 	var last time.Time
 	var not []string
+	agents := s.list.Load().expected()
 	s.mu.Lock()
-	for _, a := range s.cfg.Agents {
+	for _, a := range agents {
 		if at, ok := s.came[a]; !ok {
 			not = append(not, a)
 		} else if at.After(last) {
@@ -378,7 +380,7 @@ func (s *Server) allCame() (Entry, bool) {
 		}
 	}
 	s.mu.Unlock()
-	n := len(s.cfg.Agents)
+	n := len(agents)
 	e := Entry{Kind: actConnection, Text: fmt.Sprintf("all %d agents connected within %s of the server's start", n, last.Sub(s.started).Round(time.Second))}
 	if len(not) == 0 {
 		return e, true
@@ -472,8 +474,8 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 	case kind != "" && !slices.Contains(actKinds, kind):
 		fail(w, http.StatusBadRequest, "kind is one of "+strings.Join(actKinds, ", ")+", or left out for all")
 		return
-	case agent != "" && !s.agents[agent]:
-		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't in the Upkeep server's list of agents", short(agent)))
+	case agent != "" && !s.list.Load().has(agent):
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't in the Upkeep server's list of machines", short(agent)))
 		return
 	}
 	after, only, ok := paged(w, r.URL.Query())

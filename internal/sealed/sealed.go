@@ -6,18 +6,18 @@ package sealed
 // Message is a lease message as it travels. Whatever passes it on can keep it, double it or lose it, and can't change it.
 type Message struct {
 	Body []byte `json:"body"` // what it says, as JSON
-	Cert []byte `json:"cert"` // the sender's certificate for lease messages
+	Key  []byte `json:"key"`  // the sender's public key
 	Sig  []byte `json:"sig"`  // the sender's signature over Body
 }
 
-// The longest each part may be.
+// The longest that Body may be, and how long the others are: an ML-DSA-87 key and its signature (FIPS 204).
 const (
 	MaxBody = 64 << 10
-	MaxCert = 8 << 10
-	MaxSig  = 256
+	KeySize = 2592
+	SigSize = 4627
 )
 
 // TooLong says whether a message is longer than any that is opened. Whatever passes one on drops such a one.
 func (m Message) TooLong() bool {
-	return len(m.Body) > MaxBody || len(m.Cert) > MaxCert || len(m.Sig) > MaxSig
+	return len(m.Body) > MaxBody || len(m.Key) > KeySize || len(m.Sig) > SigSize
 }

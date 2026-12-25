@@ -10,11 +10,9 @@ import (
 // Slips in a config that check-config once let through, or put in the wrong place.
 
 // Check the same bytes as check-config, with the package's in-memory web01
-// machine and matching test identity. No scripts or system services run.
+// machine. No scripts or system services run.
 func slipReport(doc string) *Report {
-	m := machineFS()
-	m.certify("web01.infra.example.com")
-	return CheckData([]byte(doc), m.files())
+	return CheckData([]byte(doc), machineFS().files())
 }
 
 func slipProblem(t *testing.T, doc, field, reason string, wantLine bool) {

@@ -48,7 +48,7 @@ func TestLateTakeKeepsForgottenLease(t *testing.T) {
 		time.Sleep(10 * time.Second) // the minute is over
 		synctest.Wait()
 		n.set(func(n *network) { n.cut = "" })
-		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: two.name, To: one.name, Lease: old})
+		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name, Lease: old})
 		one.room()
 		one.Wait()
 		time.Sleep(10 * time.Second)
@@ -74,7 +74,7 @@ func TestAbortedTakeSaysThatTheMachineHasTheLease(t *testing.T) {
 		one.fills("runs/" + id.String() + "/run.json")
 		_ = one.Abort(t.Context(), id, "kabs as root")
 		n.set(func(n *network) { n.cut = "" })
-		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: two.name, To: one.name, Lease: old})
+		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name, Lease: old})
 		one.room()
 		one.Wait()
 		last := one.events[len(one.events)-1]
@@ -135,7 +135,7 @@ func TestRunsCountFromTheMachinesOwn(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()
 		one, two := n.all[0], n.all[1]
-		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: two.name, To: one.name,
+		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name,
 			Lease: lease.Lease{ID: "old", Run: runner.RunID{Job: "k3s", Number: 3}, By: "root", Since: time.Now()}})
 		time.Sleep(10 * time.Second)
 		one.has("for k3s #3")
@@ -182,7 +182,7 @@ func TestMadeUpLeaseOfAnUnknownJob(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()
 		one, two := n.all[0], n.all[1]
-		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: two.name, To: one.name,
+		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name,
 			Lease: lease.Lease{ID: "neverwas", Run: runner.RunID{Job: "nosuch", Number: runner.MaxNumber}, By: "root", Since: time.Now()}})
 		time.Sleep(10 * time.Second)
 		one.has("for nosuch #9007199254740992")

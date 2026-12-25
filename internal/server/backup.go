@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/link"
+	"github.com/kabsdk/upkeep/internal/machines"
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -538,7 +539,7 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 	}
 	if was.unknown != "" {
 		did.Said = append(did.Said, "Who was quarantined or paused after the copy was made, and which days were frozen, isn't known, as "+was.unknown+". If a machine was quarantined "+
-			"because somebody else may have its keys, revoke its certificates and give the server the new CRL before you start it.")
+			"because somebody else may have its key, take its line out of "+machines.Path+" before you start it.")
 	}
 	if len(still) > 0 {
 		did.Said = append(did.Said, "As in the database that was here, "+strings.Join(still, ", ")+".")

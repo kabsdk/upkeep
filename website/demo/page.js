@@ -243,12 +243,12 @@ const endH = (r) => {
 
 // ---------- what the server knows, for every page ----------
 
-let D = null; // {agents, groups, doc, freezes, frozen, status, warnings, zone, twice}
+let D = null; // {agents, list, groups, doc, freezes, frozen, status, warnings, zone, twice}
 const twiceIn = (L) => new Set(L.filter((x, i, all) => i !== all.indexOf(x)));
 const agentOf = (a) => D.agents.find((x) => x.name === a);
 async function base() {
   const [a, g, s] = await Promise.all([api("/agents"), api("/groups"), api("/schedules")]);
-  D = { agents: a.agents, groups: g.groups, doc: s.schedules, freezes: s.freezes, frozen: s.frozen, status: s.status, warnings: s.warnings, zone: s.time_zone, twice: twiceIn(a.agents.map((x) => first(x.name))) };
+  D = { agents: a.agents, list: a, groups: g.groups, doc: s.schedules, freezes: s.freezes, frozen: s.frozen, status: s.status, warnings: s.warnings, zone: s.time_zone, twice: twiceIn(a.agents.map((x) => first(x.name))) };
 }
 // An agent's config, as it last told the server: null when the server has none, and then why.
 const CONFIGS = new Map();
@@ -380,9 +380,6 @@ const foundS = (f) => foundIs(f, 60, (x) => runT(x.run), (x) => ago(x.at)).flat(
 
 const dash = (w) => w.replace("-", "–"), between = (w) => w.replace("-", " and "); // a window such as 02:00-05:00
 // An agent's status: [colour, word, more, why], as the server says which one it has. why is for a tooltip.
-const certWord = { connection: "Its connection certificate", lease: "Its certificate for lease messages", ca: "The CA's certificate" };
-// What happens when it has expired.
-const certEnd = { connection: "With an expired one it can't connect, so the server can start nothing on it.", lease: "With an expired one the others of its group refuse its lease messages, so it runs no job that needs the lease.", ca: "When it has expired, nothing that it signed counts any more: no agent can connect." };
 const daysTo = (t) => Math.max(0, Math.ceil((t - Date.now()) / DAY)), inDays = (t) => (daysTo(t) ? "expires in " + plural(daysTo(t), "day") : "expired");
 function status(a) {
   switch (a.status) {
@@ -393,10 +390,9 @@ function status(a) {
     case "blocked": { const [b] = a.blocked; return ["bad", "Blocked", b.step ? `at ${b.step}, ${runT(b.run)}` : "by " + runT(b.run), b.why]; }
     case "config differs": return ["bad", "Config differs", a.outside ? "its group doesn't name it" : "from its group"];
     case "running": { const s = stepNow(a.running); return ["run", "Running", [runT(a.running.run), s ? [": ", s.name, " ", forH(s.from)] : null]]; }
-    case "certificate expires": { const d = daysTo(a.expires.until); return d ? ["warn", "Certificate expires", "in " + plural(d, "day")] : ["warn", "Certificate expired", null]; }
     case "reboot pending": return a.reboot.window ? ["warn", "Reboot pending", "may reboot " + dash(a.reboot.window), `Since ${at(a.reboot.since)}. It may reboot only between ${between(a.reboot.window)}, by the machine's clock.`] : ["warn", "Reboot pending", ["since ", agoH(a.reboot.since)]];
     case "runs unknown": return ["warn", "Runs unknown", "the server can't read them", a.runs_unknown];
-    case "unlisted": return ["warn", "Unknown", "not in the server's list of agents"];
+    case "unlisted": return ["warn", "Unknown", "not in the server's list of machines"];
     case "state unknown": return ["warn", "State unknown", "it may be blocked", a.state_unknown];
     case "online": return ["on", "Online", null];
     default: return ["idle", cap(a.status), null];
@@ -404,10 +400,10 @@ function status(a) {
 }
 const stepNow = (r) => (r.steps || []).at(-1);
 const holds = (a) => !!(a.lease && a.lease.held);
-// What a status leads to: the run that brought it, for one of the connection the tab that has the certificate and the events, or the page that says why.
+// What a status leads to: the run that brought it, for one of the connection the tab that has its events, or the page that says why.
 const statusHref = (a) => {
   const run = { blocked: a.blocked?.[0], running: a.running, down: a.running, "reboot pending": a.reboot }[a.status]?.run;
-  return run ? runHref(a.name, run) : ["certificate expires", "lost", "quarantined", "down"].includes(a.status) ? agentHref(a.name) + "?tab=connection" : ["state unknown", "runs unknown"].includes(a.status) ? agentHref(a.name) : null;
+  return run ? runHref(a.name, run) : ["lost", "quarantined", "down"].includes(a.status) ? agentHref(a.name) + "?tab=connection" : ["state unknown", "runs unknown"].includes(a.status) ? agentHref(a.name) : null;
 };
 const linkH = (href, ...kids) => (href ? h("a", { href }, kids) : kids);
 // links is for wherever the status isn't in a link itself, as in the search.
@@ -630,7 +626,7 @@ const colsFor = (job) => [
   { k: "name", title: "Agent", tip: "Sort", by: (a) => a.name, sort: ["A to Z", "Z to A"] },
   { k: "group", title: "Group", by: (a) => a.group || "~", sort: ["A to Z", "Z to A"], value: (a) => (a.group ? [a.group, a.group, a.group] : ["single", "single", "~"]) },
   { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unknownOf(a) ? 1 : unmet(agentOf(a.name) || a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
-    value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : a.status === "certificate expires" ? "Certificate expires" : w; return [slug(l), l, RANK[c], c]; } },
+    value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : w; return [slug(l), l, RANK[c], c]; } },
   { k: "ended", sort: ["Newest first", "Oldest first"], ...(job ? { title: "Last run", said: Object.fromEntries(Object.keys(RESULT).map((r) => [slug(saysOf(r)), saysOf(r)])) } : { title: "Last change", tip: "Sort by the last run that may have changed the machine, and filter. A run that didn't pass, of any job, stands above that until the job passes." }),
     by: (a) => { const r = job ? a.last : a.last_change; return r ? -r.ended : Infinity; },
     value: (a) => { const r = endOf(a, job), none = noEnd(a, job); if (!r) return [none, none, none === "unknown" ? 1 : 9]; const [c, w, since] = asChange(a, r), l = endedIn(r, job, job ? saysOf(r.result) : w); return since ? [`unblocked-${r.job}`, `${l}, ${since}`, 2, c] : [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
@@ -723,7 +719,7 @@ PAGES.agents = {
     put($("x-chips"), less ? [h("span", { class: "mu" }, `${V.length} of ${L.length}`), h("button", { class: "btn sm", type: "button", "data-act": "unfilter" }, "Show all"), chips] : null);
     put($("x-b"), V.map((a) => row(agentHref(a.name), h("td", {}, agentA(a.name), foundH(M.get(a.name))), h("td", { "data-l": "Group" }, a.group ? groupA(a.group) : h("small", {}, "single")), h("td", { "data-l": "Status" }, statusH(a, true), job ? otherH(a) : null), h("td", { "data-l": job ? "Last run" : "Change" }, lastH(a, job)), job ? h("td", { "data-l": "Success" }, successH(a, job)) : null, h("td", { "data-l": "Next" }, nextH(a, job)))));
     $("x-none").hidden = V.length > 0;
-    put($("x-none"), L.length ? ((none) => (M.size ? none : noneH(T, none, job)))(`No agent ${job && `with the job ${job} `}matches.`) : all.length ? `No agent ${d.unknown?.length ? "is known to have" : "has"} the job ${job}.` : "The server's list of agents is empty.");
+    put($("x-none"), L.length ? ((none) => (M.size ? none : noneH(T, none, job)))(`No agent ${job && `with the job ${job} `}matches.`) : all.length ? `No agent ${d.unknown?.length ? "is known to have" : "has"} the job ${job}.` : "The server's list of machines has no agent.");
     menuDraw(L, found, q);
   },
 };
@@ -796,27 +792,31 @@ function refilter(change, again) { // again: the server has to be asked for some
 // Since when a pause is, until when, by whom and why.
 const pausedT = (p) => ` since ${at(p.at)}${p.until ? `, until ${at(p.until)}${yours()}` : ""}, by ${p.by}: ${p.reason}`;
 
-// notesOf is what an agent says of itself that a person should see: what blocked it, the reboot it needs, a certificate
-// near its end; for one that isn't connected, as it said last. job leaves out what doesn't matter to that job.
+// What the members of a group have that differs: their configs, or each other's keys.
+const configsDiffer = (g) => (g.differ || []).some((m) => m.group !== g.name || [[m.members, g.members], [m.peer_check, g.differ[0].peer_check], [m.shared_check, g.differ[0].shared_check]].some(([x, y]) => String(x) !== String(y)));
+const differsT = (group) => { const g = D.groups.find((x) => x.name === group); return g?.keys_differ && !configsDiffer(g) ? `different keys for ${and(g.keys_differ.map(host))}` : "different configs"; };
+
+// notesOf is what an agent says of itself that a person should see: what blocked it, the reboot it needs; for one that isn't connected, as it said last. job leaves out what doesn't matter to that job.
 // c is its config, if the page has it, and said the last lines that the check printed which blocked it.
 function notesOf(a, c, said = []) {
   const out = [], run = (r) => h("a", { href: runHref(a.name, r) }, h("u", {}, runT(r)));
   if (a.quarantined) out.push(note("bad", h("b", {}, "The Upkeep server refuses it"), ` since ${at(a.quarantined.at)}, until an admin ends that. ${a.quarantined.by} quarantined it: ${a.quarantined.reason}`));
   if (a.paused) out.push(note("", h("b", {}, "Schedules skip it"), pausedT(a.paused)));
-  if (a.status === "lost") out.push(note("bad", h("b", {}, a.never_connected ? "It has never connected" : "No connection", a.lost_since ? [" for ", forH(a.lost_since)] : null, "."), " Check its network, and the agent there: ", h("code", {}, "systemctl status upkeep-connect"),
+  if (a.status === "lost") out.push(note("bad", h("b", {}, a.never_connected ? "It has never connected" : "No connection", a.lost_since ? [" for ", forH(a.lost_since)] : null, "."), a.no_key ? null : [" Check its network, and the agent there: ", h("code", {}, "systemctl status upkeep-connect")],
     a.never_connected ? null : [h("br"), "What it was running carries on, and its output arrives when it is back."]));
+  if (a.no_key) out.push(note("bad", h("b", {}, "The server's list of machines has no key for it"), ", so it can't connect.", a.refused ? [" Somebody with its name was last refused ", agoH(a.refused.at), `, from ${a.refused.from}.`] : null, guideA("keys", "Keys")));
+  else if (a.refused) out.push(note(a.connected ? "warn" : "bad", h("b", {}, "The server refused ", a.connected ? "" : "it, or ", "somebody with its name"), " ", agoH(a.refused.at), `, from ${a.refused.from}: ${a.refused.why}.`, guideA("keys", "Keys")));
   if (a.status === "down") out.push(note("bad", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
-  if (a.said_at && (a.blocked || a.reboot || a.lease || a.expires)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
+  if (a.said_at && (a.blocked || a.reboot || a.lease)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
   for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), run(b.run), ": ", b.why, " ",
     h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), "Look at the machine, do what is left, and then run there: ", toRunH("sudo upkeep unblock"), guideA("failures", "When something fails")));
   if (a.more_blocked) out.push(note("bad", plural(a.more_blocked, "more run") + " blocked it"));
   if (a.outside) out.push(note("bad", h("b", {}, "It says that it is in group ", groupA(a.differs_in), ", and none of that group's members names it."), " It gets no lease there, and the group's schedules leave it out.", guideA("lease-rules", "How the lease works")));
-  else if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), " have different configs."), " None of them can take the lease until they are the same.", guideA("lease-rules", "How the lease works")));
+  else if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), ` have ${differsT(a.differs_in)}.`), " None of them can take the lease until they are the same.", guideA("lease-rules", "How the lease works")));
   // A step that reboots needs the lease, which nobody gets who is blocked or whose group's configs differ.
   const does = a.blocked || a.differs_in ? [] : (c?.config?.jobs || []).filter((j) => j.reboot), past = (a.running?.steps || []).slice(0, -1).map((s) => s.name), when = a.reboot?.window ? `, between ${between(a.reboot.window)} by the machine's clock` : "";
   if (a.reboot) out.push(note("warn", h("b", {}, "Reboot pending", a.reboot.since ? " since " + at(a.reboot.since) : "", "."), " Step " + a.reboot.step + " of ", run(a.reboot.run), " asked for it.", does.some((j) => j.name === a.running?.job && j.steps?.some((s) => s.reboot && !past.includes(s.name))) ? [" ", run(a.running.run), `, which runs now, can do it${when}.`]
     : does.length ? ` The next run of ${and(does.map((j) => j.name), "or")} can do it${when}.` : when ? ` It may reboot only${when.slice(1)}.` : "", guideA("reboots", "Reboots")));
-  if (a.expires) out.push(note("warn", h("b", {}, `${certWord[a.expires.use] || a.expires.use} ${inDays(a.expires.until)}`), `, on ${on(a.expires.until)}. ${(a.expires.use === "lease" && !a.group ? "" : certEnd[a.expires.use]) || ""}`, a.expires.use === "ca" ? guideA("replace-ca", "Replacing the CA") : guideA("certificates", "Certificates")));
   if (a.lease && !a.lease.held && !a.said_at) out.push(note("", "It asks for the group's lease for ", run(a.lease.run), a.lease.waits ? ": " + a.lease.waits : ""));
   if (a.state_unknown) out.push(note("warn", h("b", {}, "Its own state is unknown:"), " " + a.state_unknown));
   if (a.runs_unknown) out.push(note("warn", h("b", {}, "Its runs are unknown:"), " " + a.runs_unknown + "."));
@@ -956,9 +956,8 @@ function factsH(facts, over, two, keyH) {
 
 function connectionH(a, feed) {
   const v = [["Connection", a.connected ? S("ok", "Connected", a.connected_since ? ["for ", forH(a.connected_since)] : null) : S("bad", cap(a.status), a.lost_since || a.down_since ? ["for ", forH(a.lost_since || a.down_since)] : null)],
-    ["Agent", a.version ? "version " + a.version : "unknown"],
-    a.certificate ? ["Certificate", [`${inDays(a.certificate.until)} `, h("small", {}, `${on(a.certificate.until)}, ${(certWord[a.certificate.use] || a.certificate.use).replace(/^Its /, "its ")}`)]] : null];
-  return [h("dl", {}, v.filter(Boolean).flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)])), h("h2", {}, "Events"),
+    ["Agent", a.version ? "version " + a.version : "unknown"]];
+  return [h("dl", {}, v.flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)])), h("h2", {}, "Events"),
     feed.length ? h("ul", { class: "feed" }, feed.slice(0, 8).map((e) => h("li", {}, h("small", { title: full(e.at) }, at(e.at)), h("span", {}, cap(e.text))))) : h("p", { class: "none" }, "None yet."),
     feed.length > 8 ? h("p", { class: "rest" }, h("a", { class: "btn sm", href: agentHref(a.name) + "?tab=activity&kind=connection" }, "All of them"), h("small", {}, "Back to " + at(feed[7].at))) : null];
 }
@@ -1559,9 +1558,10 @@ PAGES.group = {
   draw: (p, d) => {
     const g = D.groups.find((x) => x.name === p.group);
     if (!g) return;
-    put($("x-ban"), [(g.outside || []).map((m) => note("warn", h("b", {}, agentA(m.agent), " says that it is in this group, and none of its members names it."), " It gets no lease here, and the group's schedules leave it out. It says: " + (m.members || []).join(", "))), g.differ ? note("bad", h("b", {}, "Its members have different group configs."), " None of them can take the lease until they are the same. Each says:",
+    put($("x-ban"), [(g.outside || []).map((m) => note("warn", h("b", {}, agentA(m.agent), " says that it is in this group, and none of its members names it."), " It gets no lease here, and the group's schedules leave it out. It says: " + (m.members || []).join(", "))), configsDiffer(g) ? note("bad", h("b", {}, "Its members have different group configs."), " None of them can take the lease until they are the same. Each says:",
       h("ul", {}, g.differ.map((m) => h("li", {}, agentA(m.agent), ": ", m.group !== g.name ? h("b", {}, m.group ? "it is in the group " + m.group : "it is in no group") : (m.members || []).join(", ")))),
-      g.differ.some((m) => m.group === g.name && String([m.peer_check, m.shared_check]) !== String([g.differ[0].peer_check, g.differ[0].shared_check])) ? "What they check on each other differs too, and is below." : null, guideA("lease-rules", "How the lease works")) : null]);
+      g.differ.some((m) => m.group === g.name && String([m.peer_check, m.shared_check]) !== String([g.differ[0].peer_check, g.differ[0].shared_check])) ? "What they check on each other differs too, and is below." : null, guideA("lease-rules", "How the lease works")) : null,
+      g.keys_differ ? note("bad", h("b", {}, "Its members have different keys for ", g.keys_differ.map((m, i) => [i ? ", " : "", agentA(m)]), "."), " None of them can take the lease until they are the same. Each has them from ", h("code", {}, "/etc/upkeep/machines"), ", as it was when its agent started.", guideA("keys", "Keys")) : null]);
     put($("x-now"), nowCard(g, d.going));
     const L = pastRuns(g, d.runs, d.sruns, d.configs);
     const some = L.slice(0, older), byRun = new Map(d.runs.map((r) => [r.agent + "/" + r.run, r])), all = oneScale(some.map((x) => pastScale(x, byRun)).filter(Boolean), pastW());
@@ -1844,11 +1844,11 @@ function runWhy(a, c, j) {
   if (!job.remote) return "Only root on the machine may start it, says the agent's config";
   if (job.lease && a.status === "blocked") return "It is blocked";
   if (job.lease && a.outside) return `None of the members of group ${a.differs_in} names it`;
-  return job.lease && a.differs_in ? `The members of group ${a.differs_in} have different configs` : "";
+  return job.lease && a.differs_in ? `The members of group ${a.differs_in} have ${differsT(a.differs_in)}` : "";
 }
 // nowH is what a run of schedule s would do now, as the server says it: who runs its job, by name, and then the others, each with its
 // reason. One that gets no lease isn't one of those on which nothing happens: its run starts, and does the steps before that. WHY says a reason that is another one for each agent, where many of them are folded together.
-const WHY = { member: "no lease, because of another member", differs: "no lease, as their groups' configs differ", outside: "no lease, as their groups leave them out", lease: "no run may have the lease now", window: "outside the window in their config", away: "not connected", "many starts": "too many starts in the last hour" };
+const WHY = { member: "no lease, because of another member", differs: "no lease, as their groups' configs or keys differ", outside: "no lease, as their groups leave them out", lease: "no run may have the lease now", window: "outside the window in their config", away: "not connected", "many starts": "too many starts in the last hour" };
 function nowH(s, x) {
   const of = (turn) => x.agents.filter((t) => t.turn === turn), runs = of("runs"), may = of("may"), part = of("no lease"), not = x.agents.filter((t) => !["runs", "may", "no lease"].includes(t.turn)), many = x.agents.length;
   const names = (L) => (L.length > 10 ? h("details", {}, h("summary", {}, plural(L.length, "agent")), L.map((t) => host(t.agent)).join(", ")) : h("b", {}, and(L.map((t) => host(t.agent)))));
@@ -1911,7 +1911,7 @@ const DO = {
   },
   resume: (a) => ({ title: `Resume ${host(a)}?`, ok: "Resume", path: agentDo(a, "resume"), said: "Resumed", body: h("p", {}, "Schedules include it again.") }),
   quarantine: (a) => ({ title: `Quarantine ${host(a)}?`, ok: "Quarantine", path: agentDo(a, "quarantine"), said: "Quarantined",
-    body: [h("p", {}, "The server drops its connection and refuses it. If its key may be stolen, revoke its certificate too."), agentOf(a).group ? h("p", {}, `No member of group ${agentOf(a).group} can take the lease until it is back, as each asks all the others.`) : null] }),
+    body: [h("p", {}, "The server drops its connection and refuses it. If its key may be stolen, it needs a new one before that ends."), agentOf(a).group ? h("p", {}, `No member of group ${agentOf(a).group} can take the lease until it is back, as each asks all the others.`) : null] }),
   unquarantine: (a) => ({ title: `End the quarantine of ${host(a)}?`, ok: "End it", path: agentDo(a, "quarantine/end"), said: "It may connect again", body: h("p", {}, "It may connect again.") }),
   spause: (s) => ({ title: `Pause schedule ${s}?`, ok: "Pause", path: schedDo(s, "pause"), said: "Paused", when: { ...UNTIL, says: async (t) => { const { first, past } = await firstFrom(s, t); return stateOf(s).blocked ? "It stays blocked." : `Its first start from then on: ${at(first)}${yours()}${past ? `, as there is a freeze ${freezeT(past)}` : ""}. No start before that is made up.`; } },
     body: [h("p", {}, "It starts no new run until then."), askedRun(stateOf(s)) ? h("p", {}, h("b", {}, `If the pause goes past ${onceT(s)}, that run isn't made.`)) : null, goesOn(s)] }),
@@ -2558,12 +2558,14 @@ PAGES.server = {
   load: () => api("/server"),
   frame: () => [h("header", { class: "hd" }, h("h1", {}, "Upkeep server")), h("dl", { id: "x-sv" })],
   draw: (p, s) => {
-    const use = { server: "for agents, and for people unless they have their own", people: "for people" };
     const V = Object.entries(Object.groupBy(D.agents, versionOf)).sort(([v, a], [w, b]) => b.length - a.length || compare(v, w));
     put($("x-sv"), [["Status", S("ok", "Up", "for ", forH(s.started))], ["Name", s.name], ["Version", s.version], ["Agents", `${s.connected} of ${s.agents} connected`],
       ["Agents' versions", V.length ? V.map(([v, L], i) => [i ? ", " : "", h("a", { href: listHref(new Map([["q", "version " + v]])) }, h("u", {}, v)), " on " + L.length]) : "none"],
       ["Schedules", [h("a", { href: "#/schedules" }, plural(s.schedules, "schedule")), " ", h("small", {}, "revision " + s.revision)]], ["Time zone", s.time_zone],
-      ...s.certificates.map((c) => ["Certificate", [inDays(c.until), " ", h("small", {}, `${on(c.until)}, ${use[c.use] || c.use}`)]])].flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
+      s.people_certificate_until ? ["Certificate", [inDays(s.people_certificate_until), " ", h("small", {}, `${on(s.people_certificate_until)}, for people`)]] : null,
+      s.list_problem ? ["List of machines", [S("bad", "Can't be used"), " ", h("small", {}, `${s.list_problem}. ${s.agents ? "The server goes on with the one that it had" : "No agent can connect"}.`)]] : null,
+      s.list_lines ? ["List of machines", [S("warn", plural(s.list_lines.length, "line") + " to look at"), s.list_lines.map((l) => [h("br"), h("small", {}, l)])]] : null,
+      s.refused ? ["Refused", s.refused.map((r, i) => [i ? h("br") : null, r.name || `Somebody at ${r.from}, who refused the server,`, " ", h("small", {}, agoH(r.at), `${r.name ? `, from ${r.from}` : ""}: ${r.why}`)])] : null].filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
   },
 };
 
@@ -2696,7 +2698,8 @@ let shownAt = 0;
 function fresh() {
   shownAt = Date.now();
   $("stale").hidden = true;
-  put($("up"), ic("ok"), "Server up");
+  // A list that can't be used lets nobody in once the server restarts.
+  put($("up"), ...(D.list.list_problem ? [ic("bad"), "List of machines can't be used"] : D.list.list_lines ? [ic("warn"), "List of machines: ", plural(D.list.list_lines.length, "line"), " to look at"] : [ic("ok"), "Server up"]));
   const badge = (id, n, what) => { $(id).textContent = n || ""; $(id).title = `${n} ${what}`; };
   badge("n-agents", D.agents.filter(needs).length, "need attention");
   badge("n-groups", D.groups.filter((g) => g.differ || g.members.some((m) => agentOf(m) && status(agentOf(m))[0] === "bad")).length, "need attention");

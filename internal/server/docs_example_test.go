@@ -44,7 +44,6 @@ func TestExampleConfigHasNoKnownToken(t *testing.T) {
 // Every user of a machine can read the arguments of its processes, so no example puts a token in one. And none gives it to whoever answers.
 func TestGuideKeepsTokensToItself(t *testing.T) {
 	anyServer := regexp.MustCompile(`(?m)^.*\bcurl\b.*\s(-[A-Za-z]*k[A-Za-z]*\b|--insecure).*$`)
-	noCRL := regexp.MustCompile(`(?m)^.*--cacert [~\w].*$`)
 	inArgument := regexp.MustCompile(`(?m)^.*\bcurl\b.*Authorization: Bearer .*$`)
 	for _, name := range []string{"website/index.html", "docs/architecture.md", "README.md"} {
 		text, err := os.ReadFile("../../" + name)
@@ -56,11 +55,6 @@ func TestGuideKeepsTokensToItself(t *testing.T) {
 		}
 		for _, line := range anyServer.FindAllString(string(text), -1) {
 			t.Errorf("%s has curl take any certificate: %s", name, line)
-		}
-		for _, line := range noCRL.FindAllString(string(text), -1) {
-			if !strings.Contains(line, "--crlfile") {
-				t.Errorf("%s has curl send a token to a server whose certificate is revoked: %s", name, line)
-			}
 		}
 	}
 }
@@ -76,11 +70,11 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		after-a-boot agent agent-status api api-examples apply apply-server audit-log backup bad-night browser-certificate by-hand certificates
 		check-config commands config contract early exit-codes facts failed-night failures find-by-fact first-agent
 		first-agent-config first-ca first-need first-next first-packages first-run first-script first-server first-server-config
-		first-token first-upkeepctl freezes getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
-		journal keep-journal kept last-change lease-rules machine machine-broken-into meanwhile metrics need new-schedule normal-night older
-		one-at-a-time other-system packages page parts patching pause-until port-443 reboots rebuilt recover reference remote-limit replace-ca restore restored
+		first-token first-upkeepctl freezes from-0-1-0 getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
+		journal keep-journal kept keys last-change lease-rules machine machine-broken-into machines meanwhile metrics need new-schedule normal-night older
+		one-at-a-time other-system packages page parts patching pause-until pem port-443 reboots rebuilt recover reference remote-limit replace-ca restore restored
 		results retire retry revoke roles root-on-the-server running safe schedules second-factor security server server-agent server-broken-into
-		server-config server-crl server-zone setup sign-in stable states status steps three-steps token top units upgrades upkeepctl using
+		server-config server-crl server-zone setup sign-in spare-key stable states status steps three-steps token top units upgrades upkeepctl using
 		waysin what who wont words`)
 	for _, id := range ids {
 		if !strings.Contains(string(guide), ` id="`+id+`"`) {
@@ -138,9 +132,9 @@ func TestDocsNameThePorts(t *testing.T) {
 		"docs/architecture.md": {"listens, on " + agents + " and " + people, `  listen: ":` + people + `"`, "    url: https://upkeep.example.com:" + people + " "},
 		"docs/decisions.md":    {"| Agent port, " + agents + " |", "| People port, " + people + " |"},
 		"website/index.html": {"listens, on " + agents + " for the agents and on " + people + " for people", "the agent port, " + agents + ", for agents alone, and the people port, " + people + ",",
-			"  server  upkeep01.infra.example.com, on :" + agents + "\n", "  people  on :" + people + ", 1 tokens\n", "$ echo https://upkeep01.infra.example.com:" + people + " &gt;",
+			"  server  upkeep01.infra.example.com, on :" + agents + "\n", "  people  on :" + people + ", 1 tokens\n", "$ echo https://upkeep01.infra.example.com:" + people + " sha256//",
 			// Without one of these, nginx doesn't reach the server, takes any certificate, or holds back the output.
-			"    proxy_pass https://127.0.0.1:" + people + ";\n    proxy_ssl_protocols TLSv1.3;\n    proxy_ssl_verify on;\n", "    proxy_ssl_crl /etc/upkeep/tls/crl.pem;\n", "    proxy_buffering off;\n",
+			"    proxy_pass https://127.0.0.1:" + people + ";\n    proxy_ssl_protocols TLSv1.3;\n    proxy_ssl_verify on;\n", "    proxy_ssl_trusted_certificate /etc/upkeep/server.pem;\n", "    proxy_buffering off;\n",
 			"<code>listen</code></td><td>:" + agents + "</td>", "<code>people.listen</code></td><td>:" + people + "</td>", "    url: https://upkeep.example.com:" + people + "\n"},
 	} {
 		text, err := os.ReadFile("../../" + file)

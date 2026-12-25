@@ -751,7 +751,7 @@ func (s *scheduler) begin(sc Schedule, asked *Planned, from, until time.Time) (*
 	for _, a := range agents {
 		t := Turn{Agent: a, Group: group[a], State: turnWaiting}
 		if !k.listed(a) {
-			t.State, t.Note = turnSkipped, "it isn't in the Upkeep server's list of agents"
+			t.State, t.Note = turnSkipped, "it isn't in the Upkeep server's list of machines"
 		}
 		r.Agents = append(r.Agents, t)
 	}

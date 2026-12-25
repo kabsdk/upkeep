@@ -2,19 +2,13 @@ package connect
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"log/slog"
 	"net"
 	"strings"
 	"testing"
 	"time"
 
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
-
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/link"
 )
 
@@ -37,22 +31,11 @@ func (x says) Session(s upkeepv1.Upkeep_SessionServer) error {
 	return nil
 }
 
-// serveSays runs such a server in the place of the world's, and gives its certificate.
-func (w *world) serveSays(all ...*upkeepv1.ServerMsg) *x509.Certificate {
+// serveSays runs such a server in the place of the world's.
+func (w *world) serveSays(all ...*upkeepv1.ServerMsg) {
 	w.t.Helper()
 	w.stop()
-	key := identitytest.Key()
-	cert := w.ca.Issue(serverName, &key.PublicKey, identitytest.ForServer)
-	g := grpc.NewServer(grpc.Creds(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAnyClientCert,
-		Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}})))
-	upkeepv1.RegisterUpkeepServer(g, says{all: all})
-	l, err := net.Listen("tcp", w.addr)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	go g.Serve(l)
-	w.t.Cleanup(g.Stop)
-	return cert
+	w.grpcServer(certificate(w.t, w.own), says{all: all})
 }
 
 func welcome() *upkeepv1.ServerMsg {
@@ -64,10 +47,10 @@ func request(reason string) *upkeepv1.ServerMsg {
 }
 
 // raw is the agent's end of the socket that takes everything the server may say, unlike world.agent's.
-func (w *world) raw(t *testing.T, s *link.Settings, now func() time.Time) *link.Reader {
+func (w *world) raw(t *testing.T, s *link.Settings) func() (link.Msg, error) {
 	t.Helper()
 	ours, theirs := net.Pipe()
-	c := &client{agent: theirs, log: slog.New(slog.DiscardHandler), now: now, look: 50 * time.Millisecond}
+	c := &client{agent: theirs, log: slog.New(slog.DiscardHandler)}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { c.run(ctx); close(done) }()
@@ -76,10 +59,21 @@ func (w *world) raw(t *testing.T, s *link.Settings, now func() time.Time) *link.
 		t.Fatal(err)
 	}
 	ours.SetReadDeadline(time.Now().Add(45 * time.Second))
-	return link.NewReader(ours, link.ToAgent, link.KindLease|link.KindState|link.KindRequest|link.KindAbort|link.KindAck)
+	r := link.NewReader(ours, link.ToAgent, link.KindLease|link.KindState|link.KindRequest|link.KindAbort|link.KindAck|link.KindSign)
+	return func() (link.Msg, error) {
+		for {
+			m, err := r.Read()
+			if err != nil || m.Sign == nil {
+				return m, err
+			}
+			for _, a := range signs(w.key(s.Name))(m.Sign.Hash) {
+				if err := link.Write(ours, link.Msg{Signed: a}); err != nil {
+					return m, err
+				}
+			}
+		}
+	}
 }
-
-func fixed() time.Time { return identitytest.Now }
 
 // What the server says before the Welcome, twice, of no kind, or too long doesn't reach the agent.
 func TestServerOrder(t *testing.T) {
@@ -96,26 +90,26 @@ func TestServerOrder(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t, "a.example.com")
-			s := w.settings("a.example.com", false)
+			s := w.settings("a.example.com")
 			w.serveSays(c.all...)
-			r := w.raw(t, s, fixed)
+			read := w.raw(t, s)
 			for range c.ups {
-				if m, err := r.Read(); err != nil || m.State == nil || !m.State.Up {
+				if m, err := read(); err != nil || m.State == nil || !m.State.Up {
 					t.Fatalf("got %+v, %v", m, err)
 				}
 			}
-			if m, err := r.Read(); err != nil || m.State == nil || m.State.Up || !strings.Contains(m.State.Why, c.why) {
+			if m, err := read(); err != nil || m.State == nil || m.State.Up || !strings.Contains(m.State.Why, c.why) {
 				t.Fatalf("got %+v, %v; want %q", m.State, err, c.why)
 			}
 		})
 	}
 	t.Run("a request that is too long is dropped, and the next one passed on", func(t *testing.T) {
 		w := newWorld(t, "a.example.com")
-		s := w.settings("a.example.com", false)
+		s := w.settings("a.example.com")
 		w.serveSays(welcome(), request(strings.Repeat("a", link.MaxReason+1)), request("a test"))
-		r := w.raw(t, s, fixed)
-		r.Read() // connected
-		if m, err := r.Read(); err != nil || m.Request == nil || m.Request.Reason != "a test" {
+		read := w.raw(t, s)
+		read() // connected
+		if m, err := read(); err != nil || m.Request == nil || m.Request.Reason != "a test" {
 			t.Fatalf("got %+v, %v", m, err)
 		}
 	})

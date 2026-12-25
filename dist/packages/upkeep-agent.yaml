@@ -16,7 +16,7 @@ description: |
   upkeep-connect, which keeps the connection to the Upkeep server, and
   upkeep-metrics, which answers Prometheus.
 
-  Installing it starts nothing: it first needs its config and certificates.
+  Installing it starts nothing: it first needs its config and its key.
 contents:
   - {src: "${BIN}/upkeep-agent", expand: true, dst: /usr/bin/upkeep-agent, file_info: {mode: 0755}}
   - {src: upkeep-agent, dst: /usr/bin/upkeep, type: symlink}
@@ -46,7 +46,6 @@ contents:
   - {src: dist/systemd/80-upkeep-agent.preset, dst: /usr/lib/systemd/system-preset/80-upkeep-agent.preset, file_info: {mode: 0644}}
   - {src: dist/sysusers/upkeep-agent.conf, dst: /usr/lib/sysusers.d/upkeep-agent.conf, file_info: {mode: 0644}}
   - {dst: /etc/upkeep, type: dir, file_info: {mode: 0755}}
-  - {dst: /etc/upkeep/tls, type: dir, file_info: {mode: 0755}}
   # Only Debian and Ubuntu run needrestart by themselves, after each apt install. Not a conffile: dpkg would ask about one
   # that is there with other text, and fail without a terminal.
   - {src: dist/needrestart/upkeep.conf, dst: /etc/needrestart/conf.d/upkeep.conf, packager: deb, file_info: {mode: 0644}}

@@ -34,7 +34,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/server"
 	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
@@ -87,11 +87,10 @@ const usage = `Usage:
   upkeepctl version
 
 Where the server is, and how upkeepctl knows it:
-  UPKEEP_SERVER       https://upkeep01.infra.example.com:9443 (default: what ~/.config/upkeep/server says; without either,
+  UPKEEP_SERVER       https://upkeep01.infra.example.com:9443 and behind it, after a space, the hash of the server's key, as
+                      sudo upkeep-server key prints it there. Without a hash the system's CAs check the server, as for
+                      one with people.tls. (Default: what ~/.config/upkeep/server says, on one line too; without either,
                       root on the server's machine asks that server, as an admin and without a token)
-  UPKEEP_CA           the CA's certificate, to check the server's (default ~/.config/upkeep/ca.pem; without
-                      it, the system's CAs check it, as for a server with people.tls). A crl.pem beside it, the
-                      CA's too, says which certificates were revoked
   UPKEEP_TOKEN_FILE   an API token, in a file only you can read (default: your sign-in, or else ~/.config/upkeep/token, which
                       is for the server in ~/.config/upkeep/server and is sent to no other)
 
@@ -99,8 +98,8 @@ A long list comes a part at a time, and says on stderr which --before gives the 
 --before gives what was before it. A TIME for --until and --at is such as "2026-12-30 08:00", by the Upkeep server's clock.
 
 run and watch exit 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise; run --detach and
-abort, 0 once the agent was asked. Any command exits 1 when it fails, and 2 when it was called wrongly, or has no server,
-token or CA that it can use.
+abort, 0 once the agent was asked. Any command exits 1 when it fails, and 2 when it was called wrongly, or has no server
+or token that it can use.
 `
 
 func main() { os.Exit(runWith(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
@@ -303,7 +302,7 @@ func forLimit(args []string) string {
 }
 
 // ownCommands are those that upkeep and upkeep-server have, each about its own files.
-var ownCommands = []string{"check-config", "key", "add", "certificates"}
+var ownCommands = []string{"check-config", "key", "add"}
 
 // forUpkeep says how root on a machine asks its agent, to somebody who gives upkeepctl the arguments of upkeep.
 func forUpkeep(cmd string, pos []string) string {
@@ -339,12 +338,11 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 }
 
 type client struct {
-	base  string
+	address
 	token string
 	mine  bool   // the token is of a sign-in, and not an API token
 	root  bool   // it asks the server on this machine, on root's socket
 	login string // who logged in and is root, then
-	ca    string // the file with the CA that checks the server's certificate, if there is one
 	http  *http.Client
 }
 
@@ -368,7 +366,7 @@ var account = func() (*user.User, error) { return user.LookupId(strconv.Itoa(os.
 // newClient is a client with what says who asks: the API token of UPKEEP_TOKEN_FILE, or the sign-in, or the usual API token. Root who
 // names no server asks the one on this machine, which needs none of them.
 func newClient(stderr io.Writer) (*client, error) {
-	base, fromEnv, err := address()
+	at, fromEnv, err := theServer()
 	if err != nil {
 		return nil, err
 	}
@@ -378,7 +376,7 @@ func newClient(stderr io.Writer) (*client, error) {
 	}
 	here := isSocket(socket)
 	switch {
-	case base != "":
+	case at.base != "":
 	case !isRoot():
 		return nil, noServer(here)
 	case named:
@@ -390,10 +388,7 @@ func newClient(stderr io.Writer) (*client, error) {
 		}
 		return newRootClient()
 	}
-	c, err := connect(base)
-	if err != nil {
-		return nil, err
-	}
+	c := connect(at)
 	if here && isRoot() && isTerminal(stderr) { // who types this may think of the server that they are on
 		says := home("server")
 		if fromEnv {
@@ -408,8 +403,8 @@ func newClient(stderr io.Writer) (*client, error) {
 		}
 		if _, err := os.Lstat(path); err == nil {
 			s, err := readSession(path)
-			if err == nil && s.Server != c.base {
-				err = fmt.Errorf("you are signed in to %s, and this is for %s: sign in there with upkeepctl sign-in, or upkeepctl sign-out to use an API token", s.Server, c.base)
+			if err == nil && s.Server != at.String() {
+				err = fmt.Errorf("you are signed in to %s, and this is for %s: sign in there with upkeepctl sign-in, or upkeepctl sign-out to use an API token", s.Server, at)
 			}
 			c.mine, c.token = true, s.Token
 			return c, err
@@ -419,111 +414,124 @@ func newClient(stderr io.Writer) (*client, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err := os.Lstat(path); err == nil && usual == "" {
+		if _, err := os.Lstat(path); err == nil && usual.base == "" {
 			return nil, fmt.Errorf("the API token in %s is sent only to the server that %s names, and there is no address in that. If the token is for %s, write that "+
-				"there, or name the token's file in UPKEEP_TOKEN_FILE", path, home("server"), c.base)
-		} else if err == nil && usual != c.base {
+				"there, or name the token's file in UPKEEP_TOKEN_FILE", path, home("server"), at)
+		} else if err == nil && usual != at {
 			return nil, fmt.Errorf("the API token in %s is for %s, which %s names, and UPKEEP_SERVER names %s: put the token for that one in a "+
-				"file of its own and name it in UPKEEP_TOKEN_FILE, or sign in there with upkeepctl sign-in", path, usual, home("server"), c.base)
+				"file of its own and name it in UPKEEP_TOKEN_FILE, or sign in there with upkeepctl sign-in", path, usual, home("server"), at)
 		}
 	}
 	c.token, err = readSecret(path)
 	return c, err
 }
 
-// usualServer is the address in ~/.config/upkeep/server, or "" if there is none.
-func usualServer() (string, error) {
+// usualServer is what ~/.config/upkeep/server names, if there is one.
+func usualServer() (address, error) {
 	file := home("server")
 	if file == "" { // it could name another server than the one on this machine
-		return "", errors.New(noHome + ": say in HOME where .config/upkeep is, or name the server in UPKEEP_SERVER")
+		return address{}, errors.New(noHome + ": say in HOME where .config/upkeep is, or name the server in UPKEEP_SERVER")
 	}
 	data, err := os.ReadFile(file)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return "", err
+		return address{}, err
 	}
-	return trimmed(string(data)), nil
+	if len(bytes.TrimSpace(data)) == 0 {
+		return address{}, nil
+	}
+	return readAddress(file, string(data))
 }
 
 const noHome = "HOME isn't set, and this account has no directory in /etc/passwd"
 
-func trimmed(base string) string { return strings.TrimRight(strings.TrimSpace(base), "/") }
+// address is where a server is, and how it is known: by the hash of its key, or, without one, by the system's CAs.
+type address struct {
+	base string
+	key  keys.Hash
+}
 
-// address is the server's address that the environment or the config names, or "" if neither does.
-func address() (base string, fromEnv bool, err error) {
-	if base, set := os.LookupEnv("UPKEEP_SERVER"); set {
-		if base = trimmed(base); base == "" { // a script whose variable is empty would ask another server than it means
-			return "", true, errors.New("UPKEEP_SERVER is set, and empty: give it the server's address, or unset it")
-		}
-		return base, true, nil
+func (a address) String() string {
+	if a.key == (keys.Hash{}) {
+		return a.base
 	}
-	base, err = usualServer()
-	return base, false, err
+	return a.base + " " + a.key.String()
+}
+
+// readAddress reads an address as where has it: the hash follows it on the same line.
+func readAddress(where, line string) (a address, err error) {
+	f := strings.Fields(line)
+	base := strings.TrimRight(f[0], "/")
+	switch u, err := url.Parse(base); {
+	case err != nil || u.Scheme != "https" || u.Host == "":
+		return a, fmt.Errorf("%s isn't a server's address, such as https://upkeep01.infra.example.com:9443", where)
+	case u.User != nil: // not shown: there may be a password in it
+		return a, fmt.Errorf("%s has a user in the server's address: upkeepctl shows who it is with a sign-in or a token", where)
+	case len(f) > 2:
+		return a, fmt.Errorf("%s has more than one address and the hash of that server's key", where)
+	}
+	if len(f) == 2 {
+		if a.key, err = keys.ParseHash(f[1]); err != nil {
+			return a, fmt.Errorf("%s, behind the address: %w", where, err)
+		}
+	} else if left, away := ownCA(); left != "" {
+		return a, fmt.Errorf("%s, and upkeepctl doesn't go by it any more, so nothing was sent. Put the hash of the server's key behind the address in %s: "+
+			"sudo upkeep-server key prints it on the server. Or, if the system's CAs are to check the server, as with people.tls, %s", left, where, away)
+	}
+	a.base = base
+	return a, nil
+}
+
+// ownCA says what is left of the one CA that version 0.1 went by for an address without a hash, and how that goes away. Whoever has it is
+// stopped, as every CA of the system's would count.
+func ownCA() (left, away string) {
+	if os.Getenv("UPKEEP_CA") != "" {
+		return "UPKEEP_CA is set", "unset it"
+	}
+	if ca := home("ca.pem"); ca != "" && isThere(ca) {
+		return ca + " is there", "remove that file"
+	}
+	return "", ""
+}
+
+// theServer is the one that the environment or the config names, if either does.
+func theServer() (a address, fromEnv bool, err error) {
+	if line, set := os.LookupEnv("UPKEEP_SERVER"); set {
+		if strings.TrimSpace(line) == "" { // a script whose variable is empty would ask another server than it means
+			return a, true, errors.New("UPKEEP_SERVER is set, and empty: give it the server's address, or unset it")
+		}
+		a, err = readAddress("UPKEEP_SERVER", line)
+		return a, true, err
+	}
+	a, err = usualServer()
+	return a, false, err
 }
 
 // connect is a client for this server that nobody is known by yet.
-func connect(base string) (*client, error) {
-	base = strings.TrimRight(base, "/")
-	if u, err := url.Parse(base); base == "" || err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, errors.New("UPKEEP_SERVER, or ~/.config/upkeep/server, isn't the server's address, such as https://upkeep01.infra.example.com:9443")
-	}
-	if u, _ := url.Parse(base); u.User != nil { // not shown: there may be a password in it
-		return nil, errors.New("UPKEEP_SERVER, or ~/.config/upkeep/server, has a user in the server's address: upkeepctl shows who it is with a sign-in or a token")
-	}
+func connect(a address) *client {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
-	ca := os.Getenv("UPKEEP_CA")
-	if ca == "" {
-		ca = home("ca.pem")
-	}
-	if pem, err := os.ReadFile(ca); err == nil {
-		cfg.RootCAs = x509.NewCertPool()
-		if !cfg.RootCAs.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("%s has no certificate", ca)
-		}
-		if cfg.VerifyConnection, err = notRevoked(pem, filepath.Join(filepath.Dir(ca), "crl.pem")); err != nil {
-			return nil, err
-		}
-	} else if os.Getenv("UPKEEP_CA") != "" {
-		return nil, err
-	} else {
-		ca = "" // the system's CAs check it
+	if a.key != (keys.Hash{}) {
+		cfg.InsecureSkipVerify = true // no CA has to know it
+		cfg.VerifyConnection = a.verify
 	}
 	// No redirect is followed: the token, or a code, would go along to where it points.
 	dial := &net.Dialer{Timeout: 10 * time.Second}
-	return &client{base: base, ca: ca, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, ResponseHeaderTimeout: 60 * time.Second,
+	return &client{address: a, http: &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, ResponseHeaderTimeout: 60 * time.Second,
 		DialContext: dial.DialContext, TLSHandshakeTimeout: 10 * time.Second},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// notRevoked looks whether the server's certificate was revoked, by the CRL beside the CA's certificate; without one, nothing
-// does. It comes after the check that every TLS client makes, and before anything is sent.
-func notRevoked(caPEM []byte, path string) (func(tls.ConnectionState) error, error) {
-	crl, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
+// verify refuses a server that shows another key. That it also has the key that it shows, the handshake says, before anything is sent.
+func (a address) verify(cs tls.ConnectionState) error {
+	_, key, err := keys.Shown(cs)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("the server doesn't show the key whose hash is behind its address: %w. With people.tls, or with a proxy in front, "+
+			"leave the hash out, and the system's CAs check it", err)
 	}
-	ca, err := identity.ReadCA(caPEM)
-	if err == nil {
-		err = ca.ReadCRL(crl)
+	if key != a.key {
+		return fmt.Errorf("the server has another key, %s, than the one whose hash is behind its address, %s, so nothing was sent to it. "+
+			"If it was given a new one, sudo upkeep-server key says there which", key.Short(), a.key.Short())
 	}
-	if err != nil {
-		return nil, fmt.Errorf("%s, which says what the CA beside it has revoked, can't be used: %w. Take crl.pem again from the CA's folder", path, err)
-	}
-	return func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) == 0 {
-			return errors.New("the server has no certificate")
-		}
-		err := ca.CheckRevoked(cs.PeerCertificates[0])
-		if errors.As(err, new(*identity.RevokedError)) {
-			return fmt.Errorf("the server's certificate is revoked, by %s: whoever answers there may not be the Upkeep server any more, so "+
-				"nothing was sent to it", path)
-		} else if err != nil {
-			return fmt.Errorf("nobody can say whether the server's certificate was revoked, by %s: %w. Take crl.pem again from the CA's folder", path, err)
-		}
-		return nil
-	}, nil
+	return nil
 }
 
 // readSecret reads the API token from a file that only its owner can read, as ssh reads a key.
@@ -626,12 +634,12 @@ func (a *atMost) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// noAnswer says what to do about a certificate that isn't from the CA that this uses, and about an address without a port.
+// noAnswer says what to do about a server that the system's CAs don't know, and about an address without a port.
 func (c *client) noAnswer(err error) error {
 	if c.root {
 		return notHere(err)
 	}
-	err = c.unknownCA(err)
+	err = unknown(said{err})
 	dial, name := (*net.OpError)(nil), (*net.DNSError)(nil)
 	if u, perr := url.Parse(c.base); perr == nil && u.Port() == "" && errors.As(err, &dial) && dial.Op == "dial" && !errors.As(err, &name) {
 		return fmt.Errorf("%w. %s has no port, which means 443: the Upkeep server is on 9443 unless people.listen in server.yaml says otherwise", err, c.base)
@@ -639,16 +647,19 @@ func (c *client) noAnswer(err error) error {
 	return err
 }
 
-// unknownCA says what to do about a certificate that isn't from the CA that this uses. The CA alone checks the server, so that no
-// other can stand in for it; a server with people.tls has a certificate from another.
-func (c *client) unknownCA(err error) error {
-	err = said{err}
-	if unknown := (x509.UnknownAuthorityError{}); c.ca == "" || !errors.As(err, &unknown) {
+// unknown says what to do about a certificate that the system's CAs don't answer for.
+func unknown(err error) error {
+	bad := (*tls.CertificateVerificationError)(nil)
+	if !errors.As(err, &bad) {
 		return err
 	}
-	return fmt.Errorf("%w: the server's certificate isn't from the CA in %s. If the server has people.tls, its "+
-		"certificate is from a CA that the system knows: remove %s, or set UPKEEP_CA to that CA's certificate. If the Upkeep "+
-		"CA was replaced, put the new one's certificate there", err, c.ca, c.ca)
+	if _, _, no := keys.Shown(tls.ConnectionState{PeerCertificates: bad.UnverifiedCertificates}); no == nil {
+		return fmt.Errorf("%w: it shows the key of an Upkeep server, which no CA answers for. Put the key's hash behind the address, on the same "+
+			"line: sudo upkeep-server key prints it on the server", err)
+	} else if errors.As(err, new(x509.UnknownAuthorityError)) {
+		return fmt.Errorf("%w: without a key's hash behind the address, the system's CAs check the server. A CA of your own has to be among them", err)
+	}
+	return err
 }
 
 // said is an error with words from the other end in it, such as the names in its certificate, as one line of text.
@@ -769,7 +780,7 @@ func (c *client) postWith(path, why string, more map[string]any, v any) error {
 func (c *client) hold(what, agent, until, why string, end bool, stdout io.Writer) error {
 	path, said := "/"+what, map[string]string{"pause": "the schedules skip %s until somebody resumes it; a run that goes on finishes",
 		"resume": "the schedules include %s again", "quarantine": "the server refuses %s until an admin ends that with --end; if its key " +
-			"may be stolen, revoke its certificate too"}[what]
+			"may be stolen, it needs a new one before that"}[what]
 	if what == "quarantine" && end {
 		path, said = "/quarantine/end", "%s may connect again"
 	}
@@ -803,6 +814,23 @@ func (c *client) agents(job string, stdout, stderr io.Writer) error {
 			said = append(said, ofJob(a, job)...)
 		}
 		fmt.Fprintf(stdout, "%-40s %s\n", a.Name, strings.Join(said, "; "))
+	}
+	if why := r.ListProblem; why != "" {
+		then := "no agent can connect"
+		if len(r.Agents)+len(r.Without)+len(r.Unknown) > 0 {
+			then = "it goes on with the one that it had, until it restarts"
+		}
+		fmt.Fprintf(stderr, "the Upkeep server can't use its list of machines, so %s: %s\n", then, why)
+	}
+	for _, l := range r.ListLines {
+		fmt.Fprintf(stderr, "in the server's list of machines, %s\n", l)
+	}
+	for _, x := range r.Refused {
+		if x.Name == "" { // it left before it gave one
+			fmt.Fprintf(stderr, "somebody at %s refused the server at %s: %s\n", x.From, stamp(x.At), x.Why)
+			continue
+		}
+		fmt.Fprintf(stderr, "the server refused %s at %s, from %s: %s\n", x.Name, stamp(x.At), x.From, x.Why)
 	}
 	if job != "" && len(r.Agents) == 0 {
 		fmt.Fprintf(stderr, "no agent is known to have the job %s\n", job)
@@ -924,13 +952,25 @@ func says(a server.AgentInfo) []string {
 	case a.Status == "config differs" && a.Outside:
 		state += ": it says that it is in group " + a.DiffersIn + ", and none of that group's members names it"
 	case a.Status == "config differs" && a.DiffersIn != "":
-		state += ": group " + a.DiffersIn + "'s members have different group configs; see upkeepctl config on each"
+		state += ": group " + a.DiffersIn + "'s members have different group configs, or different keys for each other; see upkeepctl config on each"
 	}
 	if q := a.Quarantined; q != nil {
 		also("quarantined", "quarantined", "by "+q.By+since(q.At)+": "+q.Reason)
 	}
 	if p := a.Paused; p != nil {
 		also("paused", "paused", "by "+p.By+since(p.At)+untilT(p.Until)+": "+p.Reason)
+	}
+	refused := ""
+	if r := a.Refused; r != nil {
+		refused = "somebody with its name was refused at " + stamp(r.At) + ", from " + r.From
+	}
+	if a.NoKey {
+		parts = append(parts, "the server's list of machines has no key for it")
+	} else if refused != "" {
+		refused += ": " + a.Refused.Why
+	}
+	if refused != "" {
+		parts = append(parts, refused)
 	}
 	held := len(parts) // what follows is what the agent said
 	if b := a.Blocked; len(b) > 0 {
@@ -946,11 +986,6 @@ func says(a server.AgentInfo) []string {
 			rest += ", may reboot " + r.Window
 		}
 		also("reboot pending", "reboot pending", rest)
-	}
-	if e := a.Expires; e != nil && a.Status == "certificate expires" {
-		state += ": " + certWord[e.Use] + " on " + stamp(e.Until)
-	} else if e != nil {
-		parts = append(parts, certWord[e.Use]+" expires on "+stamp(e.Until))
 	}
 	if l := a.Lease; l != nil && l.Held {
 		parts = append(parts, "has the group's lease for "+l.Run+since(l.Since))
@@ -970,10 +1005,6 @@ func says(a server.AgentInfo) []string {
 	}
 	return append([]string{state}, parts...)
 }
-
-// certWord names the certificate an agent says will expire soon.
-var certWord = map[string]string{"connection": "its connection certificate", "lease": "its certificate for lease messages",
-	"ca": "the CA's certificate"}
 
 func stamp(ms int64) string { return time.UnixMilli(ms).Local().Format(time.DateTime) }
 

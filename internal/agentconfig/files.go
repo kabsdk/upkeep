@@ -13,9 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
-
-	"github.com/kabsdk/upkeep/internal/identity"
 )
 
 // FS is how Check looks at files: the machine's own (OS), or a test's.
@@ -68,17 +65,7 @@ type Files struct {
 	// that isn't an absolute path, checks every directory, as the agent does. Tests set it to their own directory.
 	Top string
 
-	// Now is the machine's clock if it is nil. Tests set it.
-	Now func() time.Time
-
 	unchecked bool // resolve only looks where a path leads, and checks no directory
-}
-
-func (f Files) now() time.Time {
-	if f.Now != nil {
-		return f.Now()
-	}
-	return time.Now()
 }
 
 // Machine is how the agent checks files: every one root's, all the way up to /.
@@ -94,6 +81,8 @@ const (
 	maxLinks       = 40  // symbolic links on one path, as Linux allows
 	maxInterpreter = 4   // a script's interpreter may itself be a script, as Linux allows, this many deep
 	headSize       = 256 // the most of a "#!" line that is read
+
+	maxFile = 1 << 20 // the longest that any file of Upkeep's may be
 )
 
 // kind is what a file is for, which decides what it must be.
@@ -101,7 +90,7 @@ type kind int
 
 const (
 	executable kind = iota // a command: a regular file, executable, writable only by its owner
-	readable               // a certificate or a CRL: a regular file, writable only by its owner
+	readable               // a config or a certificate: a regular file, writable only by its owner
 	private                // a key: a regular file only its owner can read or write
 	argument               // a file that is only an argument of a command: a regular file, writable only by its owner
 )
@@ -143,7 +132,7 @@ func (f Files) trusted(path string, k kind) error {
 	return about(path, f.trustedDepth(path, k, 0))
 }
 
-// ReadFile checks a certificate, a CRL or a config as the agent does with its own, and reads it: a regular file of
+// ReadFile checks a config, a list or a certificate as the agent does with its own, and reads it: a regular file of
 // Owner's that only Owner may write, in directories that only Owner may write, at most 1 MiB and one byte.
 func (f Files) ReadFile(path string) ([]byte, error) { return f.read(path, readable) }
 
@@ -159,7 +148,7 @@ func (f Files) read(path string, k kind) ([]byte, error) {
 	if err != nil {
 		return nil, about(path, err)
 	}
-	b, fi, err := f.FS.ReadHead(real, identity.MaxFile+1) // what reads it refuses one that long
+	b, fi, err := f.FS.ReadHead(real, maxFile+1) // what reads it refuses one that long
 	if err == nil {
 		err = f.checkFile(path, real, fi, k) // the file that was read may be another than the one that had the name before
 	}

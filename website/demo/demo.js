@@ -134,7 +134,7 @@ for (const [hosts, kind, group, more] of [
   ["lb01 lb02", "lb", "lb"], ["ldap01 ldap02", "ldap", "ldap"], ["db01 db02", "postgres", "db"], ["k3s01 k3s02 k3s03", "k3s", "cluster"],
   ["wrk01 wrk02 wrk03 wrk04 wrk05", "worker", "worker"], ["ceph01 ceph02 ceph03", "ceph", "cluster"], ["upkeep01", "upkeep"], ["ci01", "ci"],
   ["home01", "home"], ["app01", "app"], ["game01", "game"], ["media01", "media", undefined, { window: "02:00-05:00" }], ["chat01", "chat"],
-  ["backup01", "backup"], ["storage01", "storage", undefined, { certificate: 24 }],
+  ["backup01", "backup"], ["storage01", "storage"],
 ]) {
   for (const host of hosts.split(" ")) {
     AGENTS.set(host + DOMAIN, {
@@ -143,7 +143,7 @@ for (const [hosts, kind, group, more] of [
       kernel: 10, installed: 10, pending: [], looked: 0, booted: 0, // its packages
       trouble: {}, // what is wrong with it, for its scripts to find
       noted: {}, // the leases of the other members that it has said yes to and hasn't heard are over, by member
-      ...more, certificate: START + (more?.certificate || whole(110, 330)) * DAY,
+      ...more,
     });
   }
 }
@@ -635,7 +635,7 @@ function* carryOut(a, r, unblocks) {
     const no = [], third = [], place = (o) => g.members.indexOf(o.name);
     for (const o of others(a).filter((x) => talks(a, x))) {
       const has = o.lease, [of] = Object.values(o.noted).filter((l) => l.agent !== a.name);
-      if (o.edited !== a.edited) no.push(`the group block in the config of ${o.name} isn't the same as this machine's. \`upkeep check-config\` shows each one's hash; an agent uses a new config once it has been restarted`);
+      if (o.edited !== a.edited) no.push(`the group block in the config of ${o.name}, or the key of a member in its list of machines, isn't the same as here. \`upkeep check-config\` shows one hash of both, to compare; an agent uses new ones once it has been restarted`);
       else if (has?.held) no.push(`${o.name} has it since ${stamp(has.since)}, for ${title(has.run)}, asked for by ${has.by}`);
       else if (has && place(o) < place(a)) no.push(`${o.name} asks for it too, for ${title(has.run)}, and comes first in the group's members`);
       else if (!has && of) third.push(`${o.name} hasn't heard whether the lease that ${of.agent} got for ${title(of.run)} is over`);
@@ -648,7 +648,7 @@ function* carryOut(a, r, unblocks) {
     return [names.length && `${names.join(" and ")} didn't answer`, ...noted.map((l) => `this machine noted that ${l.agent} has the lease since ${stamp(l.since)}, for ${title(l.run)}, asked for by ${l.by}, and hasn't heard that it is over`), ...third].filter(Boolean).join("; ")
       + (noted.length ? `${EVERY}. One that has the lease may be down in the middle of its run: bring it back, and see with upkeep status on it whether its run goes on or it is blocked. Only if it will never come back, `
         + `run on this machine and on every other member that is left: ${noted.map((l) => "sudo upkeep lease forget " + l.agent).join(", and ")}, and then take it out of the group's members`
-        : names.length ? `${EVERY}: see whether each is up and its agent runs, and take one that is gone for good out of the group's members` : "");
+        : names.length ? `${EVERY}: see whether each is up and its agent runs, and take one that is gone for good out of the group's members. One that is up may have an old key of this machine, or this machine an old one of its: sudo upkeep lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep key on each prints its line for the other` : "");
   }
   // Why the run doesn't get the lease, or "".
   function* lease() {
@@ -827,9 +827,10 @@ function limit(a) {
 
 const ENTRIES = []; // what the server keeps for the activity, the latest last
 const note = (e) => { ENTRIES.push({ at: now(), ...e }); happened(); };
+const NO_KEY = "the list of machines has no key (none) for it"; // as the server says it
 const server = { name: "upkeep01" + DOMAIN, started: 0, away: false, streams: new Set() }; // streams: ends each answer that is still open
 
-const reaches = (a) => !a.down && !a.cut && !a.quarantined && !a.revoked && !server.away;
+const reaches = (a) => !a.down && !a.cut && !a.quarantined && !a.keyless && !server.away;
 // An agent says how it is every 30 seconds, and when that changes.
 const reported = (a) => (a.down ? now() : Math.max(now() - ((now() - a.came) % 30_000), ...[a.lease, a.reboot, ...a.blocked].map((x) => x?.since || 0)));
 // drops ends an agent's connection. The server keeps what it said of itself last, and what it tells from now on waits.
@@ -962,7 +963,7 @@ function wrongWith(sc) {
   for (const [i, t] of targets.entries()) {
     if (targets.indexOf(t) < i) wrong.push(`targets has ${cut(t)} twice`);
     if (t.startsWith("group:") && !called(t.slice(6))) wrong.push(`targets has group ${cut(t.slice(6))}, and ${nobody(cut(t.slice(6)))}`);
-    if (!t.startsWith("group:") && !AGENTS.has(t)) wrong.push(`targets has ${cut(t)}, which isn't in the Upkeep server's list of agents; a group is group:NAME`);
+    if (!t.startsWith("group:") && !AGENTS.has(t)) wrong.push(`targets has ${cut(t)}, which isn't in the Upkeep server's list of machines; a group is group:NAME`);
   }
   for (const [i, d] of days.entries()) if (!DAYS.includes(d) || days.indexOf(d) < i) wrong.push(`days has ${quoted(d)}: each day once, as mon, tue, wed, thu, fri, sat or sun`);
   if (!at === !window) wrong.push("it needs either at, an exact time such as 02:00, or window, such as 01:00-05:00");
@@ -1493,13 +1494,13 @@ function agentInfo(a) {
   for (const r of a.runs) if (r.result) newest[r.job] = r;
   const leased = Object.keys(a.jobs).filter((j) => needs(a, j)), done = a.runs.filter((r) => r.result && leased.includes(r.job) && !r.unblocks).reverse(), change = done.find((r) => r.changed ?? ["succeeded", "reboot pending", "blocked"].includes(r.result)), idle = done.find((r) => r === change || PASSED.includes(r.result));
   const lasts = Object.values(newest).sort((x, y) => y.started - x.started), last = lasts.find((r) => ["failed", "blocked", "deferred"].includes(r.result)) || lasts[0];
-  const certificate = said ? { use: "connection", until: a.certificate } : undefined, expires = said && a.certificate < now() + 30 * DAY ? certificate : undefined;
   const { quarantined, paused } = a, away = !quarantined && !a.connected, down = downFor(a);
-  const status = quarantined ? "quarantined" : down ? "down" : away ? "lost" : a.blocked.length ? "blocked" : differ(a.group) ? "config differs" : running ? "running" : expires ? "certificate expires" : a.reboot ? "reboot pending" : paused ? "paused" : "online";
+  const status = quarantined ? "quarantined" : down ? "down" : away ? "lost" : a.blocked.length ? "blocked" : differ(a.group) ? "config differs" : running ? "running" : a.reboot ? "reboot pending" : paused ? "paused" : "online";
   return {
     name: a.name, connected: a.connected, connected_since: a.connected ? a.came : undefined, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), lease_jobs: leased.length ? leased : undefined, next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
     running: running ? { ...full(running), agent: undefined } : undefined, last: last && short(last), last_change: change && short(change), nothing_to_do: idle && idle !== change ? short(idle) : undefined, last_out: a.lastOut, down_since: down ? said.rebooting : undefined, lost_since: away && !down ? a.went : undefined,
-    said_at: !a.connected ? said?.at : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot ? { ...said.reboot, window: a.window } : undefined, lease: said?.lease ? (({ run, held, since, waits }) => ({ run, held, since, waits }))(said.lease) : undefined, certificate, expires, paused, quarantined,
+    said_at: !a.connected ? said?.at : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot ? { ...said.reboot, window: a.window } : undefined, lease: said?.lease ? (({ run, held, since, waits }) => ({ run, held, since, waits }))(said.lease) : undefined, paused, quarantined,
+    no_key: a.keyless || undefined, refused: a.keyless && !a.down && !a.cut && !a.quarantined && !server.away ? { name: a.name, from: "192.0.2.22", why: NO_KEY, at: now() - ((now() - a.went) % 30_000), times: Math.min(120, 1 + Math.floor((now() - a.went) / 30_000)) } : undefined,
   };
 }
 // What the members of a group say of it, if they don't agree. One that is quarantined counts for nothing.
@@ -1568,7 +1569,7 @@ function find(q) {
 
 function known(name) {
   const a = AGENTS.get(name);
-  if (!a) throw no(404, `${name} isn't in the Upkeep server's list of agents`);
+  if (!a) throw no(404, `${name} isn't in the Upkeep server's list of machines`);
   return a;
 }
 function knownRun(name, run) {
@@ -1597,11 +1598,14 @@ function jobIn(q) {
   return job;
 }
 
+// A new machine whose line nobody has given the server yet. It tries every 30 seconds.
+const aboutList = () => ({ refused: server.away ? undefined : [{ name: "chat03" + DOMAIN, from: "192.0.2.43", why: "it isn't in the list of machines", at: now() - ((now() - server.started) % 30e3), times: 120 }] });
+
 // What the server answers to each GET: q is the query, and then what is in the path.
 const ANSWERS = {
   "/me": () => ({ name: YOU, role: person.role, via: "sign-in", until: now() + 12 * HOUR, changes: person.role !== "viewer", second_factor: false }),
-  "/server": () => ({ name: server.name, version: VERSION, started: server.started, time_zone: zone, agents: AGENTS.size, connected: [...AGENTS.values()].filter((a) => a.connected).length,
-    certificates: [{ use: "server", until: START + 254 * DAY }, { use: "people", until: START + 61 * DAY }], schedules: doc.schedules.length, revision: doc.revision }),
+  "/server": () => ({ ...aboutList(), name: server.name, version: VERSION, started: server.started, time_zone: zone, agents: AGENTS.size, connected: [...AGENTS.values()].filter((a) => a.connected).length,
+    people_certificate_until: START + 61 * DAY, schedules: doc.schedules.length, revision: doc.revision }),
   "/agents": (q) => {
     const job = jobIn(q), all = [...AGENTS.values()].sort((a, b) => (a.name < b.name ? -1 : 1)), without = job ? all.filter((a) => !a.jobs[job]).map((a) => a.name) : [];
     const agents = all.filter((a) => !without.includes(a.name)).map((a) => {
@@ -1611,7 +1615,7 @@ const ANSWERS = {
       const [one, success] = of, left = next?.filter((n) => n.job === job);
       return { ...info, last: one, last_success: success, last_reboot: one?.result !== "reboot pending" ? undefined : info.reboot?.since <= one.ended ? "waits" : "done", next: left?.length ? left : undefined };
     });
-    return { agents, job: job || undefined, without: without.length ? without : undefined };
+    return { ...aboutList(), agents, job: job || undefined, without: without.length ? without : undefined };
   },
   "/groups": () => ({ groups: groups().map(({ name, members }) => ({ name, members, differ: differ(name) })) }),
   "/facts": () => {
@@ -2002,16 +2006,14 @@ const CONTROLS = {
         const r = starting(a, run.replace(/-\d+$/, ""), "alice as root", run);
         return a.connected ? `${pageOf(a.host)}/runs/${r.run}` : pageOf(a.host);
       } },
-    certificate: { is: () => { const a = agent("ldap02"); return a.revoked ? ["Give ldap02 a new certificate", "Once the machine is rebuilt, if its key was stolen. " + back(a, "so ldap01 can have the lease too")]
-      : ["Revoke ldap02's certificate", `As when ldap02's key may be stolen. Whoever has the CA's key does that, and the server refuses ldap02 until it has a new certificate. ${then("patch on ldap01")}: it can't have the lease either.`]; },
+    key: { is: () => { const a = agent("ldap02"); return a.keyless ? ["Put ldap02's new key in the lists of machines", "Once the machine is rebuilt, on the server and on ldap01. " + back(a, "so ldap01 can have the lease too")]
+      : ["Take ldap02's key out of the server's list of machines", `As when it may be stolen. Root on the server's machine does that, and the server refuses ldap02 until the list has another key for it. ${then("patch on ldap01")}: it can't have the lease either.`]; },
       act() {
         const a = agent("ldap02");
-        a.revoked = !a.revoked;
-        if (a.revoked) drops(a, `disconnected: the certificate of ${a.name} isn't good any more: it is revoked`);
-        else {
-          a.certificate = now() + 365 * DAY;
-          tries(a);
-        }
+        a.keyless = !a.keyless;
+        note({ kind: "person", by: "root on the server", agent: a.name, text: a.keyless ? "took the agent's key, sha256//Vw0mXe3h…, out of the list of machines" : "gave the agent its key in the list of machines, sha256//q7RkUz5b…" });
+        if (a.keyless) drops(a, `disconnected: ${a.name}: ${NO_KEY}`);
+        else tries(a);
         return pageOf("ldap02") + "?tab=connection";
       } },
     updates: { is: () => ["Publish new updates, with a kernel", then("schedule find-updates") + ", and each agent finds them."], off: () => KERNELS.some(([n]) => n === 16) && "They are out",

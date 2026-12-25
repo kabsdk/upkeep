@@ -30,6 +30,13 @@ func summary(cfg *agentconfig.Config) *link.AgentConfig {
 	}
 	if g := cfg.Group; g != nil {
 		s.Group, s.Members = g.Name, slices.Clone(g.Members)
+		for _, m := range g.Members {
+			key := "none"
+			if k, ok := cfg.Keys[m]; ok {
+				key = k.String()
+			}
+			s.MemberKeys = append(s.MemberKeys, key)
+		}
 		if s.PeerCheck, s.SharedCheck = shown(g.PeerCheck), shown(g.SharedCheck); size(s.PeerCheck)+size(s.SharedCheck) > link.MaxConfigChecks ||
 			len(s.PeerCheck)+len(s.SharedCheck) > link.MaxConfigCheckLines {
 			s.PeerCheck, s.SharedCheck = nil, nil // the file has them, and so has the machine

@@ -3,8 +3,9 @@ package agent
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/x509"
+	"crypto/mldsa"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -22,11 +23,11 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
-	"github.com/kabsdk/upkeep/internal/identity"
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/sealed"
+	"github.com/kabsdk/upkeep/internal/setup"
 )
 
 // logs is what a test's agent logged.
@@ -47,54 +48,114 @@ func (l *logs) String() string {
 	return l.b.String()
 }
 
-// machine is one member's certificates and keys, from a test CA.
-type member struct {
-	name                 string
-	conn, leaseC         *x509.Certificate
-	connKey, leaseKey    *ecdsa.PrivateKey
-	signer               *lease.Signer
-	caPEM, crlPEM        []byte
-	ca                   *identity.CA
-	connPEM, connKeyPEM  []byte
-	leasePEM, leaseKeyPM []byte
+// known is who knows each other: the Upkeep server and some agents, each with its key.
+type known struct {
+	server *keys.Key
+	all    []*member
 }
 
-func newMember(t *testing.T, ca *identitytest.CA, name string, revoked ...*x509.Certificate) *member {
+func newKey(t *testing.T, kind keys.Kind, name string) *keys.Key {
 	t.Helper()
-	m := &member{name: name, connKey: identitytest.Key(), leaseKey: identitytest.Key(), caPEM: identitytest.PEM(ca.Cert), crlPEM: ca.Revoke(revoked...)}
-	m.conn = ca.Issue(name, &m.connKey.PublicKey, identitytest.ForClient)
-	m.leaseC = ca.Issue(name, &m.leaseKey.PublicKey, identitytest.ForLeases)
-	m.connPEM, m.connKeyPEM = identitytest.PEM(m.conn), identitytest.KeyPEM(m.connKey)
-	m.leasePEM, m.leaseKeyPM = identitytest.PEM(m.leaseC), identitytest.KeyPEM(m.leaseKey)
-	var err error
-	if m.ca, err = identity.ReadCA(m.caPEM); err == nil {
-		err = m.ca.ReadCRL(m.crlPEM)
-	}
-	if err == nil {
-		m.signer, err = lease.NewSigner(name, m.leaseC, m.leaseKey)
-	}
+	k, err := keys.New(kind, name)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return k
+}
+
+func newKnown(t *testing.T) *known {
+	t.Helper()
+	return &known{server: newKey(t, keys.Server, "upkeep.example.com")}
+}
+
+// member is one agent's machine.
+type member struct {
+	*known
+	name string
+	key  *keys.Key
+	dir  string // with its key and its list of machines
+}
+
+func newMember(t *testing.T, k *known, name string) *member {
+	t.Helper()
+	m := &member{known: k, name: name, key: newKey(t, keys.Agent, name), dir: t.TempDir()}
+	k.all = append(k.all, m)
+	file, err := m.key.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.write(t, "agent.key", string(file))
 	return m
 }
 
-// identity is what the config check would have read for this member.
-func (m *member) identity() agentconfig.Identity {
-	return agentconfig.Identity{CA: m.ca, CAFile: m.caPEM, CRLFile: m.crlPEM,
-		Connection: agentconfig.Credential{Use: identity.Connection, File: "/etc/upkeep/tls/agent.pem", Cert: m.conn, Key: m.connKey,
-			CertData: m.connPEM, KeyData: m.connKeyPEM},
-		Lease: agentconfig.Credential{Use: identity.LeaseMessages, File: "/etc/upkeep/tls/lease.pem", Cert: m.leaseC, Key: m.leaseKey,
-			CertData: m.leasePEM, KeyData: m.leaseKeyPM}}
+func (m *member) write(t *testing.T, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(m.dir, name), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// identity is what the agent reads of who it is, with a list that has all who are known by now, or these lines.
+func (m *member) identity(t *testing.T, lines ...string) setup.Identity {
+	t.Helper()
+	if len(lines) == 0 {
+		lines = append(lines, m.server.Line())
+		for _, o := range m.all {
+			lines = append(lines, o.key.Line())
+		}
+	}
+	m.write(t, "machines", strings.Join(lines, "\n")+"\n")
+	return m.machine().Identity(m.name)
+}
+
+func (m *member) machine() setup.Machine {
+	return setup.Machine{Program: "upkeep", Kind: keys.Agent, Files: agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: m.dir},
+		AgentKey: filepath.Join(m.dir, "agent.key"), List: filepath.Join(m.dir, "machines")}
 }
 
 func (m *member) config(server string) *agentconfig.Config {
 	c := &agentconfig.Config{AgentName: m.name, UpkeepServer: agentconfig.Server{Name: "upkeep.example.com", Address: server}}
-	c.TLS.CA, c.TLS.CRL = "/etc/upkeep/tls/ca.pem", "/etc/upkeep/tls/crl.pem"
 	c.Text, c.Runs.MaxOutput.Bytes = "agent_name: "+m.name+"\n", 1<<20
 	c.Connection.Keepalive.Duration, c.Connection.ReconnectMin.Duration, c.Connection.ReconnectMax.Duration = 30*time.Second, time.Second, 2*time.Second
 	return c
 }
+
+// ask is a message from m to another member.
+func (m *member) ask(to *member) lease.Message {
+	return lease.Message{Kind: lease.Ask, From: m.name, To: to.name, ToKey: to.key.Hash(), Lease: lease.Lease{ID: "l1", By: "root", Since: start}}
+}
+
+// seals is that message, as m's agent sends it.
+func (m *member) seals(t *testing.T, msg lease.Message) *link.Lease {
+	t.Helper()
+	s, err := lease.Seal(msg, m.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &link.Lease{To: msg.To, Message: sealed.Message(s)}
+}
+
+// group is m's place in the group of all who are known by now.
+func (m *member) group(id setup.Identity) lease.Group {
+	g := lease.Group{Block: "block", Keys: id.Agents()}
+	for _, o := range m.all {
+		g.Members = append(g.Members, o.name)
+	}
+	return g
+}
+
+func (m *member) joins(t *testing.T, id setup.Identity, w lease.Wire) *lease.Member {
+	t.Helper()
+	lm, err := lease.Join(filepath.Join(t.TempDir(), "lease.json"), m.name, "boot-"+m.name, m.group(id), w, slog.New(slog.DiscardHandler),
+		func(lease.Lease) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lm
+}
+
+// start is when a wired's clock starts.
+var start = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 
 // wired is a member's wire, listening on a socket of its own for upkeep-connect, as the user who runs the test.
 type wired struct {
@@ -103,7 +164,7 @@ type wired struct {
 	logs      *logs
 	got       chan lease.Message
 	connected atomic.Int32
-	later     atomic.Int64            // how far its clock is ahead of identitytest.Now
+	later     atomic.Int64            // how far its clock is ahead of start
 	user      atomic.Pointer[account] // upkeep-connect's user and group, as they are now
 }
 
@@ -115,16 +176,16 @@ func newWired(t *testing.T, m *member, server string) *wired {
 // newWiredFor takes upkeep-connect's connections only from the user ID uid.
 func newWiredFor(t *testing.T, m *member, server string, uid uint32) *wired {
 	t.Helper()
-	return newWiredAs(t, m, m.identity(), server, account{uid: uid, gid: uint32(os.Getgid())})
+	return newWiredAs(t, m, m.identity(t), server, account{uid: uid, gid: uint32(os.Getgid())})
 }
 
 // newWiredAs is the wire of a member with that identity, for whom upkeep-connect's user and group are a.
-func newWiredAs(t *testing.T, m *member, id agentconfig.Identity, server string, a account) *wired {
+func newWiredAs(t *testing.T, m *member, id setup.Identity, server string, a account) *wired {
 	t.Helper()
 	w := &wired{logs: &logs{}, got: make(chan lease.Message, 64)}
 	w.wire = newWire(m.config(server), id, "boot-"+m.name, slog.New(slog.NewTextHandler(w.logs, nil)),
-		func() time.Time { return identitytest.Now.Add(time.Duration(w.later.Load())) })
-	w.receive = func(msg lease.Message) { w.got <- msg }
+		func() time.Time { return start.Add(time.Duration(w.later.Load())) })
+	w.receive, w.open = func(msg lease.Message) { w.got <- msg }, m.joins(t, id, w.wire).Open
 	w.wire.connected = func() { w.connected.Add(1) }
 	w.user.Store(&a)
 	w.lookup = func() account { return *w.user.Load() }
@@ -154,7 +215,7 @@ func dialWire(t *testing.T, path string) *fakeConnect {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	return &fakeConnect{t: t, conn: conn, r: link.NewReader(conn, link.ToConnect, link.KindSettings|link.KindLease)}
+	return &fakeConnect{t: t, conn: conn, r: link.NewReader(conn, link.ToConnect, link.KindSettings|link.KindLease|link.KindSigned|link.KindAnswer)}
 }
 
 func (f *fakeConnect) read() link.Msg {
@@ -203,35 +264,32 @@ func (w *wired) next(t *testing.T) lease.Message {
 	}
 }
 
-func ask(from, to string) lease.Message {
-	return lease.Message{Kind: lease.Ask, From: from, To: to, Lease: lease.Lease{ID: "l1", By: "root", Since: identitytest.Now}}
-}
-
 func TestWire(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	a, b := newMember(t, ca, "a.example.com"), newMember(t, ca, "b.example.com")
+	k := newKnown(t)
+	a, b, c := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com"), newMember(t, k, "c.example.com")
 	w := newWired(t, a, "upkeep.example.com:8443")
 	w.downSays(t, NotConnected("upkeep-connect hasn't connected to the agent"))
-	w.Send(ask(a.name, "c.example.com")) // dropped: there is nobody to send it to
+	w.Send(a.ask(c)) // dropped: there is nobody to send it to
 
 	f := dialWire(t, w.path)
 	s := f.read().Settings
+	mine, err := a.key.Certificate()
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := link.Settings{Name: a.name, BootID: "boot-a.example.com", Server: "upkeep.example.com", Address: "upkeep.example.com:8443",
-		Cert: string(a.connPEM), Key: string(a.connKeyPEM), CA: string(a.caPEM), CRL: string(a.crlPEM),
+		Certificate: mine.Certificate[0], ServerKeys: []keys.Hash{k.server.Hash()},
 		Keepalive: 30 * time.Second, ReconnectMin: time.Second, ReconnectMax: 2 * time.Second}
 	if s == nil || s.Config == nil || s.Config.Group != "" || len(s.Config.Jobs) != 0 {
 		t.Fatalf("settings %+v", s)
 	}
 	rest := *s
 	rest.Config = nil
-	if rest != want {
+	if !reflect.DeepEqual(rest, want) {
 		t.Fatalf("settings %+v", s)
 	}
-	if strings.Contains(s.Cert+s.Key, string(a.leaseKeyPM)) || strings.Contains(s.Cert, string(a.leasePEM)) {
-		t.Fatal("upkeep-connect got what is for lease messages")
-	}
 	w.downSays(t, NotConnected("upkeep-connect hasn't said yet whether it is connected"))
-	w.Send(ask(a.name, "c.example.com")) // dropped: not connected to the server yet
+	w.Send(a.ask(c)) // dropped: not connected to the server yet
 
 	f.send(link.Msg{State: &link.State{Up: true}})
 	eventually(t, "connected", func() bool { return w.Down() == "" && w.connected.Load() == 1 })
@@ -243,39 +301,39 @@ func TestWire(t *testing.T) {
 	if c, n := w.Connection(), w.Lost(); !c.Up || c.Why != "" || n != 0 {
 		t.Fatalf("%+v, lost %d times", c, n)
 	}
-	out := ask(a.name, b.name)
+	out := a.ask(b)
+	w.Send(lease.Message{Kind: lease.Ask, From: a.name, To: "d.example.com", Lease: out.Lease}) // not sent: nobody has its key
 	w.Send(out)
 	l := f.read().Lease
 	if l == nil || l.To != b.name { // and none of those before
 		t.Fatalf("%+v", l)
 	}
-	if got, err := lease.Sealed(l.Message).Open(b.ca, b.name, identitytest.Now); err != nil || !reflect.DeepEqual(got, out) {
+	from := func(m *member, msg lease.Message) lease.Message { msg.Key = m.key.Hash(); return msg }
+	if got, err := b.joins(t, b.identity(t), w.wire).Open(lease.Sealed(l.Message)); err != nil || !reflect.DeepEqual(got, from(a, out)) {
 		t.Fatalf("b opens %+v: %v", got, err)
 	}
 
-	in := ask(b.name, a.name)
-	s2, err := b.signer.Seal(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.send(link.Msg{Lease: &link.Lease{To: a.name, Message: sealed.Message(s2)}})
-	if got := w.next(t); !reflect.DeepEqual(got, in) {
+	in := b.ask(a)
+	good := b.seals(t, in)
+	f.send(link.Msg{Lease: good})
+	if got := w.next(t); !reflect.DeepEqual(got, from(b, in)) {
 		t.Fatalf("got %+v", got)
 	}
 
 	// What doesn't open is dropped, and said every so often, with how many.
-	other, _ := b.signer.Seal(ask(b.name, "c.example.com"))
-	bad := sealed.Message(s2)
+	other := b.seals(t, b.ask(c))
+	bad := *good
 	bad.Sig = other.Sig
-	for _, m := range []sealed.Message{sealed.Message(other), bad, {Body: []byte("{}")}} {
-		f.send(link.Msg{Lease: &link.Lease{To: a.name, Message: m}})
+	other.To = a.name
+	for _, m := range []*link.Lease{other, &bad, {To: a.name, Message: sealed.Message{Body: []byte("{}")}}} {
+		f.send(link.Msg{Lease: m})
 	}
-	f.send(link.Msg{Lease: &link.Lease{To: a.name, Message: sealed.Message(s2)}})
-	if got := w.next(t); !reflect.DeepEqual(got, in) { // and none of the three before it
+	f.send(link.Msg{Lease: good})
+	if got := w.next(t); !reflect.DeepEqual(got, from(b, in)) { // and none of the three before it
 		t.Fatalf("got %+v", got)
 	}
 	w.wire.report()
-	if logged := w.logs.String(); !strings.Contains(logged, `msg="dropped 3 lease messages that came in; the last because a lease message without a certificate that can be read" count=3`) {
+	if logged := w.logs.String(); !strings.Contains(logged, `msg="dropped 3 lease messages that came in; the last because a lease message without a key that can be read" count=3`) {
 		t.Fatal(logged)
 	}
 
@@ -296,8 +354,8 @@ func TestWire(t *testing.T) {
 
 // A newer connection of upkeep-connect takes the place of the older one.
 func TestWireAgain(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	a := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	a := newMember(t, k, "a.example.com")
 	w := newWired(t, a, "upkeep.example.com:8443")
 	old := dialWire(t, w.path)
 	old.read()
@@ -325,8 +383,8 @@ func TestWireAgain(t *testing.T) {
 
 // Only upkeep-connect's user may connect, and what it sends is read strictly.
 func TestWireRefuses(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	a := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	a := newMember(t, k, "a.example.com")
 	other := newWiredFor(t, a, "upkeep.example.com:8443", uint32(os.Getuid())+1)
 	f := dialWire(t, other.path)
 	f.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -379,43 +437,208 @@ func TestWireEnded(t *testing.T) {
 	}
 }
 
-// Without a CRL, a usable lease certificate or a CA, there is no wire, whatever upkeep-connect says.
+// Whom this machine doesn't know, by its files, is said instead of what upkeep-connect says, and until the agent starts again.
 func TestWireCant(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	a := newMember(t, ca, "a.example.com")
-	for _, c := range []struct {
+	k := newKnown(t)
+	a, b, c := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com"), newMember(t, k, "c.example.com")
+	mine, server := a.key.Line(), k.server.Line()
+	const until = ". Until then nobody in the group gets the lease"
+	for _, x := range []struct {
 		name   string
-		change func(*agentconfig.Identity)
-		says   string
+		does   func(m *member) // to its files
+		lines  []string        // of its list
+		server string          // why it can't connect, or empty
+		lease  string          // why it can't ask for the lease, or empty
+		none   bool            // it has no key
 	}{
-		{"no CA", func(id *agentconfig.Identity) { id.CA, id.CAWhy = nil, os.ErrNotExist }, "this machine has no CA that it can use in /etc/upkeep/tls/ca.pem"},
-		{"no CRL", func(id *agentconfig.Identity) { id.CRLWhy = os.ErrNotExist }, "this machine has no CRL that it can use in /etc/upkeep/tls/crl.pem"},
-		{"no lease certificate", func(id *agentconfig.Identity) { id.Lease.Cert, id.Lease.Why = nil, os.ErrNotExist },
-			"this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: file does not exist"},
-		{"no lease key", func(id *agentconfig.Identity) { id.Lease.Key, id.Lease.Why = nil, os.ErrNotExist },
-			"this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: file does not exist"},
-		{"no lease certificate, and nothing said why", func(id *agentconfig.Identity) { id.Lease.Cert = nil }, // not from the config check
-			"this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used"},
-		{"a lease certificate of another machine", func(id *agentconfig.Identity) { id.Lease.Why = errors.New("it is for another") },
-			"this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: it is for another"},
-		{"the connection's key", func(id *agentconfig.Identity) { id.Lease.Why = agentconfig.ErrSharedKey },
-			"this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: it is the connection's key too"},
+		{name: "all there", lines: []string{server, b.key.Line(), c.key.Line()}},
+		{name: "no line for the server", lines: []string{mine, b.key.Line(), c.key.Line()},
+			server: "/machines has no line that counts for the Upkeep server, upkeep.example.com. On that machine, sudo upkeep-server key prints it"},
+		{name: "no line for a member", lines: []string{server, b.key.Line()},
+			lease: "/machines has no line that counts for c.example.com, from this machine's group. On each machine, sudo upkeep key prints its line" + until},
+		{name: "a member without a key", lines: []string{server, b.key.Line(), "agent c.example.com none"},
+			lease: "/machines has no key (none) for c.example.com, from this machine's group" + until},
+		{name: "no key", does: func(m *member) { os.Remove(filepath.Join(m.dir, "agent.key")) }, lines: []string{server, b.key.Line(), c.key.Line()},
+			server: "/agent.key: sudo upkeep key makes it, and prints this machine's line for the others",
+			lease:  "/agent.key: sudo upkeep key makes it, and prints this machine's line for the others", none: true},
+		{name: "a key that others can read", does: func(m *member) { os.Chmod(filepath.Join(m.dir, "agent.key"), 0o644) }, lines: []string{server, b.key.Line(), c.key.Line()},
+			server: "/agent.key can't be used", lease: "/agent.key can't be used", none: true},
+		{name: "a list that others can write", does: func(m *member) { os.Chmod(filepath.Join(m.dir, "machines"), 0o666) }, lines: []string{server, b.key.Line(), c.key.Line()},
+			server: "/machines is writable by its group and others", lease: "/machines is writable by its group and others"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			id := a.identity()
-			c.change(&id)
-			w := newWire(a.config("x:1"), id, "b", slog.New(slog.DiscardHandler), func() time.Time { return identitytest.Now })
-			if !strings.Contains(w.Down(), c.says) {
-				t.Fatal(w.Down())
+		t.Run(x.name, func(t *testing.T) {
+			m := &member{known: k, name: a.name, key: a.key, dir: t.TempDir()}
+			file, err := a.key.File()
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.write(t, "agent.key", string(file))
+			id := m.identity(t, x.lines...)
+			if x.does != nil {
+				x.does(m)
+				id = m.machine().Identity(m.name)
+			}
+			cfg := m.config("x:1")
+			cfg.Group = &agentconfig.Group{Name: "web", Members: []string{a.name, b.name, c.name}}
+			w := newWire(cfg, id, "b", slog.New(slog.DiscardHandler), func() time.Time { return start })
+			w.state = Connection{Up: true, Since: start} // whatever upkeep-connect says
+			if got := w.Connection(); got.Up != (x.server == "") || !strings.Contains(got.Why, x.server) || !got.Since.Equal(start) {
+				t.Errorf("the connection: %+v", got)
+			}
+			down := x.lease
+			if down == "" && x.server != "" {
+				down = x.server
+			}
+			if got := w.Down(); (got == "") != (down == "") || !strings.Contains(got, down) {
+				t.Errorf("Down: %s", got)
+			}
+			if none := len(w.settings.Certificate) == 0; none != x.none || w.key == nil != x.none {
+				t.Errorf("upkeep-connect gets a certificate: %v, and the key is there: %v", !none, w.key != nil)
+			}
+			if x.server != "" && !x.none && len(w.settings.ServerKeys) != 0 {
+				t.Errorf("upkeep-connect gets the server's keys %v", w.settings.ServerKeys)
 			}
 		})
+	}
+	w := newWire(a.config("x:1"), a.identity(t, server), "b", slog.New(slog.DiscardHandler), func() time.Time { return start })
+	if w.noLease != "" { // a single asks nobody
+		t.Error(w.noLease)
+	}
+}
+
+// Without its key the agent neither sends nor opens anything, and signs nothing.
+func TestWireWithoutKey(t *testing.T) {
+	k := newKnown(t)
+	a, b := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com")
+	os.Remove(filepath.Join(a.dir, "agent.key"))
+	w := newWired(t, a, "upkeep.example.com:8443")
+	f := dialWire(t, w.path)
+	f.read()
+	f.send(link.Msg{State: &link.State{Up: true}})
+	w.Send(a.ask(b))
+	f.send(link.Msg{Lease: b.seals(t, b.ask(a))})
+	f.send(link.Msg{Sign: &link.Sign{Hash: make([]byte, 32)}})
+	if s := f.read().Signed; s == nil || len(s.Sig) != 0 || s.Why != "this machine has no key that can be used" { // and not a lease message
+		t.Fatalf("%+v", s)
+	}
+	if len(w.got) != 0 {
+		t.Error("it opened a lease message")
+	}
+}
+
+// The agent signs upkeep-connect's part of a handshake with the server, and nothing else: whatever it gets, it is signed as that. And
+// only so often.
+func TestWireSigns(t *testing.T) {
+	k := newKnown(t)
+	a := newMember(t, k, "a.example.com")
+	w := newWired(t, a, "upkeep.example.com:8443")
+	f := dialWire(t, w.path)
+	f.read()
+	asks := func(hash []byte) *link.Signed {
+		t.Helper()
+		f.send(link.Msg{Sign: &link.Sign{Hash: hash}})
+		s := f.read().Signed
+		if s == nil || !bytes.Equal(s.Hash, hash) {
+			t.Fatalf("got %+v", s)
+		}
+		return s
+	}
+	covers := func(hash []byte) []byte { // RFC 8446, 4.4.3
+		return append([]byte(strings.Repeat(" ", 64)+"TLS 1.3, client CertificateVerify\x00"), hash...)
+	}
+	for _, n := range []int{32, 48} {
+		hash := bytes.Repeat([]byte{7}, n)
+		s := asks(hash)
+		if s.Why != "" || mldsa.Verify(a.key.Main.PublicKey(), covers(hash), s.Sig, nil) != nil {
+			t.Errorf("%d bytes: %s", n, s.Why)
+		}
+		if mldsa.Verify(a.key.Main.PublicKey(), hash, s.Sig, nil) == nil {
+			t.Error("it signs what upkeep-connect gives it as it is")
+		}
+	}
+	for _, n := range []int{0, 31, 33, 64} {
+		if s := asks(make([]byte, n)); len(s.Sig) != 0 || s.Why != fmt.Sprintf("a handshake's hash has 32 or 48 bytes, and not %d", n) {
+			t.Errorf("%d bytes: %+v", n, s)
+		}
+	}
+	hash := make([]byte, 32)
+	for i := 6; i < askedBurst; i++ {
+		if s := asks(hash); s.Why != "" {
+			t.Fatalf("after %d: %s", i, s.Why)
+		}
+	}
+	const many = "it signs 60 handshakes at once, and then 20 a minute"
+	if s := asks(hash); len(s.Sig) != 0 || s.Why != many {
+		t.Errorf("one too many: %+v", s)
+	}
+	f = dialWire(t, w.path) // a newer connection doesn't begin anew
+	f.read()
+	if s := asks(hash); s.Why != many {
+		t.Errorf("one too many on another connection: %+v", s)
+	}
+	w.later.Store(int64(3 * time.Second))
+	if s := asks(hash); s.Why != "" {
+		t.Errorf("3 seconds later: %s", s.Why)
+	}
+	if s := asks(hash); s.Why != many {
+		t.Errorf("and one more: %+v", s)
+	}
+}
+
+// upkeep-connect never gets this machine's key, in whatever the agent says to it.
+func TestWireGivesNoKey(t *testing.T) {
+	k := newKnown(t)
+	a, b := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com")
+	w := newWired(t, a, "upkeep.example.com:8443")
+	conn, err := net.Dial("unix", w.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, m := range []link.Msg{{State: &link.State{Up: true}}, {Sign: &link.Sign{Hash: make([]byte, 32)}}, {Lease: b.seals(t, b.ask(a))}, {State: &link.State{Refused: true, Why: "x"}}} {
+		if err := link.Write(conn, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.next(t)
+	w.downSays(t, NotConnected("x"))
+	w.Send(a.ask(b))
+	conn.SetReadDeadline(time.Now().Add(time.Second))
+	said, _ := io.ReadAll(conn)
+	if !bytes.Contains(said, []byte(`"settings"`)) || !bytes.Contains(said, []byte(`"signed"`)) {
+		t.Fatalf("%.300s", said)
+	}
+	secret := a.key.Main.Bytes() // the seed
+	for _, x := range [][]byte{secret, []byte(base64.StdEncoding.EncodeToString(secret)), []byte(hex.EncodeToString(secret))} {
+		if len(x) < 32 || bytes.Contains(said, x[:32]) {
+			t.Errorf("it says the key: %d bytes", len(x))
+		}
+	}
+}
+
+// When the server refused this machine's key, upkeep status has the whole command for the server's machine.
+func TestWireRefused(t *testing.T) {
+	k := newKnown(t)
+	a := newMember(t, k, "a.example.com")
+	w := newWired(t, a, "upkeep.example.com:8443")
+	f := dialWire(t, w.path)
+	f.read()
+	f.send(link.Msg{State: &link.State{Refused: true, Why: "the Upkeep server at x:1 closed the connection"}})
+	w.downSays(t, NotConnected("the Upkeep server at x:1 closed the connection"))
+	if c := w.Connection(); c.Add != "sudo upkeep-server add "+a.key.Line() || c.Again != "2s" {
+		t.Errorf("%+v", c)
+	}
+	f.send(link.Msg{State: &link.State{Why: "the Upkeep server at x:1: connection refused"}})
+	w.downSays(t, "connection refused")
+	if c := w.Connection(); c.Add != "" || c.Again != "" {
+		t.Errorf("%+v", c)
 	}
 }
 
 // What was dropped is said every so often, with how many of each.
 func TestWireWatch(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	w := newWired(t, newMember(t, ca, "a.example.com"), "upkeep.example.com:8443")
+	k := newKnown(t)
+	w := newWired(t, newMember(t, k, "a.example.com"), "upkeep.example.com:8443")
 	w.drop(cameIn, errors.New("first"))
 	w.drop(cameIn, errors.New("second"))
 	w.drop(toSend, errors.New("upkeep-connect doesn't take them as fast as the agent sends them"))
@@ -433,116 +656,11 @@ func TestWireWatch(t *testing.T) {
 	}
 }
 
-// What the clock or the CRL says of this machine's certificate for lease messages is looked at each time: a clock that
-// was wrong when the agent started may be right by now, and the other way round.
-func TestWireMineNow(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	a := newMember(t, ca, "a.example.com")
-	id := a.identity()
-	id.Lease.Why = a.ca.Check(a.leaseC, a.name, identity.LeaseMessages, identitytest.Now.Add(-2*time.Hour))
-	if !onlyNow(id.Lease.Why) {
-		t.Fatal(id.Lease.Why)
-	}
-	w := newWiredAs(t, a, id, "upkeep.example.com:8443", account{uid: uint32(os.Getuid()), gid: uint32(os.Getgid())})
-	f := dialWire(t, w.path)
-	f.read()
-	f.send(link.Msg{State: &link.State{Up: true}})
-	eventually(t, "connected", func() bool { return w.Down() == "" })
-	w.later.Store(int64(2 * 365 * 24 * time.Hour))
-	if d := w.Down(); !strings.Contains(d, "this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: it expired on") {
-		t.Fatal(d)
-	}
-	w.Send(ask(a.name, "b.example.com")) // not sent: nobody would take it
-	w.later.Store(0)
-	w.Send(ask(a.name, "c.example.com"))
-	if l := f.read().Lease; l == nil || l.To != "c.example.com" {
-		t.Fatalf("%+v", l)
-	}
-
-	// One that the CA has revoked.
-	r := newMember(t, ca, "r.example.com")
-	revoked, err := identity.ReadCA(r.caPEM)
-	if err == nil {
-		err = revoked.ReadCRL(ca.Revoke(r.leaseC))
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	id = r.identity()
-	id.CA = revoked
-	id.Lease.Why = revoked.Check(r.leaseC, r.name, identity.LeaseMessages, identitytest.Now)
-	w2 := newWire(r.config("x:1"), id, "b", slog.New(slog.DiscardHandler), func() time.Time { return identitytest.Now })
-	if d := w2.Down(); d != "this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: it is revoked" {
-		t.Fatal(d)
-	}
-}
-
-// upkeep-connect gets the certificate and key for the connection only if they are that, and never the key for lease
-// messages.
-func TestWireKeys(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	a := newMember(t, ca, "a.example.com")
-	sharing := ca.Issue(a.name, &a.leaseKey.PublicKey, identitytest.ForClient)
-	for _, c := range []struct {
-		name   string
-		change func(*agentconfig.Identity)
-		says   string
-		down   string // what Down says first, if it isn't the connection
-	}{
-		{"none", func(id *agentconfig.Identity) { id.Connection.Cert, id.Connection.Why = nil, os.ErrNotExist },
-			"this machine's certificate or key for the connection, /etc/upkeep/tls/agent.pem or /etc/upkeep/tls/agent.key, can't be used: file does not exist", ""},
-		{"swapped keys", func(id *agentconfig.Identity) {
-			id.Connection.Key, id.Connection.KeyData = a.leaseKey, a.leaseKeyPM
-			id.Lease.Key, id.Lease.KeyData = a.connKey, a.connKeyPEM
-		}, "this machine's certificate for the connection, /etc/upkeep/tls/agent.pem, is for another key than the one in /etc/upkeep/tls/agent.key",
-			"this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem: the certificate is for another key"},
-		{"the lease's certificate and key", func(id *agentconfig.Identity) {
-			id.Connection.Cert, id.Connection.CertData, id.Connection.Key, id.Connection.KeyData = a.leaseC, a.leasePEM, a.leaseKey, a.leaseKeyPM
-		}, "/etc/upkeep/tls/agent.pem isn't a certificate for the connection alone, so upkeep-connect doesn't get its key", ""},
-		{"one key for both", func(id *agentconfig.Identity) {
-			id.Connection.Cert, id.Connection.CertData = sharing, identitytest.PEM(sharing)
-			id.Connection.Key, id.Connection.KeyData = a.leaseKey, a.leaseKeyPM
-		}, "the key in /etc/upkeep/tls/agent.key is the one for lease messages, which upkeep-connect never gets", ""},
-		{"one key for both, and no lease certificate", func(id *agentconfig.Identity) {
-			id.Connection.Cert, id.Connection.CertData = sharing, identitytest.PEM(sharing)
-			id.Connection.Key, id.Connection.KeyData = a.leaseKey, a.leaseKeyPM
-			id.Lease.Cert, id.Lease.CertData, id.Lease.Why = nil, nil, os.ErrNotExist
-		}, "the key in /etc/upkeep/tls/agent.key is the one for lease messages, which upkeep-connect never gets",
-			"this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: file does not exist"},
-		{"one key for both, and no lease key", func(id *agentconfig.Identity) {
-			id.Connection.Cert, id.Connection.CertData = sharing, identitytest.PEM(sharing)
-			id.Connection.Key, id.Connection.KeyData = a.leaseKey, a.leaseKeyPM
-			id.Lease.Key, id.Lease.KeyData, id.Lease.Why = nil, nil, os.ErrNotExist
-		}, "the key in /etc/upkeep/tls/agent.key is the one for lease messages, which upkeep-connect never gets",
-			"this machine's certificate for lease messages, /etc/upkeep/tls/lease.pem, can't be used: file does not exist"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			id := a.identity()
-			id.Connection.KeyFile = "/etc/upkeep/tls/agent.key"
-			c.change(&id)
-			w := newWiredAs(t, a, id, "upkeep.example.com:8443", account{uid: uint32(os.Getuid()), gid: uint32(os.Getgid())})
-			f := dialWire(t, w.path)
-			if s := f.read().Settings; s == nil || s.Cert != "" || s.Key != "" || s.CA != string(a.caPEM) {
-				t.Fatalf("%+v", s)
-			}
-			f.send(link.Msg{State: &link.State{Why: "no certificate"}})
-			if got := w.Connection(); got.Up || !strings.HasPrefix(got.Why, c.says) {
-				t.Fatalf("%+v", got)
-			}
-			if c.down == "" {
-				w.downSays(t, NotConnected(c.says))
-			} else if d := w.Down(); d != c.down {
-				t.Fatal(d)
-			}
-		})
-	}
-}
-
 // upkeep-connect passes on only so many lease messages each second, whichever connection it is. The rest are dropped
 // before they are opened.
 func TestWireRate(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	a, b := newMember(t, ca, "a.example.com"), newMember(t, ca, "b.example.com")
+	k := newKnown(t)
+	a, b := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com")
 	w := newWired(t, a, "upkeep.example.com:8443")
 	f := dialWire(t, w.path)
 	f.read()
@@ -557,16 +675,14 @@ func TestWireRate(t *testing.T) {
 	})
 	g := dialWire(t, w.path) // a newer connection doesn't begin anew
 	g.read()
-	in := ask(b.name, a.name)
-	good, err := b.signer.Seal(in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	g.send(link.Msg{Lease: &link.Lease{To: a.name, Message: sealed.Message(good)}}) // the last of the burst
+	in := b.ask(a)
+	good := b.seals(t, in)
+	in.Key = b.key.Hash()
+	g.send(link.Msg{Lease: good}) // the last of the burst
 	if got := w.next(t); !reflect.DeepEqual(got, in) {
 		t.Fatalf("got %+v", got)
 	}
-	g.send(link.Msg{Lease: &link.Lease{To: a.name, Message: sealed.Message(good)}})
+	g.send(link.Msg{Lease: good})
 	g.send(junk)
 	eventually(t, "both dropped", func() bool {
 		w.mu.Lock()
@@ -574,7 +690,7 @@ func TestWireRate(t *testing.T) {
 		return w.drops[cameIn].n == wireBurst+1
 	})
 	w.later.Store(int64(time.Second / wirePerSecond)) // one more
-	g.send(link.Msg{Lease: &link.Lease{To: a.name, Message: sealed.Message(good)}})
+	g.send(link.Msg{Lease: good})
 	if got := w.next(t); !reflect.DeepEqual(got, in) {
 		t.Fatalf("got %+v", got)
 	}
@@ -586,8 +702,8 @@ func TestWireRate(t *testing.T) {
 
 // Who isn't upkeep-connect is refused, and logged; after the first few each minute, only counted.
 func TestWireRefusals(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	w := newWiredFor(t, newMember(t, ca, "a.example.com"), "upkeep.example.com:8443", uint32(os.Getuid())+1)
+	k := newKnown(t)
+	w := newWiredFor(t, newMember(t, k, "a.example.com"), "upkeep.example.com:8443", uint32(os.Getuid())+1)
 	for range wireRefusals + 2 {
 		f := dialWire(t, w.path)
 		f.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -611,10 +727,10 @@ func TestWireRefusals(t *testing.T) {
 // upkeep-connect's user and group are looked up again for each connection: one that was made anew since the agent
 // started may have other IDs, and its old ones another user.
 func TestWireUser(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	a := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	a := newMember(t, k, "a.example.com")
 	me := account{uid: uint32(os.Getuid()), gid: uint32(os.Getgid())}
-	w := newWiredAs(t, a, a.identity(), "upkeep.example.com:8443", me)
+	w := newWiredAs(t, a, a.identity(t), "upkeep.example.com:8443", me)
 	if c := w.changed(); c != "" {
 		t.Fatal(c)
 	}
@@ -639,7 +755,7 @@ func TestWireUser(t *testing.T) {
 
 	// Without the user, there is no socket, and the agent says why.
 	gone := account{why: "upkeep-connect isn't installed"}
-	n := newWiredAs(t, a, a.identity(), "upkeep.example.com:8443", gone)
+	n := newWiredAs(t, a, a.identity(t), "upkeep.example.com:8443", gone)
 	if _, err := os.Stat(n.path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
@@ -694,50 +810,71 @@ func TestAccountOf(t *testing.T) {
 	}
 }
 
-// A lease message from a member whose certificate the CA has revoked is dropped.
-func TestWireRevokedMember(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	c := newMember(t, ca, "c.example.com")
-	a := newMember(t, ca, "a.example.com", c.leaseC)
-	w := newWired(t, a, "upkeep.example.com:8443")
+// A lease message from a machine that was put out of the list is dropped, and so is one from a machine whose key is another one now.
+func TestWirePutOut(t *testing.T) {
+	k := newKnown(t)
+	a, b, c := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com"), newMember(t, k, "c.example.com")
+	was := *c
+	c.key = newKey(t, keys.Agent, c.name) // it was rebuilt
+	w := newWiredAs(t, a, a.identity(t, k.server.Line(), "agent b.example.com none", c.key.Line()), "upkeep.example.com:8443", account{uid: uint32(os.Getuid()), gid: uint32(os.Getgid())})
 	f := dialWire(t, w.path)
 	f.read()
-	s, err := c.signer.Seal(ask(c.name, a.name))
-	if err != nil {
-		t.Fatal(err)
+	for _, m := range []*member{b, &was} {
+		f.send(link.Msg{Lease: m.seals(t, m.ask(a))})
 	}
-	f.send(link.Msg{Lease: &link.Lease{To: a.name, Message: sealed.Message(s)}})
-	eventually(t, "dropped", func() bool {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		return w.drops[cameIn] != nil
-	})
-	select {
-	case m := <-w.got:
+	f.send(link.Msg{Lease: c.seals(t, c.ask(a))})
+	if m := w.next(t); m.From != c.name || m.Key != c.key.Hash() {
 		t.Fatalf("got %+v", m)
-	default:
 	}
+	f.send(link.Msg{State: &link.State{Up: true}})
+	eventually(t, "it is connected", func() bool { return w.Connection().Up })
+	w.Send(lease.Message{Kind: lease.Ask, Block: "b", From: a.name, To: b.name}) // it has no key: nothing goes there, which is no news each time
 	w.report()
-	if l := w.logs.String(); !strings.Contains(l, `msg="dropped 1 lease message that came in; the last because a lease message whose certificate isn't good: it is revoked"`) {
+	if l := w.logs.String(); strings.Contains(l, "can't be sealed") {
+		t.Error(l)
+	}
+	if l := w.logs.String(); !strings.Contains(l, `msg="dropped 2 lease messages that came in; the last because a lease message that says it is from c.example.com is signed with another key, `+was.key.Hash().Short()) {
 		t.Fatal(l)
 	}
+}
 
-	// Without a CRL the agent opens none, though this CA would open it: nobody knows what was revoked.
-	b := newMember(t, ca, "b.example.com")
-	id := a.identity()
-	id.CRLWhy = os.ErrNotExist
-	n := newWiredAs(t, a, id, "upkeep.example.com:8443", account{uid: uint32(os.Getuid()), gid: uint32(os.Getgid())})
-	g := dialWire(t, n.path)
-	g.read()
-	if s, err = b.signer.Seal(ask(b.name, a.name)); err != nil {
-		t.Fatal(err)
+// A line of a machine that isn't the agent's server or in its group comes and goes without a restart.
+func TestListChanged(t *testing.T) {
+	k := newKnown(t)
+	a, b, c := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com"), newMember(t, k, "c.example.com")
+	cfg := a.config("upkeep.example.com:8443")
+	cfg.Group = &agentconfig.Group{Members: []string{a.name, b.name}}
+	of := func(lines ...string) setup.Identity { return a.identity(t, lines...) }
+	was := of(k.server.Line(), b.key.Line())
+	for _, x := range []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"the same", []string{b.key.Line(), "# a remark", k.server.Line()}, false},
+		{"another machine's line", []string{k.server.Line(), b.key.Line(), c.key.Line()}, false},
+		{"its own", []string{k.server.Line(), b.key.Line(), a.key.Line()}, false},
+		{"a member's other key", []string{k.server.Line(), newKey(t, keys.Agent, b.name).Line()}, true},
+		{"a member was put out", []string{k.server.Line(), "agent " + b.name + " none"}, true},
+		{"a member is gone", []string{k.server.Line()}, true},
+		{"the server's other key", []string{newKey(t, keys.Server, k.server.Name).Line(), b.key.Line()}, true},
+	} {
+		of(x.lines...)
+		if listChanged(a.machine(), cfg, was) != x.want {
+			t.Errorf("%s: it says %v", x.name, !x.want)
+		}
 	}
-	g.send(link.Msg{Lease: &link.Lease{To: a.name, Message: sealed.Message(s)}})
-	g.send(link.Msg{State: &link.State{Why: "after it"}}) // taken in order
-	eventually(t, "the state after it", func() bool { return n.Connection().Why == "after it" })
-	select {
-	case m := <-n.got:
-		t.Fatalf("got %+v without a CRL", m)
-	default:
+	list := a.machine().List
+	os.Chmod(list, 0o666)
+	of(k.server.Line(), b.key.Line())
+	if !listChanged(a.machine(), cfg, was) {
+		t.Error("a list that can't be used now is no change")
+	}
+	if listChanged(a.machine(), cfg, a.machine().Identity(a.name)) {
+		t.Error("one that couldn't be used when the agent started is a change")
+	}
+	os.Remove(list)
+	if !listChanged(a.machine(), cfg, was) {
+		t.Error("a list that is gone is no change")
 	}
 }

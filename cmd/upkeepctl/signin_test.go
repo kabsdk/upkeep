@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +15,7 @@ import (
 // A sign-in is kept where only its owner can read it, is used before the API token, and says so when it has ended.
 func TestSignIn(t *testing.T) {
 	good, page := true, "https://sso.example.com/auth?client_id=upkeep" // to the provider: the page has the server's own name
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		who := r.Header.Get("Authorization")
 		switch r.Method + " " + r.URL.Path {
 		case "POST /api/v1/sign-in":
@@ -53,10 +52,8 @@ func TestSignIn(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
-	t.Setenv("UPKEEP_SERVER", srv.URL+"/")
+	t.Setenv("UPKEEP_SERVER", srv.URL+"/ "+srv.key.Hash().String())
 	unset(t, "UPKEEP_TOKEN_FILE")
-	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
-	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	do := func(want int, stdin string, args ...string) string {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
@@ -101,7 +98,7 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("the sign-in's file: %v, %v", fi, err)
 	}
 	os.WriteFile(filepath.Join(dir, ".config", "upkeep", "token"), []byte("a-token\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, ".config", "upkeep", "server"), []byte(srv.URL+"/\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, ".config", "upkeep", "server"), []byte(srv.line+"\n"), 0o600)
 	if out := do(0, "", "agents"); !strings.Contains(out, "mine") {
 		t.Errorf("signed in: %s", out)
 	}
@@ -120,10 +117,14 @@ func TestSignIn(t *testing.T) {
 	unset(t, "UPKEEP_TOKEN_FILE")
 	// It is never sent to another server.
 	t.Setenv("UPKEEP_SERVER", "https://127.0.0.1:1")
-	if out := do(2, "", "agents"); !strings.Contains(out, "you are signed in to "+srv.URL+", and this is for https://127.0.0.1:1: sign in there") {
+	if out := do(2, "", "agents"); !strings.Contains(out, "you are signed in to "+srv.line+", and this is for https://127.0.0.1:1: sign in there") {
 		t.Errorf("for another server: %s", out)
 	}
 	t.Setenv("UPKEEP_SERVER", srv.URL)
+	if out := do(2, "", "agents"); !strings.Contains(out, "you are signed in to "+srv.line+", and this is for "+srv.URL+": sign in there") {
+		t.Errorf("for the same address without its key: %s", out)
+	}
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	good = false
 	if out := do(1, "", "agents"); !strings.Contains(out, "you aren't signed in any more: run upkeepctl sign-in again") {
 		t.Errorf("after it ended: %s", out)
@@ -133,7 +134,7 @@ func TestSignIn(t *testing.T) {
 	if out := do(0, "", "sign-out"); out != "Signed out.\n" || good {
 		t.Errorf("sign-out says %q", out)
 	}
-	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	if out := do(0, "", "agents"); !strings.Contains(out, "a-token") {
 		t.Errorf("signed out: %s", out)
 	}
@@ -153,7 +154,7 @@ func TestNoRedirect(t *testing.T) {
 	}))
 	defer other.Close()
 	status, to := 0, other.URL
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/sign-in" {
 			http.Redirect(w, r, to+"/x?secret=1", status)
 		}
@@ -161,11 +162,9 @@ func TestNoRedirect(t *testing.T) {
 	defer srv.Close()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
-	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
 	os.WriteFile(filepath.Join(dir, "token"), []byte("a-token\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	for _, status = range []int{301, 302, 303, 307, 308} {
 		for _, args := range [][]string{{"agents"}, {"sign-in"}} {
 			var out bytes.Buffer

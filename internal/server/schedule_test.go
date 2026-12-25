@@ -51,7 +51,7 @@ func TestCheckSchedules(t *testing.T) {
 	want := []string{
 		`schedule 1 (Lb): name "Lb" isn't one`,
 		"schedule 2 (x): targets has group ldap, and no agent has said that it is in group ldap",
-		"schedule 2 (x): targets has e.example.com, which isn't in the Upkeep server's list of agents",
+		"schedule 2 (x): targets has e.example.com, which isn't in the Upkeep server's list of machines",
 		"schedule 2 (x): targets has c.example.com twice",
 		`schedule 2 (x): at is "2:00"`,
 		"schedule 3 (x): another schedule has the name x",

@@ -73,7 +73,7 @@ test("a group whose runs aren't known isn't quiet", () => {
 
 test("only an agent that is connected, and of which the server knows how it is, is online", () => {
   const P = page(), not = [{ status: "lost" }, { status: "lost", never_connected: true }, { status: "down", down_since: t }, { status: "quarantined", quarantined: { by: "ann" } }, { status: "state unknown", connected: true, state_unknown: "it hasn't said it" },
-    { status: "runs unknown", connected: true, runs_unknown: "its journal says why" }, { status: "certificate expires", connected: true, expires: { until: 5 } }, { status: "a word of a newer server", connected: true }];
+    { status: "runs unknown", connected: true, runs_unknown: "its journal says why" }, { status: "a word of a newer server", connected: true }];
   for (const x of not) {
     const agent = { name: "b.example.com", ...x };
     P.setD({ ...known, agents: [a, agent] });
@@ -81,10 +81,7 @@ test("only an agent that is connected, and of which the server knows how it is, 
     for (const said of [word, tile.text]) assert.doesNotMatch(said, /online/i, JSON.stringify(x));
     assert.notEqual(c, "on", JSON.stringify(x));
   }
-  P.setD({ ...known, agents: [{ name: "b.example.com", ...not[6] }] });
   assert.deepEqual([...P.status(not[4])], ["warn", "State unknown", "it may be blocked", "it hasn't said it"]);
-  assert.deepEqual([...P.status(not[6])], ["warn", "Certificate expired", null]);
-  for (const typed of ["certificate expires", "expired"]) assert.equal(P.matching(P.words(typed), () => {}).length, 1, typed); // one word finds both
 });
 
 test("a tile says that its member's state is unknown, also where a turn stands in the status's place", () => {
@@ -528,8 +525,9 @@ test("the page's words have the server's limits", () => {
 test("each way to the guide leads to a place that is there, by the name that it has", () => {
   const root = __dirname + "/../../", src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), guide = fs.readFileSync(root + "website/index.html", "utf8");
   const ways = [...new Set([...src.matchAll(/guideA\("([^"]+)", "([^"]+)"\)/g)].map((m) => m[1] + "|" + m[2]))].map((x) => x.split("|"));
-  assert.deepEqual(ways.map(([id]) => id).sort(), ["certificates", "failures", "lease-rules", "reboots", "replace-ca"]);
-  assert.equal(ways.length, [...src.matchAll(/guideA\("/g)].length - 2); // two of them twice, and none with words of its own
+  assert.deepEqual(ways.map(([id]) => id).sort(), ["failures", "keys", "lease-rules", "reboots"]);
+  assert.equal(new Set(ways.map(([id]) => id)).size, ways.length); // one name each
+  assert.equal([...src.matchAll(/guideA\("[^"]+", "[^"]+"\)/g)].length, [...src.matchAll(/guideA\("/g)].length); // and none with words of its own
   for (const [id, name] of ways) {
     const at = guide.split(`id="${id}"`);
     assert.equal(at.length, 2, id);
@@ -611,8 +609,21 @@ test("a status says what somebody needs to know next, and its note what to do", 
   for (const x of [goes("patch"), goes("patch", "patch"), goes("patch", "patch", "reboot")]) assert.match(x, /asked for it\. patch #12, which runs now, can do it\. Guide/);
   for (const x of [goes("patch", "patch", "reboot", "check"), goes("find-updates", "find")]) assert.match(x, /asked for it\. The next run of patch or reboot can do it\. Guide/); // that step is behind it, or it has none
 
-  for (const [use, end] of [["connection", /it can't connect.* Guide: Certificates$/], ["lease", /refuse its lease messages.* Guide: Certificates$/], ["ca", /no agent can connect\. Guide: Replacing the CA$/]]) assert.match(says(b({ group: "lb", expires: { use, until: t } })), end);
-  assert.match(says(b({ expires: { use: "lease", until: t } })), /^Its certificate for lease messages expired, on \S.*\d\. +Guide/); // nobody refuses it anything
+  // Why it isn't let in, and that somebody else tries with its name.
+  const refused = { name: "a.example.com", from: "192.0.2.7", why: "the list of machines has another key for it", at: t, times: 3 };
+  assert.match(says(b({ status: "lost", lost_since: t, connected: false, refused })), /^No connection for \S+.*\n?The server refused it, or somebody with its name .* ago, from 192\.0\.2\.7: the list of machines has another key for it\. Guide: Keys$/s);
+  assert.match(says(b({ status: "lost", lost_since: t, connected: false })), /Check its network/);
+  assert.match(says(b({ refused })), /^The server refused somebody with its name .* from 192\.0\.2\.7: /);
+  assert.equal(P.notesOf(b({ refused }))[0].className, "note warn");
+  assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true })), /The server's list of machines has no key for it, so it can't connect\. Guide: Keys$/);
+  assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true, refused })), /so it can't connect\. Somebody with its name was last refused .* ago, from 192\.0\.2\.7\. Guide: Keys$/);
+
+  // Whether a group's configs differ, or its members' keys for each other.
+  const says2 = (g) => { P.setD({ ...known, agents: [b({ differs_in: "lb" })], groups: [{ name: "lb", members: ["a.example.com", "b.example.com"], ...g }] }); return says(b({ differs_in: "lb" })); };
+  const same = (agent, more) => ({ agent, group: "lb", members: ["a.example.com", "b.example.com"], peer_check: ["x"], ...more });
+  assert.match(says2({ keys_differ: ["b.example.com"], differ: [same("a.example.com"), same("b.example.com")] }), /have different keys for b\. None of them can take the lease/);
+  for (const more of [{ members: ["b.example.com"] }, { peer_check: ["y"] }, { group: undefined }, { shared_check: ["z"] }]) assert.match(says2({ keys_differ: ["b.example.com"], differ: [same("a.example.com"), same("b.example.com", more)] }), /have different configs\./);
+  P.setD({ ...known, agents: [blocked] });
   assert.match(says(b({ differs_in: "lb" })), /Guide: How the lease works$/);
   assert.match(says(b({ differs_in: "lb", outside: true })), /Guide: How the lease works$/);
 });

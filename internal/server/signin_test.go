@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -21,6 +22,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -294,6 +296,49 @@ func TestFollowEndsWithTheSession(t *testing.T) {
 }
 
 // The people port shows people.tls's certificate, and the one that replaces it, and keeps it when the new files are bad.
+// Without a certificate of its own the people port shows the server's key: the kind that Upkeep's programs know, or the other one to a program
+// that can't check that.
+func TestPeopleKey(t *testing.T) {
+	w := newWorld(t, "a.example.com")
+	srv, err := New(w.cfg, w.machine(), w.clock, testLog(w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		can  []tls.SignatureScheme
+		want any
+	}{
+		"Upkeep's own, or a new browser": {[]tls.SignatureScheme{tls.ECDSAWithP384AndSHA384, tls.MLDSA87}, (*mldsa.PublicKey)(nil)},
+		"an older program":               {[]tls.SignatureScheme{tls.ECDSAWithP256AndSHA256, tls.ECDSAWithP384AndSHA384, tls.PSSWithSHA256}, (*ecdsa.PublicKey)(nil)},
+	} {
+		got, err := srv.peopleCertificate(&tls.ClientHelloInfo{SupportedVersions: []uint16{tls.VersionTLS13}, SignatureSchemes: c.can,
+			SupportedCurves: []tls.CurveID{tls.X25519, tls.CurveP384}})
+		if err != nil || reflect.TypeOf(got.Leaf.PublicKey) != reflect.TypeOf(c.want) {
+			t.Errorf("%s: %T, %v", name, got.Leaf.PublicKey, err)
+		}
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- srv.ServePeople(ctx, l) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	for v, ok := range map[uint16]bool{tls.VersionTLS12: false, tls.VersionTLS13: true} {
+		conn, err := tls.Dial("tcp", l.Addr().String(), &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: v, InsecureSkipVerify: true})
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", tls.VersionName(v), err)
+		}
+		if err == nil {
+			conn.Close()
+		}
+	}
+}
+
 func TestPeopleCertificate(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	from := -time.Hour
@@ -317,7 +362,7 @@ func TestPeopleCertificate(t *testing.T) {
 		SignIn: &SignIn{Issuer: "https://auth.example.com", ClientID: "upkeep", ClientSecretFile: w.path("sign-in.secret"), URL: "https://upkeep.example.com",
 			GroupsClaim: "groups", Roles: Roles{Viewer: []string{"staff"}}}}
 	w.write("sign-in.secret", []byte("s3cret\n"))
-	srv, err := New(w.cfg, w.files(), testLog(w))
+	srv, err := New(w.cfg, w.machine(), w.clock, testLog(w))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,11 +389,11 @@ func TestPeopleCertificate(t *testing.T) {
 	if !shown().Equal(first) {
 		t.Fatal("not people.tls's certificate")
 	}
-	if !strings.Contains(string(srv.metrics()), `upkeep_certificate_expiry_timestamp_seconds{use="people"} `+promtext.Seconds(first.NotAfter)) {
+	if !strings.Contains(string(srv.metrics()), `upkeep_server_people_certificate_expiry_timestamp_seconds{server="upkeep.example.com"} `+promtext.Seconds(first.NotAfter)) {
 		t.Errorf("metrics: %s", srv.metrics())
 	}
 	renewed := issue(90)
-	srv.look() // as every 30 seconds
+	srv.lookPeople() // as every 30 seconds
 	if !shown().Equal(renewed) {
 		t.Error("the renewed certificate isn't shown")
 	}
@@ -356,13 +401,13 @@ func TestPeopleCertificate(t *testing.T) {
 	// One that is good only from a minute later is taken when its time comes, without another change to the files.
 	from = time.Minute
 	soon := issue(60)
-	srv.look() // as every 30 seconds
+	srv.lookPeople() // as every 30 seconds
 	if !shown().Equal(renewed) {
 		t.Error("a certificate that isn't good yet replaced the one it had")
 	}
 	w.expectLog(`msg="people.tls changed to a certificate that is good only from`)
 	w.wait(2 * time.Minute)
-	srv.look() // as every 30 seconds
+	srv.lookPeople() // as every 30 seconds
 	if !shown().Equal(soon) {
 		t.Error("the certificate isn't taken when its time comes")
 	}
@@ -370,7 +415,7 @@ func TestPeopleCertificate(t *testing.T) {
 	renewed = soon
 	w.write("people.key", []byte("not a key\n"))
 	changed(w, "people.key")
-	srv.look() // as every 30 seconds
+	srv.lookPeople() // as every 30 seconds
 	if !shown().Equal(renewed) {
 		t.Error("a bad key replaced the certificate")
 	}
@@ -379,17 +424,17 @@ func TestPeopleCertificate(t *testing.T) {
 	// check-config says when it isn't for the page's address, or is near its end, and refuses one that has expired.
 	issue(10)
 	w.cfg.People.SignIn.URL = "https://page.example.com"
-	_, warnings, _ := Check(w.cfg, w.files())
+	_, warnings := Check(w.cfg, w.files(), w.clock())
 	if !strings.Contains(strings.Join(warnings, "\n"), "isn't for page.example.com") || !strings.Contains(strings.Join(warnings, "\n"), "people.tls.cert: "+w.path("people.pem")+" expires on") {
 		t.Errorf("warnings: %v", warnings)
 	}
 	// One that has expired is a warning, and the server starts with it all the same: only browsers use it.
 	issue(-1)
-	problems, warnings, _ := Check(w.cfg, w.files())
+	problems, warnings := Check(w.cfg, w.files(), w.clock())
 	if len(problems) != 0 || !strings.Contains(strings.Join(warnings, "\n"), "people.tls.cert: "+w.path("people.pem")+": it expired on") {
 		t.Errorf("problems: %v; warnings: %v", problems, warnings)
 	}
-	if _, err := New(w.cfg, w.files(), testLog(w)); err != nil {
+	if _, err := New(w.cfg, w.machine(), w.clock, testLog(w)); err != nil {
 		t.Errorf("an expired people.tls: %v", err)
 	}
 	w.expectLog(`level=ERROR msg="people.tls.cert: it expired on`)
@@ -405,7 +450,7 @@ func TestPeopleCertificate(t *testing.T) {
 		{"[::1]:9443", "https://upkeep.example.com", ""},
 	} {
 		w.cfg.People.Listen, w.cfg.People.SignIn.URL = c.listen, c.url
-		_, warnings, _ := Check(w.cfg, w.files())
+		_, warnings := Check(w.cfg, w.files(), w.clock())
 		if got := strings.Join(warnings, "\n"); c.want == "" && strings.Contains(got, "people.sign_in.url") || !strings.Contains(got, c.want) {
 			t.Errorf("%s, and the page at %s: %q, want %q", c.listen, c.url, got, c.want)
 		}

@@ -29,7 +29,7 @@ small,.mu{color:var(--mu);font-size:13.5px}.dom{color:var(--mu);font-weight:500}
 .rail nav a[aria-current]{background:#2b3136;color:#fff}
 .rail nav i{font-style:normal;margin-left:auto;font-size:13px;font-variant-numeric:tabular-nums;background:#ff8270;color:#14171a;border-radius:99px;padding:0 7px;font-weight:800}.rail nav i:empty{display:none}
 .foot{margin-top:auto;display:flex;flex-direction:column;gap:2px;font-size:13.5px}.foot a,.foot button,.foot span{display:block;padding:6px 10px;border-radius:8px;text-align:left;background:none;border:0;color:#a9b1b7;overflow-wrap:anywhere}
-.foot button{width:100%}.foot a:hover,.foot button:hover{color:#fff;background:#23282d;text-decoration:none}.foot .ic{width:12px;height:12px;margin-right:4px;color:#55c88a}
+.foot button{width:100%}.foot a:hover,.foot button:hover{color:#fff;background:#23282d;text-decoration:none}.foot .ic{width:12px;height:12px;margin-right:4px;color:#55c88a}.foot .ic.bad{color:#ff8270}.foot .ic.warn{color:#ecb34f}
 .stale{margin:auto 0 6px;padding:7px 10px;border-radius:8px;background:#ecb34f;color:#14171a;font-size:13px;font-weight:700}
 .stale:not([hidden])+.foot{margin-top:0}.stale:not([hidden])+.foot #up{display:none}
 /* the page */

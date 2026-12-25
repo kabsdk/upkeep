@@ -5,15 +5,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/link"
 )
 
 // An upkeep-connect that reads nothing and says nothing holds nobody up: neither the engine, which sends and asks, nor the
 // next upkeep-connect.
 func TestWireSilentPeer(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	a := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	a, b := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com")
 	w := newWired(t, a, "upkeep.example.com:8443")
 	f := dialWire(t, w.path)
 	f.read()
@@ -21,7 +20,7 @@ func TestWireSilentPeer(t *testing.T) {
 	eventually(t, "connected", func() bool { return w.Down() == "" })
 	start := time.Now()
 	for range 2 * wireQueue {
-		w.Send(ask(a.name, "b.example.com"))
+		w.Send(a.ask(b))
 		w.post(link.Msg{Runs: &link.Runs{Run: "patch-1", First: 1, Msgs: []link.RunMsg{{Text: strings.Repeat("x", 1000)}}}})
 		w.Connection()
 	}
@@ -36,8 +35,8 @@ func TestWireSilentPeer(t *testing.T) {
 
 // And the agent ends its connection once a write has waited for wireWrite.
 func TestWireEndsSilentPeer(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	a := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	a := newMember(t, k, "a.example.com")
 	w := newWired(t, a, "upkeep.example.com:8443")
 	f := dialWire(t, w.path)
 	f.read()
@@ -58,8 +57,8 @@ func TestWireEndsSilentPeer(t *testing.T) {
 // A line that is written as the protocol writes it, but is of a kind for the other end, or longer than the agent takes, ends
 // the connection too.
 func TestWireRefusesWellWritten(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	w := newWired(t, newMember(t, ca, "a.example.com"), "upkeep.example.com:8443")
+	k := newKnown(t)
+	w := newWired(t, newMember(t, k, "a.example.com"), "upkeep.example.com:8443")
 	for name, m := range map[string]link.Msg{
 		"settings":  {Settings: &link.Settings{Name: "x"}},
 		"an answer": {Answer: &link.Answer{Seq: 1, Job: "patch"}},

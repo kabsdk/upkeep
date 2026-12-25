@@ -40,6 +40,15 @@ func (h Hash) String() string { return hashStart + base64.StdEncoding.EncodeToSt
 // Short is the beginning of a hash, for people to compare. Nothing is decided by it.
 func (h Hash) Short() string { return h.String()[:len(hashStart)+8] + "…" }
 
+// MarshalText and UnmarshalText are for the files and messages that have a hash.
+func (h Hash) MarshalText() ([]byte, error) { return []byte(h.String()), nil }
+
+// UnmarshalText reads what MarshalText wrote.
+func (h *Hash) UnmarshalText(b []byte) (err error) {
+	*h, err = ParseHash(string(b))
+	return err
+}
+
 // ParseHash reads a hash as String writes it, and no other spelling of it.
 func ParseHash(s string) (h Hash, err error) {
 	switch b, err := base64.StdEncoding.Strict().DecodeString(strings.TrimPrefix(s, hashStart)); {

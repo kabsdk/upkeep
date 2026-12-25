@@ -22,11 +22,12 @@ this sound" is no evidence. `docs/decisions.md` tells you what was intended. You
   network but `upkeep-metrics`. It dials the server and passes messages between the server and the agent over a local socket.
 - **`upkeep-metrics`** answers Prometheus on an agent's machine, once somebody has enabled its socket, and `upkeep-server metrics` on the
   server's. Each has a user of its own, gets its port from systemd, and can read one file.
-- One **server** (`upkeep-server`) knows the list of agents, runs the schedules, and keeps the output in SQLite. It asks an
+- One **server** (`upkeep-server`) has the list of machines, runs the schedules, and keeps the output in SQLite. It asks an
   agent to start a job **by name**. It can't send a command, an argument, a file or a variable.
 - People use a **web page** (OIDC, with a second factor before a change), **`upkeepctl`**, or the **HTTP API** with a token.
   Root on the server's machine needs none of them: there `upkeepctl` asks over a local socket, as an admin.
-- **`upkeep-ca`** signs the certificates, on a machine of whoever deploys. The server never has the CA's key.
+- **Each machine has one key,** and a file, `/etc/upkeep/machines`, with whose keys count for it: the server's has every agent's, and an agent's has the server's and
+  those of its group. Whoever deploys carries the lines from machine to machine. There is no CA, and the server never tells one member another's key.
 - **Groups and the lease.** Machines that mustn't be down together form a group. Before a step that takes a machine down, its
   agent needs a signed yes from every other member: the *lease*. The server passes these messages on and can't make
   one. A member keeps the lease until its own closing check has passed. If the check fails, the agent is *blocked*, and only
@@ -44,8 +45,8 @@ each one could do at most, if the design holds. Compare it with the code: is eac
 |---|---|---|
 | Somebody on the network | Can reach both ports of the server, and read, change, delay and drop traffic | Keep things from working |
 | A compromised server | The server's user or root on it, its key, its database and all connections | Start the jobs that each agent's config allows, when and as often as it allows. Abort runs before their point of no return. Withhold or reorder messages. Read all output and every agent's config. **Never** run anything else, give two members the lease, or end a lease |
-| A compromised agent | Root on that machine, and both its keys | Lie about that machine. Keep its group from getting the lease. **Never** touch another agent, another agent's runs, the page of whoever looks at it, or the server's availability |
-| A compromised `upkeep-connect` | That user, on one machine | What a compromised server can do to that one agent, and use that agent's connection |
+| A compromised agent | Root on that machine, and its key | Lie about that machine. Keep its group from getting the lease. **Never** touch another agent, another agent's runs, the page of whoever looks at it, or the server's availability |
+| A compromised `upkeep-connect` | That user, on one machine, and signatures of root's process for a client's handshake, for as long as they are in there | What a compromised server can do to that one agent, and use that agent's connection. **Never** say yes to a lease, nor connect once they are out and the agent has connected again |
 | A compromised `upkeep-metrics`, or the server's | That user, on one machine | Say something else than the metrics to Prometheus, so that no alert comes. Read what whoever reaches the port can read. Write a few lines to the journal, and have the kernel write some 50 KB when they use up the service's memory. That ends it, so they have to break in again, 5 seconds later at the earliest |
 | Whoever reaches the metrics' port: a user of the machine, or who the firewall lets in | One machine's metrics | Read them, as there is no sign-in: names, versions, times and states. With very many connections, keep Prometheus from them |
 | A local user without privileges | A shell on an agent's or the server's machine | Nothing but the row above, fill the machine's journal, as any program that logs can, and take the metrics' port while it is closed: before it is enabled, or in the moment when root restarts its socket. Then the socket fails, and `check-config` says so |
@@ -53,7 +54,7 @@ each one could do at most, if the design holds. Compare it with the code: is eac
 | A malicious web page, open in that person's browser | Their browser | Nothing |
 | Whoever reads an old backup, a log or a process list | Those | No key, token or password that Upkeep put there |
 
-**Trusted:** root on a machine, for that machine; whoever writes the agents' files and holds the CA's key; the OIDC provider,
+**Trusted:** root on a machine, for that machine; whoever writes the machines' files, the lists of keys among them; the OIDC provider,
 for who somebody is.
 
 ## The claims
@@ -63,13 +64,14 @@ argument, path or environment variable of a job, beyond the choice of a job that
 Start at `internal/agent/wire.go`, `internal/jobs/request.go`, `internal/jobs/run.go` and `internal/runner/unit.go`.
 
 **2. The agent checks all that the server sends,** as the server may be compromised. Whatever arrives, the root process doesn't
-crash, hang, fill the disk or use up memory, doesn't trust another certificate, doesn't accept an old request again, and starts no
+crash, hang, fill the disk or use up memory, doesn't believe another key, doesn't accept an old request again, and starts no
 job outside its `remote_limit`.
-Start at `internal/link/link.go`, `internal/agent/wire.go`, `internal/agent/outbox.go`, `internal/jobs/remote.go` and `internal/identity/`.
+Start at `internal/link/link.go`, `internal/agent/wire.go`, `internal/agent/outbox.go`, `internal/jobs/remote.go` and `internal/setup/identity.go`.
 
 **3. A compromised `upkeep-connect` doesn't lead to root.** It has no more rights than it needs. Read how the socket is made, its
-permissions, how the agent checks who is at the other end, and what it does with a peer that sends something malformed or nothing.
-Start at `internal/link/link.go`, `internal/connect/connect.go` and `dist/systemd/`. The units' sandboxes are there too: is each as
+permissions, how the agent checks who is at the other end, and what it does with a peer that sends something malformed or nothing. Root's process signs for its
+connection: can anything else be made of such a signature?
+Start at `internal/link/link.go`, `internal/connect/connect.go`, `internal/keys/handshake.go` and `dist/systemd/`. The units' sandboxes are there too: is each as
 tight as it can be? The agent's own unit has nearly none, because of what it starts. Is that reason good enough?
 
 **3b. Nor does a compromised `upkeep-metrics`.** It reaches nothing: no file but the metrics, no service of the machine, no other machine, and
@@ -80,6 +82,9 @@ Start at `internal/scrape/` and `dist/systemd/upkeep-metrics.service`.
 the page shows them as text and never as markup, the audit log says who really did it, and no agent can use so much of the server
 that the others go without: many connections, very large or endless runs, a machine that says over and over that it was rebuilt.
 Start at `internal/server/server.go`, `runs.go`, `aside.go`, `facts.go`, `find.go`, `sqlstore.go` and `page/page.js`.
+
+**4b. Nobody connects, or stays connected, whose name and key aren't together in the server's list,** or who is quarantined. A key that was only shown counts for nothing.
+Start at `internal/server/connection.go`, `internal/server/list.go` and `internal/machines/`.
 
 **5. Nobody changes anything without the right role.** Every endpoint checks it. The server checks the second factor, not the
 page. A request that another site makes in somebody's browser does nothing. An API token is accepted only where it should be.
@@ -97,7 +102,7 @@ What `upkeepctl` keeps goes to no other server. Start at `internal/server/cli.go
 writes or runs: the config and the command files that it names, `/run/upkeep`, `/var/lib/upkeep`, the metrics file, and
 `upkeep-server backup` and `restore`, which root runs and which work on files of the server's own user.
 Start at `internal/agentconfig/files.go`, `internal/agent/socket.go`, `internal/agent/metrics.go`, `internal/durable/`,
-`cmd/upkeep-server/backup.go` and `cmd/upkeep-server/certificates.go`. The server's socket for root lets in root alone, and root's
+`cmd/upkeep-server/backup.go` and `internal/setup/setup.go`, which makes the keys and writes the list. The server's socket for root lets in root alone, and root's
 `upkeepctl` believes no other program there: `internal/local/`, `internal/server/root.go` and `cmd/upkeepctl/root.go`.
 
 **9. Secrets stay where they belong.** No key, token, code, cookie or password reaches a log, an argument, an error text, a
@@ -106,7 +111,7 @@ metric, the API, the page or a file that others can read.
 **10. Everything that somebody did is recorded,** with who and why, on the server and on the machine, and under the right name.
 
 **11. The server can't give the lease to two members, or end one,** also when it is compromised, and no member can answer for another.
-Start at `internal/lease/seal.go`, `internal/lease/lease.go`, `internal/identity/signed.go` and `internal/jobs/hand.go`.
+Start at `internal/lease/seal.go`, `internal/lease/lease.go`, `internal/sealed/sealed.go` and `internal/jobs/hand.go`.
 
 ## What is known, and was accepted
 
@@ -114,7 +119,10 @@ You needn't report these. If you think that one of them is a mistake, say so onc
 
 - There is one server and no high availability. While it is down, nothing new starts.
 - Whoever takes over the server can start the configured jobs at a bad moment, reads all output, and can let nothing run.
-- Root on one member of a group can keep the whole group from getting the lease, until its certificates are revoked.
+- Root on one member of a group can keep the whole group from getting the lease, until it is out of the group.
+- A stolen key works until somebody replaces it: no key ends by itself. And a copy of an old list lets an old key in again.
+- Whoever has the server's key, and can answer at its address, is the server for the agents.
+- Whoever has the same address as some agents, as behind NAT, can keep those from connecting with many handshakes that they don't finish: one address has a quarter of the places for such.
 - A script that prints a password has put it on the server for a year.
 - An API token has no second factor. It has a role and an end, and its SHA-256 is in the server's config.
 - The packages aren't signed, and there is no repository for them yet.

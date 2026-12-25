@@ -24,20 +24,17 @@ func signIn(stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "upkeepctl sign-in:", err)
 		return 1
 	}
-	base, _, err := address()
-	if err == nil && base == "" {
+	at, _, err := theServer()
+	if err == nil && at.base == "" {
 		if err = noServer(isSocket(socket)); isRoot() && isSocket(socket) {
 			err = errors.New("root needs no sign-in for the server on this machine: sudo upkeepctl agents. To sign in to another one, " + nameServer)
 		}
-	}
-	var c *client
-	if err == nil {
-		c, err = connect(base)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "upkeepctl:", err)
 		return 2
 	}
+	c := connect(at)
 	file := home("session")
 	if file == "" {
 		return failed(errors.New("you have no home directory to keep the sign-in in"))
@@ -69,14 +66,14 @@ func signIn(stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return failed(err)
 	}
-	if err := keep(file, session{c.base, who.Token}); err != nil {
+	if err := keep(file, session{at.String(), who.Token}); err != nil {
 		return failed(err)
 	}
 	fmt.Fprintf(stdout, "Signed in as %s, %s, until %s or until you sign out of the page.\n", who.Name, who.Role, time.UnixMilli(who.Until).Local().Format("2006-01-02 15:04"))
 	// Whose name the log then has must be no surprise.
 	if t := os.Getenv("UPKEEP_TOKEN_FILE"); t != "" {
 		fmt.Fprintf(stdout, "But UPKEEP_TOKEN_FILE is set here, so upkeepctl uses the API token in %s until you unset it.\n", t)
-	} else if usual, _ := usualServer(); usual == c.base && isThere(home("token")) {
+	} else if usual, _ := usualServer(); usual == at && isThere(home("token")) {
 		fmt.Fprintf(stdout, "Until upkeepctl sign-out it uses this, and not the API token in %s. A script that needs that one sets UPKEEP_TOKEN_FILE.\n", home("token"))
 	}
 	return 0
@@ -119,7 +116,7 @@ func notEOF(err error) error {
 
 // session is a sign-in as upkeepctl keeps it. It names its server, so that no other one is ever sent it.
 type session struct {
-	Server string `json:"server"`
+	Server string `json:"server"` // as in ~/.config/upkeep/server
 	Token  string `json:"token"`
 }
 
@@ -157,11 +154,14 @@ func signOut(stdout, stderr io.Writer) int {
 		return 0
 	}
 	s, err := readSession(file)
-	var c *client
-	if err == nil {
-		c, err = connect(s.Server)
+	var at address
+	if left, _ := ownCA(); err == nil && left != "" && !strings.Contains(s.Server, " ") {
+		err = errors.New(left + ", and upkeepctl doesn't go by it any more")
+	} else if err == nil {
+		at, err = readAddress(file, s.Server)
 	}
 	if err == nil {
+		c := connect(at)
 		c.mine, c.token = true, s.Token
 		var resp *http.Response
 		if resp, err = c.do(http.MethodPost, "/api/v1/sign-out", nil); err == nil {

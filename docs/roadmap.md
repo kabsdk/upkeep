@@ -75,7 +75,8 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 39 | After the last check | The guide has one example from the first page to the last, the parts of Upkeep as a picture, and nothing above its introduction. People reach the server on 9443, and it has no right to open a port below 1024 (decision 78) |
 | 40 | Root on the server | `sudo upkeepctl` on the server's machine asks that server as an admin, without an address, a token or `people` in `server.yaml`, and the record says who it was. The usual token goes to the usual server alone (decision 79) |
 | 41 | One command on an agent's machine | `upkeep` has every command, `check-config` and `certificates` too. `upkeep-agent` goes on working. `upkeep-connect` and `upkeep-metrics`, which nobody types, aren't among the commands any more (decision 80) |
-| 42 | The key and the list | Each machine makes one key, and `/etc/upkeep/machines` says whose keys count: `key` and `add` on both sides, and what `check-config` says about them. Not in use yet (decision 81) |
+| 42 | The key and the list | Each machine makes one key, and `/etc/upkeep/machines` says whose keys count: `key` and `add` on both sides, and what `check-config` says about them (decision 81) |
+| 43 | No certificates | The connection and the lease messages go by those keys, `upkeep-connect` has none, and whoever is put out is out on the spot. `upkeep-ca`, the CA and its CRL are gone (decision 82) |
 
 ## Found on 21 December 2026
 
@@ -95,7 +96,7 @@ vulnerabilities, in the order to do them.
 5. **Backing up the Upkeep server.** Built ([decision 53](decisions.md)): `upkeep-server backup` and
    `restore`, and how to move the server. The lab's server is backed up every night since
    the same day.
-6. **The documentation site.** Built: its Status, the API, and how to replace the CA.
+6. **The documentation site.** Built: its Status and the API.
 7. **`upkeepctl` took an API token only.** Built ([decision 54](decisions.md)): signing in with a
    code from the page.
 8. **A review by somebody else.** Nearly every review so far was made by Claude. Before others run

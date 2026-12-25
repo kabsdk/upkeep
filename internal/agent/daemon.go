@@ -20,6 +20,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
+	"github.com/kabsdk/upkeep/internal/setup"
 	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
 )
@@ -48,15 +49,14 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	files := []file{{path: agentconfig.DefaultPath, sum: r.Sum}}
-	id, tls := r.Identity, r.Config.TLS
-	for _, x := range []struct {
-		path string
-		data []byte
-	}{{tls.CA, id.CAFile}, {tls.CRL, id.CRLFile}, {tls.Cert, id.Connection.CertData}, {tls.Key, id.Connection.KeyData},
-		{tls.LeaseCert, id.Lease.CertData}, {tls.LeaseKey, id.Lease.KeyData}} {
-		files = append(files, asRead(x.path, x.data))
+	machine := setup.Agent()
+	id := machine.Identity(r.Config.AgentName)
+	r.Config.Keys = id.Agents()
+	warnings, _ := machine.Check()
+	for _, w := range warnings {
+		log.Warn(w)
 	}
+	files := []file{{path: agentconfig.DefaultPath, sum: r.Sum}, asRead(machine.AgentKey, id.KeyData)}
 	service, old, err := runner.Service(ctx)
 	if err != nil {
 		log.Warn("can't tell whether systemd has read the agent's service file since it changed", "error", err)
@@ -66,15 +66,15 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	w := newWire(r.Config, r.Identity, strings.TrimSpace(string(boot)), log, time.Now)
+	w := newWire(r.Config, id, strings.TrimSpace(string(boot)), log, time.Now)
 	ctx, stop := context.WithCancel(ctx)
 	h := new(hub)
 	var e *jobs.Engine
-	m := newMetrics(r.Config, r.Identity, log, func() jobs.Gauges { return e.Gauges() }, w)
+	m := newMetrics(r.Config, log, func() jobs.Gauges { return e.Gauges() }, w)
 	h.changed = m.changed
 	o := newOutbox(agentconfig.RunsDir, r.Config, log, w.post)
 	o.load()
-	rep := newReporter(r.Identity, func() jobs.State { return e.State() }, w.mineNow, w.post)
+	rep := newReporter(func() jobs.State { return e.State() }, w.noLease, w.post)
 	e, err = jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, watchers{h, o, rep}, w)
 	if err != nil {
 		stop()
@@ -137,7 +137,16 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		w.Connection()
 		o.waiting()
 	}, log)
-	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper, w.changed), connection: w.Connection,
+	more := func() (all []string) {
+		if listChanged(machine, r.Config, id) {
+			all = append(all, machine.List)
+		}
+		if why := w.changed(); why != "" {
+			all = append(all, why)
+		}
+		return all
+	}
+	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper, more), connection: w.Connection,
 		noMetrics: m.why}
 	err = s.serve(ctx, l)
 	log.Info("the agent stops")
@@ -177,6 +186,13 @@ func serviceFiles(dirs []string, used string, old, unsure bool) []file {
 	return append(files, f)
 }
 
+// listChanged says whether the list of machines says something else now of those whom the agent goes by. All machines may have the same list, so
+// its other lines come and go without a restart.
+func listChanged(m setup.Machine, cfg *agentconfig.Config, was setup.Identity) bool {
+	uses := func(id setup.Identity) string { return id.Uses(cfg.UpkeepServer.Name, others(cfg)) }
+	return uses(m.Identity(cfg.AgentName)) != uses(was)
+}
+
 // file is one that the agent started with, as it was then.
 type file struct {
 	path    string
@@ -198,8 +214,8 @@ func asRead(path string, data []byte) file {
 }
 
 // changes looks which files and whether the program are no longer what the agent started with, and says what to do. more
-// says what else changed, or "".
-func changes(files []file, program os.FileInfo, path string, more func() string) func() string {
+// says what else changed.
+func changes(files []file, program os.FileInfo, path string, more func() []string) func() string {
 	return func() string {
 		var all []string
 		reload := ""
@@ -215,9 +231,7 @@ func changes(files []file, program os.FileInfo, path string, more func() string)
 		if fi, err := os.Stat(path); err != nil || !os.SameFile(fi, program) {
 			all = append(all, path)
 		}
-		if m := more(); m != "" {
-			all = append(all, m)
-		}
+		all = append(all, more()...)
 		if len(all) == 0 {
 			return ""
 		}

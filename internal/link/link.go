@@ -12,6 +12,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/sealed"
 )
 
@@ -21,11 +22,11 @@ const (
 	User   = "upkeep-connect"
 )
 
-// The longest line that each end reads. The agent's settings carry the CA's certificates and the CRL, so upkeep-connect
-// takes more than the agent does.
+// The longest line that each end reads. The agent's settings carry its config, so upkeep-connect takes more than the
+// agent does.
 const (
 	ToAgent   = 256 << 10
-	ToConnect = 4 << 20
+	ToConnect = 1 << 20
 )
 
 // Msg is one line. Exactly one of its fields is set.
@@ -36,9 +37,24 @@ type Msg struct {
 	Request  *Request  `json:"request,omitempty"`  // to the agent: run a job
 	Abort    *Abort    `json:"abort,omitempty"`    // to the agent: abort a run
 	Ack      *Ack      `json:"ack,omitempty"`      // to the agent: the server has a run's messages up to here
+	Sign     *Sign     `json:"sign,omitempty"`     // to the agent: sign a handshake with the Upkeep server
+	Signed   *Signed   `json:"signed,omitempty"`   // to upkeep-connect: the signature
 	Answer   *Answer   `json:"answer,omitempty"`   // to upkeep-connect: what became of a request
 	Runs     *Runs     `json:"runs,omitempty"`     // to upkeep-connect: what happened in a run
 	Status   *Status   `json:"status,omitempty"`   // to upkeep-connect: the agent's own state, for the server
+}
+
+// Sign asks the agent, which alone has the machine's key, to sign upkeep-connect's part of a TLS handshake. Hash is that of the
+// handshake so far.
+type Sign struct {
+	Hash []byte `json:"hash"`
+}
+
+// Signed is the answer, for the same Hash: the signature, or why there is none.
+type Signed struct {
+	Hash []byte `json:"hash"`
+	Sig  []byte `json:"sig,omitempty"`
+	Why  string `json:"why,omitempty"`
 }
 
 // Request asks the agent to run a job, by name, as the Upkeep server's JobRequest does. It has no field for anything
@@ -128,15 +144,13 @@ const (
 // Settings are all that upkeep-connect knows. It reads no file of Upkeep's: the agent gives it these when it connects, and
 // again when they change.
 type Settings struct {
-	Name    string `json:"name"`    // this agent's name, as in its certificate
+	Name    string `json:"name"`    // this agent's
 	BootID  string `json:"boot_id"` // the boot it is in
-	Server  string `json:"server"`  // the Upkeep server's name, as in its certificate
+	Server  string `json:"server"`  // the Upkeep server's name
 	Address string `json:"address"` // host:port to dial
-	// PEM: the connection's certificate and key, the CA's certificates, and what the CA has revoked.
-	Cert string `json:"cert"`
-	Key  string `json:"key"`
-	CA   string `json:"ca"`
-	CRL  string `json:"crl"`
+	// The certificate around this machine's public key, in DER, and the server's keys. The private key stays with the agent.
+	Certificate []byte      `json:"certificate"`
+	ServerKeys  []keys.Hash `json:"server_keys"`
 	// How often to ping the server, and how long to wait before connecting again: at random between the two, longer each
 	// time.
 	Keepalive    time.Duration `json:"keepalive"`
@@ -177,7 +191,9 @@ type AgentConfig struct {
 	File        string   `json:"file,omitempty"`
 	PeerCheck   []string `json:"peer_check,omitempty"`
 	SharedCheck []string `json:"shared_check,omitempty"`
-	FileHash    string   `json:"file_hash,omitempty"` // SHA-256 of the file as the agent read it, in hex, also of one that is too long to send
+	// The keys by which the agent knows the members, in their order, or none.
+	MemberKeys []string `json:"member_keys,omitempty"`
+	FileHash   string   `json:"file_hash,omitempty"` // SHA-256 of the file as the agent read it, in hex, also of one that is too long to send
 }
 
 // JobInfo is one of the agent's jobs, as far as the server's schedules need it.
@@ -208,18 +224,17 @@ type Lease struct {
 }
 
 // Status is what the agent says of its own state, as upkeep status does: whether it is blocked, needs a reboot, has the
-// lease or asks for it, whether it has just asked for the machine's reboot, and when its certificates expire (decision 47).
+// lease or asks for it, and whether it has just asked for the machine's reboot (decision 47).
 // Times are Unix milliseconds. upkeep-connect keeps the last one, and sends it after each Welcome of a server that takes
 // it.
 type Status struct {
-	Blocked      []Blocked   `json:"blocked,omitempty"`      // at most MaxBlocked
-	MoreBlocked  int         `json:"more_blocked,omitempty"` // how many more there are
-	Reboot       *Reboot     `json:"reboot,omitempty"`
-	Lease        *LeaseState `json:"lease,omitempty"`
-	Rebooting    int64       `json:"rebooting,omitempty"` // when the agent asked systemd for the reboot, in the run going on
-	Certificates []CertUntil `json:"certificates,omitempty"`
-	Again        []Again     `json:"again,omitempty"`    // at most MaxConfigJobs, each job once
-	NoLease      string      `json:"no_lease,omitempty"` // why no run may have the lease now
+	Blocked     []Blocked   `json:"blocked,omitempty"`      // at most MaxBlocked
+	MoreBlocked int         `json:"more_blocked,omitempty"` // how many more there are
+	Reboot      *Reboot     `json:"reboot,omitempty"`
+	Lease       *LeaseState `json:"lease,omitempty"`
+	Rebooting   int64       `json:"rebooting,omitempty"` // when the agent asked systemd for the reboot, in the run going on
+	Again       []Again     `json:"again,omitempty"`     // at most MaxConfigJobs, each job once
+	NoLease     string      `json:"no_lease,omitempty"`  // why no run may have the lease now
 }
 
 // Again is from when the agent lets the server start a job again: 0 if neither remote_limit.min_interval nor the most that it
@@ -253,12 +268,6 @@ type LeaseState struct {
 	Waits string `json:"waits,omitempty"`
 }
 
-// CertUntil is when one of the agent's certificates expires: Use is connection, lease or ca.
-type CertUntil struct {
-	Use   string `json:"use"`
-	Until int64  `json:"until"`
-}
-
 // The most a Status tells: blocked runs, of the many a machine with many jobs may have, and the bytes of a reason, which
 // the agent cuts.
 const (
@@ -266,13 +275,18 @@ const (
 	MaxStatusText = 1 << 10
 )
 
-// MaxWhy is the longest reason a State may give.
-const MaxWhy = 2 << 10
+// MaxWhy is the longest reason that a State or a Signed may give, and MaxHash the longest hash of a handshake.
+const (
+	MaxWhy  = 2 << 10
+	MaxHash = 64
+)
 
 // State says whether upkeep-connect has a stream to the Upkeep server, and if not, why.
 type State struct {
 	Up  bool   `json:"up"`
 	Why string `json:"why,omitempty"`
+	// The server ended the connection once it had seen this machine's key, and before it took a stream: most often its list hasn't got it.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // Kind is which of a Msg's fields is set.
@@ -289,6 +303,8 @@ const (
 	KindAnswer
 	KindRuns
 	KindStatus
+	KindSign
+	KindSigned
 )
 
 func (m Msg) kind() Kind {
@@ -306,7 +322,7 @@ func (m Msg) kind() Kind {
 		set  bool
 		kind Kind
 	}{{m.Request != nil, KindRequest}, {m.Abort != nil, KindAbort}, {m.Ack != nil, KindAck}, {m.Answer != nil, KindAnswer},
-		{m.Runs != nil, KindRuns}, {m.Status != nil, KindStatus}} {
+		{m.Runs != nil, KindRuns}, {m.Status != nil, KindStatus}, {m.Sign != nil, KindSign}, {m.Signed != nil, KindSigned}} {
 		if f.set {
 			k |= f.kind
 		}
@@ -394,6 +410,12 @@ func (m Msg) Check() error {
 	if a := m.Ack; a != nil && (a.Run == "" || len(a.Run) > MaxName) {
 		return errors.New("an acknowledgement without a run, or with one that is too long")
 	}
+	if s := m.Sign; s != nil && len(s.Hash) > MaxHash {
+		return errors.New("a handshake to sign with a hash that is too long")
+	}
+	if s := m.Signed; s != nil && (len(s.Hash) > MaxHash || len(s.Sig) > sealed.SigSize || len(s.Why) > MaxWhy) {
+		return errors.New("a signature with a part that is too long")
+	}
 	if s := m.Status; s != nil {
 		return s.Check()
 	}
@@ -417,13 +439,6 @@ func (s *Status) Check() error {
 	}
 	if l := s.Lease; l != nil && (l.Run == "" || len(l.Run) > MaxName || len(l.Waits) > MaxStatusText) {
 		return bad("a lease without a run, or with a part that is too long")
-	}
-	seen := map[string]bool{}
-	for _, c := range s.Certificates {
-		if c.Use != "connection" && c.Use != "lease" && c.Use != "ca" || seen[c.Use] {
-			return bad("a certificate that isn't for the connection, lease messages or the CA, or one twice")
-		}
-		seen[c.Use] = true
 	}
 	if len(s.NoLease) > MaxStatusText {
 		return bad("a reason for no lease that is too long")

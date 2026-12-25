@@ -400,7 +400,7 @@ func TestChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	one := sha256.Sum256([]byte("one"))
-	nothing := func() string { return "" }
+	nothing := func() []string { return nil }
 	c := changes([]file{{path: config, sum: one}}, fi, program, nothing)
 	says := func(got, want string) {
 		t.Helper()
@@ -427,20 +427,20 @@ func TestChanges(t *testing.T) {
 	says(changes([]file{{path: config, sum: one}, {path: service, sum: one, service: true}}, fi, program, nothing)(), // it isn't there
 		config+" and "+service+" and "+program+": sudo systemctl daemon-reload && ")
 
-	// A certificate that wasn't there when the agent started, and is now.
+	// A key that wasn't there when the agent started, and is now.
 	write(config, "one")
 	if fi, err = os.Stat(program); err != nil {
 		t.Fatal(err)
 	}
-	cert := filepath.Join(dir, "agent.pem")
-	c = changes([]file{{path: config, sum: one}, asRead(cert, nil)}, fi, program, nothing)
+	key := filepath.Join(dir, "agent.key")
+	c = changes([]file{{path: config, sum: one}, asRead(key, nil)}, fi, program, nothing)
 	says(c(), "")
-	write(cert, "one")
-	says(c(), cert+": ")
+	write(key, "one")
+	says(c(), key+": ")
 	// And what else has changed, such as the user upkeep-connect.
-	says(changes([]file{{path: config, sum: one}}, fi, program, func() string { return "the user or group upkeep-connect" })(),
+	says(changes([]file{{path: config, sum: one}}, fi, program, func() []string { return []string{"the user or group upkeep-connect"} })(),
 		"the user or group upkeep-connect: ")
-	if f := asRead(cert, nil); f.absent || f.sum != one {
+	if f := asRead(key, nil); f.absent || f.sum != one {
 		t.Fatalf("%+v", f)
 	}
 }
@@ -658,7 +658,7 @@ func TestServiceFiles(t *testing.T) {
 	}
 	says := func(files []file, want ...string) {
 		t.Helper()
-		got := changes(files, fi, program, func() string { return "" })()
+		got := changes(files, fi, program, func() []string { return nil })()
 		if len(want) == 0 && got == "" {
 			return
 		}

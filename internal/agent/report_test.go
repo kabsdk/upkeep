@@ -2,14 +2,12 @@ package agent
 
 import (
 	"net"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
@@ -39,11 +37,7 @@ func (p *posts) taken() []link.Status {
 	return append([]link.Status(nil), p.got...)
 }
 
-func usable() string { return "" }
-
 func TestReport(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	m := newMember(t, ca, "a.example.com")
 	at := time.UnixMilli(1_800_000_000_000)
 	patch15 := runner.RunID{Job: "patch", Number: 15}
 	var st jobs.State
@@ -56,9 +50,9 @@ func TestReport(t *testing.T) {
 	st.Lease = &jobs.Lease{Group: "web", Mine: &lease.Lease{Run: patch15, Since: at.Add(2 * time.Second)}, Waits: "b.example.com has it"}
 	st.Again = []jobs.Again{{Job: "look"}, {Job: "patch", From: at.Add(time.Hour), Run: patch15}}
 	var mu sync.Mutex
-	why := "the certificate has expired"
+	const why = "no key for b.example.com"
 	p := &posts{takes: true}
-	r := newReporter(m.identity(), func() jobs.State { mu.Lock(); defer mu.Unlock(); return st }, func() string { return why }, p.post)
+	r := newReporter(func() jobs.State { mu.Lock(); defer mu.Unlock(); return st }, why, p.post)
 
 	r.report()
 	got := p.taken()
@@ -83,12 +77,6 @@ func TestReport(t *testing.T) {
 	}
 	if s.NoLease != why {
 		t.Errorf("no lease: %q", s.NoLease)
-	}
-	id := m.identity()
-	want := []link.CertUntil{{Use: "connection", Until: id.Connection.Cert.NotAfter.UnixMilli()},
-		{Use: "lease", Until: id.Lease.Cert.NotAfter.UnixMilli()}, {Use: "ca", Until: id.CA.Until().UnixMilli()}}
-	if !reflect.DeepEqual(s.Certificates, want) {
-		t.Errorf("certificates: %+v", s.Certificates)
 	}
 	if err := (link.Msg{Status: &s}).Check(); err != nil {
 		t.Errorf("upkeep-connect wouldn't take it: %v", err)
@@ -150,7 +138,7 @@ func TestReport(t *testing.T) {
 // Before the first report, the reboot is noted, and the first report says it.
 func TestReportRebootFirst(t *testing.T) {
 	p := &posts{takes: true}
-	r := newReporter(newMember(t, identitytest.New("Upkeep CA"), "a.example.com").identity(), func() jobs.State { return jobs.State{} }, usable, p.post)
+	r := newReporter(func() jobs.State { return jobs.State{} }, "", p.post)
 	at := time.UnixMilli(1_800_000_000_000)
 	r.Event(jobs.Event{Run: runner.RunID{Job: "patch", Number: 1}, At: at, Reboots: true})
 	if n := len(p.taken()); n != 0 {
@@ -165,9 +153,9 @@ func TestReportRebootFirst(t *testing.T) {
 // The report goes to upkeep-connect while it isn't connected to the server too, and again after the settings to each
 // upkeep-connect that connects.
 func TestWireStatus(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	w := newWired(t, newMember(t, ca, "a.example.com"), "upkeep.example.com:8443")
-	r := newReporter(newMember(t, ca, "a.example.com").identity(), func() jobs.State { return jobs.State{} }, usable, w.post)
+	k := newKnown(t)
+	w := newWired(t, newMember(t, k, "a.example.com"), "upkeep.example.com:8443")
+	r := newReporter(func() jobs.State { return jobs.State{} }, "", w.post)
 	w.reports(func() { r.again(); r.report() })
 	for range 2 {
 		conn, err := net.Dial("unix", w.path)
@@ -178,7 +166,7 @@ func TestWireStatus(t *testing.T) {
 		if m := f.read(); m.Settings == nil {
 			t.Fatalf("first: %+v", m)
 		}
-		if m := f.read(); m.Status == nil || len(m.Status.Certificates) != 3 {
+		if m := f.read(); m.Status == nil || m.Status.Rebooting != 0 {
 			t.Fatalf("then: %+v", m)
 		}
 		if w.Down() == "" {
@@ -199,7 +187,7 @@ func TestWireStatus(t *testing.T) {
 
 // A time that the agent doesn't know is 0 in the report, which the server takes, rather than one before 1970.
 func TestReportUnknownTime(t *testing.T) {
-	r := reporter{mine: func() string { return "no certificate" }}
+	r := reporter{noLease: "no key"}
 	if s := r.build(jobs.State{NoLease: "one left"}); s.NoLease != "one left" {
 		t.Errorf("no lease: %q", s.NoLease)
 	}

@@ -74,7 +74,7 @@ func serve(ctx context.Context, socket string, again time.Duration, log *slog.Lo
 				log.Info("reached the agent")
 			}
 			said = ""
-			err = connect.Run(ctx, agent, log, time.Now)
+			err = connect.Run(ctx, agent, log)
 			if ctx.Err() != nil {
 				return
 			}

@@ -2,7 +2,7 @@
 //
 // The machine's deployment writes the file. The agent trusts it to say what each job runs, so it is read strictly: an unknown key, a
 // second document, a value that doesn't parse or a command that isn't a list is an error, never ignored. Check then
-// looks at what the values mean, and at every file a command or a key names. docs/agent.yaml is the reference.
+// looks at what the values mean, and at every file a command names. docs/agent.yaml is the reference.
 package agentconfig
 
 import (
@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/kabsdk/upkeep/internal/keys"
 )
 
 // DefaultPath is where the deployment writes the agent's config.
@@ -25,7 +27,6 @@ type Config struct {
 	Version      int             `yaml:"version"`
 	AgentName    string          `yaml:"agent_name"`
 	UpkeepServer Server          `yaml:"upkeep_server"`
-	TLS          TLS             `yaml:"tls"`
 	Connection   Connection      `yaml:"connection"`
 	Checks       Commands        `yaml:"checks"`        // only a place for YAML anchors that several jobs use
 	CheckTimeout Duration        `yaml:"check_timeout"` // each of the group's peer and shared checks
@@ -35,24 +36,14 @@ type Config struct {
 	Group        *Group          `yaml:"group"`
 
 	Text string `yaml:"-"` // the file as it is, to show it: nothing is read from this again
+	// The keys by which this machine knows the agents, itself too. They aren't in this file: see setup.Machine.Identity.
+	Keys map[string]keys.Hash `yaml:"-"`
 }
 
 // Server is the Upkeep server the agent dials.
 type Server struct {
-	Name    string `yaml:"name"`    // the name its certificate must carry
+	Name    string `yaml:"name"`    // as in the list of machines
 	Address string `yaml:"address"` // host:port; name:8443 if left out
-}
-
-// TLS names the agent's certificate files.
-type TLS struct {
-	CA string `yaml:"ca"`
-	// The connection's. The part of the agent that talks to the network has these two, and no other.
-	Cert string `yaml:"cert"`
-	Key  string `yaml:"key"`
-	// Those that sign this machine's lease messages. They never leave the agent's root process.
-	LeaseCert string `yaml:"lease_cert"`
-	LeaseKey  string `yaml:"lease_key"`
-	CRL       string `yaml:"crl"`
 }
 
 // Connection is how the agent keeps its stream open.
@@ -242,8 +233,8 @@ type Runs struct {
 	MaxOutput Size     `yaml:"max_output"`
 }
 
-// Group is the group block, identical on every member. Its JSON is what Hash hashes: a list left out and an empty
-// one are the same.
+// Group is the group block, identical on every member. Its JSON is part of what GroupHash hashes: a list left out and an
+// empty one are the same.
 type Group struct {
 	Name        string   `yaml:"name" json:"name"`
 	Members     []string `yaml:"members" json:"members"`
@@ -351,24 +342,12 @@ const (
 	defaultBootTimeout  = 15 * time.Minute
 	defaultKeep         = 30 * 24 * time.Hour
 	defaultMaxOutput    = 5 << 20
-	defaultCA           = "/etc/upkeep/tls/ca.pem"
-	defaultCert         = "/etc/upkeep/tls/agent.pem"
-	defaultKey          = "/etc/upkeep/tls/agent.key"
-	defaultLeaseCert    = "/etc/upkeep/tls/lease.pem"
-	defaultLeaseKey     = "/etc/upkeep/tls/lease.key"
-	defaultCRL          = "/etc/upkeep/tls/crl.pem"
 )
 
 func (c *Config) applyDefaults() {
 	if c.UpkeepServer.Address == "" && c.UpkeepServer.Name != "" {
 		c.UpkeepServer.Address = c.UpkeepServer.Name + ":" + defaultPort
 	}
-	str(&c.TLS.CA, defaultCA)
-	str(&c.TLS.Cert, defaultCert)
-	str(&c.TLS.Key, defaultKey)
-	str(&c.TLS.LeaseCert, defaultLeaseCert)
-	str(&c.TLS.LeaseKey, defaultLeaseKey)
-	str(&c.TLS.CRL, defaultCRL)
 	c.Connection.Keepalive.orDefault(defaultKeepalive)
 	c.Connection.ReconnectMin.orDefault(defaultReconnectMin)
 	c.Connection.ReconnectMax.orDefault(defaultReconnectMax)
@@ -398,11 +377,5 @@ func (c *Config) applyDefaults() {
 	c.Runs.Keep.orDefault(defaultKeep)
 	if !c.Runs.MaxOutput.set {
 		c.Runs.MaxOutput = Size{Bytes: defaultMaxOutput}
-	}
-}
-
-func str(s *string, def string) {
-	if *s == "" {
-		*s = def
 	}
 }

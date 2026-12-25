@@ -4,6 +4,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+**Upgrade all machines in one go:** there are no certificates any more. Each machine has one key, and the file `/etc/upkeep/machines` says whose keys count. An agent of 0.1.0 doesn't connect to the new server, nor a new one to that of 0.1.0. The guide has
+[the steps](https://kabsdk.github.io/upkeep/#from-0-1-0), from the pause of the schedules to what can be deleted. The new programs and packages name each old setting that they find, and what to do.
+
 **Before you upgrade,** if you have the agents' metrics:
 
 1. Take `metrics:` out of each `agent.yaml` and restart the agent, which removes its file. The new agent doesn't start with a config that has it, and says so. If you upgrade
@@ -24,7 +27,7 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 **If you have a unit, a drop-in or a script of your own with `/usr/bin/upkeep-connect`:** the upgrade moves that program to `/usr/libexec/upkeep-agent/upkeep-connect`, and with the old path the agent isn't connected afterwards. Before you upgrade an agent, delete your copy
 of the unit. If you need one of your own, change its path right after the upgrade: the package says which file it is. If you copied the program to `/usr/bin` yourself, delete it there after the upgrade.
 
-**If a sudo rule allows one of the two** without saying which commands, name them in it, such as `/usr/bin/upkeep status`. `add` is to decide who may start jobs on the machine. `/usr/bin/upkeep` now has `check-config`, `certificates`, `key`, `add` and `daemon` too, and `/usr/bin/upkeep-agent` has `run`, `abort`, `unblock` and `lease`.
+**If a sudo rule allows one of the two** without saying which commands, name them in it, such as `/usr/bin/upkeep status`. `add` is to decide who may start jobs on the machine. `/usr/bin/upkeep` now has `check-config`, `key`, `add` and `daemon` too, and `/usr/bin/upkeep-agent` has `run`, `abort`, `unblock` and `lease`.
 
 **The package `upkeep-server` needs `upkeepctl` now:** on the server's machine, install both together, such as `sudo dnf install ./upkeep-server-*.rpm ./upkeepctl-*.rpm`, and leave `upkeepctl` there. Whoever removes it, removes the server.
 
@@ -32,11 +35,21 @@ of the unit. If you need one of your own, change its path right after the upgrad
   `UPKEEP_SERVER` or `~/.config/upkeep/server` counts first.
 - **`upkeepctl` sends the token in `~/.config/upkeep/token` only to the server in `~/.config/upkeep/server`.** A script that sets `UPKEEP_SERVER` to another one, or has no such file, has to set `UPKEEP_TOKEN_FILE` too, or it stops and says so. It also stops if one of the two is set and empty.
 - **Without `HOME`, as in a systemd unit, `upkeepctl` uses the account's own directory.** Until now it found no address and no token there.
-- **`key` and `add`, in `upkeep` and `upkeep-server`:** each machine's own key and a list of whose keys count, which are to take the place of the certificates. Nothing uses them yet.
+- **No certificates, no CA and no CRL.** `sudo upkeep key` and `sudo upkeep-server key` make a machine's key and print one line, which isn't secret. `add` puts it into `/etc/upkeep/machines` of those who have to know it: the server knows its agents, and an agent the server and its group. Whoever isn't
+  in the file isn't let in or believed. Taking a line out puts a machine out within 30 seconds, without a restart of the server. The last agent's line stays, with `none` in place of the hash. No key expires.
+  - **Gone:** the program and package `upkeep-ca`; `certificates` of `upkeep-agent` and `upkeep-server`; `tls` in `agent.yaml`, and `tls` and `agents` in `server.yaml`; `UPKEEP_CA` and `ca.pem` of `upkeepctl`.
+  - **`upkeepctl` elsewhere than on the server** knows the server by its hash, on the same line as the address in `~/.config/upkeep/server` or `UPKEEP_SERVER`. Without a hash, the system's CAs decide, as with `people.tls`. It stops, and sends nothing, where `UPKEEP_CA` or `ca.pem` is left and there is no hash.
+  - **A proxy and `curl`** trust the one file that `upkeep-server key --pem` prints. It has two certificates, as not every system can check the first.
+  - **`upkeep-connect` has no key any more:** root's process signs for its connection. So whoever got into it and is thrown out has nothing left.
+  - **Somebody who isn't let in is on the page and in the server's log,** by the name and address, and why. On the machine, `sudo upkeep status` says it and prints the command for the server.
+  - **Members that have different keys for one of them** give each other no lease, and the page names the one.
+  - **For Prometheus:** `upkeep_certificate_expiry_timestamp_seconds` is gone. `upkeep_server_people_certificate_expiry_timestamp_seconds` is of `people.tls`, and `UpkeepCertificateExpires` only of that one. New are `upkeep_server_list_usable` and the alert `UpkeepServerListUnusable`: the server can't use its list of machines, and goes on with the one that it had.
+  - **`upkeep-server check-config` exits 1 also** when the server couldn't start again with its key or its list, or would let nobody in. A line that isn't right is a warning.
+  - **In the API:** `certificate` and `expires` of an agent are gone, and the filter and the status that a certificate expires. New are `refused`, `no_key`, `member_keys` and `keys_differ`, and of the server `list_problem`, `list_lines`, `refused` and `people_certificate_until`.
 - **Built with Go 1.27.**
 - **`upkeep` and `upkeepctl` point to each other** when one is called with what the other takes, such as `upkeep run app01 patch`.
 - **`check-config` doesn't repeat what looks like no config,** of a file that it was given by mistake, such as a private key. Until now that ended up in the log of whatever ran it.
-- **`upkeep` has every command on an agent's machine:** `sudo upkeep check-config` and `sudo upkeep certificates` too. `upkeep-agent` takes the same ones, so scripts go on working.
+- **`upkeep` has every command on an agent's machine,** `sudo upkeep check-config` too. `upkeep-agent` takes the same ones, so scripts go on working.
 - **Prometheus scrapes each agent and the server,** and node_exporter isn't needed any more. The agent's metrics are on port 9138, and the server's on
   9139. Both are off until you enable `upkeep-metrics.socket` and `upkeep-server-metrics.socket`, and then for the machine itself alone, until you give
   them another address. What answers is a program of its own that can read the metrics and do nothing else. `upkeep status` and `check-config` say where they are.
@@ -53,7 +66,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **Schedules fits the window.** In one of 1,221 to about 1,500 px the column *Next* was cut off, and nobody could scroll to it. It was worse where the browser
   isn't in the server's time zone.
 - **The guide is more exact.** It says what "one group member at a time" covers, that `undo` takes no patch back, what the server sees of an agent's config, what the end of a run does to its
-  agent and its schedule, and what ends each kind of blocked and lost. It also says where the server's time zone comes from, and has `UPKEEP_SERVER` and `UPKEEP_CA`.
+  agent and its schedule, and what ends each kind of blocked and lost. It also says where the server's time zone comes from, and has `UPKEEP_SERVER`.
 - **The UI demo is the server's own page,** on machines that it makes up, so it shows what you get. It is in UTC, starts at 02:00 with three schedules running, and runs ten
   times as fast as the clock. Its buttons work, you can be a viewer, an operator or an admin in it, and **Break something,** at the top of the sidebar, breaks the machines so
   that you see what Upkeep does. The addresses in it are the page's, such as `#/agents/…` for `#/agent/…`.
@@ -62,7 +75,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **One word for one thing:** a schedule's run is *schedule apps #10* everywhere, also in `upkeepctl`, the server's log and an agent's, as a schedule may have its job's name. A member of a group is *Online*, which was *In service*. How far a run is counts those that
   refused, were skipped or are lost by themselves. An agent that doesn't say how it is has the status *state unknown*, also in the API and `upkeepctl agents`, where it was *online* with a note. It needs attention, as does one whose runs the server can't read.
 - **What an agent waits for stands beside its status:** the step at which it was blocked, and when it may reboot, which `upkeepctl agents` says too. Its page has the last lines that the check printed, says which jobs can do the
-  reboot and what ends with a certificate, and leads to that part of the guide. *Connection* says since when it is connected.
+  reboot, and leads to that part of the guide. *Connection* says since when it is connected.
 - **Schedules has those first that are blocked, then those that run,** then by the next start, and names the agents that didn't pass in the last run. Days are words: *Wed, Sat*.
 - **The search says what one can look for,** has a button to close it, finds *schedule apps #10*, and shows a hit in the output whole, which was cut off before the word. The chosen row stays chosen when others come
   and go above it.
@@ -144,7 +157,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **The guide shows the parts of Upkeep as a picture,** where it had a drawing made of text.
 - **The guide begins with its introduction.**
 - **The server has no right to open a port below 1024 any more,** and people reach it on 9443 (decision 78). `check-config` says when `server.yaml` has a port that the service may not open.
-- **The guide says each thing once,** such as when to restart what, what each role may do and how to revoke a certificate, and leads there from the other places. A warning is repeated where missing
+- **The guide says each thing once,** such as when to restart what, what each role may do and how to put a machine out, and leads there from the other places. A warning is repeated where missing
   it could do harm. Long paragraphs are lists or tables now.
 - **The guide has a new order:** what Upkeep is, writing jobs, groups, using it, running it, security, what to do when something fails, and a reference. Every link to a
   part of it still leads there. New are what to do when somebody has broken into the Upkeep server, step by step, and a table of the commands and their exit codes.

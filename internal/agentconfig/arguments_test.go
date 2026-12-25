@@ -26,7 +26,7 @@ func TestInterpretersArgument(t *testing.T) {
 		"#!/usr/bin/bash":                              "",
 	} {
 		m.script(checkedJob, line+"\n")
-		r := checkOn(withRun(t, "["+checkedJob+"]"), m)
+		r := Check(withRun(t, "["+checkedJob+"]"), m.files())
 		if want == "" && (!r.OK() || len(r.Warnings) > 0) || want != "" && (len(r.Problems) != 1 || !strings.Contains(r.Problems[0].Msg, want)) {
 			t.Errorf("%s: %v, %v; want %q", line, r.Problems, r.Warnings, want)
 		}
@@ -63,7 +63,7 @@ func TestArgumentThatOthersWrite(t *testing.T) {
 		"/usr/bin/play, /srv/theirs/none":          "", // the job may make it
 		"/usr/bin/play, srv/group.yml":             "",
 	} {
-		r := checkOn(withRun(t, "["+args+"]"), m)
+		r := Check(withRun(t, "["+args+"]"), m.files())
 		if !r.OK() || want == "" && len(r.Warnings) > 0 ||
 			want != "" && (len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0].Msg, want) || !strings.HasPrefix(r.Warnings[0].Msg, "others than root can write or replace ")) {
 			t.Errorf("[%s]: %v, %v; want the warning %q", args, r.Problems, r.Warnings, want)
@@ -77,7 +77,7 @@ func TestUsualNames(t *testing.T) {
 		"zsh-5.9": true, "pkexec": true, "run0": true, "fakeroot": true, "numactl": true, "nodetool": false, "shasum": false, "sha256sum": false, "phpunit": false, "ssh": false} {
 		m := machineFS()
 		m.script("/usr/bin/"+prog, "\x7fELF")
-		r := checkOn(withRun(t, "[/usr/bin/"+prog+", x]"), m)
+		r := Check(withRun(t, "[/usr/bin/"+prog+", x]"), m.files())
 		if got := len(r.Problems) == 1 && strings.Contains(r.Problems[0].Msg, "the agent can't check that"); got != refused || r.OK() == refused {
 			t.Errorf("%s: %v; want refused %v", prog, r.Problems, refused)
 		}

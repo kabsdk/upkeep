@@ -504,7 +504,7 @@ func (s *Server) apiFacts(w http.ResponseWriter, _ *http.Request, _ caller) {
 	}
 	all := FactsAnswer{map[string]map[string]map[string]string{}, map[string]map[string]map[string]FactFrom{}}
 	for a, list := range facts {
-		if !s.agents[a] {
+		if !s.list.Load().has(a) {
 			continue
 		}
 		values, from := map[string]map[string]string{}, map[string]map[string]FactFrom{}

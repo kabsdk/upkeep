@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -27,7 +29,6 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 )
 
 // provider is an OIDC provider for the tests: it says yes to whoever the test says, as it says.
@@ -46,7 +47,7 @@ type provider struct {
 type grant struct{ nonce, challenge string }
 
 func newProvider(t *testing.T) *provider {
-	p := &provider{t: t, key: identitytest.Key(), codes: map[string]grant{}}
+	p := &provider{t: t, key: must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader)), codes: map[string]grant{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		u := p.srv.URL
@@ -158,7 +159,7 @@ func newPeople(t *testing.T, agents ...string) *people {
 		{Name: "graphs", Role: "viewer", SHA256: hexSum("viewer-token-of-at-least-32-characters"), Expires: "2999-01-01"}},
 		SignIn: &SignIn{Issuer: p.srv.URL, ClientID: "upkeep", ClientSecretFile: w.path("sign-in.secret"), URL: "https://upkeep.example.com",
 			GroupsClaim: "groups", Roles: Roles{Viewer: []string{"staff"}, Operator: []string{"ops"}}}}
-	srv, err := New(w.cfg, w.files(), testLog(w))
+	srv, err := New(w.cfg, w.machine(), w.clock, testLog(w))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,10 +177,17 @@ func newPeople(t *testing.T, agents ...string) *people {
 		<-done
 	})
 	pool := x509.NewCertPool()
-	pool.AddCert(w.ca.Cert)
+	pool.AddCert(must(w.own.Certificate()).Leaf)
 	c := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: serverName}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &people{world: w, p: p, base: "https://" + l.Addr().String(), c: c, to: "/agents/a.example.com"}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
 }
 
 func testLog(w *world) *slog.Logger { return slog.New(slog.NewTextHandler(w.logs, nil)) }
@@ -504,7 +512,7 @@ func TestSignInRefused(t *testing.T) {
 		{"another nonce", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "nonce": "old"}, nil, "for another sign-in"},
 		{"for another client", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "aud": "grafana"}, nil, "the ID token isn't good"},
 		{"from another issuer", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "iss": "https://evil.example.com"}, nil, "the ID token isn't good"},
-		{"expired", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "exp": identitytest.Now.Add(-time.Minute).Unix()}, nil, "the ID token isn't good"},
+		{"expired", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "exp": int64(1797508740)}, nil, "the ID token isn't good"},
 		{"in no group with a role", map[string]any{"preferred_username": "kabs", "groups": []string{"/ops", "Staff"}}, nil,
 			"which says that you are in the groups /ops, Staff. None of them gives you a role"},
 		{"no groups at all", map[string]any{"preferred_username": "kabs", "groups": 7}, nil,
@@ -579,7 +587,7 @@ func TestPage(t *testing.T) {
 
 	w := newWorld(t, "a.example.com")
 	w.cfg.People = &People{Listen: "127.0.0.1:0"}
-	srv, err := New(w.cfg, w.files(), testLog(w))
+	srv, err := New(w.cfg, w.machine(), w.clock, testLog(w))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -632,7 +640,7 @@ func TestAgentsAndGroups(t *testing.T) {
 	pp.srv.configs["a.example.com"] = &AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}, Version: "1.2"}
 	pp.srv.configs["b.example.com"] = &AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}}
 	pp.srv.sessions["a.example.com"] = &session{name: "a.example.com"}
-	pp.srv.gone["b.example.com"] = pp.clock().Add(-time.Hour)
+	pp.srv.gone["b.example.com"] = went{at: pp.clock().Add(-time.Hour)}
 	pp.srv.mu.Unlock()
 	var got struct{ Agents []AgentInfo }
 	_, body := pp.get("GET", "/api/v1/agents", "op-token-of-at-least-32-characters")
@@ -720,7 +728,7 @@ func TestSignInSecret(t *testing.T) {
 			w.cfg.People = &People{Listen: "127.0.0.1:0", SignIn: &SignIn{Issuer: "https://auth.example.com", ClientID: "upkeep",
 				ClientSecretFile: w.path("sign-in.secret"), URL: "https://upkeep.example.com", GroupsClaim: "groups", Roles: Roles{Viewer: []string{"staff"}}}}
 			c.write(w)
-			_, err := New(w.cfg, w.files(), testLog(w))
+			_, err := New(w.cfg, w.machine(), w.clock, testLog(w))
 			if err == nil || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), "s3cret") {
 				t.Fatalf("%v", err)
 			}

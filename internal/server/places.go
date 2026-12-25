@@ -10,7 +10,7 @@ import (
 )
 
 // places is a listener that has only so many connections at once. Of them, at most half haven't shown who they are yet: on
-// the agents' port a certificate that the server takes, on the people port a token or a session. Of those, at most half are
+// the agents' port a finished handshake with a key that the server takes, on the people port a token or a session. Of those, at most half are
 // from one address. A connection that would be one too many doesn't wait behind them, and isn't refused: the oldest that
 // hasn't shown who it is goes, of its address or of all, as that one has had the longest time to. So whoever only reaches a
 // port takes no place for longer than it takes the next agent or person to come (decision 39). Only when every place is
@@ -41,6 +41,14 @@ func newPlaces(l net.Listener, total int, closed func(from string), waits func()
 	return p
 }
 
+// resize makes it another number of places. Nobody goes for that.
+func (p *places) resize(total int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.total = total
+	p.room.Broadcast()
+}
+
 // placed is a connection that has one of the places.
 type placed struct {
 	net.Conn
@@ -48,6 +56,7 @@ type placed struct {
 	from string // its address, without the port
 	gone bool   // its place was given back
 	who  string // whose it is, if it keeps its place
+	of   string // whose it is, if it is among the extra ones
 }
 
 // placeKey is where the people port's requests find their connection's place.
@@ -129,6 +138,12 @@ func (p *places) forget(c *placed) {
 		if p.kept[c.who]--; p.kept[c.who] == 0 {
 			delete(p.kept, c.who)
 		}
+		for _, x := range slices.Backward(p.extra) { // the newest of that caller has its place now
+			if x.of == c.who {
+				p.keep(x, x.of)
+				break
+			}
+		}
 	}
 	p.room.Signal()
 }
@@ -157,9 +172,14 @@ func (c *placed) shown(who string) {
 	if c.gone || c.who != "" {
 		return
 	}
+	p.keep(c, who)
+}
+
+// keep gives a connection a place that it keeps, unless its caller has as many as one may. p.mu is held.
+func (p *places) keep(c *placed, who string) {
 	p.unasked(c)
 	if p.each > 0 && p.kept[who] >= p.each {
-		p.extra = append(p.extra, c)
+		p.extra, c.of = append(p.extra, c), who
 		return
 	}
 	if p.kept == nil {
@@ -184,10 +204,12 @@ func placeOf(ctx context.Context) *placed {
 
 // addressOf is what the places count as one address: an IPv4 address, or the /64 that an IPv6 address is in, as one
 // machine has all of those.
-func addressOf(a net.Addr) string {
-	ap, err := netip.ParseAddrPort(a.String())
+func addressOf(a net.Addr) string { return hostOf(a.String()) }
+
+func hostOf(from string) string {
+	ap, err := netip.ParseAddrPort(from)
 	if err != nil {
-		return a.String()
+		return from
 	}
 	ip := ap.Addr().Unmap()
 	if ip.Is6() {

@@ -43,25 +43,15 @@ type metrics struct {
 // metricsEvery is how often the agent writes its metrics when nothing happens.
 const metricsEvery = 30 * time.Second
 
-// fixed is what the metrics say that doesn't change while the agent runs: it restarts for a new config or certificate.
+// fixed is what the metrics say that doesn't change while the agent runs: it restarts for a new config or key.
 type fixed struct {
 	agent, version, group, block, server string
-	expiry                               map[string]time.Time // by use: connection, lease and ca
 }
 
-func newMetrics(cfg *agentconfig.Config, id agentconfig.Identity, log *slog.Logger, gauges func() jobs.Gauges, w *wire) *metrics {
-	f := fixed{agent: cfg.AgentName, version: version.Version, server: cfg.UpkeepServer.Name, expiry: map[string]time.Time{}}
+func newMetrics(cfg *agentconfig.Config, log *slog.Logger, gauges func() jobs.Gauges, w *wire) *metrics {
+	f := fixed{agent: cfg.AgentName, version: version.Version, server: cfg.UpkeepServer.Name}
 	if g := cfg.Group; g != nil {
-		f.group, f.block = g.Name, g.Hash()[:12]
-	}
-	if c := id.Connection.Cert; c != nil {
-		f.expiry["connection"] = c.NotAfter
-	}
-	if c := id.Lease.Cert; c != nil {
-		f.expiry["lease"] = c.NotAfter
-	}
-	if id.CA != nil {
-		f.expiry["ca"] = id.CA.Until()
+		f.group, f.block = g.Name, cfg.GroupHash()[:12]
 	}
 	return &metrics{write: func(data []byte) error { return writeMetrics(scrape.Agent.Path, scrape.Agent.User, data) }, log: log, now: time.Now,
 		gauges: gauges, connection: w.Connection, lost: w.Lost, fixed: f, poke: make(chan struct{}, 1)}
@@ -121,7 +111,7 @@ func (m *metrics) render() []byte {
 	now, g, c, f := m.now(), m.gauges(), m.connection(), m.fixed
 	metric, gauge, labels, seconds := b.Metric, b.Gauge, promtext.Labels, promtext.Seconds
 	gauge("upkeep_agent_info",
-		"The agent, its version, its server, and its group with the first 12 characters of the group block's hash.",
+		"The agent, its version, its server, and its group with the first 12 characters of the hash of the group block and its keys.",
 		labels("agent", f.agent, "version", f.version, "server", f.server, "group", f.group, "block", f.block)+" 1")
 	gauge("upkeep_agent_written_timestamp_seconds", "When the agent wrote this file. It writes it every 30 seconds.",
 		" "+seconds(now))
@@ -179,12 +169,6 @@ func (m *metrics) render() []byte {
 		labels("server", f.server)+" "+seconds(c.Since))
 	metric("counter", "upkeep_connection_lost_total", "How many times the agent was cut off from the Upkeep server since it started.",
 		labels("server", f.server)+" "+strconv.Itoa(m.lost()))
-	var expiry []string
-	for _, use := range slices.Sorted(maps.Keys(f.expiry)) {
-		expiry = append(expiry, labels("use", use)+" "+seconds(f.expiry[use]))
-	}
-	gauge(promtext.CertificateExpiry, promtext.CertificateExpiryHelp,
-		expiry...)
 	return b.Bytes()
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
@@ -301,7 +302,8 @@ func TestGroupCantWrite(t *testing.T) {
 		}
 		one.Wait()
 		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com didn't answer. Nobody gets the lease until every member answers: see whether "+
-			"each is up and its agent runs, and take one that is gone for good out of the group's members", "pre-check")
+			"each is up and its agent runs, and take one that is gone for good out of the group's members. One that is up may have an old key of this machine, "+
+			"or this machine an old one of its: sudo upkeep lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep key on each prints its line for the other", "pre-check")
 		mute(true)
 		two.room()
 		time.Sleep(10 * time.Second)
@@ -374,7 +376,7 @@ func TestByHandAndBlocked(t *testing.T) {
 			blocks(one)
 			n.set(func(n *network) { n.cut = one.name })
 			one.boots(time.Minute)
-			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: n.all[1].name, To: one.name, Lease: *old})
+			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: n.all[1].name, To: one.name, Lease: *old})
 			n.set(func(n *network) { n.cut = "" })
 		}},
 		{"an old question about a job's, after a restore", "k3s #1", func(t *testing.T, n *network, one *member) {
@@ -383,7 +385,7 @@ func TestByHandAndBlocked(t *testing.T) {
 			old.ID, old.Run = "old", runner.RunID{Job: "k3s", Number: 1}
 			n.set(func(n *network) { n.cut = one.name })
 			one.boots(time.Minute)
-			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: n.all[1].name, To: one.name, Lease: old})
+			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: n.all[1].name, To: one.name, Lease: old})
 			n.set(func(n *network) { n.cut = "" })
 		}},
 	} {
@@ -493,7 +495,7 @@ func TestByHandBlockedMeanwhile(t *testing.T) {
 		n.set(func(n *network) { n.cut = one.name })
 		one.boots(time.Minute)
 		time.AfterFunc(500*time.Millisecond, func() {
-			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: n.all[1].name, To: one.name, Lease: old})
+			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: n.all[1].name, To: one.name, Lease: old})
 		})
 		one.hand(one.Release, Failed, "failed: k3s #1 blocked the agent meanwhile, the machine had the lease for it, ")
 		n.set(func(n *network) { n.cut = "" })
@@ -514,12 +516,46 @@ func TestByHandAskedAndBlocked(t *testing.T) {
 		one := n.all[0]
 		n.set(func(n *network) { n.cut = n.all[1].name })
 		time.AfterFunc(10*time.Second, func() {
-			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: n.all[1].name, To: one.name,
+			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: n.all[1].name, To: one.name,
 				Lease: lease.Lease{ID: "old", Run: runner.RunID{Job: "k3s", Number: 1}, By: "root", Since: time.Now()}})
 		})
 		one.hand(one.Take, Deferred, "the machine doesn't have the lease: the agent is blocked by k3s #1, ")
 		n.set(func(n *network) { n.cut = "" })
 		one.unblocks(t)
 		one.has("")
+	})
+}
+
+// The lease's state names a member that has got a key that this machine doesn't know.
+func TestOtherKeys(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		two := n.all[1]
+		one, err := keys.New(keys.Agent, "app01.example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		own := keys.Hash{2}
+		two.down()
+		two.cfg.Keys = map[string]keys.Hash{one.Name: {1}, two.name: own}
+		two.up()
+		s, err := lease.Seal(lease.Message{Kind: lease.Ask, From: one.Name, To: two.name, ToKey: own}, one)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := two.Member().Open(s); err == nil {
+			t.Error("it opened a message with a key that it doesn't know")
+		}
+		if s, err := two.Status(); err != nil || len(s.Lease.OtherKeys) != 1 || s.Lease.OtherKeys[0] != (OtherKey{one.Name, one.Hash(), false, time.Now()}) {
+			t.Errorf("%+v, %v", s.Lease, err)
+		}
+		two.down()
+		two.cfg.Keys = map[string]keys.Hash{one.Name: one.Hash(), two.name: {3}}
+		two.up()
+		two.Member().Open(s)
+		if s, err := two.Status(); err != nil || len(s.Lease.OtherKeys) != 1 || s.Lease.OtherKeys[0] != (OtherKey{one.Name, own, true, time.Now()}) {
+			t.Errorf("once two has another key: %+v, %v", s.Lease, err)
+		}
 	})
 }

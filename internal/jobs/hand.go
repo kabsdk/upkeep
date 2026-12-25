@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
@@ -215,6 +216,16 @@ type Lease struct {
 	// The leases that this machine has said yes to, and hasn't heard are over, of machines that aren't members any more.
 	// Until root forgets them, no job that needs the lease runs here, and no other member gets it (decision 43).
 	Dropped []Other `json:"dropped,omitempty"`
+	// The members whose last lease message counted for nothing, as one of the two has another key for the other.
+	OtherKeys []OtherKey `json:"other_keys,omitempty"`
+}
+
+// OtherKey is the key that such a member showed or, with Mine, the one that it has for this machine, and when that was.
+type OtherKey struct {
+	Member string    `json:"member"`
+	Key    keys.Hash `json:"key"`
+	Mine   bool      `json:"mine,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // Other is the lease of another member.
@@ -244,6 +255,9 @@ func (e *Engine) leaseStatus() *Lease {
 	for _, m := range g.Members {
 		if o, ok := v.Notes[m]; ok {
 			l.Others = append(l.Others, Other{m, o})
+		}
+		if o, ok := v.Strange[m]; ok {
+			l.OtherKeys = append(l.OtherKeys, OtherKey{m, o.Key, o.Mine, o.At})
 		}
 	}
 	for _, m := range dropped {

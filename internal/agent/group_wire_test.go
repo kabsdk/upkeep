@@ -2,49 +2,54 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
+	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/connect"
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 	upkeepserver "github.com/kabsdk/upkeep/internal/server"
+	"github.com/kabsdk/upkeep/internal/setup"
 )
 
 // upkeepServer starts a real Upkeep server for these agents, on the loopback. It says where it is.
-func upkeepServer(t *testing.T, ca *identitytest.CA, agents ...string) string {
+func upkeepServer(t *testing.T, k *known) string {
 	t.Helper()
-	addr, _, _ := upkeepServerToo(t, ca, nil, nil, agents...)
+	addr, _, _ := upkeepServerToo(t, k, nil, nil)
 	return addr
 }
 
 // upkeepServerToo is upkeepServer, which keeps the runs' messages in st if that isn't nil, has a people port if people
 // isn't nil, and gives the server and the people port's address too.
-func upkeepServerToo(t *testing.T, ca *identitytest.CA, st upkeepserver.Store, people *upkeepserver.People, agents ...string) (string, *upkeepserver.Server, string) {
+func upkeepServerToo(t *testing.T, k *known, st upkeepserver.Store, people *upkeepserver.People) (string, *upkeepserver.Server, string) {
 	t.Helper()
 	dir := t.TempDir()
-	p := func(name string) string { return filepath.Join(dir, name) }
-	key := identitytest.Key()
-	for name, data := range map[string][]byte{
-		"s.pem":   identitytest.PEM(ca.Issue("upkeep.example.com", &key.PublicKey, identitytest.ForServer)),
-		"s.key":   identitytest.KeyPEM(key),
-		"ca.pem":  identitytest.PEM(ca.Cert),
-		"crl.pem": ca.Revoke(),
-	} {
-		if err := os.WriteFile(p(name), data, 0o600); err != nil {
+	key, err := k.server.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list strings.Builder
+	for _, m := range k.all {
+		fmt.Fprintln(&list, m.key.Line())
+	}
+	for name, data := range map[string]string{"server.key": string(key), "machines": list.String()} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	cfg := &upkeepserver.Config{Version: 1, Name: "upkeep.example.com", Agents: agents,
-		TLS: upkeepserver.TLS{Cert: p("s.pem"), Key: p("s.key"), CA: p("ca.pem"), CRL: p("crl.pem")}, People: people}
-	files := agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir, Now: func() time.Time { return identitytest.Now }}
-	s, err := upkeepserver.New(cfg, files, slog.New(slog.DiscardHandler))
+	m := setup.Machine{Program: "upkeep-server", Kind: keys.Server, Files: agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir},
+		ServerKey: filepath.Join(dir, "server.key"), List: filepath.Join(dir, "machines"), ServerUser: uint32(os.Getuid())}
+	s, err := upkeepserver.New(&upkeepserver.Config{Version: 1, Name: "upkeep.example.com", People: people}, m, time.Now, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,14 +88,10 @@ type onTheWire struct {
 	stop   func() // upkeep-connect
 }
 
-func joinOnTheWire(t *testing.T, m *member, server string, group lease.Group) *onTheWire {
+func joinOnTheWire(t *testing.T, m *member, server string) *onTheWire {
 	t.Helper()
 	w := newWired(t, m, server)
-	lm, err := lease.Join(filepath.Join(t.TempDir(), "lease.json"), m.name, "boot-"+m.name, group, w.wire,
-		slog.New(slog.DiscardHandler), func(lease.Lease) error { return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
+	lm := m.joins(t, m.identity(t), w.wire)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go lm.Run(ctx)
@@ -109,7 +110,7 @@ func (o *onTheWire) start(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		connect.Run(ctx, conn, slog.New(slog.DiscardHandler), func() time.Time { return identitytest.Now })
+		connect.Run(ctx, conn, slog.New(slog.DiscardHandler))
 		close(done)
 	}()
 	o.stop = func() {
@@ -127,11 +128,10 @@ func (o *onTheWire) held(t *testing.T) {
 // Two members take turns with the lease through upkeep-connect, the Upkeep server and upkeep-connect again, and one waits
 // for the other while that is cut off.
 func TestGroupOnTheWire(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	ma, mb := newMember(t, ca, "a.example.com"), newMember(t, ca, "b.example.com")
-	addr := upkeepServer(t, ca, ma.name, mb.name)
-	group := lease.Group{Members: []string{ma.name, mb.name}, Block: "block"}
-	a, b := joinOnTheWire(t, ma, addr, group), joinOnTheWire(t, mb, addr, group)
+	k := newKnown(t)
+	ma, mb := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com")
+	addr := upkeepServer(t, k)
+	a, b := joinOnTheWire(t, ma, addr), joinOnTheWire(t, mb, addr)
 	for _, o := range []*onTheWire{a, b} {
 		eventually(t, o.wire.me+" connected", func() bool { return o.Down() == "" })
 	}
@@ -168,4 +168,14 @@ func TestGroupOnTheWire(t *testing.T) {
 	}
 	b.start(t)
 	a.held(t) // when a asks again
+}
+
+// peopleOf is a client of the people port that knows the server by its key, as upkeepctl does.
+func peopleOf(k *known) *http.Client {
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
+		if name, key, err := keys.Shown(cs); err != nil || name != k.server.Name || key != k.server.Hash() {
+			return fmt.Errorf("another server: %s, %v", name, err)
+		}
+		return nil
+	}}}}
 }

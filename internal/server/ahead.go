@@ -60,7 +60,7 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 	held, who := k.s.heldOf(agent).word()
 	switch {
 	case !k.listed(agent):
-		return is(turnSkipped, "unlisted", "not in the server's list of agents")
+		return is(turnSkipped, "unlisted", "not in the server's list of machines")
 	case held != "":
 		return is(turnSkipped, held, "%s by %s", held, who.By)
 	case !k.s.connected(agent) && k.s.downSince(agent) > 0:

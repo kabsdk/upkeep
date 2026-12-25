@@ -20,8 +20,8 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
-	"github.com/kabsdk/upkeep/internal/identity"
 	"github.com/kabsdk/upkeep/internal/keys"
+	"github.com/kabsdk/upkeep/internal/machines"
 	"github.com/kabsdk/upkeep/internal/text"
 )
 
@@ -31,28 +31,24 @@ const DefaultPath = "/etc/upkeep/server.yaml"
 // User is the user the server runs as, and who its key belongs to. It isn't root.
 const User = keys.ServerUser
 
-// MaxSize is the longest config that is read: a list of thousands of agents. ReadConfig reads no more than this and one
-// byte, as it reads a certificate.
-const MaxSize = identity.MaxFile
+// MaxSize is the longest config that is read.
+const MaxSize = 1 << 20
 
 // Config is server.yaml.
 type Config struct {
 	Version int    `yaml:"version"`
-	Name    string `yaml:"name"`   // the server's own full name, as in its certificate
+	Name    string `yaml:"name"`   // the server's own full name, as in the agents' lists of machines
 	Listen  string `yaml:"listen"` // where agents connect, host:port; ":8443" unless it says otherwise
-	TLS     TLS    `yaml:"tls"`
-	// The agents that may connect, by full name. Nobody adds one in any other way (decision 18).
-	Agents []string `yaml:"agents"`
 	// The port for people and their programs, such as upkeepctl. Without it, there is none.
 	People *People `yaml:"people"`
 }
 
-// People is the port for people: HTTPS with the server's certificate, an API token for each program that uses it, and
+// People is the port for people: HTTPS with the server's own key, an API token for each program that uses it, and
 // the page, which people sign in to with OIDC.
 type People struct {
 	Listen string `yaml:"listen"` // host:port; ":9443" unless it says otherwise (decision 78)
 	// A certificate that browsers can check, such as one from the organisation's own web CA, and its key. Without it, the
-	// port has the server's certificate, which only programs given the Upkeep CA, such as upkeepctl, can check.
+	// port shows the server's own key, which only programs that were told it, such as upkeepctl, can check.
 	TLS    *PeopleTLS `yaml:"tls"`
 	Tokens []Token    `yaml:"tokens"`
 	// How people sign in to the page with a browser. Without it, the page says that nobody can.
@@ -113,14 +109,6 @@ type Token struct {
 // The roles, each with what the one before it may do.
 var roles = map[string]int{"viewer": 1, "operator": 2, "admin": 3}
 
-// TLS are the server's files for the connection.
-type TLS struct {
-	Cert string `yaml:"cert"`
-	Key  string `yaml:"key"`
-	CA   string `yaml:"ca"`
-	CRL  string `yaml:"crl"`
-}
-
 // ReadConfig reads and checks a config, as f checks a file before it is trusted: it is root's, and only root may write
 // it. Every problem is in the error, one on each line, at its key. If the file isn't there or can't be read, the error
 // is a ReadError.
@@ -158,40 +146,20 @@ type ReadError struct{ error }
 
 func (e *ReadError) Unwrap() error { return e.error }
 
-// Check reads the files that a config names, as New does, and says what is wrong with them. A problem keeps the server
-// from starting. A file that isn't there yet is a warning, as the deployment may write it after the config; the server doesn't
-// start without it either. until is when the server's certificate expires, or zero if it can't be read.
-func Check(cfg *Config, f agentconfig.Files) (problems, warnings []string, until time.Time) {
-	now := time.Now
-	if f.Now != nil {
-		now = f.Now
-	}
-	l, problems, missing := load(cfg, f, now())
+// Check reads the files that a config names, as New does, and says what is wrong with them. A problem keeps the server from starting. A file
+// that isn't there yet is a warning, as the deployment may write it after the config; the server doesn't start without it either. How it is
+// with the key and with the list of machines is setup.Machine's to say.
+func Check(cfg *Config, f agentconfig.Files, now time.Time) (problems, warnings []string) {
+	l, problems, missing := load(cfg, f, now)
 	for _, m := range missing {
 		warnings = append(warnings, m+"; the server doesn't start until it is there")
 	}
-	if l.ca != nil {
-		for _, name := range l.ca.WithoutCRL() {
-			warnings = append(warnings, fmt.Sprintf("tls.crl: %s has no CRL of %s, which is in %s; until it has, the server takes no agent with "+
-				"a certificate of that CA", cfg.TLS.CRL, name, cfg.TLS.CA))
-		}
-	}
-	if len(cfg.Agents) == 0 {
-		warnings = append(warnings, "agents: none; the server takes no agent")
-	}
-	if l.cert != nil {
-		until = l.cert.NotAfter
-		if len(problems) == 0 && until.Before(now().Add(agentconfig.WarnBefore)) {
-			warnings = append(warnings, fmt.Sprintf("tls.cert: %s expires on %s, and nobody has renewed it", cfg.TLS.Cert,
-				until.Local().Format(time.DateOnly)))
-		}
-	}
 	if p := l.people; p != nil {
 		leaf := p.cert.Leaf
-		if err := peopleDates(leaf, now()); err != nil {
+		if err := peopleDates(leaf, now); err != nil {
 			warnings = append(warnings, fmt.Sprintf("people.tls.cert: %s: %v; browsers refuse it, and the people port shows it until it is renewed",
 				cfg.People.TLS.Cert, err))
-		} else if leaf.NotAfter.Before(now().Add(14 * 24 * time.Hour)) {
+		} else if leaf.NotAfter.Before(now.Add(14 * 24 * time.Hour)) {
 			warnings = append(warnings, fmt.Sprintf("people.tls.cert: %s expires on %s", cfg.People.TLS.Cert, leaf.NotAfter.Local().Format(time.DateOnly)))
 		}
 		if in := cfg.People.SignIn; in != nil {
@@ -203,7 +171,7 @@ func Check(cfg *Config, f agentconfig.Files) (problems, warnings []string, until
 	}
 	if cfg.People != nil {
 		for _, t := range cfg.People.Tokens {
-			if end, err := time.Parse(time.DateOnly, t.Expires); err == nil && !now().Before(end) {
+			if end, err := time.Parse(time.DateOnly, t.Expires); err == nil && !now.Before(end) {
 				warnings = append(warnings, fmt.Sprintf("people.tokens: %s expired on %s, and the server refuses it", t.Name, t.Expires))
 			}
 		}
@@ -213,7 +181,7 @@ func Check(cfg *Config, f agentconfig.Files) (problems, warnings []string, until
 			warnings = append(warnings, elsewhere)
 		}
 	}
-	return problems, warnings, until
+	return problems, warnings
 }
 
 // PageElsewhere is a warning if people.sign_in.url leads to another port than the page's, and nothing says that a proxy has it there.
@@ -301,20 +269,7 @@ func aliased(n *yaml.Node) int {
 }
 
 func (c *Config) defaults() {
-	for _, x := range []struct {
-		to    *string
-		value string
-	}{
-		{&c.Listen, ":8443"},
-		{&c.TLS.Cert, "/etc/upkeep/tls/server.pem"},
-		{&c.TLS.Key, "/etc/upkeep/tls/server.key"},
-		{&c.TLS.CA, "/etc/upkeep/tls/ca.pem"},
-		{&c.TLS.CRL, "/etc/upkeep/tls/crl.pem"},
-	} {
-		if *x.to == "" {
-			*x.to = x.value
-		}
-	}
+	c.Listen = cmp.Or(c.Listen, ":8443")
 	if c.People != nil && c.People.Listen == "" {
 		c.People.Listen = ":9443"
 	}
@@ -335,7 +290,7 @@ func (c *Config) check() []string {
 		problem("version", "%d isn't known; this server reads version 1", c.Version)
 	}
 	if c.Name == "" {
-		problem("name", "missing; it is the server's full name, as in its certificate")
+		problem("name", "missing; it is the server's full name, as in the agents' lists of machines")
 	} else if p := agentconfig.NameProblem(c.Name); p != "" {
 		problem("name", "%s", p)
 	}
@@ -382,31 +337,16 @@ func (c *Config) check() []string {
 			all = append(all, in.check()...)
 		}
 	}
-	files := map[string]string{}
-	paths := []struct{ key, path string }{{"tls.cert", c.TLS.Cert}, {"tls.key", c.TLS.Key}, {"tls.ca", c.TLS.CA}, {"tls.crl", c.TLS.CRL}}
 	if c.People != nil && c.People.TLS != nil {
-		paths = append(paths, struct{ key, path string }{"people.tls.cert", c.People.TLS.Cert}, struct{ key, path string }{"people.tls.key", c.People.TLS.Key})
-	}
-	for _, x := range paths {
-		if x.path == "" {
-			problem(x.key, "missing; it is the file's full path")
-		} else if !strings.HasPrefix(x.path, "/") || path.Clean(x.path) != x.path {
-			// Without what is there: somebody may have put the key itself where its file's path belongs.
-			problem(x.key, "isn't a clean absolute path, such as /etc/upkeep/tls/server.key")
-		} else if other, ok := files[x.path]; ok {
-			// certificates --install would write one over the other, such as the certificate over the key.
-			problem(x.key, "it is %s's file too; each needs a file of its own", other)
+		t := c.People.TLS
+		for _, x := range []struct{ key, path string }{{"people.tls.cert", t.Cert}, {"people.tls.key", t.Key}} {
+			if x.path == "" {
+				problem(x.key, "missing; it is the file's full path")
+			} else if !strings.HasPrefix(x.path, "/") || path.Clean(x.path) != x.path {
+				// Without what is there: somebody may have put the key itself where its file's path belongs.
+				problem(x.key, "isn't a clean absolute path, such as /etc/upkeep/people.key")
+			}
 		}
-		files[x.path] = x.key
-	}
-	seen := map[string]bool{}
-	for i, a := range c.Agents {
-		if p := agentconfig.NameProblem(a); p != "" {
-			problem(fmt.Sprintf("agents[%d]", i), "%s", p)
-		} else if seen[a] {
-			problem(fmt.Sprintf("agents[%d]", i), "%s is there twice", a)
-		}
-		seen[a] = true
 	}
 	return all
 }
@@ -512,6 +452,12 @@ var (
 	cannot    = regexp.MustCompile("^line (\\d+): cannot unmarshal !!(\\w+)(?: `(.*)`)? into (\\S+)$")
 )
 
+// gone are the keys of version 0.1 that aren't there any more.
+var gone = map[string]string{
+	"tls":    "there are no certificates any more: take it out. sudo upkeep-server key makes this server's key, and says what comes next",
+	"agents": "the agents are in " + machines.Path + " now, each with its key: take it out. On an agent's machine, sudo upkeep key prints its line",
+}
+
 // inWords says what the YAML library found as the agent's check-config says it: an unknown key with the keys that are
 // known there, and a value of the wrong kind with the kind that is wanted.
 func inWords(err error) []string {
@@ -522,10 +468,12 @@ func inWords(err error) []string {
 	var all []string
 	for _, e := range te.Errors {
 		if m := notFound.FindStringSubmatch(e); m != nil {
+			if why := gone[m[2]]; m[3] == "Config" && why != "" {
+				all = append(all, fmt.Sprintf("line %s: %s: %s", m[1], m[2], why))
+				continue
+			}
 			where, t := "here", reflect.TypeFor[Config]()
 			switch m[3] {
-			case "TLS":
-				where, t = "in tls", reflect.TypeFor[TLS]()
 			case "People":
 				where, t = "in people", reflect.TypeFor[People]()
 			case "Token":
@@ -544,7 +492,7 @@ func inWords(err error) []string {
 			all = append(all, fmt.Sprintf("line %s: the key %s is given twice, here and on line %s", m[1], text.Key(m[2]), m[3]))
 		} else if m := cannot.FindStringSubmatch(e); m != nil {
 			verb := "is"
-			if m[4] == "server.TLS" || m[4] == "server.Config" {
+			if m[4] == "server.Config" {
 				verb = "are"
 			}
 			is := kindOf(m[2], m[3])
@@ -598,8 +546,6 @@ func wanted(goType string) string {
 		return "a list"
 	case "server.Config":
 		return "the keys " + strings.Join(keysOf(reflect.TypeFor[Config]()), ", ")
-	case "server.TLS":
-		return "the keys " + strings.Join(keysOf(reflect.TypeFor[TLS]()), ", ")
 	}
 	return goType
 }

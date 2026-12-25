@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/server"
 	"github.com/kabsdk/upkeep/internal/text"
 )
@@ -624,7 +625,14 @@ func (c *client) config(agent string, stdout io.Writer) error {
 	}
 	group := "no group"
 	if cfg.Group != "" {
-		group = "group " + cfg.Group + ": " + strings.Join(cfg.Members, ", ")
+		members := slices.Clone(cfg.Members)
+		for i, key := range cfg.MemberKeys[:min(len(cfg.MemberKeys), len(members))] { // as its own list has them
+			if h, err := keys.ParseHash(key); err == nil {
+				key = h.Short()
+			}
+			members[i] += " (" + key + ")"
+		}
+		group = "group " + cfg.Group + ": " + strings.Join(members, ", ")
 	}
 	fmt.Fprintf(stdout, "%s, version %s, boot_timeout %s, time zone %s\n%s\n", agent, cfg.Version, time.Duration(cfg.BootTimeout),
 		cfg.TimeZone, group)

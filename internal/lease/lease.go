@@ -40,7 +40,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -99,6 +99,9 @@ type State struct {
 	Past []string `json:"past,omitempty"`
 	// The last lease of each other member that this machine said yes to, until it has heard that it is over.
 	Notes map[string]Lease `json:"notes,omitempty"`
+	// The key that each of them had when it asked. Once such a machine has left the group, only this one says that it is
+	// that machine that ends its lease.
+	Keys map[string]keys.Hash `json:"keys,omitempty"`
 }
 
 const (
@@ -133,7 +136,9 @@ type Message struct {
 	Block string `json:"block"` // the hash of the sender's group block
 	From  string `json:"from"`
 	To    string `json:"to"`
-	Lease Lease  `json:"lease"` // the one that it is about; for Yes and No the one that was asked for
+	// The receiver's key, so that a message to a machine from before it was rebuilt says nothing to it now.
+	ToKey keys.Hash `json:"to_key"`
+	Lease Lease     `json:"lease"` // the one that it is about; for Yes and No the one that was asked for
 	// Ask: the IDs that the same lease had before: see State.Instead.
 	Instead []string `json:"instead,omitempty"`
 
@@ -142,6 +147,9 @@ type Message struct {
 	Has   *Lease `json:"has,omitempty"`
 	Whose string `json:"whose,omitempty"`
 	Held  bool   `json:"held,omitempty"`
+
+	// The key that it was signed with, which was found to be the sender's.
+	Key keys.Hash `json:"-"`
 }
 
 var (
@@ -162,14 +170,17 @@ func (l Lease) sound() bool {
 // a machine that this one doesn't know as a member: one that the sender still has noted, though it was taken out of the
 // group. Its name is shown, so it has to be one that a member can have.
 func (msg Message) sound(members []string) bool {
-	return msg.Lease.sound() && (msg.Has == nil || msg.Has.sound() && (slices.Contains(members, msg.Whose) || agentconfig.NameProblem(msg.Whose) == "")) &&
+	return msg.Lease.sound() && (msg.Has == nil || msg.Has.sound() && (slices.Contains(members, msg.Whose) || keys.NameProblem(msg.Whose) == "")) &&
 		len(msg.Instead) <= maxInstead && !slices.ContainsFunc(msg.Instead, func(id string) bool { return !leaseID.MatchString(id) })
 }
 
 // Group is what a machine has to know about its group.
 type Group struct {
 	Members []string
-	Block   string // the hash of the group block, with its name and its members
+	Block   string // the hash of the group block, with its name, its members and their keys
+	// The keys of the agents that this machine's list has, and its own as it is in its file. A member that isn't here has
+	// none: nothing is sent to it, and nothing that says it is from it is taken.
+	Keys map[string]keys.Hash
 }
 
 // Machine is one member of a group.
@@ -204,7 +215,8 @@ func (s State) clone() State {
 		l := *s.Mine
 		s.Mine = &l
 	}
-	s.Notes, s.Past, s.Instead, s.Yes = maps.Clone(s.Notes), slices.Clone(s.Past), slices.Clone(s.Instead), slices.Clone(s.Yes)
+	s.Notes, s.Keys = maps.Clone(s.Notes), maps.Clone(s.Keys)
+	s.Past, s.Instead, s.Yes = slices.Clone(s.Past), slices.Clone(s.Instead), slices.Clone(s.Yes)
 	return s
 }
 
@@ -230,7 +242,27 @@ func (m *Machine) others() []string {
 
 // message starts one about a lease.
 func (m *Machine) message(k Kind, to string, l Lease) Message {
-	return Message{Kind: k, Block: m.Group.Block, From: m.Me, To: to, Lease: l}
+	key, ok := m.Group.Keys[to]
+	if !ok && !slices.Contains(m.Group.Members, to) {
+		key = m.State.Keys[to]
+	}
+	return Message{Kind: k, Block: m.Group.Block, From: m.Me, To: to, ToKey: key, Lease: l}
+}
+
+// note keeps the lease that o asked for with that key.
+func (m *Machine) note(o string, l Lease, key keys.Hash) {
+	if m.State.Notes == nil {
+		m.State.Notes = map[string]Lease{}
+	}
+	if m.State.Keys == nil {
+		m.State.Keys = map[string]keys.Hash{}
+	}
+	m.State.Notes[o], m.State.Keys[o] = l, key
+}
+
+func (m *Machine) unnote(o string) {
+	delete(m.State.Notes, o)
+	delete(m.State.Keys, o)
 }
 
 // open are the members with a lease that this machine has noted, and hasn't heard is over. Those that were taken out of
@@ -263,7 +295,7 @@ func (m *Machine) Forget(o string) Out {
 	if _, ok := m.State.Notes[o]; !ok {
 		return Out{}
 	}
-	delete(m.State.Notes, o)
+	m.unnote(o)
 	out := m.all()
 	out.Changed, out.Unnoted = true, o
 	return out
@@ -456,7 +488,7 @@ func (m *Machine) Done() Out {
 	}
 	out, l, ids := Out{Changed: true}, *m.State.Mine, append(slices.Clone(m.State.Instead), m.State.Mine.ID)
 	m.over(ids)
-	m.State = State{Format: m.State.Format, BootID: m.State.BootID, Past: m.State.Past, Notes: m.State.Notes}
+	m.State = State{Format: m.State.Format, BootID: m.State.BootID, Past: m.State.Past, Notes: m.State.Notes, Keys: m.State.Keys}
 	m.yes, m.waits, m.third = nil, nil, nil
 	for _, o := range m.others() {
 		for _, l.ID = range ids {
@@ -483,7 +515,7 @@ func (m *Machine) Take(msg Message) Out {
 		return m.asked(msg, member)
 	case msg.Kind == Over: // also from one that was dropped: it is over all the same
 		if l, ok := m.State.Notes[msg.From]; ok && l.ID == msg.Lease.ID {
-			delete(m.State.Notes, msg.From)
+			m.unnote(msg.From)
 			out := m.all()
 			out.Changed = true
 			return out
@@ -507,7 +539,11 @@ func (m *Machine) asked(msg Message, member bool) Out {
 		return Out{Send: []Message{no}}
 	}
 	if m.State.Notes[msg.From].ID == msg.Lease.ID { // it asks again
-		return Out{Send: []Message{m.message(Yes, msg.From, msg.Lease)}}
+		out := Out{Changed: m.State.Keys[msg.From] != msg.Key, Send: []Message{m.message(Yes, msg.From, msg.Lease)}}
+		if out.Changed { // it was restored, with another key
+			m.note(msg.From, msg.Lease, msg.Key)
+		}
+		return out
 	}
 	same := func(o string) bool { return o == msg.From && slices.Contains(msg.Instead, m.State.Notes[o].ID) }
 	if open := slices.DeleteFunc(m.open(), same); len(open) > 0 {
@@ -520,10 +556,7 @@ func (m *Machine) asked(msg Message, member bool) Out {
 		no.Has, no.Whose = &l, gone[0]
 		return Out{Send: append([]Message{no}, m.Opens()...)}
 	}
-	if m.State.Notes == nil {
-		m.State.Notes = map[string]Lease{}
-	}
-	m.State.Notes[msg.From] = msg.Lease
+	m.note(msg.From, msg.Lease, msg.Key)
 	return Out{Changed: true, Send: []Message{m.message(Yes, msg.From, msg.Lease)}}
 }
 
@@ -539,8 +572,8 @@ func (m *Machine) answered(msg Message) Out {
 	has := msg.Has
 	switch {
 	case has == nil:
-		why := fmt.Sprintf("the group block in the config of %s isn't the same as this machine's. `upkeep check-config` shows "+
-			"each one's hash; an agent uses a new config once it has been restarted", msg.From)
+		why := fmt.Sprintf("the group block in the config of %s, or the key of a member in its list of machines, isn't the same as here. `upkeep check-config` shows "+
+			"one hash of both, to compare; an agent uses new ones once it has been restarted", msg.From)
 		if !m.State.Again {
 			return Out{Refused: why}
 		}

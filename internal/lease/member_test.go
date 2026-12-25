@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -250,7 +251,7 @@ func TestMemberUnreadable(t *testing.T) {
 // Nothing that a State has is lost in its copy, or the file would say less than what the machine does.
 func TestClone(t *testing.T) {
 	s := State{Format: Format, BootID: "1", Mine: &Lease{ID: "x"}, Held: true, Yes: []string{"app02"}, Alone: true, Again: true, Forgot: true, Instead: []string{"a"}, Past: []string{"b"},
-		Notes: map[string]Lease{"app02": {ID: "y"}}}
+		Notes: map[string]Lease{"app02": {ID: "y"}}, Keys: map[string]keys.Hash{"app02": {1}}}
 	v := reflect.ValueOf(s)
 	for i := range v.NumField() {
 		if v.Field(i).IsZero() {
@@ -261,8 +262,8 @@ func TestClone(t *testing.T) {
 	if !reflect.DeepEqual(c, s) {
 		t.Errorf("%+v", c)
 	}
-	c.Mine.ID, c.Instead[0], c.Past[0], c.Notes["app02"], c.Yes[0] = "z", "z", "z", Lease{}, "z"
-	if s.Mine.ID != "x" || s.Instead[0] != "a" || s.Past[0] != "b" || s.Notes["app02"].ID != "y" || s.Yes[0] != "app02" {
+	c.Mine.ID, c.Instead[0], c.Past[0], c.Notes["app02"], c.Yes[0], c.Keys["app02"] = "z", "z", "z", Lease{}, "z", keys.Hash{2}
+	if s.Mine.ID != "x" || s.Instead[0] != "a" || s.Past[0] != "b" || s.Notes["app02"].ID != "y" || s.Yes[0] != "app02" || s.Keys["app02"] != (keys.Hash{1}) {
 		t.Errorf("a change to the copy changes %+v", s)
 	}
 }
@@ -304,5 +305,51 @@ func TestMemberSays(t *testing.T) {
 	b.Receive(Message{Kind: Over, Block: pair.Block, From: pair.Members[0], To: pair.Members[1], Lease: ask.Lease})
 	if s := said.String(); !strings.Contains(s, "the lease of app01.example.com for patch #1 is over") || len(b.View().Notes) > 0 {
 		t.Errorf("the journal says\n%s", s)
+	}
+}
+
+// A member that has got a key that this machine doesn't know is named, until a message of it can be believed again.
+func TestMemberShows(t *testing.T) {
+	one, was, is := newKey(t, "app01.example.com"), newKey(t, "app02.example.com"), newKey(t, "app02.example.com")
+	m, err := join(t, filepath.Join(t.TempDir(), "a.json"), one.Name, "1", groupOf(one, was), new(post))
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := one.Hash()
+	opens := func(k *keys.Key) error {
+		s, err := Seal(Message{Kind: Ask, Block: "b", From: k.Name, To: one.Name, ToKey: to}, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = m.Open(s)
+		return err
+	}
+	before := m.View()
+	begin := time.Now()
+	if err := opens(is); err == nil || !strings.Contains(err.Error(), "sudo upkeep add --new") {
+		t.Fatal(err)
+	}
+	select {
+	case <-before.Changed:
+	default:
+		t.Fatal("nobody hears of it")
+	}
+	v := m.View()
+	if s := v.Strange[was.Name]; len(v.Strange) != 1 || s.Key != is.Hash() || s.Mine || s.At.Before(begin) || s.At.After(time.Now()) {
+		t.Errorf("%+v", v.Strange)
+	}
+	if err := opens(was); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.View().Strange) != 0 || len(v.Strange) != 1 || len(before.Strange) != 0 {
+		t.Errorf("%+v, and before %+v", m.View().Strange, v.Strange)
+	}
+	// The member may be the one that has an old line.
+	to = is.Hash()
+	if err := opens(was); err == nil || !strings.Contains(err.Error(), "and there: sudo upkeep add --new") {
+		t.Fatal(err)
+	}
+	if s := m.View().Strange[was.Name]; s.Key != to || !s.Mine {
+		t.Errorf("%+v", s)
 	}
 }

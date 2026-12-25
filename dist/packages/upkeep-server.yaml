@@ -15,7 +15,7 @@ description: |
   passed its checks. This is the server that the agents connect to, one for all
   of them: schedules, the page, and every run with its output.
 
-  Installing it starts nothing: it first needs its config and certificate.
+  Installing it starts nothing: it first needs its config and its key.
 contents:
   - {src: "${BIN}/upkeep-server", expand: true, dst: /usr/bin/upkeep-server, file_info: {mode: 0755}}
   - {src: dist/systemd/upkeep-server.service, dst: /usr/lib/systemd/system/upkeep-server.service, file_info: {mode: 0644}}
@@ -40,7 +40,6 @@ contents:
   - {src: dist/systemd/80-upkeep-server.preset, dst: /usr/lib/systemd/system-preset/80-upkeep-server.preset, file_info: {mode: 0644}}
   - {src: dist/sysusers/upkeep-server.conf, dst: /usr/lib/sysusers.d/upkeep-server.conf, file_info: {mode: 0644}}
   - {dst: /etc/upkeep, type: dir, file_info: {mode: 0755}}
-  - {dst: /etc/upkeep/tls, type: dir, file_info: {mode: 0755}}
   - {src: monitoring/alerts.yml, dst: /usr/share/doc/upkeep-server/alerts.yml, file_info: {mode: 0644}}
   - {src: "${NOTICES}", expand: true, dst: /usr/share/doc/upkeep-server/copyright, file_info: {mode: 0644}}
 scripts:

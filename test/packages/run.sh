@@ -88,7 +88,7 @@ install() { on "${add[@]}" "$@" 2>&1 || fail "installing $* failed"; }
 other_needrestart
 if out=$(on "${add[@]}" "$(file upkeep-server 0.0.1)" 2>&1); then fail "the server was installed without upkeepctl"; fi
 says upkeepctl "$out" "the server's package alone"
-out=$(install "$(file upkeep-agent 0.0.1)" "$(file upkeep-server 0.0.1)" "$(file upkeep-ca 0.0.1)" "$(file upkeepctl 0.0.1)")
+out=$(install "$(file upkeep-agent 0.0.1)" "$(file upkeep-server 0.0.1)" "$(file upkeepctl 0.0.1)")
 for u in upkeep-agent upkeep-connect upkeep-server upkeep-metrics.socket upkeep-server-metrics.socket; do
 	[ "$(on systemctl is-enabled $u 2>&1 || true)" = disabled ] || fail "$u is enabled after the install"
 	[ "$(on systemctl is-active $u 2>&1 || true)" = inactive ] || fail "$u was started by the install"
@@ -98,14 +98,14 @@ for u in upkeep-connect upkeep-server upkeep-metrics upkeep-server-metrics; do
 	says '^[^:]*:x:[1-9][0-9]{0,2}:[1-9][0-9]{0,2}:[^:]*:/nonexistent:/usr/sbin/nologin$' "$out" "the user $u"
 	on getent group $u >/dev/null || fail "there is no group $u"
 done
-out=$(on stat -c '%n %U:%G %a' /etc/upkeep /etc/upkeep/tls /usr/bin/upkeep-agent /usr/libexec/upkeep-agent \
+out=$(on stat -c '%n %U:%G %a' /etc/upkeep /usr/bin/upkeep-agent /usr/libexec/upkeep-agent \
 	/usr/libexec/upkeep-agent/upkeep-connect /usr/libexec/upkeep-agent/upkeep-metrics /usr/bin/upkeep-server \
-	/usr/bin/upkeepctl /usr/bin/upkeep-ca /usr/lib/systemd/system/upkeep-agent.service)
-[ "$(cut -d' ' -f2- <<<"$out" | sort | uniq -c | tr -s '\n ' ' ')" = " 1 root:root 644 9 root:root 755 " ] ||
+	/usr/bin/upkeepctl /usr/lib/systemd/system/upkeep-agent.service)
+[ "$(cut -d' ' -f2- <<<"$out" | sort | uniq -c | tr -s '\n ' ' ')" = " 1 root:root 644 7 root:root 755 " ] ||
 	fail "owners and modes: $out"
 out=$(on sh -c "ls /usr/bin/upkeep* | tr '\n' ' '")
-[ "$out" = "/usr/bin/upkeep /usr/bin/upkeep-agent /usr/bin/upkeep-ca /usr/bin/upkeep-server /usr/bin/upkeepctl " ] || fail "there are other commands: $out"
-for p in upkeep-agent upkeep-server upkeepctl upkeep-ca; do
+[ "$out" = "/usr/bin/upkeep /usr/bin/upkeep-agent /usr/bin/upkeep-server /usr/bin/upkeepctl " ] || fail "there are other commands: $out"
+for p in upkeep-agent upkeep-server upkeepctl; do
 	out=$(on "${unchanged[@]}" "$p") || fail "$p isn't as the package has it: $out"
 	on grep -q 'modernc.org/sqlite' "/usr/share/doc/$p/copyright" || fail "$p comes without the licences"
 	[ "$(on "$p" version | awk '{print $NF}')" = 0.0.1 ] || fail "$p version says $(on "$p" version)"
@@ -157,19 +157,28 @@ EOF
 docker exec -i "$name" sh -c 'cat >/etc/upkeep/server.yaml && chmod 0644 /etc/upkeep/server.yaml' <<EOF
 version: 1
 name: $host
-agents: [$host, gone.test.example]
 EOF
-on upkeep-ca init /root/ca --key /root/ca.key >/dev/null || fail "upkeep-ca init"
-ca=/root/ca
-certify() { # certify PROGRAM [--server]
-	on sh -ec "$1 certificates --requests >/root/r; upkeep-ca sign $ca $host --key $ca.key ${2:-} </root/r >/root/s; $1 certificates --install </root/s" \
-		>"$work/certify" 2>&1 || fail "$1's certificates: $(cat "$work/certify")"
-}
 out=$(on upkeep check-config 2>&1) || fail "check-config: $out"
-certify upkeep-agent
-certify upkeep-server --server
-on systemctl enable -q --now upkeep-server upkeep-agent || fail "the services don't start"
+says "^warning: there is no /etc/upkeep/agent.key: sudo upkeep key makes it" "$out" "check-config without a key"
+# A key each and a line of the other's, on a machine that is both. Nothing of that is there until root asks for it.
+on ls /etc/upkeep | grep '\.key$\|^machines$' && fail "the packages made a key or a list"
+server_logged() { on journalctl -u upkeep-server -o cat --no-pager | grep -qE -- "$1"; }
+on systemctl start upkeep-server || fail "systemd can't start the server"
+until_ok "a server without a key doesn't say so" 10 server_logged "/etc/upkeep/server.key: sudo upkeep-server key makes it"
+on systemctl stop upkeep-server
+out=$(on sh -c 'umask 077 && upkeep-server key' 2>&1) || fail "upkeep-server key: $out"
+says "^  sudo upkeep add server $host sha256//[A-Za-z0-9+/]{43}=$" "$out" "upkeep-server key"
+on systemctl enable -q --now upkeep-server || fail "the server doesn't start without a list: $(on journalctl -u upkeep-server --no-pager -n 5)"
+until_ok "a server without a list doesn't say so" 10 server_logged "there is no /etc/upkeep/machines yet, so no agent can connect"
+added=$(on sh -c 'umask 077 && upkeep-server key 2>/dev/null | upkeep add' 2>&1) || fail "upkeep add: $added"
+says "^  sudo upkeep-server add agent $host sha256//[A-Za-z0-9+/]{43}=$" "$added" "upkeep add"
+on systemctl enable -q --now upkeep-agent || fail "the agent doesn't start"
+until_ok "upkeep status doesn't say that the server refused it" 30 status_says "^  sudo upkeep-server add agent $host sha256//[A-Za-z0-9+/]{43}=$"
+as_root "$(sed -n 's/^  sudo \(upkeep-server add .*\)/\1/p' <<<"$added")" >"$work/add" 2>&1 || fail "upkeep-server add: $(cat "$work/add")"
+says "^agent $host is added\.$" "$(cat "$work/add")" "upkeep-server add"
+says "^The Upkeep server goes by the list now\.$" "$(cat "$work/add")" "upkeep-server add"
 until_ok "the agent isn't connected" 30 status_says '^Server:   connected since '
+on sh -c 'echo "agent gone.test.example none" | upkeep-server add' >/dev/null 2>&1 || fail "a machine without a key"
 # Root asks the server without an address, a token or a people port, and nobody else does.
 out=$(on upkeepctl agents 2>&1) || fail "root can't ask the server on its machine: $out"
 says "^$host +online" "$out" "root's upkeepctl"
@@ -196,13 +205,6 @@ if out=$(on env -u HOME UPKEEP_TOKEN_FILE=/none upkeepctl agents 2>&1); then fai
 on systemctl start upkeep-server
 until_ok "the agent isn't connected again" 30 status_says '^Server:   connected since '
 ok "root on the server's machine asks it without an address or a token, and nobody else does"
-# A key each and a line of the other's, on a machine that is both. Nothing of that is there until root asks for it.
-on ls /etc/upkeep | grep '\.key$\|^machines$' && fail "the packages or the services made a key or a list"
-added=$(on sh -c 'umask 077 && upkeep-server key 2>/dev/null | upkeep add') || fail "upkeep add: $added"
-says "^  sudo upkeep-server add agent $host sha256//[A-Za-z0-9+/]{43}=$" "$added" "upkeep add"
-says "^  sudo upkeep check-config && sudo systemctl restart upkeep-agent$" "$added" "upkeep add, of an agent that runs"
-out=$(on upkeep key 2>/dev/null | docker exec -i "$name" upkeep-server add 2>&1) || fail "upkeep-server add: $out"
-says "^$host is added\.$" "$out" "upkeep-server add"
 # Nobody but root can keep key and add from working, by holding what they lock.
 docker exec -d -u nobody "$name" flock /etc/upkeep sleep 60
 docker exec -d -u upkeep-server "$name" flock -s /etc/upkeep sleep 60
@@ -217,19 +219,34 @@ if out=$(on sh -c 'upkeep add agent other.example.com $(upkeep-server key 2>/dev
 says "has the key of the Upkeep server on this machine" "$out" "upkeep add of the server's key as an agent's"
 for p in upkeep upkeep-server; do
 	out=$(on $p check-config 2>&1) || fail "$p check-config: $out"
-	if grep -q 'machines\|\.key' <<<"$out"; then fail "$p check-config, with a key and a list: $out"; fi
+	if grep '^warning.*/etc/upkeep' <<<"$out" | grep -v 'no key (none) for gone.test.example'; then fail "$p check-config, with a key and a list: $out"; fi
 done
 on chmod 0600 /etc/upkeep/machines
-says "^warning: /etc/upkeep/machines: user upkeep-server can't read /etc/upkeep/machines" "$(on upkeep-server check-config 2>&1)" "check-config of a list that the server can't read"
+if out=$(on upkeep-server check-config 2>&1); then fail "check-config passes with a list that the server can't read: $out"; fi
+says "^  user upkeep-server can't read /etc/upkeep/machines, which has mode 0600" "$out" "check-config of a list that the server can't read"
 on chmod 0644 /etc/upkeep/machines
+on chown root /etc/upkeep/server.key
+[ "$(on upkeep-server check-config 2>&1 | grep -c '^  .*/etc/upkeep/server\.key')" = 1 ] || fail "check-config of root's own server.key: $(on upkeep-server check-config 2>&1)"
+on chown upkeep-server /etc/upkeep/server.key
 if out=$(docker exec -u nobody "$name" upkeep key 2>&1); then fail "somebody who isn't root gets the key: $out"; fi
 says "only root may do this: sudo upkeep key" "$out" "upkeep key for somebody who isn't root"
 if out=$(on upkeep key --new 2>&1); then fail "another key while the agent runs: $out"; fi
 says "the agent runs.* Stop it first: sudo systemctl stop upkeep-agent$" "$out" "upkeep key --new while the agent runs"
+server=$(pid upkeep-server)
 on sh -c 'systemctl stop upkeep-agent && upkeep key --new && systemctl start upkeep-agent' >/dev/null 2>&1 || fail "upkeep key --new"
-until_ok "the agent isn't connected again" 30 status_says '^Server:   connected since '
-says "another key for this machine, $host, than /etc/upkeep/agent.key has" "$(on upkeep check-config 2>&1)" "check-config after another key"
-ok "a key each, made by root alone, and a list with both"
+until_ok "upkeep status doesn't say that the server refuses the new key" 30 status_says "^Server: .* when it saw this machine's key: "
+status_says "^  sudo upkeep-server add agent $host sha256//[A-Za-z0-9+/]{43}=$" || fail "upkeep status has no command for the new key"
+says "$host, and the list of machines has another key for it" "$(on journalctl -u upkeep-server -o cat --no-pager)" "the server's log"
+says "^$host +lost since .*; somebody with its name was refused at .*: the list of machines has another key for it$" "$(on upkeepctl agents)" "upkeepctl, of an agent that is refused"
+if out=$(on upkeep key 2>/dev/null | docker exec -i "$name" upkeep-server add 2>&1); then fail "another key takes the place of one without --new: $out"; fi
+on upkeep key 2>/dev/null | docker exec -i "$name" upkeep-server add --new >/dev/null 2>&1 || fail "upkeep-server add --new"
+until_ok "the agent isn't connected with its new key" 60 status_says '^Server:   connected since '
+[ "$(pid upkeep-server)" = "$server" ] || fail "the server restarted for a new key"
+on sh -c 'systemctl stop upkeep-server && upkeep-server key --new && systemctl start upkeep-server' >/dev/null 2>&1 || fail "upkeep-server key --new"
+until_ok "upkeep status doesn't say that the server has another key" 60 status_says "^Server:   not connected since .*this machine's list doesn't have that"
+on sh -c 'upkeep-server key 2>/dev/null | upkeep add --new && systemctl restart upkeep-agent' >/dev/null 2>&1 || fail "upkeep add --new"
+until_ok "the agent isn't connected to the server with its new key" 60 status_says '^Server:   connected since '
+ok "a key each, made by root alone, a list with both, and a new key for each"
 ! status_says '^Changed:' || fail "upkeep status says that something changed right after the install: $(on upkeep status)"
 out=$(on upkeep check-config 2>&1) || fail "check-config: $out"
 says '^  metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-metrics.socket$' "$out" "check-config"
@@ -269,7 +286,7 @@ ok "the agent's own job upgraded it, and went on to its end"
 # 4. The server's upgrade restarts it, and the agent connects again. It needs an upkeepctl that is no older.
 if out=$(on "${add[@]}" "$(file upkeep-server 0.0.2)" 2>&1); then fail "the server was upgraded without upkeepctl"; fi
 says upkeepctl "$out" "the server's upgrade alone"
-install "$(file upkeep-server 0.0.2)" "$(file upkeepctl 0.0.2)" "$(file upkeep-ca 0.0.2)" >/dev/null
+install "$(file upkeep-server 0.0.2)" "$(file upkeepctl 0.0.2)" >/dev/null
 [ "$(pid upkeep-server)" != "$server" ] || fail "the server wasn't restarted"
 runs_installed upkeep-server || fail "the server still runs the old program"
 until_ok "Prometheus doesn't get the new server's metrics" 10 metrics_say 9139 '^upkeep_server_info\{.*version="0.0.2"'
@@ -290,7 +307,8 @@ out=$(on upkeepctl token test --role admin --expires 2999-01-01 --out /root/toke
 	docker exec -i "$name" sh -c 'cat >>/etc/upkeep/server.yaml'
 on systemctl restart upkeep-server || fail "the server doesn't start with a people port: $(on journalctl -u upkeep-server --no-pager -n 5)"
 port=:9443
-ctl() { docker exec -e UPKEEP_SERVER="https://$host$port" -e UPKEEP_CA=/etc/upkeep/tls/ca.pem -e UPKEEP_TOKEN_FILE=/root/token "$name" upkeepctl "$@"; }
+hash=$(on upkeep-server key 2>/dev/null | cut -d' ' -f3)
+ctl() { docker exec -e UPKEEP_SERVER="https://$host$port $hash" -e UPKEEP_TOKEN_FILE=/root/token "$name" upkeepctl "$@"; }
 until_ok "the people port doesn't answer" 30 ctl agents
 until_ok "the agent didn't connect to the server with a people port" 30 status_says '^Server:   connected since '
 on systemctl restart upkeep-server
@@ -379,29 +397,7 @@ says "can't write /root/small/upkeep.db: no space left on device" "$out" "a full
 1" ] || fail "a full disk cost the older copy, or left something: $(on ls -lA /root/small)"
 ok "a copy made by a job, a new machine, and a full disk"
 
-# The CA replaced, as the guide does it: every machine trusts both, then each gets certificates of the new one, in any order,
-# and then the old one goes. The agent and the server can talk to each other after each step.
 connected() { until_ok "the agent isn't connected $1" 60 status_says '^Server:   connected since '; }
-tls=/etc/upkeep/tls
-ca=/root/ca2
-on upkeep-ca init $ca --key $ca.key >/dev/null || fail "a second CA"
-on sh -c "cat $ca/ca.pem >>$tls/ca.pem; cat $ca/crl.pem >>$tls/crl.pem"
-on systemctl restart upkeep-server upkeep-agent
-connected "with both CAs"
-on rm $tls/agent.pem $tls/lease.pem
-certify upkeep-agent
-[ "$(on grep -c BEGIN $tls/ca.pem $tls/crl.pem | tr '\n' ' ')" = "$tls/ca.pem:2 $tls/crl.pem:2 " ] || fail "--install didn't keep both CAs: $(on grep -c BEGIN $tls/ca.pem $tls/crl.pem)"
-on systemctl restart upkeep-agent
-connected "with the new CA's certificate, to a server with the old one's"
-on rm $tls/server.pem
-certify upkeep-server --server
-on systemctl restart upkeep-server
-connected "to a server with the new CA's certificate"
-on sh -c "cat $ca/ca.pem >$tls/ca.pem; cat $ca/crl.pem >$tls/crl.pem"
-on systemctl restart upkeep-server upkeep-agent
-connected "with the new CA alone"
-on upkeep certificates | grep -v ' good\| revoked: 0' && fail "the agent's certificates after the CA was replaced: $(on upkeep certificates)"
-ok "the CA replaced, and connected after each step"
 ok "the server's upgrade restarted it"
 
 # 5. A unit of the package that changed, and units that systemd uses in its place: one in /etc, and a link to one.
@@ -461,16 +457,16 @@ says "upkeep-server: the server doesn't run" "$out" "with a server.yaml that can
 [ "$(grep -c colour <<<"$out")" -ge 2 ] || fail "it doesn't name the key in both configs: $out"
 on sh -ec 'cp -p /root/good /etc/upkeep/agent.yaml; cp -p /root/good-server /etc/upkeep/server.yaml
 	systemctl stop upkeep-agent upkeep-server; cp -p /var/lib/upkeep/agent.json /root/; echo "not JSON" >/var/lib/upkeep/agent.json
-	mv /etc/upkeep/tls/server.pem /root/; systemctl start upkeep-server; systemctl start upkeep-agent || :'
+	mv /etc/upkeep/server.key /root/; systemctl start upkeep-server; systemctl start upkeep-agent || :'
 out=$(on "${again[@]}" "$(file upkeep-agent 0.0.2)" "$(file upkeep-server 0.0.2)" 2>&1) || fail "a service that can't run fails the package: $out"
 says "/var/lib/upkeep/agent.json" "$out" "with an agent.json that can't be read"
-says "/etc/upkeep/tls/server.pem" "$out" "without the server's certificate"
-on sh -ec 'cp -p /root/agent.json /var/lib/upkeep/; mv /root/server.pem /etc/upkeep/tls/'
+says "/etc/upkeep/server.key" "$out" "without the server's key"
+on sh -ec 'cp -p /root/agent.json /var/lib/upkeep/; mv /root/server.key /etc/upkeep/'
 until_ok "the agent doesn't come back once it is repaired" 60 status_says '^Server:   connected since '
 ok "why a service can't run is said, and it comes back once that is repaired"
 
 # The people port on 443, as the guide gives the server the right to it, and without that.
-guide=$(sed -n '/ id="port-443"/,/<\/div>/p' website/index.html | sed -n '/^<pre><code>upkeep01\$ /,/<\/code>/p' | sed 's/<[^>]*>//g; s/^upkeep01\$ //; s/&lt;/</g; s/&gt;/>/g')
+guide=$(sed -n '/ id="port-443"/,/<\/div>/p' website/index.html | sed -n '/^<pre><code>upkeep01\$ /,/<\/code>/{p; /<\/code>/q}' | sed 's/<[^>]*>//g; s/^upkeep01\$ //; s/&lt;/</g; s/&gt;/>/g')
 right=/etc/systemd/system/upkeep-server.service.d/port.conf
 rights() { on sh -c "sed -n 's/^CapBnd:.//p' /proc/$(pid upkeep-server)/status"; }
 listen() { on sh -ec "sed -i '/^  listen:/d; s/^people:/&\n  listen: \"$1\"/' /etc/upkeep/server.yaml"; }
@@ -538,7 +534,17 @@ until_ok "the people port isn't 9443 again" 15 ctl agents
 until_ok "the agent isn't back" 60 status_says '^Server:   connected since '
 ok "the people port on 443 by the guide's commands, why it isn't without them, and an upgrade that keeps it or says that it moves"
 
-# 7. Not removed while a job's command runs. Then removed, and what the packages didn't bring stays. Installed again, the
+# 7. The settings of 0.1.0: each program says what takes their place, and nothing starts that would do less than before.
+on sh -ec 'cp -p /etc/upkeep/server.yaml /root/good-server; cp -p /etc/upkeep/agent.yaml /root/good; printf "agents:\n  - %s\n" upkeep.test.example >>/etc/upkeep/server.yaml
+	printf "tls:\n  cert: /etc/upkeep/tls/agent.pem\n" >>/etc/upkeep/agent.yaml'
+out=$(on "${again[@]}" "$(file upkeep-agent 0.0.2)" "$(file upkeep-server 0.0.2)" 2>&1) || fail "the settings of 0.1.0 fail the package: $out"
+says "agents: .*/etc/upkeep/machines" "$out" "with the list of agents of 0.1.0"
+says "unknown key tls; there are no certificates any more" "$out" "with the certificates of 0.1.0"
+on sh -ec 'cp -p /root/good-server /etc/upkeep/server.yaml; cp -p /root/good /etc/upkeep/agent.yaml; systemctl restart upkeep-server upkeep-agent'
+connected "after the settings of 0.1.0 were taken out"
+ok "the settings of 0.1.0 are named, with what takes their place"
+
+# 8. Not removed while a job's command runs. Then removed, and what the packages didn't bring stays. Installed again, the
 # agent knows its runs.
 docker exec -d "$name" upkeep run slow
 until_ok "the slow job doesn't start" 15 status_says '^Running:  slow #1'
@@ -567,7 +573,7 @@ for u in upkeep-metrics upkeep-server-metrics; do
 	[ "$(on systemctl is-active $u.socket $u.service 2>&1 | sort -u)" = inactive ] || fail "$u still answers"
 	! on test -e /usr/lib/$u || fail "/usr/lib/$u is still there: $(on find /usr/lib/$u)"
 done
-on sh -c 'ls /etc/upkeep/agent.yaml /etc/upkeep/server.yaml /etc/upkeep/tls/*.key /etc/upkeep/agent.key /etc/upkeep/server.key /etc/upkeep/machines /var/lib/upkeep/agent.json /var/lib/upkeep/runs/upgrade-1 /var/lib/upkeep-server/upkeep.db' \
+on sh -c 'ls /etc/upkeep/agent.yaml /etc/upkeep/server.yaml /etc/upkeep/agent.key /etc/upkeep/server.key /etc/upkeep/machines /var/lib/upkeep/agent.json /var/lib/upkeep/runs/upgrade-1 /var/lib/upkeep-server/upkeep.db' \
 	>/dev/null || fail "removing them took what isn't theirs"
 install "$(file upkeep-agent 0.0.2)" "$(file upkeep-server 0.0.2)" >/dev/null
 [ "$(on systemctl is-active upkeep-agent 2>&1 || true)" = inactive ] || fail "installed again, the agent was started"
@@ -576,7 +582,7 @@ until_ok "installed again, the agent isn't connected" 30 status_says '^Server:  
 status_says '^upgrade  *#1  .*  succeeded' || fail "installed again, the agent doesn't know its runs"
 ok "not removed while a job runs; removed, their config, keys and state stayed; installed again"
 
-# 8. From an install by hand, as the changelog says: programs, services in /etc and users as the guide had them, with an
+# 9. From an install by hand, as the changelog says: programs, services in /etc and users as the guide had them, with an
 # older upkeep-connect.service that doesn't restart with the agent. Then the machine boots.
 on "${remove[@]}" upkeep-agent upkeep-server >/dev/null 2>&1 || fail "removing them failed"
 on userdel upkeep-connect

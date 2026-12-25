@@ -14,49 +14,27 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
+	"github.com/kabsdk/upkeep/internal/setup"
 )
 
-// machine makes a directory with the scripts a config names, and the agent's certificates, owned by the test's user.
+// machine makes a directory with the scripts a config names, owned by the test's user.
 func machine(t *testing.T) (string, agentconfig.Files) {
 	t.Helper()
 	dir := t.TempDir()
-	for name, mode := range map[string]os.FileMode{
-		"jobs/dnf-check": 0o755, "jobs/dnf-patch": 0o755, "checks/tcp": 0o755,
-		"tls/ca.pem": 0o644, "tls/agent.pem": 0o644, "tls/agent.key": 0o600, "tls/lease.pem": 0o644, "tls/lease.key": 0o600, "tls/crl.pem": 0o644,
-	} {
+	for _, name := range []string{"jobs/dnf-check", "jobs/dnf-patch", "checks/tcp"} {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		data := []byte("x\n")
-		if tls := tlsFiles[name]; tls != nil {
-			data = tls
-		}
-		if err := os.WriteFile(p, data, mode); err != nil {
+		if err := os.WriteFile(p, []byte("x\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return dir, agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir, Now: func() time.Time { return identitytest.Now }}
+	return dir, agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: dir}
 }
-
-// tlsFiles are what the CA and the machine of these tests have.
-var (
-	testCA     = identitytest.New("Upkeep CA")
-	agentKey   = identitytest.Key()
-	leaseKey   = identitytest.Key()
-	testMember = "web01.infra.example.com"
-	tlsFiles   = map[string][]byte{
-		"tls/ca.pem":    identitytest.PEM(testCA.Cert),
-		"tls/crl.pem":   testCA.Revoke(),
-		"tls/agent.key": identitytest.KeyPEM(agentKey),
-		"tls/lease.key": identitytest.KeyPEM(leaseKey),
-		"tls/agent.pem": identitytest.PEM(testCA.Issue(testMember, &agentKey.PublicKey, identitytest.ForClient)),
-		"tls/lease.pem": identitytest.PEM(testCA.Issue(testMember, &leaseKey.PublicKey, identitytest.ForLeases)),
-	}
-)
 
 func writeConfig(t *testing.T, dir, body string) string {
 	t.Helper()
@@ -71,7 +49,6 @@ func writeConfig(t *testing.T, dir, body string) string {
 const config = `version: 1
 agent_name: web01.infra.example.com
 upkeep_server: {name: patch01.infra.example.com}
-tls: {ca: @/tls/ca.pem, cert: @/tls/agent.pem, key: @/tls/agent.key, lease_cert: @/tls/lease.pem, lease_key: @/tls/lease.key, crl: @/tls/crl.pem}
 jobs:
   find-updates:
     steps:
@@ -133,12 +110,47 @@ func TestCheckConfigOK(t *testing.T) {
 	}
 }
 
+// The hash covers the members' keys too, by the list that this machine has now, also for a draft.
+func TestCheckConfigHash(t *testing.T) {
+	dir, files := machine(t)
+	path := writeConfig(t, dir, config)
+	was := thisMachine
+	defer func() { thisMachine = was }()
+	m := was()
+	m.Files, m.AgentKey, m.List = files, filepath.Join(dir, "agent.key"), filepath.Join(dir, "machines")
+	thisMachine = func() setup.Machine { return m }
+	hash := func(list string, check func(out, errs *bytes.Buffer) int) string {
+		t.Helper()
+		if err := os.WriteFile(m.List, []byte(list), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errs bytes.Buffer
+		if code := check(&out, &errs); code != 0 {
+			t.Fatalf("%d, %s", code, errs.String())
+		}
+		_, h, _ := strings.Cut(out.String(), "; hash ")
+		return h[:12]
+	}
+	installed := func(out, errs *bytes.Buffer) int { return checkConfig(path, files, noLeases, out, errs) }
+	draft := func(out, errs *bytes.Buffer) int {
+		return checkConfigData(strings.NewReader(strings.ReplaceAll(config, "@", dir)), files, noLeases, out, errs)
+	}
+	line := func(name string, of byte) string { return fmt.Sprintf("agent %s %s\n", name, keys.Hash{of}) }
+	const one, two = "web01.infra.example.com", "web02.infra.example.com"
+	both := hash(line(one, 1)+line(two, 2), installed)
+	if got := hash("# in another order\n"+line(two, 2)+line(one, 1)+line("app01.example.com", 3), draft); got != both {
+		t.Errorf("the same members with the same keys: %s and %s", got, both)
+	}
+	for what, list := range map[string]string{"another key": line(one, 1) + line(two, 3), "none": line(one, 1) + "agent " + two + " none\n", "no line": line(one, 1), "swapped": line(one, 2) + line(two, 1)} {
+		if got := hash(list, installed); got == both {
+			t.Errorf("%s: the same hash", what)
+		}
+	}
+}
+
 func TestCheckConfigProblems(t *testing.T) {
 	dir, files := machine(t)
 	if err := os.Chmod(filepath.Join(dir, "jobs/dnf-patch"), 0o775); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(dir, "tls/crl.pem")); err != nil {
 		t.Fatal(err)
 	}
 	path := writeConfig(t, dir, strings.Replace(config, "reboot: if_requested", "reboot: sometimes", 1))
@@ -150,7 +162,6 @@ func TestCheckConfigProblems(t *testing.T) {
 		path + ": 2 problems; the agent can't use it\n",
 		"  jobs.patch.steps[reboot].reboot: \"sometimes\" isn't known; use if_requested or always\n",
 		"  jobs.patch.steps[patch].run: " + dir + "/jobs/dnf-patch is writable by its group (mode 0775)",
-		"warning: tls.crl: " + dir + "/tls/crl.pem doesn't exist; until it does, the agent takes no lease messages, and its group gets no lease\n",
 	} {
 		if !strings.Contains(errs.String(), want) {
 			t.Errorf("no %q in\n%s", want, errs.String())
@@ -200,7 +211,7 @@ func TestCheckConfigParseProblems(t *testing.T) {
 	}
 	want := path + ": 2 problems; the agent can't use it\n" +
 		"  version: expected a number, got \"1\"; write it without quotes (line 1)\n" +
-		"  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 16)\n"
+		"  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 15)\n"
 	if errs.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", errs.String(), want)
 	}
@@ -252,11 +263,11 @@ func TestBothNames(t *testing.T) {
 		names = append(names, c[1])
 	}
 	names = slices.Compact(names)
-	if want := []string{"status", "run", "watch", "abort", "unblock", "lease", "check-config", "key", "add", "certificates", "daemon", "version"}; !slices.Equal(names, want) {
+	if want := []string{"status", "run", "watch", "abort", "unblock", "lease", "check-config", "key", "add", "daemon", "version"}; !slices.Equal(names, want) {
 		t.Errorf("the usage has %q, want %q", names, want)
 	}
 	for _, args := range []string{"status", "run patch", "watch", "abort", "unblock", "lease", "lease take", "check-config /none.yaml", "check-config -",
-		"certificates", "certificates --requests --dry-run", "certificates --install", "daemon now", "help", "frobnicate"} {
+		"daemon now", "help", "frobnicate"} {
 		said := map[string]string{}
 		for _, name := range []string{"upkeep", "upkeep-agent"} {
 			var out, errs bytes.Buffer
@@ -282,7 +293,7 @@ func TestBothNames(t *testing.T) {
 // What a person reads names an agent's commands upkeep, also where the name and the command are on two lines.
 func TestTextsSayUpkeep(t *testing.T) {
 	between := regexp.MustCompile("\"\\s*\\+\\s*\"|</?[a-z][^>]*>|`|\\s+")
-	old, looked := regexp.MustCompile(`upkeep-agent (check-config|certificates)\b`), 0
+	old, looked := regexp.MustCompile(`upkeep-agent (check-config|key|add)\b`), 0
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
 		name := filepath.ToSlash(strings.TrimPrefix(path, "../../"))
 		switch {

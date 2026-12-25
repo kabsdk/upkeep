@@ -2,19 +2,13 @@ package main
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/hex"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"log"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
+	"github.com/kabsdk/upkeep/internal/keys"
 )
 
 // token writes the token to a file that only its owner can read, never prints it, and prints its SHA-256.
@@ -61,36 +55,66 @@ func TestToken(t *testing.T) {
 	}
 }
 
-// A server whose certificate isn't from the CA in ca.pem, as one with people.tls, is refused, with what to do.
-func TestOtherCA(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"agents":[]}`) }))
+// Nothing is sent to a server that isn't the one whose key's hash is behind the address; and without a hash, to none that no CA answers for.
+func TestServersKey(t *testing.T) {
+	var asked atomic.Bool
+	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Store(true)
+		io.WriteString(w, `{"agents":[]}`)
+	})
+	srv, web := known(t, h), httptest.NewUnstartedServer(h)
 	defer srv.Close()
-	// Every httptest server has the same certificate, so the other CA is one of the test's own.
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Other CA"}, IsCA: true, BasicConstraintsValid: true,
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageCertSign}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
+	other, _ := keys.New(keys.Server, srv.key.Name)
+	// Whoever reaches the real server has its certificate, and not its key.
+	cert, _ := srv.key.Certificate()
+	copied := httptest.NewUnstartedServer(h)
+	copied.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: cert.Certificate, PrivateKey: other.Main}}}
+	both := httptest.NewUnstartedServer(h)
+	both.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Certificate[0], cert.Certificate[0]}, PrivateKey: cert.PrivateKey}}}
+	old := httptest.NewUnstartedServer(h)
+	old.TLS = &tls.Config{MaxVersion: tls.VersionTLS12}
+	for _, s := range []*httptest.Server{web, copied, both, old} {
+		s.Config.ErrorLog = log.New(io.Discard, "", 0)
+		s.StartTLS()
+		defer s.Close()
 	}
-	dir := t.TempDir()
-	ca := filepath.Join(dir, "ca.pem")
-	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
-	tok := filepath.Join(dir, "token")
-	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	t.Setenv("UPKEEP_CA", ca)
-	t.Setenv("UPKEEP_TOKEN_FILE", tok)
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"agents"}, &stdout, &stderr); code == 0 ||
-		!strings.Contains(stderr.String(), "the server's certificate isn't from the CA in "+ca+". If the server has people.tls") {
-		t.Errorf("exit %d: %s", code, stderr.String())
+	hash := " " + srv.key.Hash().String()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	const putHash = "it shows the key of an Upkeep server, which no CA answers for. Put the key's hash behind the address, on the same line: sudo upkeep-server key prints it on the server"
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(t.TempDir(), "token"))
+	os.WriteFile(os.Getenv("UPKEEP_TOKEN_FILE"), []byte("s3cret\n"), 0o600)
+	for name, x := range map[string]struct{ line, want string }{
+		"its key":              {srv.line, ""},
+		"another key":          {srv.URL + " " + other.Hash().String(), "the server has another key, " + srv.key.Hash().Short() + ", than the one whose hash is behind its address, " + other.Hash().Short() + ", so nothing was sent to it"},
+		"a copied certificate": {copied.URL + hash, "invalid signature by the server certificate"},
+		"two certificates":     {both.URL + hash, "doesn't show the key whose hash is behind its address: it shows 2 certificates"},
+		"a web certificate":    {web.URL + hash, "it shows a key of another kind (RSA) than Upkeep's programs have. With people.tls, or with a proxy in front, leave the hash out"},
+		"TLS 1.2":              {old.URL, "protocol version not supported"},
+		"no hash":              {srv.URL, putHash},
+		"no hash, and a name":  {"https://localhost:" + port, putHash},
+		"no CA knows it":       {web.URL, "A CA of your own has to be among them"},
+	} {
+		t.Setenv("UPKEEP_SERVER", x.line)
+		asked.Store(false)
+		var stdout, stderr bytes.Buffer
+		code := run([]string{"agents"}, &stdout, &stderr)
+		if (code == 0) != (x.want == "") || asked.Load() != (x.want == "") || !strings.Contains(stderr.String(), x.want) {
+			t.Errorf("%s: exit %d, asked %v: %s", name, code, asked.Load(), stderr.String())
+		}
+	}
+	// A CA of the system's answers for a server without a hash.
+	c := connect(address{base: web.URL})
+	roots := x509.NewCertPool()
+	roots.AddCert(web.Certificate())
+	c.http.Transport.(*http.Transport).TLSClientConfig.RootCAs = roots
+	if err := c.get("/", &struct{}{}); err != nil {
+		t.Error(err)
 	}
 }
 
 // An address without a port leads to 443, where a server isn't by itself.
 func TestNoPort(t *testing.T) {
-	t.Setenv("UPKEEP_CA", "")
 	t.Setenv("HOME", t.TempDir())
 	const hint = "has no port, which means 443: the Upkeep server is on 9443 unless people.listen in server.yaml says otherwise"
 	refused := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}
@@ -104,10 +128,7 @@ func TestNoPort(t *testing.T) {
 		{"https://upkeep.example.com", &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "upkeep.example.com"}}, false},
 		{"https://upkeep.example.com", &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, false},
 	} {
-		cl, err := connect(c.base)
-		if err != nil {
-			t.Fatal(err)
-		}
+		cl := connect(address{base: c.base})
 		cl.http.Transport = failing{c.err}
 		_, asked := cl.do("GET", "/api/v1/agents", nil)
 		_, page := cl.page()
@@ -121,16 +142,101 @@ func TestNoPort(t *testing.T) {
 
 // An address has to be one, and a password in it isn't used and isn't shown.
 func TestServersAddress(t *testing.T) {
-	if _, err := connect("upkeep01.infra.example.com"); err == nil || !strings.Contains(err.Error(), "such as https://upkeep01.infra.example.com:9443") {
-		t.Error(err)
-	}
 	if !strings.Contains(usage, "  UPKEEP_SERVER       https://upkeep01.infra.example.com:9443 ") {
 		t.Error("the usage has another address")
 	}
-	for _, base := range []string{"https://ann:hunter2@upkeep.example.com", "https://ann@upkeep.example.com:9443"} {
-		if _, err := connect(base); err == nil || !strings.Contains(err.Error(), "has a user in the server's address") || strings.Contains(err.Error(), "ann") {
-			t.Errorf("%s: %v", base, err)
+	const hash = "sha256//47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="
+	t.Setenv("HOME", t.TempDir())
+	file := home("server")
+	os.MkdirAll(filepath.Dir(file), 0o700)
+	for line, want := range map[string]string{
+		"upkeep01.infra.example.com":                         "isn't a server's address, such as https://upkeep01.infra.example.com:9443",
+		"http://upkeep01.infra.example.com:9443":             "isn't a server's address",
+		hash:                                                 "isn't a server's address",
+		"https://ann:hunter2@upkeep.example.com":             "has a user in the server's address",
+		"https://ann@upkeep.example.com:9443 " + hash:        "has a user in the server's address",
+		"https://upkeep.example.com " + hash[:40]:            "behind the address: the key's hash has 40 characters, and not 52: its end is missing",
+		"https://upkeep.example.com " + hash[8:]:             "behind the address: a key's hash begins with sha256//",
+		"https://upkeep.example.com https://b.example.com":   "behind the address: a key's hash begins with sha256//",
+		"https://upkeep.example.com " + hash + " " + hash:    "has more than one address and the hash of that server's key",
+		"https://upkeep.example.com server upkeep01 " + hash: "has more than one address and the hash of that server's key",
+	} {
+		t.Setenv("UPKEEP_SERVER", line)
+		if a, _, err := theServer(); err == nil || a != (address{}) || !strings.HasPrefix(err.Error(), "UPKEEP_SERVER") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "ann") {
+			t.Errorf("%s: %v, %v", line, a, err)
 		}
+		unset(t, "UPKEEP_SERVER")
+		os.WriteFile(file, []byte(line+"\n"), 0o600)
+		if a, _, err := theServer(); err == nil || a != (address{}) || !strings.HasPrefix(err.Error(), file) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s in the file: %v, %v", line, a, err)
+		}
+	}
+	for line, want := range map[string]string{
+		"https://upkeep.example.com:9443/ \t" + hash + "\n": "https://upkeep.example.com:9443 " + hash,
+		" https://upkeep.example.com:9443\n":                "https://upkeep.example.com:9443",
+	} {
+		os.WriteFile(file, []byte(line), 0o600)
+		if a, env, err := theServer(); err != nil || env || a.String() != want {
+			t.Errorf("%q: %q, %v", line, a, err)
+		}
+	}
+}
+
+// Who had upkeepctl of version 0.1 go by one CA isn't moved to all of the system's without a word.
+func TestOwnCA(t *testing.T) {
+	var asked atomic.Bool
+	web := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Store(true)
+		io.WriteString(w, `{"agents":[]}`)
+	}))
+	web.Config.ErrorLog = log.New(io.Discard, "", 0)
+	web.StartTLS()
+	defer web.Close()
+	srv := known(t, web.Config.Handler)
+	defer srv.Close()
+	t.Setenv("HOME", t.TempDir())
+	unset(t, "UPKEEP_CA")
+	ca := home("ca.pem")
+	os.MkdirAll(filepath.Dir(ca), 0o700)
+	os.WriteFile(home("token"), []byte("s3cret\n"), 0o600)
+	os.WriteFile(ca, []byte("a CA"), 0o644)
+	const hint = "doesn't go by it any more, so nothing was sent. Put the hash of the server's key behind the address in "
+	for _, where := range []string{home("server"), "UPKEEP_SERVER"} {
+		for _, args := range [][]string{{"agents"}, {"sign-in"}} {
+			for _, set := range []bool{false, true} {
+				unset(t, "UPKEEP_SERVER")
+				os.WriteFile(home("server"), []byte(web.URL), 0o600)
+				if where == "UPKEEP_SERVER" {
+					t.Setenv(where, web.URL)
+					os.Remove(home("server"))
+				}
+				unset(t, "UPKEEP_CA")
+				want := ca + " is there, and upkeepctl " + hint + where + ": "
+				if set {
+					t.Setenv("UPKEEP_CA", "/etc/pki/corp.pem")
+					want = "UPKEEP_CA is set, and upkeepctl " + hint + where + ": "
+				}
+				if out := try(t, 2, args...); !strings.Contains(out, want) || asked.Load() {
+					t.Errorf("%s, %v, UPKEEP_CA %v: asked %v: %s", where, args, set, asked.Load(), out)
+				}
+			}
+		}
+	}
+	// A sign-in from before is forgotten all the same.
+	os.WriteFile(home("session"), []byte(`{"server":"`+web.URL+`","token":"x"}`), 0o600)
+	unset(t, "UPKEEP_CA")
+	if out := try(t, 1, "sign-out"); !strings.HasSuffix(out, "sign out of the page: "+ca+" is there, and upkeepctl doesn't go by it any more\n") || asked.Load() || isThere(home("session")) {
+		t.Errorf("sign-out: asked %v: %s", asked.Load(), out)
+	}
+	os.WriteFile(home("server"), []byte(srv.line), 0o600)
+	unset(t, "UPKEEP_SERVER")
+	if out := try(t, 0, "agents"); !asked.Load() { // the hash says enough
+		t.Error(out)
+	}
+	unset(t, "UPKEEP_CA")
+	os.Remove(ca)
+	if left, _ := ownCA(); left != "" {
+		t.Error(left)
 	}
 }
 
@@ -141,7 +247,7 @@ func (f failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, 
 // run asks for the job, follows it to its end, and exits by its result. A token file that others can read is refused.
 func TestRunFollows(t *testing.T) {
 	var asked string
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer s3cret" {
 			w.WriteHeader(401)
 			io.WriteString(w, `{"error":"an API token that the server doesn't have"}`)
@@ -162,12 +268,9 @@ func TestRunFollows(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	ca := filepath.Join(dir, "ca.pem")
-	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	tok := filepath.Join(dir, "token")
 	os.WriteFile(tok, []byte("s3cret\n"), 0o644)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	t.Setenv("UPKEEP_CA", ca)
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	t.Setenv("UPKEEP_TOKEN_FILE", tok)
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"run", "a.example.com", "patch", "--reason", "Tuesday"}, &stdout, &stderr); code != 2 ||
@@ -193,7 +296,7 @@ func TestRunFollows(t *testing.T) {
 func TestSchedules(t *testing.T) {
 	var asked []string
 	older := false
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		asked = append(asked, r.Method+" "+r.URL.Path+" "+string(b))
 		switch r.Method + " " + r.URL.Path {
@@ -205,7 +308,8 @@ func TestSchedules(t *testing.T) {
 				`{"name":"old","removed":true,"going":7,"runs":7}],"warnings":["schedule lb: lb2.example.com has no job patch, and will refuse it"]}`)
 		case "GET /api/v1/agents":
 			io.WriteString(w, `{"agents":[{"name":"a.example.com","connected":true,"status":"running","running":{"run":"patch-4"}},`+
-				`{"name":"b.example.com","connected":false,"status":"lost","lost_since":946692000000},`+
+				`{"name":"b.example.com","connected":false,"status":"lost","lost_since":946692000000,"refused":{"name":"b.example.com","from":"192.0.2.7","why":"another key","at":946692000000,"times":3}},`+
+				`{"name":"b2.example.com","connected":false,"status":"lost","never_connected":true,"no_key":true},`+
 				`{"name":"c.example.com","connected":true,"status":"state unknown","state_unknown":"what it said can't be used"},`+
 				`{"name":"e.example.com","connected":true,"status":"runs unknown","runs_unknown":"the disk"},`+
 				`{"name":"old.example.com","connected":false},`+
@@ -217,8 +321,8 @@ func TestSchedules(t *testing.T) {
 				`{"name":"e.example.com","connected":true,"status":"blocked","blocked":[{"run":"patch-2","why":"step drain failed",`+
 				`"since":946692000000},{"run":"patch-3","why":"x","since":946692000000}],"more_blocked":2},`+
 				`{"name":"f.example.com","connected":true,"status":"reboot pending","reboot":{"run":"patch-5","step":"reboot",`+
-				`"since":946692000000,"window":"02:00-05:00"},"lease":{"run":"patch-5","held":true,"since":946692000000},"expires":{"use":"lease","until":946692000000}},`+
-				`{"name":"g.example.com","connected":true,"status":"certificate expires","expires":{"use":"ca","until":946692000000},`+
+				`"since":946692000000,"window":"02:00-05:00"},"lease":{"run":"patch-5","held":true,"since":946692000000}},`+
+				`{"name":"g.example.com","connected":true,"status":"online",`+
 				`"lease":{"run":"patch-1","held":false,"since":946692000000,"waits":"f.example.com has it"}},`+
 				`{"name":"i.example.com","connected":false,"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"its key"},`+
 				`"paused":{"at":946692000000,"by":"bob","reason":"a new disk"},"said_at":946692000000,"reboot":{"run":"patch-5","step":"reboot","since":0}},`+
@@ -231,7 +335,7 @@ func TestSchedules(t *testing.T) {
 			}
 			io.WriteString(w, `{"revision":4,"what":["changed lb: days tue → tue,thu"],"warnings":["schedule lb: w"]}`)
 		case "GET /api/v1/agents/lb1.example.com/config":
-			io.WriteString(w, `{"group":"lb","members":["lb1.example.com","lb2.example.com"],"boot_timeout":"10m0s",`+
+			io.WriteString(w, `{"group":"lb","members":["lb1.example.com","lb2.example.com","lb3.example.com"],"member_keys":["`+(keys.Hash{}).String()+`","none"],"boot_timeout":"10m0s",`+
 				`"time_zone":"Etc/UTC","version":"v1","jobs":[{"name":"patch","remote":true,"lease":true,"reboot":true,`+
 				`"remote_window":"01:00-05:00","remote_min_interval":"24h0m0s"}]}`)
 		case "GET /api/v1/agents/lb1.example.com/runs/patch-4/config":
@@ -278,12 +382,9 @@ func TestSchedules(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	ca := filepath.Join(dir, "ca.pem")
-	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	tok := filepath.Join(dir, "token")
 	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	t.Setenv("UPKEEP_CA", ca)
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	t.Setenv("UPKEEP_TOKEN_FILE", tok)
 	do := func(want int, args ...string) string {
 		t.Helper()
@@ -297,19 +398,19 @@ func TestSchedules(t *testing.T) {
 	// The agents, as the page has them, and why; from a server from before the page, by whether they are connected.
 	at := time.UnixMilli(946692000000).Local().Format(time.DateTime)
 	if out := do(0, "agents"); out != "a.example.com                            running patch-4\n"+
-		"b.example.com                            lost since "+time.UnixMilli(946692000000).Local().Format(time.DateTime)+"\n"+
+		"b.example.com                            lost since "+at+"; somebody with its name was refused at "+at+", from 192.0.2.7: another key\n"+
+		"b2.example.com                           lost, never connected; the server's list of machines has no key for it\n"+
 		"c.example.com                            state unknown (what it said can't be used)\n"+
 		"e.example.com                            runs unknown (the disk)\n"+
 		"old.example.com                          lost\n"+
 		"d.example.com                            down, rebooting since "+at+"; as it said at "+at+": has the group's lease for patch-7 since "+at+"\n"+
 		"g2.example.com                           config differs: it says that it is in group lb, and none of that group's members names it\n"+
-		"h.example.com                            config differs: group lb's members have different group configs; see upkeepctl config "+
-		"on each; reboot pending for step reboot of patch-5\n"+
+		"h.example.com                            config differs: group lb's members have different group configs, or different keys for each other; "+
+		"see upkeepctl config on each; reboot pending for step reboot of patch-5\n"+
 		"e.example.com                            blocked by patch-2 since "+at+": step drain failed (and by 3 more)\n"+
 		"f.example.com                            reboot pending for step reboot of patch-5 since "+at+", may reboot 02:00-05:00"+
-		"; its certificate for lease messages expires on "+at+"; has the group's lease for patch-5 since "+at+"\n"+
-		"g.example.com                            certificate expires: the CA's certificate on "+at+
-		"; asks for the group's lease for patch-1: f.example.com has it\n"+
+		"; has the group's lease for patch-5 since "+at+"\n"+
+		"g.example.com                            online; asks for the group's lease for patch-1: f.example.com has it\n"+
 		"i.example.com                            quarantined by eve since "+at+": its key; paused by bob since "+at+": a new disk; as it said at "+
 		at+": reboot pending for step reboot of patch-5\n"+
 		"j.example.com                            paused by bob since "+at+": a new disk; its own state unknown (it is older); its runs unknown (the disk)\n" {
@@ -352,7 +453,7 @@ func TestSchedules(t *testing.T) {
 	}
 
 	if out := do(0, "config", "lb1.example.com"); !strings.Contains(out, "boot_timeout 10m0s") ||
-		!strings.Contains(out, "group lb: lb1.example.com, lb2.example.com") ||
+		!strings.Contains(out, "group lb: lb1.example.com (sha256//AAAAAAAA…), lb2.example.com (none), lb3.example.com\n") ||
 		!strings.Contains(out, "needs the lease; reboots; the server may start it in 01:00-05:00; at most once in 24h0m0s") {
 		t.Errorf("config printed:\n%s", out)
 	}
@@ -471,60 +572,10 @@ func TestZoneOf(t *testing.T) {
 	}
 }
 
-// With the CA's CRL beside its certificate, upkeepctl sends nothing to a server whose certificate is revoked, or when it can't tell.
-func TestRevokedServer(t *testing.T) {
-	ca, other, key := identitytest.New("Upkeep CA"), identitytest.New("Upkeep CA 2"), identitytest.Key()
-	cert := ca.Issue("localhost", &key.PublicKey, identitytest.ForServer, func(c *x509.Certificate) {
-		c.NotBefore, c.NotAfter = time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
-	})
-	var asked atomic.Bool
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		asked.Store(true)
-		io.WriteString(w, `{"agents":[]}`)
-	}))
-	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{cert.Raw}, PrivateKey: key}}}
-	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
-	srv.StartTLS()
-	defer srv.Close()
-	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
-	dir := t.TempDir()
-	crl := filepath.Join(dir, "crl.pem")
-	os.WriteFile(filepath.Join(dir, "token"), []byte("made-for-this-test\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", "https://localhost:"+port)
-	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
-	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
-	for _, x := range []struct {
-		name string
-		cas  []*x509.Certificate
-		crl  []byte
-		want string // or "" if it is taken
-	}{
-		{"no CRL", []*x509.Certificate{ca.Cert}, nil, ""},
-		{"it isn't revoked", []*x509.Certificate{ca.Cert}, ca.Revoke(), ""},
-		{"it is revoked", []*x509.Certificate{ca.Cert}, ca.Revoke(cert), "the server's certificate is revoked, by " + crl},
-		{"a CRL that can't be used", []*x509.Certificate{ca.Cert}, []byte("damaged\n"), crl + ", which says what the CA beside it has revoked, can't be used: "},
-		{"only another CA's CRL", []*x509.Certificate{ca.Cert, other.Cert}, other.Revoke(), "nobody can say whether the server's certificate was revoked"},
-	} {
-		t.Run(x.name, func(t *testing.T) {
-			asked.Store(false)
-			os.WriteFile(filepath.Join(dir, "ca.pem"), identitytest.PEM(x.cas...), 0o644)
-			os.Remove(crl)
-			if x.crl != nil {
-				os.WriteFile(crl, x.crl, 0o644)
-			}
-			var stdout, stderr bytes.Buffer
-			code := run([]string{"agents"}, &stdout, &stderr)
-			if (code == 0) != (x.want == "") || asked.Load() != (x.want == "") || !strings.Contains(stderr.String(), x.want) {
-				t.Errorf("exit %d, asked %v: %s", code, asked.Load(), stderr.String())
-			}
-		})
-	}
-}
-
 // The lists of runs and changes take the choices that the API has, and say how to go on. What reads them on stdout gets no more than the list.
 func TestOlder(t *testing.T) {
 	var asked, runs, changes string
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/server" {
 			fmt.Fprint(w, `{"time_zone":"Pacific/Kiritimati"}`)
 			return
@@ -538,11 +589,9 @@ func TestOlder(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	ca, tok := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "token")
-	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	tok := filepath.Join(dir, "token")
 	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	t.Setenv("UPKEEP_CA", ca)
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	t.Setenv("UPKEEP_TOKEN_FILE", tok)
 	day := fmt.Sprint(time.Date(2026, 12, 17, 0, 0, 0, 0, time.Local).UnixMilli())
 	there := fmt.Sprint(time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC).UnixMilli()) // the same day begins 14 hours before UTC's in Kiritimati
@@ -612,16 +661,14 @@ func TestOlder(t *testing.T) {
 // schedule now says each agent's turn, and schedules coming what starts, with what is in its way.
 func TestAhead(t *testing.T) {
 	asked, answer := "", ""
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = r.URL.String()
 		io.WriteString(w, answer)
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	os.WriteFile(filepath.Join(dir, "token"), []byte("s3cret\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
 	for _, c := range []struct{ args, path, answer, want string }{
 		{"schedule now apps", "/api/v1/schedules/apps/now", `{"time_zone":"UTC","at":1,"job":"patch","at_once":2,"runs":2,"off":"paused","outside":"window","days":["mon"],"window":"02:00-05:00","notes":["group:x: nobody is in it"],"agents":[` +
@@ -673,16 +720,14 @@ func TestAhead(t *testing.T) {
 // agents --job says of each agent that has the job when it last ran, last succeeded and runs next, and on stderr who doesn't have it.
 func TestAgentsOfJob(t *testing.T) {
 	asked, answer := "", ""
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = r.URL.String()
 		io.WriteString(w, answer)
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	os.WriteFile(filepath.Join(dir, "token"), []byte("s3cret\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
 	do := func(args ...string) (int, string, string) {
 		asked = ""
@@ -718,6 +763,25 @@ func TestAgentsOfJob(t *testing.T) {
 	if code, out, more := do("agents", "--job", "nope"); code != 0 || asked != "/api/v1/agents?job=nope" || out != "" || more != "no agent is known to have the job nope\n"+
 		"2 don't have the job: a.example.com, b.example.com\n1 may have it, as the server doesn't know their configs: c.example.com\n" {
 		t.Errorf("exit %d, asked %q: %s%s", code, asked, out, more)
+	}
+	// What is wrong with the server's list of machines, and whom it refused, are on stderr, so a script's list of agents stays one.
+	for _, c := range []struct{ answer, out, more string }{
+		{`{"agents":[{"name":"a.example.com","status":"online"}],"list_problem":"it is\nempty","list_lines":["line 3: a line has 3 parts","line 4: x\u001b[2J"],` +
+			`"refused":[{"name":"b.example.com","from":"192.0.2.7","why":"it isn't in the list of machines","at":946692000000,"times":3},{"from":"192.0.2.8","why":"it doesn't take this server's key","at":946692000000,"times":1}]}`,
+			fmt.Sprintf("%-40s %s\n", "a.example.com", "online"),
+			"the Upkeep server can't use its list of machines, so it goes on with the one that it had, until it restarts: it is empty\n" +
+				"in the server's list of machines, line 3: a line has 3 parts\nin the server's list of machines, line 4: x\n" +
+				"the server refused b.example.com at " + at + ", from 192.0.2.7: it isn't in the list of machines\nsomebody at 192.0.2.8 refused the server at " + at + ": it doesn't take this server's key\n"},
+		{`{"agents":[],"list_problem":"it isn't there"}`, "", "the Upkeep server can't use its list of machines, so no agent can connect: it isn't there\n"},
+		{`{"agents":[{"name":"a.example.com","status":"lost","no_key":true,"refused":{"name":"a.example.com","from":"192.0.2.7","why":"it has no key (none) in the list","at":946692000000,"times":2}}]}`,
+			fmt.Sprintf("%-40s %s\n", "a.example.com", "lost; the server's list of machines has no key for it; somebody with its name was refused at "+at+", from 192.0.2.7"), ""},
+		{`{"agents":[{"name":"a.example.com","status":"lost","refused":{"name":"a.example.com","from":"192.0.2.7","why":"it has another key","at":946692000000,"times":2}}]}`,
+			fmt.Sprintf("%-40s %s\n", "a.example.com", "lost; somebody with its name was refused at "+at+", from 192.0.2.7: it has another key"), ""},
+	} {
+		answer = c.answer
+		if code, out, more := do("agents"); code != 0 || out != c.out || more != c.more {
+			t.Errorf("exit %d:\n%s%swant\n%s%s", code, out, more, c.out, c.more)
+		}
 	}
 	answer = `{"agents":[{"name":"a.example.com","status":"online",` + last + `}]}` // an older server gives all agents, each with its last run of any job
 	if code, out, more := do("agents", "--job", "patch"); code != 1 || out != "" || !strings.Contains(more, "is older than this upkeepctl") || !strings.Contains(more, "leave --job out") {

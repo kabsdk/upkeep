@@ -164,6 +164,9 @@ func (s *Server) away(agent string) string {
 	if q := s.heldOf(agent).Quarantined; q != nil {
 		return fmt.Sprintf("%s is quarantined, by %s on %s: %s. The server refuses it until an admin ends that", agent, q.By, s.sched.when(q.At), q.Reason)
 	}
+	if m, ok := s.list.Load().agents[agent]; ok && m.Key == nil {
+		return agent + " has no key (none) in the server's list of machines, so it can't connect"
+	}
 	return agent + " isn't connected to the Upkeep server"
 }
 
@@ -239,10 +242,10 @@ func (s *Server) hold(agent string, change func(h *Held) error) error {
 		}
 		s.unsaved[agent] = true
 	}
-	sess := s.sessions[agent]
+	conn := s.conns[agent]
 	s.mu.Unlock()
-	if h.Quarantined != nil && sess != nil {
-		sess.end(errors.New("quarantined"))
+	if h.Quarantined != nil && conn != nil {
+		conn.end(errors.New("quarantined"))
 	}
 	if late && err == nil { // written down with this change, before watch came to it
 		s.noteQuarantine(agent, was)

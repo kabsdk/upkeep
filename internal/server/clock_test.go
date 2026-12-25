@@ -177,7 +177,7 @@ func TestRequestAfterWindow(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
 		defer stop()
 		sess := &session{name: clockA, ctx: ctx, out: make(chan *upkeepv1.ServerMsg, 1)}
-		srv := &Server{store: st, now: time.Now, log: slog.New(slog.DiscardHandler), agents: map[string]bool{clockA: true}, sessions: map[string]*session{clockA: sess}, lost: map[string]unanswered{}, asked: map[string]asked{}, statuses: map[string]*agentStatus{}}
+		srv := listed(&Server{store: st, now: time.Now, log: slog.New(slog.DiscardHandler), sessions: map[string]*session{clockA: sess}, lost: map[string]unanswered{}, asked: map[string]asked{}, statuses: map[string]*agentStatus{}}, clockA)
 		s := newScheduler(slowFleet{srv}, st, srv.log, time.Now, time.UTC)
 		if err := s.start(ctx); err != nil {
 			t.Fatal(err)

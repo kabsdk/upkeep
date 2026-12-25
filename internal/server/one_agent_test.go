@@ -29,7 +29,7 @@ func TestSilentConnectionsKeepNoAgentOut(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	w.start()
 	w.srv.mu.Lock()
-	total := w.srv.agentsMost
+	total := placesFor(w.srv.list.Load())
 	w.srv.mu.Unlock()
 	for range total { // each says nothing, and has 10 seconds for it
 		c, err := net.Dial("tcp", w.addr)
@@ -475,7 +475,7 @@ func TestLineWithoutACommand(t *testing.T) {
 func TestLeaseMessageWithMore(t *testing.T) {
 	w := newWorld(t, "a.example.com", "b.example.com")
 	w.start()
-	a, b := &session{name: "a.example.com"}, &session{name: "b.example.com", out: make(chan *upkeepv1.ServerMsg, queue)}
+	a, b := &session{name: "a.example.com", ctx: t.Context()}, &session{name: "b.example.com", out: make(chan *upkeepv1.ServerMsg, queue)}
 	w.srv.mu.Lock()
 	w.srv.sessions["b.example.com"] = b
 	w.srv.mu.Unlock()
@@ -485,7 +485,7 @@ func TestLeaseMessageWithMore(t *testing.T) {
 	w.srv.relay(a, m)
 	select {
 	case got := <-b.out:
-		if n, most := proto.Size(got), sealed.MaxBody+sealed.MaxCert+sealed.MaxSig+1024; n > most {
+		if n, most := proto.Size(got), sealed.MaxBody+sealed.KeySize+sealed.SigSize+1024; n > most {
 			t.Errorf("the server passed on a lease message of %d bytes; the longest that an agent takes has fewer than %d", n, most)
 		}
 		if !proto.Equal(got.GetLease(), want) {
