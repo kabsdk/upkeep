@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,14 +114,19 @@ func TestAsk(t *testing.T) {
 	f := &fakeEngine{}
 	s, socket, _ := serving(t, f)
 	by := ""
+	var telling sync.WaitGroup
 	tell := func() {
 		s.hub.Output(runner.RunID{Job: "patch", Number: 14}, 4, runner.Line{Text: "of the run before"})
 		s.hub.Event(jobs.Event{Run: patch15, Text: "started"})
-		go func() {
+		telling.Go(func() {
 			s.hub.Output(patch15, 1, runner.Line{Text: "Installing <kernel>"})
 			s.hub.Event(jobs.Event{Run: patch15, Text: "succeeded after 3m", Result: jobs.Succeeded})
 			s.hub.Event(jobs.Event{Run: patch15, Text: "nothing comes after that"})
-		}()
+		})
+	}
+	asked := func(t *testing.T, socket string, req Request) []string {
+		defer telling.Wait() // or the next one hears the end of this
+		return asked(t, socket, req)
 	}
 	all := []string{"event patch #15: started", "output patch #15: Installing <kernel>", "ended patch #15: succeeded after 3m succeeded"}
 
@@ -160,10 +166,19 @@ func TestAsk(t *testing.T) {
 	f.abort = func(runner.RunID, string) error { return jobs.Refused{Why: "it is past its point of no return"} }
 	is(t, asked(t, socket, Request{Do: DoAbort}), "refused : refused: it is past its point of no return")
 	// An abort that can't be written down goes on all the same.
-	f.abort = func(runner.RunID, string) error { defer tell(); return errors.New("the disk is full") }
-	if got := asked(t, socket, Request{Do: DoAbort}); !slices.Contains(got, "event patch #15: the disk is full") || got[len(got)-1] != all[2] {
-		t.Errorf("%q", got)
+	f.abort = func(runner.RunID, string) error { return errors.New("the disk is full") }
+	var got []string
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := Ask(ctx, socket, Request{Do: DoAbort}, func(m Message) {
+		if got = append(got, m.Text); len(got) == 1 {
+			tell() // the run ends after the abort was answered, as in the engine
+		}
+	}); err != nil {
+		t.Error(err)
 	}
+	telling.Wait()
+	is(t, got, "the disk is full", "started", "Installing <kernel>", "succeeded after 3m")
 
 	f.unblock = func(string) (runner.RunID, error) { tell(); return patch15, nil }
 	is(t, asked(t, socket, Request{Do: DoUnblock}), all...)

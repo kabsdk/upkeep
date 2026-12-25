@@ -2946,13 +2946,14 @@ test("the guide's steps make a schedule on the page", async () => {
   await pg.done();
 });
 
-test("the guide's two pictures can be read at any width, in light and dark, and by a screen reader", async () => {
+test("the guide's pictures can be read at any width, in light and dark, and by a screen reader", async () => {
   for (const [width, colorScheme] of [[1280, "light"], [1280, "dark"], [1110, "light"], [390, "light"], [390, "dark"]]) {
     const c = await browser.newContext({ viewport: { width, height: 900 }, colorScheme }), pg = await c.newPage();
     await pg.goto(new URL("..", at).href);
-    for (const [name, says] of [["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its closing check", /blocked[^]*sudo upkeep unblock/]]) {
+    for (const [name, says] of [["The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its closing check", /blocked[^]*sudo upkeep unblock/]]) {
       const svg = pg.getByRole("img", { name, exact: true });
       assert.match(await svg.locator("desc").textContent(), says);
+      if (name === "The parts of Upkeep") assert.match((await svg.locator("text").allTextContents()).join(" "), /each agent opens a connection, and keeps it open/);
       const seen = await svg.evaluate((svg) => {
         const box = svg.parentElement, R = [...svg.querySelectorAll("rect")], T = [...svg.querySelectorAll("text")].map((e) => [e.textContent, e.getBBox(), e]);
         const inside = (b, r, by) => b.x >= r.x + by && b.y >= r.y && b.x + b.width <= r.x + r.width - by && b.y + b.height <= r.y + r.height;
@@ -2961,16 +2962,23 @@ test("the guide's two pictures can be read at any width, in light and dark, and 
         const rgb = (x) => x.match(/[\d.]+/g).slice(0, 3).map(Number), paper = getComputedStyle(document.body).backgroundColor, Y = R.filter((e) => e.classList.contains("l")), yellow = Y[0] && getComputedStyle(Y[0]);
         const mixed = Y[0] && `rgb(${rgb(yellow.fill).map((v, i) => v * yellow.fillOpacity + rgb(paper)[i] * (1 - yellow.fillOpacity)).join(", ")})`; // the yellow lets the page through
         const on = ({ x, y }) => (Y.some((e) => { const q = e.getBBox(); return x >= q.x && x < q.x + q.width && y >= q.y && y < q.y + q.height; }) ? mixed : paper), whole = { x: 0, y: 0, width: svg.width.baseVal.value, height: svg.height.baseVal.value };
+        const lines = [...svg.querySelectorAll("path:not(.h)")].map((e) => { const n = e.getTotalLength(); return { from: e.getPointAtLength(0), to: e.getPointAtLength(n), at: Array.from({ length: n / 4 }, (_, i) => e.getPointAtLength(i * 4)) }; });
+        const tips = [...svg.querySelectorAll("path.h")].map((e) => e.getPointAtLength(0)), apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+        // How many arrows end at the edge of a box that has this text at its top.
+        const into = (t) => tips.filter((p) => R.some((r) => { const q = r.getBBox(); return T.some(([u, b]) => u === t && inside(b, q, 0) && b.y < q.y + 32) && inside({ x: p.x, y: p.y, width: 0, height: 0 }, q, 0) && !inside({ x: p.x, y: p.y - 1, width: 0, height: 2 }, q, 1); })).length;
         return {
+          loose: tips.filter((p) => !lines.some((l) => Math.abs(apart(p, l.to) - 9) < 0.5)).length, crossed: T.filter(([, b]) => !R.some((r) => !Y.includes(r) && inside(b, r.getBBox(), 0)) && lines.some((l) => l.at.some((p) => p.x > b.x && p.x < b.x + b.width && p.y > b.y + 3 && p.y < b.y + b.height - 3))).map(([t]) => t),
+          arrows: [into("Upkeep server"), into("scripts and checks")], yellow: Y.length > 0,
           wide: box.scrollWidth > box.clientWidth, page: document.documentElement.scrollWidth > innerWidth, tab: box.tabIndex,
           cut: T.filter(([, b]) => !inside(b, whole, 4) || R.some((r) => { const q = r.getBBox(), mid = b.x + b.width / 2; return b.y + b.height > q.y && b.y < q.y + q.height && mid > q.x && mid < q.x + q.width && !inside(b, q, 4); })).map(([t]) => t),
           over: T.flatMap(([t, a], i) => T.slice(i + 1).filter(([, b]) => a.x < b.x + b.width && b.x < a.x + a.width && a.y + 3 < b.y + b.height && b.y + 3 < a.y + a.height).map(([u]) => t + " / " + u)),
           pale: T.filter(([, b, e]) => Math.min(contrast(getComputedStyle(e).fill, paper), contrast(getComputedStyle(e).fill, on(b))) < 7).map(([t]) => t),
-          faint: [...svg.querySelectorAll("path.c, path.m")].filter((e) => [paper, mixed].some((x) => contrast(getComputedStyle(e).stroke, x) < 3)).length,
+          faint: [...svg.querySelectorAll("path.c, path.m")].filter((e) => [paper, mixed].some((x) => x && contrast(getComputedStyle(e).stroke, x) < 3)).length,
           hint: [...box.parentElement.querySelectorAll(".swipe")].map((e) => e.checkVisibility()),
         };
       });
-      assert.deepEqual(seen, { wide: width < 1152, page: false, tab: 0, cut: [], over: [], pale: [], faint: 0, hint: [width < 1152] }, `${name}, ${width}, ${colorScheme}`);
+      const parts = name === "The parts of Upkeep";
+      assert.deepEqual(seen, { loose: 0, crossed: [], arrows: parts ? [3, 3] : [0, 0], yellow: !parts, wide: width < 1152, page: false, tab: 0, cut: [], over: [], pale: [], faint: 0, hint: [width < 1152] }, `${name}, ${width}, ${colorScheme}`);
     }
     await c.close();
   }
