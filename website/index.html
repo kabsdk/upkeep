@@ -137,20 +137,22 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 
   <div class="sub" id="what">
     <h3>What Upkeep is</h3>
-    <p>Upkeep runs the maintenance jobs that you define on each Linux machine, such as patching. Machines that mustn't be down at the same time are a group: one member goes down at a
-      time, and the next one doesn't start until the last has passed its checks. Nobody logs in to a machine for that.</p>
-    <p>Every machine runs an agent, which connects to one Upkeep server. No agent opens a port for that, and the server has <a href="#words">two</a>. Who decides what:</p>
+    <p>Upkeep runs the maintenance jobs that you define on each Linux machine, such as patching. You put machines that mustn't be down at the same time in a group. Its members go down one at a
+      time, and the next one doesn't go down until the last has passed its checks.</p>
+    <p class="warn">Upkeep is early. Nobody outside the project has reviewed its security yet, and settings may change until version 1: see <a href="#status">Status</a>.</p>
+    <p>Every machine runs an agent, which connects to one Upkeep server. No agent opens a port for that: the server listens, on 8443 for the agents and on 443 for people. Nobody has to
+      log in to a machine to patch it.</p>
+    <p>Who decides what:</p>
     <ul>
       <li>The <b>Upkeep server</b> decides <b>when</b>: schedules, and people pressing Run.</li>
       <li>Each <b>agent's config</b>, a file on the machine, decides <b>what</b> a job does and <b>whether</b> it is safe
         right now. The server can only ask for a job by name.</li>
     </ul>
     <p>Upkeep knows no package manager, kernel or cluster. A job is a list of steps that you name, and each runs a script. You
-      mark the steps that may take the machine down, and only one member of a group is in those at a time. The agent owns
-      what no script can do safely on its own: taking the group's lease, rebooting, and carrying on after the reboot.</p>
-    <p>It runs on Linux with systemd: see <a href="#need">What you need</a>. <a href="demo/">The demo</a> is its page on made-up machines, which you can break. It is 02:00 UTC there, and time runs ten
-      times as fast.</p>
-    <p class="warn">Upkeep is early. Nobody outside the project has reviewed its security yet, and settings may change until version 1: see <a href="#status">Status</a>.</p>
+      mark the steps that may take the machine down: a group's member takes the group's <a href="#groups">lease</a> for those. The agent owns
+      what no script can do safely on its own: taking the lease, rebooting, and carrying on after the reboot.</p>
+    <p>Upkeep runs on Linux with systemd: see <a href="#need">What you need</a>. <a href="demo/">The demo</a> shows the Upkeep server's page on made-up machines, which you can break. The time there
+      starts at 02:00 UTC, and runs ten times as fast.</p>
   </div>
 
   <div class="sub" id="parts">

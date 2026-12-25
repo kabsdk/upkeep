@@ -2946,6 +2946,23 @@ test("the guide's steps make a schedule on the page", async () => {
   await pg.done();
 });
 
+test("the guide begins with its introduction, the warning in view, and its name is there for a screen reader", async () => {
+  for (const width of [1440, 1221, 1100]) {
+    const c = await browser.newContext({ viewport: { width, height: 800 } }), pg = await c.newPage();
+    await pg.goto(new URL("..", at).href);
+    assert.deepEqual((await pg.getByRole("heading").allInnerTexts()).slice(0, 3), ["Upkeep documentation", "Introduction", "What Upkeep is"]);
+    const h1 = pg.getByRole("heading", { level: 1 });
+    assert.deepEqual([await h1.count(), (await h1.boundingBox()).width], [1, 1]);
+    assert.equal(await pg.evaluate(() => [...document.querySelector("main").children].map((e) => e.id || e.className).slice(0, 2).join(" ")), "unseen introduction");
+    const early = pg.locator("#what .warn");
+    assert.match(await early.innerText(), /^Upkeep is early\. Nobody outside the project has reviewed its security yet/);
+    const { y, height } = await early.boundingBox();
+    assert.ok(y + height <= 800, `the warning ends at ${y + height}, ${width} wide`);
+    assert.match(await pg.innerText("#what"), /on 8443 for the agents[^]*Upkeep runs on Linux with systemd[^]*The demo shows/);
+    await c.close();
+  }
+});
+
 test("the guide's pictures can be read at any width, in light and dark, and by a screen reader", async () => {
   for (const [width, colorScheme] of [[1280, "light"], [1280, "dark"], [1110, "light"], [390, "light"], [390, "dark"]]) {
     const c = await browser.newContext({ viewport: { width, height: 900 }, colorScheme }), pg = await c.newPage();

@@ -140,9 +140,6 @@ func TestGuideContents(t *testing.T) {
 	for _, m := range regexp.MustCompile(`<(?:section class="chapter"|div class="sub") id="([^"]+)">\s*(?:<div class="eyebrow">\d+</div>\s*)?<h[23][^>]*>(.*?)</h[23]>`).FindAllStringSubmatch(page, -1) {
 		headings = append(headings, m[1]+": "+guidetest.Shown(m[2]))
 	}
-	if n := strings.Count(page, "<h1"); n != 1 {
-		t.Errorf("the page has %d headings of the first level, not one", n)
-	}
 	if len(listed) < 50 || !slices.Equal(listed, headings) {
 		t.Errorf("the contents have\n%s\nand the headings are\n%s", strings.Join(listed, "\n"), strings.Join(headings, "\n"))
 	}
