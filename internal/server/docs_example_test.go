@@ -135,10 +135,12 @@ func TestDocsNameThePorts(t *testing.T) {
 	agents, people := strings.TrimPrefix(c.Listen, ":"), strings.TrimPrefix(c.People.Listen, ":")
 	for file, says := range map[string][]string{
 		"README.md":            {"listens, on " + agents + " for the agents and on " + people + " for people"},
-		"docs/architecture.md": {"listens, on " + agents + " and " + people, `  listen: ":` + people + `"`},
+		"docs/architecture.md": {"listens, on " + agents + " and " + people, `  listen: ":` + people + `"`, "    url: https://upkeep.example.com:" + people + " "},
 		"docs/decisions.md":    {"| Agent port, " + agents + " |", "| People port, " + people + " |"},
 		"website/index.html": {"listens, on " + agents + " for the agents and on " + people + " for people", "the agent port, " + agents + ", for agents alone, and the people port, " + people + ",",
 			"  server  upkeep01.infra.example.com, on :" + agents + "\n", "  people  on :" + people + ", 1 tokens\n", "$ echo https://upkeep01.infra.example.com:" + people + " &gt;",
+			// Without one of these, nginx doesn't reach the server, takes any certificate, or holds back the output.
+			"    proxy_pass https://127.0.0.1:" + people + ";\n    proxy_ssl_protocols TLSv1.3;\n    proxy_ssl_verify on;\n", "    proxy_ssl_crl /etc/upkeep/tls/crl.pem;\n", "    proxy_buffering off;\n",
 			"<code>listen</code></td><td>:" + agents + "</td>", "<code>people.listen</code></td><td>:" + people + "</td>", "    url: https://upkeep.example.com:" + people + "\n"},
 	} {
 		text, err := os.ReadFile("../../" + file)

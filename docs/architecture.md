@@ -1868,6 +1868,10 @@ list of agents and a certificate that expires within 30 days. It says until
 when the server's certificate is good, and exits 2 if `server.yaml` isn't there
 or can't be read.
 
+**The server's unit has no capability,** so a port below 1024 needs one of the machine's owner
+([decision 78](decisions.md)). `check-config` asks systemd whether the unit may open the ports in the
+config. If not, the config can't be used, also one that isn't in place yet. If systemd doesn't say, that is a warning.
+
 ## Certificates and revocation
 
 - **No join token.** Upkeep's CA is `upkeep-ca`, run where the deployment keeps

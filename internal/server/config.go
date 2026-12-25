@@ -206,15 +206,27 @@ func Check(cfg *Config, f agentconfig.Files) (problems, warnings []string, until
 			}
 		}
 	}
-	if p := cfg.People; p != nil && p.SignIn != nil {
-		host, mine, _ := net.SplitHostPort(p.Listen)
-		// On this machine alone, only a proxy can have the page at the URL.
-		if u, err := url.Parse(p.SignIn.URL); err == nil && cmp.Or(u.Port(), "443") != mine && !net.ParseIP(host).IsLoopback() {
-			warnings = append(warnings, fmt.Sprintf("people.sign_in.url's port is %s, and the server has the page on %s: browsers find "+
-				"nothing there, unless a proxy in front leads to it", cmp.Or(u.Port(), "443"), mine))
+	if p := cfg.People; p != nil {
+		if elsewhere := p.PageElsewhere(); elsewhere != "" {
+			warnings = append(warnings, elsewhere)
 		}
 	}
 	return problems, warnings, until
+}
+
+// PageElsewhere is a warning if people.sign_in.url leads to another port than the page's, and nothing says that a proxy has it there.
+func (p *People) PageElsewhere() string {
+	if p.SignIn == nil {
+		return ""
+	}
+	host, mine, _ := net.SplitHostPort(p.Listen)
+	u, err := url.Parse(p.SignIn.URL)
+	// On this machine alone, only a proxy can have the page at the URL.
+	if err != nil || cmp.Or(u.Port(), "443") == mine || net.ParseIP(host).IsLoopback() {
+		return ""
+	}
+	return fmt.Sprintf("people.sign_in.url's port is %s, and the server has the page on %s: browsers find nothing there, unless a proxy in front leads to it",
+		cmp.Or(u.Port(), "443"), mine)
 }
 
 // ParseConfig reads a config as strictly as the agent reads its own: an unknown or duplicate key, a second document, an
@@ -336,7 +348,7 @@ func (c *Config) check() []string {
 	if p := c.People; p != nil {
 		listen("people.listen", p.Listen, ":9443")
 		if p.Listen == c.Listen {
-			problem("people.listen", "%s is where the agents connect; people have a port of their own (decision 19)", p.Listen)
+			problem("people.listen", "%s is where the agents connect; people have a port of their own, :9443 unless this says otherwise (decision 19)", p.Listen)
 		}
 		names, sums := map[string]bool{}, map[string]bool{}
 		for i, t := range p.Tokens {

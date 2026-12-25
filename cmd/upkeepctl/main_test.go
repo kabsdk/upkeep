@@ -109,8 +109,24 @@ func TestNoPort(t *testing.T) {
 			t.Fatal(err)
 		}
 		cl.http.Transport = failing{c.err}
-		if _, err = cl.do("GET", "/api/v1/agents", nil); err == nil || strings.Contains(err.Error(), c.base+" "+hint) != c.want {
-			t.Errorf("%s, %v: %v", c.base, c.err, err)
+		_, asked := cl.do("GET", "/api/v1/agents", nil)
+		_, page := cl.page()
+		for _, err := range []error{asked, page} {
+			if err == nil || strings.Contains(err.Error(), c.base+" "+hint) != c.want {
+				t.Errorf("%s, %v: %v", c.base, c.err, err)
+			}
+		}
+	}
+}
+
+// An address has to be one, and a password in it isn't used and isn't shown.
+func TestServersAddress(t *testing.T) {
+	if _, err := connect("upkeep01.infra.example.com"); err == nil || !strings.Contains(err.Error(), "such as https://upkeep01.infra.example.com:9443") {
+		t.Error(err)
+	}
+	for _, base := range []string{"https://ann:hunter2@upkeep.example.com", "https://ann@upkeep.example.com:9443"} {
+		if _, err := connect(base); err == nil || !strings.Contains(err.Error(), "has a user in the server's address") || strings.Contains(err.Error(), "ann") {
+			t.Errorf("%s: %v", base, err)
 		}
 	}
 }

@@ -408,7 +408,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/upkeep-server.servic
 Starting Upkeep server...
 Started Upkeep server.
 the Upkeep server made a new, empty database: it knows of no schedule and no run, and of nobody who is paused or quarantined. If this server had one before, stop it, and put a copy back: sudo upkeep-server restore FILE
-the Upkeep server is up</code></pre>
+the Upkeep server is up, for agents on :8443 and for people on :9443</code></pre>
     <p>That log is also the <a href="#audit-log">audit log</a>. AlmaLinux and RHEL keep it only until the machine restarts. This has them keep it:</p>
 <pre><code>upkeep01$ sudo mkdir -p /var/log/journal
 upkeep01$ sudo journalctl --flush</code></pre>
@@ -1846,8 +1846,9 @@ app01$ sudo systemctl enable --now upkeep-agent</code></pre>
         upgrade its agent too, if the packages are in a repository that the machine uses. Whoever watches with <code>sudo upkeep run</code> is cut
         off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
       <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent with an older server works, but the server may not show all of its state.</li>
-      <li><b>After 0.1.0 the people port is 9443,</b> where it was 443, unless <code>people.listen</code> says which. Open the new port, and change the page's address in <code>people.sign_in.url</code>, at your provider and for
-        <code>upkeepctl</code>. To keep 443, <a href="#port-443">give the service the right to it</a> and write <code>listen: ":443"</code> before you upgrade: without that right a server with <code>":443"</code> doesn't start.</li>
+      <li><b>After 0.1.0 the people port is 9443,</b> where it was 443, unless <code>people.listen</code> says which. Before you upgrade the server, see that nothing else listens on 9443, or it doesn't start.
+        Then open that port, close 443 if nothing else uses it, and change the page's address in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>. With a proxy in front, only the port that it leads to changes.
+        <b>To keep 443,</b> write <code>listen: ":443"</code> below <code>people:</code> before you upgrade: the package then leaves the server <a href="#port-443">its right to that port</a>.</li>
       <li><b>Going back to an older server:</b> put back <a href="#backup">a copy of its database</a> from before the upgrade. An older one doesn't start with what it can't read, such as
         a pause that has an end, or a freeze. The changelog says which, and what can be done before going back.</li>
       <li><b>The metrics' ports stay open</b> during an upgrade, so that nobody else can take them. So
@@ -2184,14 +2185,14 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
   <div class="sub" id="sign-in">
     <h3>Sign-in and roles</h3>
     <p>People sign in to the server's page, such as <code>https://upkeep.example.com:9443/</code>, at an
-      OIDC provider, such as Authelia or Keycloak. Register a client there with the redirect URI
+      OIDC provider, such as Authelia or Keycloak. For an address without a number, begin with <a href="#port-443">port 443</a>. Register a client there with the redirect URI
       <code>https://upkeep.example.com:9443/sign-in/done</code>, the scopes <code>openid profile email groups</code>
       and a secret. Put the secret in <code>/etc/upkeep/sign-in.secret</code>, the <code>upkeep-server</code> user's,
       mode 0600, or in the file that <code>client_secret_file</code> names. An editor or <code>cp</code> would make a file that
       everybody can read at first. This makes it right from the start, and then asks for the secret: end with Enter and Ctrl-D.</p>
 <pre><code>upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server /dev/null /etc/upkeep/sign-in.secret
 upkeep01$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
-    <p>Then make the name <code>upkeep.example.com</code> lead to the server. Use one that no other site has, on whatever port: a browser sends a name's cookies to all of its ports. Open port 9443 there to everybody who is to use the page, and put
+    <p>Then make the name <code>upkeep.example.com</code> lead to the server. Use a name that no other site has, on whatever port: a browser sends a name's cookies to all of its ports. Open port 9443 there to everybody who is to use the page, and put
       <a href="#browser-certificate">the page's certificate</a> in place. Only then add this to <code>server.yaml</code>, below the <code>people:</code> that you have, with the groups that give each role:</p>
 <pre><code>people:
   tls:
@@ -2242,25 +2243,34 @@ upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc
   <div class="sub" id="port-443">
     <h3>The page on port 443</h3>
     <p>A port below 1024 takes a right that the Upkeep server doesn't need for anything else, so the people port is 9443. For an address without a number there are two ways.
-      Either way <code>https://upkeep.example.com</code> goes into <code>people.sign_in.url</code>, to your provider and to <code>upkeepctl</code>.</p>
-    <p><b>Give the service that right.</b> Run <code>sudo systemctl edit upkeep-server</code>, and write this between the comments:</p>
-<pre><code>[Service]
+      Either way the address loses its number in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>, and 443 is the port to open to people.</p>
+    <p><b>Give the service that right,</b> with a file beside its unit:</p>
+<pre><code>upkeep01$ sudo mkdir -p /etc/systemd/system/upkeep-server.service.d
+upkeep01$ sudo tee /etc/systemd/system/upkeep-server.service.d/port.conf &lt;&lt;'EOF'
+[Service]
 AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE</code></pre>
-    <p>Then put <code>listen: ":443"</code> below <code>people:</code> in <code>server.yaml</code>, and <a href="#apply-server">check the config and restart the server</a>.
-      With this right the server may open any port below 1024, and nothing more. An upgrade leaves it as it is.</p>
-    <p><b>Or a proxy in front has port 443.</b> If it runs on the server's machine, put <code>listen: "127.0.0.1:9443"</code> below <code>people:</code>, so that nobody gets past it. Leave <code>people.tls</code> out:
-      the page's certificate is the proxy's then. In nginx these lines lead to the server:</p>
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+EOF
+upkeep01$ sudo systemctl daemon-reload</code></pre>
+    <p>Only then put <code>listen: ":443"</code> below <code>people:</code> in <code>server.yaml</code>, and <a href="#apply-server">check the config and restart the server</a>.
+      With this right the server may open any port below 1024, and nothing more.</p>
+    <p><b>Or a proxy in front has port 443.</b> If it runs on the server's machine, put <code>listen: "127.0.0.1:9443"</code> below <code>people:</code>, so that nobody gets past it. On another machine, the proxy needs the server's name in place of <code>127.0.0.1</code>, copies of the two files, and port 9443 open to it alone.
+      Leave <code>people.tls</code> out, as the page's certificate is the proxy's then. In nginx these lines lead to the server:</p>
 <pre><code>location / {
     proxy_pass https://127.0.0.1:9443;
     proxy_ssl_protocols TLSv1.3;
     proxy_ssl_verify on;
     proxy_ssl_trusted_certificate /etc/upkeep/tls/ca.pem;
+    proxy_ssl_crl /etc/upkeep/tls/crl.pem;
     proxy_ssl_name upkeep01.infra.example.com;
     proxy_buffering off;
 }</code></pre>
-    <p>Another proxy needs the same: the server speaks only TLS 1.3, its certificate has to be checked, and output has to be passed on as it comes, or <code>upkeepctl</code> gives up on a run after a minute.
-      With SELinux, nginx may connect to the server only after <code>sudo setsebool -P httpd_can_network_connect on</code>. The server's log has the proxy's address in place of the browser's.</p>
+    <ul>
+      <li>nginx reads the two files again only when you reload it.</li>
+      <li>With SELinux it may connect to the server only after <code>sudo setsebool -P httpd_can_network_connect on</code>, which lets it connect to any port of any machine.</li>
+      <li>Another proxy needs the same. The server speaks only TLS 1.3, and people's tokens go to whoever has a certificate that the proxy takes. Output has to be passed on as it comes, or <code>upkeepctl</code> gives up on a run after a minute.</li>
+      <li><code>upkeepctl</code> checks the proxy's certificate then, <a href="#browser-certificate">as with <code>people.tls</code></a>. The server's log has the proxy's address in place of the browser's.</li>
+    </ul>
   </div>
 
   <div class="sub" id="second-factor">
@@ -2438,6 +2448,7 @@ CapabilityBoundingSet=CAP_NET_BIND_SERVICE</code></pre>
           <li><code>upkeepctl</code> needs the new <code>crl.pem</code> beside its <code>ca.pem</code>, in <code>~/.config/upkeep</code>, on every
             machine where it is used. Without that file it still trusts the old certificate.</li>
           <li><code>curl</code> needs <code>--crlfile crl.pem</code> with its <code>--cacert</code>.</li>
+          <li><a href="#port-443">A proxy in front</a> needs the new <code>crl.pem</code> too, and has to read it again.</li>
           <li>Browsers don't look at the CRL, and a proxy may not. If yours trust the Upkeep CA, <a href="#replace-ca">replace the CA</a> as well.</li>
         </ul></li>
       <li>Rebuild the machine, sign its new request with <code>--server --rebuilt</code>, and <a href="#restore">put a copy of the database back</a> that is older than the break-in.</li>

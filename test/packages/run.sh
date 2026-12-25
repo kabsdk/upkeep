@@ -376,32 +376,50 @@ on sh -ec 'cp -p /root/agent.json /var/lib/upkeep/; mv /root/server.pem /etc/upk
 until_ok "the agent doesn't come back once it is repaired" 60 status_says '^Server:   connected since '
 ok "why a service can't run is said, and it comes back once that is repaired"
 
-# The people port on 443, by the guide's lines, and without them, as after an upgrade from 0.1.0, whose unit had that right.
-lines=$(sed -n '/ id="port-443"/,/<\/div>/p' website/index.html | sed -n '/^<pre><code>\[Service\]/,/<\/code>/p' | sed 's/<[^>]*>//g')
-[ "$(wc -l <<<"$lines")" = 3 ] || fail "the guide's lines for port 443 are: $lines"
+# The people port on 443, as the guide gives the server the right to it, and without that.
+guide=$(sed -n '/ id="port-443"/,/<\/div>/p' website/index.html | sed -n '/^<pre><code>upkeep01\$ /,/<\/code>/p' | sed 's/<[^>]*>//g; s/^upkeep01\$ //; s/&lt;/</g; s/&gt;/>/g')
+right=/etc/systemd/system/upkeep-server.service.d/port.conf
+rights() { on sh -c "sed -n 's/^CapBnd:.//p' /proc/$(pid upkeep-server)/status"; }
+listen() { on sh -ec "sed -i '/^  listen:/d; s/^people:/&\n  listen: \"$1\"/' /etc/upkeep/server.yaml"; }
 [ "$(on sh -c "grep -c '^Cap.*:.*[1-9a-f]' /proc/$(pid upkeep-server)/status")" = 0 ] || fail "the server has a right that it doesn't need"
-right=/etc/systemd/system/upkeep-server.service.d
-give() { docker exec -i "$name" sh -ec "mkdir -p $right; cat >$right/override.conf; systemctl daemon-reload" <<<"$lines"; }
-give
-on sh -ec 'sed -i "s/^people:/&\n  listen: \":443\"/" /etc/upkeep/server.yaml; upkeep-server check-config; systemctl restart upkeep-server' >/dev/null || fail "check-config with the right to port 443"
-port=
-until_ok "the server isn't on port 443 with the guide's lines" 15 ctl agents
-[ "$(on sh -c "sed -n 's/^CapBnd:.//p' /proc/$(pid upkeep-server)/status")" = 0000000000000400 ] || fail "the guide's lines give more than the one right"
-on rm -r $right
+listen :443
+if out=$(on upkeep-server check-config 2>&1); then fail "check-config takes a port that the server may not open: $out"; fi
+says "people.listen: upkeep-server.service has no right to open :443" "$out" "check-config"
 out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "a port that it may not open fails the package: $out"
 says "upkeep-server: the server doesn't run" "$out" "with port 443 and no right to it"
 says "people.listen: upkeep-server.service has no right to open :443" "$out" "with port 443 and no right to it"
-if out=$(on upkeep-server check-config 2>&1); then fail "check-config takes a port that the server may not open: $out"; fi
-says "people.listen: upkeep-server.service has no right to open :443" "$out" "check-config"
+on test ! -e $right || fail "the package gives a right that the server didn't have"
+port=
 if out=$(ctl agents 2>&1); then fail "it runs on port 443 without a right to it"; fi
 says "https://$host has no port, which means 443: the Upkeep server is on 9443 unless people.listen" "$out" "upkeepctl without a port"
-give
+for lines in AmbientCapabilities=CAP_NET_RAW AmbientCapabilities=CAP_NET_BIND_SERVICE CapabilityBoundingSet=CAP_NET_BIND_SERVICE; do # another one, and halves of it
+	on sh -ec "mkdir -p ${right%/*}; printf '[Service]\n%s\nCapabilityBoundingSet=CAP_NET_RAW\n' $lines >$right; systemctl daemon-reload"
+	if out=$(on upkeep-server check-config 2>&1); then fail "check-config takes $lines for the right to port 443: $out"; fi
+done
+as_root "$guide" >/dev/null || fail "the guide's commands for port 443 fail: $guide"
+on upkeep-server check-config >/dev/null 2>&1 || fail "check-config after the guide's commands: $(on upkeep-server check-config 2>&1)"
 until_ok "the server doesn't come back once it has the right" 30 ctl agents
-on sh -ec "rm -r $right; cp -p /root/good-server /etc/upkeep/server.yaml; systemctl daemon-reload; systemctl restart upkeep-server"
+[ "$(rights)" = 0000000000000400 ] || fail "the guide's commands give more than the one right: $(rights)"
+given=$(on cat $right)
+# 0.1.0's unit had that right: an upgrade leaves it to a server that uses it, and says where the page is when it moves.
+before='mkdir -p /run/systemd/system/upkeep-server.service.d; mv '$right' /run/systemd/system/upkeep-server.service.d/as-0.1.0.conf
+	systemctl daemon-reload; systemctl restart upkeep-server; sleep 1; rm -r /run/systemd/system/upkeep-server.service.d'
+on sh -ec "$before"
+out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "an upgrade with port 443: $out"
+says "The server keeps it by $right" "$out" "an upgrade with port 443"
+[ "$(on cat $right)" = "$given" ] || fail "the package gives another right than the guide: $(on cat $right)"
+until_ok "an upgrade took the server from port 443" 15 ctl agents
+[ "$(rights)" = 0000000000000400 ] || fail "after the upgrade the server has other rights: $(rights)"
+out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "the next upgrade with port 443: $out"
+! grep "upkeep-server: " <<<"$out" || fail "the next upgrade says it again"
+on sh -ec "$before; sed -i '/^  listen:/d' /etc/upkeep/server.yaml"
+out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "an upgrade that moves the page: $out"
+says "upkeep-server: people reach the server on :9443 now, and no longer on 443" "$out" "an upgrade that moves the page"
+on test ! -e $right || fail "the package gives a right that nothing needs"
 port=:9443
 until_ok "the people port isn't 9443 again" 15 ctl agents
 until_ok "the agent isn't back" 60 status_says '^Server:   connected since '
-ok "the people port on 443 by the guide's lines, and why it isn't without them"
+ok "the people port on 443 by the guide's commands, why it isn't without them, and an upgrade that keeps it or says that it moves"
 
 # 7. Not removed while a job's command runs. Then removed, and what the packages didn't bring stays. Installed again, the
 # agent knows its runs.

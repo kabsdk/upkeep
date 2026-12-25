@@ -1580,7 +1580,8 @@ with its output, live while it runs. It changes nothing yet.
   - **The page's address,** `people.sign_in.url`, is where the provider sends browsers
     back. A browser that came by another name is sent there first, once, as its cookie has
     to be there. Its port may differ from `people.listen`'s, as a proxy in front may have
-    the page on another; `check-config` warns when it does.
+    the page on another; `check-config` warns when it does. Changed by decision 78: not when
+    the server listens on its own machine alone.
 - **A session can only look.** Every change on the API refuses a session, whatever its
   role, and says to use `upkeepctl` with an API token. The page can't change anything
   until it asks for a second factor, so there is nothing for a forged request to do, and
@@ -2675,9 +2676,13 @@ wasn't there.
 
 - **9443,** because browsers and people know it as another port for HTTPS, and nothing that Upkeep or a usual web server on the machine has is there. A port of 443 is often taken by one, or by a proxy.
 - **The unit gives no capability at all.** Whoever got into the server's process could otherwise open any port below 1024 that is free on its machine, and pose there as another service.
-- **Port 443 is still possible, and takes one step of the owner of the machine:** a drop-in with that one capability, or a proxy in front. Both were tried with SELinux in enforcing mode, and the guide has them.
-- **Who has written `":443"` finds out before the server does.** `check-config` asks systemd whether the unit has the right, and says what to do if not. For a file that isn't in place yet that is a warning, as the drop-in may come with it.
-- **A server without `people.listen` moves** when it is upgraded. The changelog and the guide say so, with how to keep 443, and `upkeepctl` says it where an address without a port isn't answered.
+- **Port 443 is still possible:** by a file beside the unit with that one capability, or by a proxy in front. The guide has both, tried with SELinux in enforcing mode. The proxy has to look at the CRL too, or whoever stole the server's key gets people's tokens from it.
+- **`check-config` refuses a port that the service has no right to,** also in a file that isn't in place yet: with it, the server wouldn't start again. It asks systemd, and says so if it gets no answer. Whoever deploys both puts the right there first.
+- **An upgrade leaves the right to a server that uses it.** 0.1.0's unit had it for all. If the server that runs has a port below 1024 open and is to keep it, the package writes that file and says so. Otherwise a machine that patches itself at
+  night would take the server from all agents, with nothing to see but a run that passed. No server gets a right that it didn't have.
+- **A server without `people.listen` moves** when it is upgraded. The package says so, and so does `upkeepctl` where an address without a port isn't answered. The server's log has both ports, and a warning when `people.sign_in.url` leads to another.
+- **What the port costs:** any user of the machine can take 9443 while the server is down, as 8443 already. They can't pose as the server without its key, but it doesn't start until they are gone. SELinux on AlmaLinux and RHEL has 9443 as
+  `pki_ca_port_t`, for a CA's software. That doesn't stop the server, but nginx may only connect to it with `httpd_can_network_connect`.
 - **The page's address keeps its meaning:** `https://upkeep.example.com` is 443, as everywhere. `check-config` warns when the server isn't there, but not when it listens on the machine itself alone, as there has to be a proxy then.
 - **Rejected:**
   - 8443 for people and another port for the agents: every agent's config and every firewall would have to change, to move one port.

@@ -191,7 +191,7 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 		return cantOpen("listen", cfg.Listen, err)
 	}
 	if cfg.People == nil {
-		log.Info("the Upkeep server is up", "name", cfg.Name, "listen", l.Addr().String(), "agents", len(cfg.Agents), "version", version.Version)
+		log.Info("the Upkeep server is up, for agents on "+cfg.Listen, "name", cfg.Name, "listen", l.Addr().String(), "agents", len(cfg.Agents), "version", version.Version)
 		return s.Serve(ctx, l)
 	}
 	pl, err := net.Listen("tcp", cfg.People.Listen)
@@ -203,7 +203,10 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	if cfg.People.SignIn != nil {
 		signIn = cfg.People.SignIn.Issuer
 	}
-	log.Info("the Upkeep server is up", "name", cfg.Name, "listen", l.Addr().String(), "people", pl.Addr().String(),
+	if elsewhere := cfg.People.PageElsewhere(); elsewhere != "" {
+		log.Warn(elsewhere)
+	}
+	log.Info("the Upkeep server is up, for agents on "+cfg.Listen+" and for people on "+cfg.People.Listen, "name", cfg.Name, "listen", l.Addr().String(), "people", pl.Addr().String(),
 		"agents", len(cfg.Agents), "tokens", len(cfg.People.Tokens), "sign_in", signIn, "version", version.Version)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -220,46 +223,59 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	return err
 }
 
+const howToOpen = "Use a port from 1024 up, or give upkeep-server.service the right to it, and run sudo systemctl daemon-reload: " +
+	"https://kabsdk.github.io/upkeep/#port-443"
+
+// cantOpen adds what a port below 1024 takes. Anything else that refuses a port, such as SELinux, isn't about that.
 func cantOpen(key, at string, err error) error {
-	if errors.Is(err, syscall.EACCES) {
-		return errors.New(noRight(key, at))
+	if errors.Is(err, syscall.EACCES) && low(at) {
+		return fmt.Errorf("%s: %w. Such a port takes CAP_NET_BIND_SERVICE. %s", key, err, howToOpen)
 	}
 	return fmt.Errorf("%s: %w", key, err)
 }
 
-func noRight(key, at string) string {
-	return fmt.Sprintf("%s: upkeep-server.service has no right to open %s, which takes CAP_NET_BIND_SERVICE. Use a port from 1024 up, "+
-		"or give it that right: https://kabsdk.github.io/upkeep/#port-443", key, at)
-}
-
-// closedPorts is what the config asks for and the service may not open.
-func closedPorts(c *server.Config) []string {
-	var out []string
-	if !mayOpen(c.Listen) {
-		out = append(out, noRight("listen", c.Listen))
-	}
-	if c.People != nil && !mayOpen(c.People.Listen) {
-		out = append(out, noRight("people.listen", c.People.Listen))
-	}
-	return out
-}
-
-// mayOpen is true too where the kernel or systemd doesn't say: the server's start will tell. Tests replace it.
-var mayOpen = func(at string) bool {
+// low says whether a port is one that the kernel keeps for those with CAP_NET_BIND_SERVICE.
+func low(at string) bool {
 	_, port, _ := net.SplitHostPort(at)
 	n, err := strconv.Atoi(port)
-	if err != nil {
-		return true
+	return err == nil && n < firstFree()
+}
+
+// firstFree is the first port that anybody may open, and mayBind whether the service may open those below it. Tests replace both.
+var (
+	firstFree = func() int {
+		b, _ := os.ReadFile("/proc/sys/net/ipv4/ip_unprivileged_port_start")
+		if n, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+			return n
+		}
+		return 1024
 	}
-	first, err := os.ReadFile("/proc/sys/net/ipv4/ip_unprivileged_port_start")
-	if err != nil {
-		return true
+	mayBind = func() (bool, error) {
+		return scrape.Has(context.Background(), "upkeep-server.service", unix.CAP_NET_BIND_SERVICE)
 	}
-	if from, err := strconv.Atoi(strings.TrimSpace(string(first))); err != nil || n >= from {
-		return true
+)
+
+// closedPorts looks for a port in the config that the service has no right to.
+func closedPorts(c *server.Config) (problems, warnings []string) {
+	var ports []string
+	if low(c.Listen) {
+		ports = append(ports, "listen", c.Listen)
 	}
-	has, err := scrape.Has(context.Background(), "upkeep-server.service", unix.CAP_NET_BIND_SERVICE)
-	return has || err != nil
+	if c.People != nil && low(c.People.Listen) {
+		ports = append(ports, "people.listen", c.People.Listen)
+	}
+	if len(ports) == 0 {
+		return nil, nil
+	}
+	may, err := mayBind()
+	for p := range slices.Chunk(ports, 2) {
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: can't tell whether upkeep-server.service has the right to open %s: %v", p[0], p[1], err))
+		} else if !may {
+			problems = append(problems, fmt.Sprintf("%s: upkeep-server.service has no right to open %s. %s", p[0], p[1], howToOpen))
+		}
+	}
+	return problems, warnings
 }
 
 // checkDataDir says what is wrong with the directory of the server's database: it is there, and only the user that the
@@ -366,10 +382,10 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 				}
 				problems = append(problems, a.cannotRead(read...)...)
 			}
-			problems = append(problems, closedPorts(c)...)
-		} else { // whoever puts the file in place may still change the unit
-			warnings = append(warnings, closedPorts(c)...)
 		}
+		// Also for a draft: with this file in place, the server wouldn't start again.
+		closed, unknown := closedPorts(c)
+		problems, warnings = append(problems, closed...), append(warnings, unknown...)
 	}
 	if n := len(problems); n > 0 {
 		word := "problems"

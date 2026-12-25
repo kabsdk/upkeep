@@ -82,7 +82,7 @@ func (c *client) page() (string, error) {
 	if late := net.Error(nil); errors.As(err, &late) && late.Timeout() {
 		return c.base, nil
 	} else if err != nil {
-		return "", c.unknownCA(err)
+		return "", c.noAnswer(err)
 	}
 	resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
