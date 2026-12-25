@@ -117,7 +117,11 @@ type Store interface {
 	// ForgetVersions deletes the versions that no run has and that were replaced before a time.
 	ForgetVersions(before int64) error
 	// SaveHeld keeps what a person decided about an agent: that it is paused, or quarantined.
-	SaveHeld(agent string, h Held) error
+	// pairs are all the keys that it has had, if they change with that.
+	SaveHeld(agent string, h Held, pairs ...Pair) error
+	// SaveKeys keeps what a change of the list of machines brings, and Pairs are the keys that every agent has had in it.
+	SaveKeys(n KeyNotes) error
+	Pairs() (map[string][]Pair, error)
 	// Held is what holds each agent back that something does.
 	Held() (map[string]Held, error)
 

@@ -56,7 +56,7 @@ const usage = `Usage:
   upkeepctl agent pause AGENT --reason TEXT [--until TIME]
                                                      have the schedules skip the agent, until then or until somebody resumes it
   upkeepctl agent resume AGENT --reason TEXT         have the schedules include it again
-  upkeepctl agent quarantine AGENT --reason TEXT [--end]
+  upkeepctl agent quarantine AGENT --reason TEXT [--end [--same-key]]
                                                      drop the agent's connection and refuse it; --end lets it in again
 
   upkeepctl schedules                                the schedules, when each starts next, and what goes on with it
@@ -122,6 +122,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	out := fs.String("out", "", "the file to write the token to")
 	anyway := fs.Bool("anyway", false, "resume a blocked schedule without the job's success")
 	end := fs.Bool("end", false, "end an agent's quarantine")
+	sameKey := fs.Bool("same-key", false, "with --end: nobody else can have the key that the agent had before the quarantine")
 	until := fs.String("until", "", "when the pause ends, by the server's clock, such as \"2026-12-30 08:00\"")
 	at := fs.String("at", "", "when to start the run, by the server's clock, such as \"2026-12-30 23:00\"")
 	undo := fs.Bool("undo", false, "make the start that was to be skipped, or don't start the run that was asked for with --at")
@@ -179,6 +180,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	case *end && cmd != "agent quarantine", *anyway && cmd != "schedule resume":
 		fmt.Fprintf(stderr, "upkeepctl %s: --end is for agent quarantine, and --anyway for schedule resume\n", cmd)
+		return 2
+	case *sameKey && !*end:
+		fmt.Fprintf(stderr, "upkeepctl %s: --same-key is for agent quarantine with --end\n", cmd)
 		return 2
 	case *until != "" && cmd != "schedule pause" && cmd != "agent pause", *at != "" && cmd != "schedule run", *undo && cmd != "schedule skip" && cmd != "schedule run":
 		fmt.Fprintf(stderr, "upkeepctl %s: --until is for schedule pause and agent pause, --at for schedule run, and --undo for schedule run and schedule skip\n", cmd)
@@ -260,7 +264,11 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "schedule stop", "schedule stop-waiting", "schedule resume":
 		err = c.schedule(strings.TrimPrefix(cmd, "schedule "), pos, *why, *anyway, stdout)
 	case "agent pause", "agent resume", "agent quarantine":
-		err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *until, *why, *end, stdout)
+		if *end {
+			err = c.endQuarantine(pos[0], *why, *sameKey, stdout)
+		} else {
+			err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *until, *why, stdout)
+		}
 	case "runs":
 		err = c.runs(pos[0], which, stdout, stderr)
 	case "run":
@@ -776,14 +784,34 @@ func (c *client) postWith(path, why string, more map[string]any, v any) error {
 	return decode(resp.Body, v)
 }
 
-// hold has the schedules skip an agent, or the server refuse it, or ends that.
-func (c *client) hold(what, agent, until, why string, end bool, stdout io.Writer) error {
+// endQuarantine has the server take an agent again, and says with which key.
+func (c *client) endQuarantine(agent, why string, same bool, stdout io.Writer) error {
+	var more map[string]any
+	if same {
+		more = map[string]any{"same_key": true}
+	}
+	var is server.EndedQuarantine
+	if err := olderFor("--same-key", "same_key", c.postWith("/api/v1/agents/"+url.PathEscape(agent)+"/quarantine/end", why, more, &is)); err != nil {
+		return err
+	}
+	switch {
+	case is.NoKey:
+		fmt.Fprintf(stdout, "the quarantine of %s has ended, and the list of machines has no key for it, so nobody can connect as it; the keys that it had stay out\n", agent)
+	case is.Key == nil: // a server from before it noted the keys
+		fmt.Fprintf(stdout, "%s may connect again\n", agent)
+	case same:
+		fmt.Fprintf(stdout, "%s may connect again, and keeps its key, %s\n", agent, is.Key.Short())
+	default:
+		fmt.Fprintf(stdout, "%s may connect again, with the key %s, which the list of machines has had%s; those that it had before stay out. sudo upkeep key prints on that machine the one that it really has\n", agent, is.Key.Short(), since(is.Since))
+	}
+	return nil
+}
+
+// hold has the schedules skip an agent, or the server refuse it, or ends a pause.
+func (c *client) hold(what, agent, until, why string, stdout io.Writer) error {
 	path, said := "/"+what, map[string]string{"pause": "the schedules skip %s until somebody resumes it; a run that goes on finishes",
 		"resume": "the schedules include %s again", "quarantine": "the server refuses %s until an admin ends that with --end; if its key " +
 			"may be stolen, it needs a new one before that"}[what]
-	if what == "quarantine" && end {
-		path, said = "/quarantine/end", "%s may connect again"
-	}
 	var more map[string]any
 	if until != "" {
 		said = "the schedules skip %s until " + until + " by the server's clock, or until somebody resumes it before; a run that goes on finishes"
@@ -823,7 +851,7 @@ func (c *client) agents(job string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stderr, "the Upkeep server can't use its list of machines, so %s: %s\n", then, why)
 	}
 	for _, l := range r.ListLines {
-		fmt.Fprintf(stderr, "in the server's list of machines, %s\n", l)
+		fmt.Fprintf(stderr, "the server's list of machines: %s\n", l)
 	}
 	for _, x := range r.Refused {
 		if x.Name == "" { // it left before it gave one
@@ -831,6 +859,9 @@ func (c *client) agents(job string, stdout, stderr io.Writer) error {
 			continue
 		}
 		fmt.Fprintf(stderr, "the server refused %s at %s, from %s: %s\n", x.Name, stamp(x.At), x.From, x.Why)
+	}
+	for _, q := range r.AlsoQuarantined {
+		fmt.Fprintf(stderr, "%s is quarantined too, and isn't in the server's list of machines: by %s%s: %s\n", q.Name, q.By, since(q.At), q.Reason)
 	}
 	if job != "" && len(r.Agents) == 0 {
 		fmt.Fprintf(stderr, "no agent is known to have the job %s\n", job)
@@ -957,6 +988,23 @@ func says(a server.AgentInfo) []string {
 	if q := a.Quarantined; q != nil {
 		also("quarantined", "quarantined", "by "+q.By+since(q.At)+": "+q.Reason)
 	}
+	if k := a.Key; k != nil && k.Newer != nil { // which only one has that is out
+		until := ""
+		if a.Quarantined == nil {
+			until = " that a quarantine put out"
+		}
+		parts = append(parts, "the list of machines has an old key for it again"+until+", "+k.Hash.Short()+since(k.Since)+": put the line with "+k.Newer.Key.Short()+" back, which sudo upkeep key prints on that machine")
+	} else if k != nil && k.Out != 0 && a.Quarantined != nil && !k.Before {
+		parts = append(parts, "the list of machines has an old key for it, "+k.Hash.Short()+since(k.Since)+", which stays out")
+	} else if k != nil && k.Out != 0 && a.Quarantined != nil && k.Since > a.Quarantined.At {
+		parts = append(parts, "the list of machines has "+k.Hash.Short()+since(k.Since)+", which counts as the key from before that")
+	} else if k != nil && k.Out != 0 && a.Quarantined != nil {
+		parts = append(parts, "the list of machines still has the key from before that, "+k.Hash.Short()+since(k.Since))
+	} else if k != nil && a.Quarantined != nil {
+		parts = append(parts, "the list of machines has another key for it, "+k.Hash.Short()+since(k.Since))
+	} else if k != nil && k.Out != 0 {
+		parts = append(parts, "a quarantine put its key out, "+k.Hash.Short()+". It needs another one, or its line has to go")
+	}
 	if p := a.Paused; p != nil {
 		also("paused", "paused", "by "+p.By+since(p.At)+untilT(p.Until)+": "+p.Reason)
 	}
@@ -966,7 +1014,7 @@ func says(a server.AgentInfo) []string {
 	}
 	if a.NoKey {
 		parts = append(parts, "the server's list of machines has no key for it")
-	} else if refused != "" {
+	} else if refused != "" && (a.Key == nil || a.Key.Out == 0) { // or it is said already
 		refused += ": " + a.Refused.Why
 	}
 	if refused != "" {

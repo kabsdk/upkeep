@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"flag"
 	"maps"
@@ -63,6 +64,9 @@ func shape(t *testing.T, of reflect.Type) any {
 		if err != nil || b[0] != '"' {
 			t.Fatalf("%s is written as %s, and shape knows only strings: %v", of, b, err)
 		}
+		return "string"
+	}
+	if of.Kind() != reflect.Pointer && of.Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
 		return "string"
 	}
 	switch of.Kind() {

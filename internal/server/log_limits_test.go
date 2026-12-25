@@ -35,7 +35,7 @@ func TestRefusedRequestsInTheLog(t *testing.T) {
 // time, however often.
 func TestWhoAskedIsAlwaysInTheLog(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "eye", Role: "viewer", SHA256: hexSum("viewer-token-of-at-least-32-characters"), Expires: "2999-01-01"},
 		Token{Name: "eye2", Role: "viewer", SHA256: hexSum("viewer2-token-of-at-least-32-characters"), Expires: "2999-01-01"})
 	post := func(token, path string, want int) {

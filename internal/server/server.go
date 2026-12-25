@@ -85,21 +85,25 @@ type Server struct {
 	in          *signIn // how people sign in to the page, if they can
 	stopping    atomic.Bool
 
-	mu      sync.Mutex
-	listed  listState             // how it is with that file
-	fresh   bool                  // no agent was there before this server's start
-	conns   map[string]*agentConn // each agent's connection
-	started time.Time             // when New made it
-	gone    map[string]went       // when each agent's stream ended, since the server started
-	came    map[string]time.Time  // when each agent first connected, since the server started
-	boots   map[string]string     // the boot that each agent was in, as its last Hello said
-	held    map[string]Held       // the agents that are paused or quarantined; nil until the store has been read
-	holding sync.Mutex            // held while one of them changes
-	noted   map[string]noted      // how many entries each agent's connection has in the feed, lately
-	asides  map[string]noted      // how many runs of each agent it put aside, lately (see putAside)
-	days    map[string]*day       // what it kept of each agent's runs, lately (see keep)
-	unsaved map[string]bool       // the agents whose quarantine isn't written down yet
-	people  *peopleCert           // the people port's own certificate, if people.tls names one
+	mu        sync.Mutex
+	listed    listState             // how it is with that file
+	fresh     bool                  // no agent was there before this server's start
+	conns     map[string]*agentConn // each agent's connection
+	started   time.Time             // when New made it
+	gone      map[string]went       // when each agent's stream ended, since the server started
+	came      map[string]time.Time  // when each agent first connected, since the server started
+	boots     map[string]string     // the boot that each agent was in, as its last Hello said
+	held      map[string]Held       // the agents that are paused or quarantined; nil until the store has been read
+	holding   sync.Mutex            // held while one of them changes
+	noted     map[string]noted      // how many entries each agent's connection has in the feed, lately
+	asides    map[string]noted      // how many runs of each agent it put aside, lately (see putAside)
+	days      map[string]*day       // what it kept of each agent's runs, lately (see keep)
+	unsaved   map[string]bool       // the agents whose quarantine isn't written down yet
+	pairs     map[string][]Pair     // the keys that each agent has had; nil until the store has been read. Another list takes its place, with holding held too
+	unnoted   map[string]bool       // those of whom that isn't written down yet
+	unsaid    []Entry               // what the feed gets with it
+	unwritten bool                  // and that the log has said so
+	people    *peopleCert           // the people port's own certificate, if people.tls names one
 	// The stamps of people.tls's files when they had a certificate that wasn't good yet, which is said once.
 	peopleSoon [2]stamp
 	sessions   map[string]*session
@@ -292,19 +296,21 @@ func New(cfg *Config, m setup.Machine, now func() time.Time, log *slog.Logger) (
 	if len(all) > 0 {
 		return nil, errors.New(strings.Join(all, "\n"))
 	}
+	cert, err := id.Key.Certificate()
+	other, err2 := id.Key.OtherCertificate()
+	if err := errors.Join(err, err2); err != nil {
+		return nil, err
+	}
+	return newServer(cfg, m, l, cert, other, now, log), nil
+}
+
+func newServer(cfg *Config, m setup.Machine, l files, cert, other tls.Certificate, now func() time.Time, log *slog.Logger) *Server {
 	s := &Server{cfg: cfg, machine: m, log: log, now: now, every: 30 * time.Second, settle: time.Second, hello: helloWithin,
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
 		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]went{}, noted: map[string]noted{}, asides: map[string]noted{},
 		came: map[string]time.Time{}, boots: map[string]string{}, finding: make(chan struct{}, finders), trying: make(chan struct{}, finders), ahead: make(chan struct{}, finders), peopleMost: peoplePlaces,
-		sessions: map[string]*session{}, conns: map[string]*agentConn{}, statuses: map[string]*agentStatus{}, names: map[string]*name{}, lost: map[string]unanswered{}, asked: map[string]asked{},
-		people: l.people}
-	var err error
-	if s.cert, err = id.Key.Certificate(); err == nil {
-		s.other, err = id.Key.OtherCertificate()
-	}
-	if err != nil {
-		return nil, err
-	}
+		sessions: map[string]*session{}, conns: map[string]*agentConn{}, statuses: map[string]*agentStatus{}, unnoted: map[string]bool{}, names: map[string]*name{}, lost: map[string]unanswered{}, asked: map[string]asked{},
+		people: l.people, cert: cert, other: other}
 	s.list.Store(newRoster(nil))
 	r, st := s.readList()
 	if r != nil {
@@ -329,7 +335,7 @@ func New(cfg *Config, m setup.Machine, now func() time.Time, log *slog.Logger) (
 	s.sched.zone = s.zone
 	s.sched.changed = s.metricsChanged
 	s.sched.says = func(agent string) bool { return s.agentSays(agent, aboutMessages) }
-	return s, nil
+	return s
 }
 
 // refuse says that a connection was refused, for the first few each minute. The rest are counted, and said by report.
@@ -503,8 +509,7 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 		return status.Error(codes.Unauthenticated, "no key")
 	}
 	name, from := conn.name, conn.from
-	if err := s.admits(name); err != nil {
-		s.refuseAgent(name, from, "is quarantined")
+	if err := s.admits(conn); err != nil {
 		conn.end(err)
 		return err
 	}
@@ -540,14 +545,17 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 	if hello.GetName() != name {
 		return status.Errorf(codes.PermissionDenied, "the Hello is from %q, and the key %s's", short(hello.GetName()), name)
 	}
-	if err := s.admits(name); err != nil { // it may have been quarantined since its stream began
+	if err := s.admits(conn); err != nil { // it may have been quarantined since its stream began
 		return err
 	}
 	if err := stream.Send(&upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Welcome{Welcome: &upkeepv1.Welcome{Version: version.Version, TakesStatus: true}}}); err != nil {
 		return err
 	}
 	sess := s.open(ctx, conn, hello)
-	if sess == nil {
+	if sess == nil { // since admits: a quarantine has begun, perhaps before the connection has heard why it ends
+		if err := s.admits(conn); err != nil {
+			return err
+		}
 		return endedBy(conn.ctx)
 	}
 	defer func() { s.close(sess, err) }()
@@ -592,6 +600,8 @@ func endedBy(ctx context.Context) error {
 	why, code := context.Cause(ctx), codes.Unavailable
 	if errors.Is(why, errPutOut) {
 		code = codes.Unauthenticated
+	} else if why == nil {
+		why = errors.New("the server doesn't let it in now")
 	}
 	return status.Error(code, why.Error())
 }
@@ -606,15 +616,18 @@ func (s *Server) startSchedules(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("can't read which agents are paused or quarantined: %w. If the database is broken, put a copy back: sudo upkeep-server restore FILE", err)
 	}
+	pairs, err := s.store.Pairs()
+	if err != nil {
+		return fmt.Errorf("can't read which keys the agents have had: %w. If the database is broken, put a copy back: sudo upkeep-server restore FILE", err)
+	}
 	s.mu.Lock()
-	s.held = held
 	for a, c := range configs {
 		if _, heard := s.configs[a]; s.list.Load().has(a) && !heard {
 			s.configs[a] = c
 		}
 	}
 	s.mu.Unlock()
-	s.firstList(len(configs) > 0)
+	s.firstList(held, pairs, len(configs) > 0)
 	return s.sched.start(ctx)
 }
 
@@ -660,7 +673,7 @@ func (s *Server) open(ctx context.Context, conn *agentConn, hello *upkeepv1.Hell
 		ctx: ctx, end: end}
 	sess.asking.last, sess.asking.answers = hello.GetLastSeq(), make(chan *upkeepv1.Answer, 1)
 	s.mu.Lock()
-	if s.held[name].Quarantined != nil || conn.ctx.Err() != nil {
+	if s.held[name].Quarantined != nil || s.outOf(name, conn.key) != nil || conn.ctx.Err() != nil {
 		s.mu.Unlock()
 		end(nil)
 		return nil
@@ -792,6 +805,7 @@ func (s *Server) watch(ctx context.Context) {
 			s.lookAtList()
 			s.lookPeople()
 			s.saveHeld()
+			s.saveKeys()
 			s.report()
 		}
 	}

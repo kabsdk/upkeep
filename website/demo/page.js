@@ -805,6 +805,8 @@ function notesOf(a, c, said = []) {
   if (a.status === "lost") out.push(note("bad", h("b", {}, a.never_connected ? "It has never connected" : "No connection", a.lost_since ? [" for ", forH(a.lost_since)] : null, "."), a.no_key ? null : [" Check its network, and the agent there: ", h("code", {}, "systemctl status upkeep-connect")],
     a.never_connected ? null : [h("br"), "What it was running carries on, and its output arrives when it is back."]));
   if (a.no_key) out.push(note("bad", h("b", {}, "The server's list of machines has no key for it"), ", so it can't connect.", a.refused ? [" Somebody with its name was last refused ", agoH(a.refused.at), `, from ${a.refused.from}.`] : null, guideA("keys", "Keys")));
+  else if (a.key?.out && !a.quarantined) out.push(note("bad", h("b", {}, "The server refuses its key"), ", which a quarantine put out ", agoH(a.key.out), ". ",
+    a.key.newer ? [oldAgainH(a.key), " "] : ["If the machine is gone for good, take its line out. Else it needs another key. Once the agent there is stopped: ", toRunH("sudo upkeep key --new")], guideA("machine-broken-into", "Somebody has broken into a machine")));
   else if (a.refused) out.push(note(a.connected ? "warn" : "bad", h("b", {}, "The server refused ", a.connected ? "" : "it, or ", "somebody with its name"), " ", agoH(a.refused.at), `, from ${a.refused.from}: ${a.refused.why}.`, guideA("keys", "Keys")));
   if (a.status === "down") out.push(note("bad", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
   if (a.said_at && (a.blocked || a.reboot || a.lease)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
@@ -954,9 +956,12 @@ function factsH(facts, over, two, keyH) {
     h("tbody", {}, R.map((f) => h("tr", { class: changed(f) ? "ch" : null }, key(f), td(f.before, "Before"), td(f.after, "After"))))), h("p", { class: "mu" }, "Before: reported ahead of the first step that needs the lease. After: from that step on.")];
 }
 
+// oldAgainH says of an old key what is wrong if the list had a newer one: not the machine, but the list.
+const oldAgainH = (k) => ["An old list has been put back: until ", at(k.newer.until), " it had ", keyH({ hash: k.newer.key }), ". Put that line back, which ", h("code", {}, "sudo upkeep key"), " prints on that machine, and see what wrote the old one."];
+const keyH = (k) => h("code", { title: k.hash }, k.hash.slice(0, 16) + "…"); // as the server's log and upkeepctl have it
 function connectionH(a, feed) {
   const v = [["Connection", a.connected ? S("ok", "Connected", a.connected_since ? ["for ", forH(a.connected_since)] : null) : S("bad", cap(a.status), a.lost_since || a.down_since ? ["for ", forH(a.lost_since || a.down_since)] : null)],
-    ["Agent", a.version ? "version " + a.version : "unknown"]];
+    ["Agent", a.version ? "version " + a.version : "unknown"], ["Key", a.key ? [keyH(a.key), " ", h("small", {}, `in the server's list of machines since ${at(a.key.since)}`)] : "none in the server's list of machines"]];
   return [h("dl", {}, v.flatMap(([k, x]) => [h("dt", {}, k), h("dd", {}, x)])), h("h2", {}, "Events"),
     feed.length ? h("ul", { class: "feed" }, feed.slice(0, 8).map((e) => h("li", {}, h("small", { title: full(e.at) }, at(e.at)), h("span", {}, cap(e.text))))) : h("p", { class: "none" }, "None yet."),
     feed.length > 8 ? h("p", { class: "rest" }, h("a", { class: "btn sm", href: agentHref(a.name) + "?tab=activity&kind=connection" }, "All of them"), h("small", {}, "Back to " + at(feed[7].at))) : null];
@@ -1912,7 +1917,16 @@ const DO = {
   resume: (a) => ({ title: `Resume ${host(a)}?`, ok: "Resume", path: agentDo(a, "resume"), said: "Resumed", body: h("p", {}, "Schedules include it again.") }),
   quarantine: (a) => ({ title: `Quarantine ${host(a)}?`, ok: "Quarantine", path: agentDo(a, "quarantine"), said: "Quarantined",
     body: [h("p", {}, "The server drops its connection and refuses it. If its key may be stolen, it needs a new one before that ends."), agentOf(a).group ? h("p", {}, `No member of group ${agentOf(a).group} can take the lease until it is back, as each asks all the others.`) : null] }),
-  unquarantine: (a) => ({ title: `End the quarantine of ${host(a)}?`, ok: "End it", path: agentDo(a, "quarantine/end"), said: "It may connect again", body: h("p", {}, "It may connect again.") }),
+  unquarantine: (a) => {
+    if (!agentOf(a)) return null; // it has left the list meanwhile
+    const k = agentOf(a).key, since = k && `, which the list of machines has had since ${at(k.since)}.`;
+    return { title: `End the quarantine of ${host(a)}?`, ok: "End it", path: agentDo(a, "quarantine/end"), more: { key: k?.hash || "none" }, said: k ? "It may connect again" : "Ended", anew: true,
+      tick: k?.before ? { field: "same_key", text: "Nobody else can have this key" } : null, body: !k ? h("p", {}, "The list of machines has no key for it, so it can't connect until there is one. The keys that it had stay refused.")
+        : k.newer ? h("p", {}, h("b", {}, "The list of machines has an old key for it: "), keyH(k), " ", oldAgainH(k))
+        : k.out && !k.before ? h("p", {}, h("b", {}, "The list of machines has an old key for it: "), keyH(k), " It stays out, so this can't end before the list has another one, or none.", guideA("machine-broken-into", "Somebody has broken into a machine"))
+        : k.out ? h("p", {}, h("b", {}, k.since > agentOf(a).quarantined.at ? "The list of machines got this key after the quarantine had begun, and it counts as the one from before: " : "It still has the key from before the quarantine: "), keyH(k), since, " If somebody may have taken it, the machine needs another one before this ends.", guideA("machine-broken-into", "Somebody has broken into a machine"))
+        : [h("p", {}, "It may connect again, with the key ", keyH(k), since, " Those that it had before stay refused."), h("p", { class: "mu" }, "On the machine, ", h("code", {}, "sudo upkeep key"), " prints the one that it really has.")] };
+  },
   spause: (s) => ({ title: `Pause schedule ${s}?`, ok: "Pause", path: schedDo(s, "pause"), said: "Paused", when: { ...UNTIL, says: async (t) => { const { first, past } = await firstFrom(s, t); return stateOf(s).blocked ? "It stays blocked." : `Its first start from then on: ${at(first)}${yours()}${past ? `, as there is a freeze ${freezeT(past)}` : ""}. No start before that is made up.`; } },
     body: [h("p", {}, "It starts no new run until then."), askedRun(stateOf(s)) ? h("p", {}, h("b", {}, `If the pause goes past ${onceT(s)}, that run isn't made.`)) : null, goesOn(s)] }),
   sskip: (s) => {
@@ -2053,7 +2067,7 @@ function asks(act, ...args) {
   if (!d) return;
   ASK = { ...d, act, args };
   $("m-title").textContent = d.title;
-  put($("m-body"), d.first ? h("div", { id: "m-first", role: "status" }, h("p", { class: "mu wait" }, "Asking the server what it would do now…")) : null, d.body);
+  put($("m-body"), d.first ? h("div", { id: "m-first", role: "status" }, h("p", { class: "mu wait" }, "Asking the server what it would do now…")) : null, d.body, d.tick ? h("label", { class: "tick" }, h("input", { type: "checkbox", id: "m-tick" }), d.tick.text) : null);
   if (d.first) firstly(ASK, d.first, "m-first");
   if (d.also) firstly(ASK, d.also, "m-says");
   $("m-why").hidden = !!d.plain || !!d.noReason;
@@ -2092,7 +2106,7 @@ $("mform").addEventListener("submit", async (e) => {
     return $("m-time").focus();
   }
   if (ME.second_factor) return confirmed(reason);
-  const days = daysGiven(), body = { reason, ...q.more, ...(timeGiven() && { [q.when.field]: timeGiven() }) }; // as they are now: a person may open another dialog while this one waits
+  const days = daysGiven(), body = { reason, ...q.more, ...(q.tick && { [q.tick.field]: $("m-tick").checked }), ...(timeGiven() && { [q.when.field]: timeGiven() }) }; // as they are now: a person may open another dialog while this one waits
   $("m-ok").disabled = true;
   $("m-err").textContent = "";
   const shown = () => ASK === q; // a person may close the dialog meanwhile, and the server does it all the same
@@ -2108,6 +2122,12 @@ $("mform").addEventListener("submit", async (e) => {
     if (x instanceof SignedOut) return signIn(x.canSignIn);
     if (x.second && shown()) return confirmed(reason);
     if (!shown()) return toast(cap(x.message));
+    if (q.anew) { // what the dialog shows may have changed, and be why
+      await base().catch(() => {});
+      if (!shown()) return toast(cap(x.message));
+      asks(q.act, ...q.args);
+      $("m-reason").value = reason;
+    }
     $("m-err").textContent = cap(x.message);
     $("m-ok").disabled = false;
   }
@@ -2140,7 +2160,7 @@ function kept() {
 }
 // confirmed sends the person to the provider, to confirm the session with a second factor.
 function confirmed(reason) {
-  keep({ act: ASK.act, args: ASK.args, reason, time: timeGiven(), days: daysGiven() });
+  keep({ act: ASK.act, args: ASK.args, reason, time: timeGiven(), days: daysGiven(), tick: $("m-tick")?.checked && ASK.more.key });
   leaving = true;
   location.assign("/sign-in?second=1&to=" + enc(cur.hash.replace(/^#/, "")));
 }
@@ -2565,6 +2585,7 @@ PAGES.server = {
       s.people_certificate_until ? ["Certificate", [inDays(s.people_certificate_until), " ", h("small", {}, `${on(s.people_certificate_until)}, for people`)]] : null,
       s.list_problem ? ["List of machines", [S("bad", "Can't be used"), " ", h("small", {}, `${s.list_problem}. ${s.agents ? "The server goes on with the one that it had" : "No agent can connect"}.`)]] : null,
       s.list_lines ? ["List of machines", [S("warn", plural(s.list_lines.length, "line") + " to look at"), s.list_lines.map((l) => [h("br"), h("small", {}, l)])]] : null,
+      s.also_quarantined ? ["Quarantined too", s.also_quarantined.map((q, i) => [i ? h("br") : null, q.name, " ", h("small", {}, `not in the list of machines, quarantined by ${q.by} since ${at(q.at)}: ${q.reason}`)])] : null,
       s.refused ? ["Refused", s.refused.map((r, i) => [i ? h("br") : null, r.name || `Somebody at ${r.from}, who refused the server,`, " ", h("small", {}, agoH(r.at), `${r.name ? `, from ${r.from}` : ""}: ${r.why}`)])] : null].filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
   },
 };
@@ -3015,5 +3036,6 @@ async function start() {
   if (was.time && ASK?.when) whenFor(ASK.when, was.time);
   if (was.days && ASK?.days) daysFor(true, was.days);
   $("m-reason").value = was.reason;
+  if (was.tick && $("m-tick") && was.tick === ASK.more.key) $("m-tick").checked = true; // the person's word is of the key that they saw
 }
 start();

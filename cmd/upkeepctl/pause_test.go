@@ -31,6 +31,8 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 			field := "until"
 			if strings.Contains(string(b), `"at":`) {
 				field = "at"
+			} else if strings.Contains(string(b), "same_key") {
+				field = "same_key"
 			}
 			fmt.Fprintf(w, `{"error":"the body isn't {\"reason\": \"...\"}: json: unknown field \"%s\""}`, field)
 			return
@@ -74,6 +76,8 @@ func TestPauseSkipAndRunAt(t *testing.T) {
 		{"schedule pause n --until=", next, 2, "", "upkeepctl schedule pause: --until is given, and empty\n"},
 		{"schedule run n --at 2000-01-02_00:00 --undo", next, 2, "", "upkeepctl schedule run: --at asks for a run, and --undo takes that back: give one of them\n"},
 		{"agent quarantine a.example.com --until 2000-01-01_09:00", next, 2, "", "upkeepctl agent quarantine: --until is for schedule pause and agent pause"},
+		{"agent quarantine a.example.com --same-key", next, 2, "", "upkeepctl agent quarantine: --same-key is for agent quarantine with --end\n"},
+		{"older: agent quarantine a.example.com --end --same-key", next, 1, "", "upkeepctl: the Upkeep server is older than this upkeepctl and doesn't know --same-key: update the server\n"},
 		{"schedule resume n --undo", next, 2, "", "upkeepctl schedule resume: --until is for"},
 		{"schedule pause n --at 2000-01-01_09:00", next, 2, "", "upkeepctl schedule pause: --until is for"},
 		{"older: schedule pause n --until 2000-01-01_09:00", next, 1, "", "upkeepctl: the Upkeep server is older than this upkeepctl and doesn't know --until: update the server\n"},

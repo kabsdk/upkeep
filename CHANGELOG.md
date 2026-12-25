@@ -49,6 +49,12 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **Built with Go 1.27.**
 - **`upkeep` and `upkeepctl` point to each other** when one is called with what the other takes, such as `upkeep run app01 patch`.
 - **`check-config` doesn't repeat what looks like no config,** of a file that it was given by mistake, such as a private key. Until now that ended up in the log of whatever ran it.
+- **A key that was put out stays out.** A quarantine puts out every key that the agent has had, and its end lets in only the one that the list of machines has at that moment, which the page and `upkeepctl` show. If that is still the one from before, the end is refused, unless you say that nobody else can have it: a box to tick on the page, or
+  `upkeepctl agent quarantine AGENT --end --same-key --reason TEXT`. A machine that has left the list can be quarantined too, and `upkeepctl agents` and the page's *Upkeep server* name it.
+  - **If an old list is put back,** the log, the page, `upkeepctl agents`, `upkeep-server add` and `check-config` name the line that is wrong, and the key that belongs there, if the machine is still to have one.
+  - **Each line that comes into the list of machines, changes or goes** is in Activity and in the server's log. An agent's *Connection* has its key, and since when.
+  - **An older server doesn't start with the database any more:** it would let those keys in. To go back, put back a copy from before the upgrade.
+  - **In the API:** agents have `key`, with `hash`, `since`, `out`, `before` and `newer`. New is `also_quarantined`, who isn't in the list of machines and is quarantined. The end of a quarantine takes `key` and `same_key`, and answers with the key that it let in.
 - **`upkeep` has every command on an agent's machine,** `sudo upkeep check-config` too. `upkeep-agent` takes the same ones, so scripts go on working.
 - **Prometheus scrapes each agent and the server,** and node_exporter isn't needed any more. The agent's metrics are on port 9138, and the server's on
   9139. Both are off until you enable `upkeep-metrics.socket` and `upkeep-server-metrics.socket`, and then for the machine itself alone, until you give

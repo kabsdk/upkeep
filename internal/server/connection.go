@@ -86,9 +86,12 @@ func (s *Server) begin(conn net.Conn, accepted time.Time, name string, key keys.
 	n.accepted = accepted
 	old := s.conns[name]
 	s.conns[name] = c
-	delete(s.turnedAway, name)
-	delete(s.turnedAway, noName(addressOnly(c.from)))
-	left := s.turnedOver(n, c.from, s.now())
+	var left []turned
+	if s.outOf(name, key) == nil { // else its stream is refused
+		delete(s.turnedAway, name)
+		delete(s.turnedAway, noName(addressOnly(c.from)))
+		left = s.turnedOver(n, c.from, s.now())
+	}
 	s.mu.Unlock()
 	s.logTurned(left...)
 	if old != nil {

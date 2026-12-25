@@ -246,6 +246,75 @@ on sh -c 'systemctl stop upkeep-server && upkeep-server key --new && systemctl s
 until_ok "upkeep status doesn't say that the server has another key" 60 status_says "^Server:   not connected since .*this machine's list doesn't have that"
 on sh -c 'upkeep-server key 2>/dev/null | upkeep add --new && systemctl restart upkeep-agent' >/dev/null 2>&1 || fail "upkeep add --new"
 until_ok "the agent isn't connected to the server with its new key" 60 status_says '^Server:   connected since '
+# A list that is lost, and a key with it, aren't begun anew by accident, whether the server runs or not.
+other="agent other.example.com sha256//$(on head -c 32 /dev/urandom | base64)"
+for when in "is stopped" "has started without it" "tries to start without both"; do
+	on systemctl stop upkeep-server
+	on mv /etc/upkeep/machines /root/machines
+	case $when in
+	"has started without it") on systemctl start upkeep-server; until_ok "the server without a list doesn't answer root" 30 on upkeepctl agents ;;
+	"tries to start without both") # systemd says that it is activating, again and again
+		on mv /etc/upkeep/server.key /root/server.key
+		on systemctl start --no-block upkeep-server
+		until_ok "the server without its key doesn't say why it can't start" 30 on sh -c 'journalctl -u upkeep-server -o cat --no-pager | grep -q "there is no /etc/upkeep/server.key, and agents may know this server by the key that it had"' ;;
+	esac
+	if out=$(on upkeep-server check-config 2>&1); then fail "check-config passes without the list while the server $when: $out"; fi
+	says "^  /etc/upkeep/machines has no line that counts, and the last one that the Upkeep server could use had a key for $host\. " "$out" "check-config without the list while the server $when"
+	if out=$(on upkeep-server add $other 2>&1); then fail "a new list is begun while the server $when: $out"; fi
+	says "the last list that the Upkeep server could use had a key for $host\. .*" "$out" "upkeep-server add to a list that is gone while the server $when"
+	on test ! -e /etc/upkeep/machines || fail "upkeep-server add wrote a new list while the server $when"
+	on test ! -e /etc/upkeep/server.key || on mv /etc/upkeep/server.key /root/server.key
+	if out=$(on upkeep-server key 2>&1); then fail "another key is made while the server $when: $out"; fi
+	says "agents may know this server by the key that it had" "$out" "upkeep-server key without key and list while the server $when"
+	on test ! -e /etc/upkeep/server.key || fail "upkeep-server key made another key while the server $when"
+	on mv /root/server.key /etc/upkeep/server.key
+	on mv /root/machines /etc/upkeep/machines
+done
+on sh -c 'ls -A /var/lib/upkeep-server' | grep -v '^upkeep.db\(-shm\|-wal\)\?$' && fail "asking for the last list left files behind"
+# Another process of the server's user can't hold up root for ever. It lives so short that it may take a few tries to stop it.
+on systemctl stop upkeep-server
+on touch /run/stop-it
+docker exec -d -u upkeep-server "$name" sh -c 'while [ -e /run/stop-it ]; do pkill -STOP -u upkeep-server -f "^upkeep-server last-keys"; done'
+waits_30s() { local out; out=$(on timeout 45 upkeep-server check-config 2>&1) || true; grep -q "this can't tell whom the Upkeep server refuses because of a quarantine: the database's user doesn't answer within 30s\. " <<<"$out"; }
+until_ok "check-config doesn't say that the database's user doesn't answer" 120 waits_30s
+on rm /run/stop-it
+on systemctl reset-failed upkeep-server 2>/dev/null || true
+on systemctl restart upkeep-server
+until_ok "the agent isn't connected with the list that is back" 60 status_says '^Server:   connected since '
+
+# A key that a quarantine put out stays out when the old line comes back, and both sides say what is wrong.
+on cp -p /etc/upkeep/machines /root/old.machines
+on cp -p /etc/upkeep/agent.key /root/old.key
+out=$(on upkeepctl agent quarantine "$host" --reason "a break-in" 2>&1) || fail "no quarantine: $out"
+if out=$(on upkeepctl agent quarantine "$host" --end --reason "too soon" 2>&1); then fail "the quarantine ends with the old key: $out"; fi
+says "still has the key that $host had before the quarantine" "$out" "the end of a quarantine with the old key"
+until_ok "upkeep status doesn't say that the agent is quarantined" 60 status_says "$host is quarantined on the Upkeep server"
+on systemctl stop upkeep-agent
+line=$(on upkeep key --new 2>/dev/null) || fail "no new key"
+out=$(on upkeep-server add --new $line 2>&1) || fail "the new line isn't added: $out"
+out=$(on upkeepctl agent quarantine "$host" --end --reason "another key" 2>&1) || fail "the quarantine doesn't end: $out"
+on systemctl start upkeep-agent
+until_ok "the agent isn't connected with its new key" 60 status_says '^Server:   connected since '
+on cp -p /root/old.machines /etc/upkeep/machines
+putback="the server refuses $host: the list of machines has an old key for it again, sha256//.*\. Its key is $(cut -c1-16 <<<"${line##* }")…(, which the list had until .*)?: put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one" # without it while the server has not looked yet
+out=$(on upkeep-server check-config 2>&1) || fail "check-config fails for an old line: $out"
+says "$putback" "$out" "check-config with an old line"
+out=$(on upkeep-server add agent another.test.example none 2>&1) || fail "another line isn't added: $out"
+says "^warning: the server refuses 1 more of the list's agents, whose keys a quarantine put out\. " "$out" "upkeep-server add beside an old line"
+on sed -i '/^agent another\.test\.example /d' /etc/upkeep/machines
+says "^$host .*the list of machines has an old key for it again that a quarantine put out" "$(on upkeepctl agents)" "upkeepctl agents with an old line"
+on systemctl stop upkeep-agent
+on mv /etc/upkeep/agent.key /root/new.key
+on mv /root/old.key /etc/upkeep/agent.key
+on systemctl start upkeep-agent
+until_ok "upkeep status doesn't say that the key is out: $(on upkeep status)" 60 status_says "a quarantine on the Upkeep server put this machine's key out, so it needs another one: sudo upkeep key --new here"
+status_says "To let this machine in" && fail "upkeep status gives a command that can't help: $(on upkeep status)"
+on systemctl stop upkeep-agent
+on mv /root/new.key /etc/upkeep/agent.key
+out=$(on upkeep-server add --new $line 2>&1) || fail "the new line isn't put back: $out"
+if grep -q "warning: the server refuses" <<<"$out"; then fail "the line that counts is said to be refused: $out"; fi
+on systemctl start upkeep-agent
+until_ok "the agent isn't connected with the line that is back" 60 status_says '^Server:   connected since '
 ok "a key each, made by root alone, a list with both, and a new key for each"
 ! status_says '^Changed:' || fail "upkeep status says that something changed right after the install: $(on upkeep status)"
 out=$(on upkeep check-config 2>&1) || fail "check-config: $out"

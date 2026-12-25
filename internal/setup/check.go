@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/machines"
@@ -19,11 +20,12 @@ func (m Machine) Check() (warnings, problems []string) {
 	if err != nil || n.name == "" {
 		return nil, nil
 	}
-	return m.check(n, false)
+	return m.check(n, false, nil)
 }
 
 // check does that for a machine whose name is known. If its key was replaced just now, whoever did that knows that its old line has to go.
-func (m Machine) check(n named, replaced bool) (all, problems []string) {
+// Of the agents that the server refuses all the same, it names those in lines, or all if that is nil.
+func (m Machine) check(n named, replaced bool, lines []machines.Machine) (all, problems []string) {
 	say := func(format string, a ...any) { all = append(all, fmt.Sprintf(format, a...)) }
 	id := m.Identity(n.name)
 	switch {
@@ -40,6 +42,7 @@ func (m Machine) check(n named, replaced bool) (all, problems []string) {
 	}
 	k, list := id.Key, id.List
 	odd := append(slices.Clone(list.Bad), list.Odd...)
+	var refused []string
 	for i, p := range odd {
 		if i == machines.Most {
 			say("%s has %d more lines that aren't right. Is it the list of machines?", m.List, len(odd)-i)
@@ -60,10 +63,21 @@ func (m Machine) check(n named, replaced bool) (all, problems []string) {
 		say("%s has another key for this machine, %s, than %s has. sudo %s key prints the right line", m.List, n.name, m.keyFile(), m.Program)
 	}
 	if m.Kind == keys.Server {
+		known, err := m.knows()
+		if err != nil && !list.Empty() {
+			say("this can't tell whom the Upkeep server refuses because of a quarantine: %v", err)
+		}
 		if len(list.Agents) == 0 {
-			if goes := m.goes(); list.Empty() && len(goes) > 0 {
+			agents, now := known.Agents, known.Now
+			if list.Empty() && err != nil {
+				say("%s has no line that counts, and this can't tell whether the Upkeep server had agents before: %v", m.List, err)
+			}
+			if list.Empty() && len(agents) > 0 && now {
 				problems = append(problems, fmt.Sprintf("%s has no line that counts, and the Upkeep server goes on with the list that it had, which has a key for %s. "+
-					"Put the file back before the server restarts, or nobody can connect", m.List, some(goes)))
+					"Put the file back before the server restarts, or nobody can connect", m.List, some(agents)))
+			} else if list.Empty() && len(agents) > 0 {
+				problems = append(problems, fmt.Sprintf("%s has no line that counts, and the last one that the Upkeep server could use had a key for %s. "+
+					"Put the file back, or nobody can connect", m.List, some(agents)))
 			} else {
 				say("%s has no agent that counts, so none can connect. On an agent's machine, sudo upkeep key prints its line", m.List)
 			}
@@ -77,6 +91,25 @@ func (m Machine) check(n named, replaced bool) (all, problems []string) {
 		if len(without) > 0 {
 			say("%s has no key (none) for %s: who has none can't connect", m.List, some(without))
 		}
+		more := 0
+		for _, o := range known.Out {
+			if a := list.Agents[o.Agent]; a.Key == nil || *a.Key != o.Key {
+				continue
+			} else if lines != nil && !slices.ContainsFunc(lines, func(l machines.Machine) bool { return l.Kind == keys.Agent && l.Name == a.Name }) {
+				more++
+			} else {
+				refused = append(refused, fmt.Sprintf("the server refuses %s: %s", a.Name, o.Why(onClock)))
+			}
+		}
+		if n := len(refused) - machines.Most; n > 0 {
+			refused, more = refused[:machines.Most], more+n
+		}
+		all = append(all, refused...)
+		if more > 0 && lines == nil {
+			say("the server refuses %d more in the same way", more)
+		} else if more > 0 {
+			say("the server refuses %d more of the list's agents, whose keys a quarantine put out. sudo %s check-config names them", more, m.Program)
+		}
 		return all, problems
 	}
 	if n.server != "" && id.NoServer(n.server) != "" {
@@ -89,6 +122,8 @@ func (m Machine) check(n named, replaced bool) (all, problems []string) {
 	}
 	return append(all, id.NoMembers(n.members)...), nil
 }
+
+func onClock(ms int64) string { return time.UnixMilli(ms).Format("2006-01-02 15:04") }
 
 // some are names, and how many more there are.
 func some(names []string) string {

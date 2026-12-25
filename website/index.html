@@ -1824,7 +1824,7 @@ app02$ sudo upkeep add server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB
           <li><a href="#backup">Back up the database</a>, pause the schedules, and wait until no job runs and <code>sudo upkeep lease</code> says on no machine that it has the lease.</li>
           <li>Install the new packages everywhere, on the server <code>upkeepctl</code> with <code>upkeep-server</code>. Until step 4 the server doesn't start, and the agents aren't connected, though root can still run jobs that need no group's lease.</li>
           <li>Take <code>agents</code> and <code>tls</code> out of <code>server.yaml</code>, and <code>tls</code> out of each <code>agent.yaml</code>, if they are there. <code>check-config</code> names them.</li>
-          <li>Give every machine <a href="#three-steps">its key and the list</a>, and restart the server and the agents.</li>
+          <li>Give every machine <a href="#three-steps">its key and the list</a>, and restart the server and the agents. If one is quarantined, the server can't tell whether its first key is from before. So to end that, once the server has started, give it another with <code>sudo upkeep key --new</code>, or say with <a href="#machine-broken-into"><code>--same-key</code></a> that nobody else can have this one.</li>
           <li>Give each <code>~/.config/upkeep/server</code> <a href="#upkeepctl">the new address</a>, and remove <code>ca.pem</code> beside it, and <code>UPKEEP_CA</code>. A program with the CA's <code>ca.pem</code>, such as a proxy or <code>curl</code>, now needs <a href="#pem">what <code>upkeep-server key --pem</code> prints</a>.</li>
           <li>See that <code>upkeepctl agents</code> has everybody online, and that each group agrees: the page says so if not. Resume the schedules.</li>
           <li>Once you are sure not to <a href="#older">go back</a>, remove the package <code>upkeep-ca</code>, its key and its folder, and <code>/etc/upkeep/tls</code> on every machine, unless <code>people.tls</code> has its files there.</li>
@@ -1840,7 +1840,7 @@ app02$ sudo upkeep add server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB
         Then open that port, close 443 if nothing else uses it, and change the page's address in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>. With a proxy in front, only the port that it leads to changes.
         <b>To keep 443,</b> write <code>listen: ":443"</code> below <code>people:</code> before you upgrade: the package then leaves the server <a href="#port-443">its right to that port</a>.</li>
       <li><b>Going back to an older server:</b> put back <a href="#backup">a copy of its database</a> from before the upgrade. An older one doesn't start with what it can't read, such as
-        a pause that has an end, or a freeze. The changelog says which, and what can be done before going back.</li>
+        a pause that has an end, or a freeze. 0.1.0 starts with no database of a newer server at all. The changelog says which, and what can be done before going back.</li>
       <li><b>The metrics' ports stay open</b> during an upgrade, so that nobody else can take them. So
         if an upgrade changes the unit of such a socket, that counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>. Only a new address counts at once.</li>
       <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and nobody in its group has the lease:
@@ -1877,8 +1877,8 @@ agent app02.infra.example.com sha256//Q4KgAvWlrnld/LtHTD1G4920VFfEemsY1pdnAusvnZ
       <li><b>On an agent</b> it has the server and the other members of its group. The agent reads it when it starts. Lines of others change nothing there, so the same file can go to every machine.</li>
       <li><b>The hashes aren't secret,</b> but whoever can change a line, also on its way there, decides who is believed. The file is root's, mode 0644.</li>
       <li><b>With <code>none</code></b> in place of an agent's hash, nobody is let in or believed under that name.</li>
-      <li><b>A line that can't be used</b> counts for nobody, and <code>check-config</code> names it. A server that runs goes on with what it had while the whole file is missing or empty. Its log, the foot of every page and <code>upkeepctl agents</code> say so. Put the file back before the server restarts, or it knows nobody.</li>
-      <li><b>An old copy of the file</b> lets in again whom you have put out since, so look at it after you have restored files.</li>
+      <li><b>A line that can't be used</b> counts for nobody, and <code>check-config</code> names it. A server that runs goes on with what it had while the whole file is missing or empty. Its log, the foot of every page and <code>upkeepctl agents</code> say so. Put the file back before the server restarts, or it knows nobody. Nor does <code>add</code> begin a new one then, without <code>--new</code>.</li>
+      <li><b>An old copy of the file</b> lets in again whom you have taken out since, so look at it after you have restored files. A key that <a href="#machine-broken-into">a quarantine</a> put out stays out. <a href="demo/#/activity"><em>Activity</em></a> has each line that came, went or changed on the server.</li>
     </ul>
     <p><code>sudo upkeep key</code> and <code>sudo upkeep-server key</code> make a machine's key if it has none, and print its line. <code>sudo upkeep add</code> and <code>sudo upkeep-server add</code> put lines
       into the file, and never put one in place of another without <code>--new</code>. Or have the file written by whatever writes your other files.</p>
@@ -1936,7 +1936,7 @@ upkeep01$ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
     <ol>
       <li><b>Read what <code>restore</code> says.</b> Who was quarantined or paused in the database that was there still is, and an agent of which
         it can't understand what that database says is quarantined, and named. If that database was gone or
-        broken, it says that this isn't known. Then the server lets in an agent that was quarantined after the copy was made: if
+        broken, it says that this isn't known. Then the server lets in an agent that was quarantined after the copy was made, and a key that was put out since: if
         somebody else may have its key, take its line out of <a href="#machines"><code>/etc/upkeep/machines</code></a> before you start it. A restore doesn't change that file.</li>
       <li><b>Start the server:</b> <code>sudo systemctl start upkeep-server</code>.</li>
       <li><b>Do the changes of the schedules again</b> that were made after the copy, as they are lost. The
@@ -2339,7 +2339,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
       it is back, however late, the run goes on by itself. If it is gone for good,
       <a href="#gone-for-good">forget its lease on the others, and take it out of the group</a>.</li>
     <li id="restored"><b>A machine is restored from a backup.</b> It has the backup's programs, config, key and <a href="#machines">list of machines</a>: write them again once it is back. An old list still
-      has the keys that were replaced since.</li>
+      has the keys that were replaced since. On the server, those that a quarantine put out stay out.</li>
     <li><b>A machine is rebuilt.</b> It makes a new key, and the server and the other members of its group need <a href="#revoke">its new line</a>. If it had the group's
       lease when it was lost, it is blocked within minutes after it is back, until you have looked at it and run
       <code>upkeep unblock</code>. Its runs count from 1 again. The older ones stay, as <code>patch #1.1</code>.</li>
@@ -2358,13 +2358,18 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
           <li>In a group of three or more, take its name out of <code>members</code> on the others, so that they can go on.</li>
           <li>In a group of two, leave the group as it is: the one that is left shouldn't go down while this one is being rebuilt.</li>
         </ul></li>
-      <li>Rebuild it. It gets a new key as <a href="#install">any new agent</a> does, never the old file.</li>
+      <li>Rebuild it. It gets a new key as <a href="#install">any new agent</a> does, never the old file. The server lets in none that it has had until now.</li>
       <li>Give its new line to the server and to every other member of its group, with <code>add --new</code>, and restart the agents of those members. From then on the old key is worth nothing. No other machine is touched.</li>
-      <li>End the quarantine, on the page or with <code>upkeepctl agent quarantine AGENT --end --reason TEXT</code>. Until
+      <li>Compare the beginning of its key, which the page shows and <code>upkeepctl agents</code> too, with what <code>sudo upkeep key</code> prints on the machine. If it is the same, end the quarantine, on the page or with <code>upkeepctl agent quarantine AGENT --end --reason TEXT</code>. While the server's list still has the old key, it doesn't end. Until
         then the server refuses the machine, and nobody in its group gets the lease while it is in
         <code>members</code>. Once it is online, put its name back there if you took it out, and take the lease and
         release it once by hand on each member, to see that they answer each other.</li>
     </ol>
+    <p><b>If it was a false alarm,</b> and nobody else can have the key, it can stay: tick the box for that when you end the quarantine, or add <code>--same-key</code>. That works for the key that the machine had when the quarantine began, and only then. If the
+      quarantine has ended without it, the machine needs another key: stop its agent, run <code>sudo upkeep key --new</code> there, and go on with step 3.</p>
+    <p><b>If an old copy of the server's list comes back later,</b> as from a tool that wasn't told, the server refuses the old key. The page, <code>upkeepctl agents</code> and <code>sudo upkeep-server check-config</code> say which key belongs there: put that line back, which <code>sudo upkeep key</code> prints on the machine, and see
+      what wrote the old one. If the machine prints the old key too, it was put back as well: it needs another key, as after a false alarm. If it had left the list before, they name none: take the old line out.</p>
+    <p><b>If the machine has left the list already,</b> it can be quarantined all the same, so that no old copy of the list brings it back. That takes <code>upkeepctl agent quarantine</code>, and so does the end, as the page has only machines that are in the list. <code>upkeepctl agents</code> and <em>Upkeep server</em>, at the foot of the page, name it then.</p>
     <p>It may have had others blocked, by asking about leases that never were. <code>sudo upkeep unblock</code> on each ends that. If it
       says that the config has no such job, the name was made up too: give the blocked machine a job of that name with a closing check,
       restart its agent, unblock it, and take the job out again.</p>
@@ -2558,7 +2563,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>POST /schedules/S/run</code>, <code>/pause</code>, <code>/resume</code>, <code>/resume-anyway</code></td><td>As the buttons of a schedule. <code>pause</code> also takes <code>until</code>, and <code>run</code> takes <code>at</code>: a time by the server's clock, such as <code>"2026-12-30 08:00"</code></td></tr>
       <tr><td><code>POST /schedules/S/skip</code>, <code>/skip/undo</code>, <code>/run/undo</code></td><td>Skip the next start, make it after all, or undo the run that was asked for with <code>at</code>. <code>start</code> says which start you mean, as <code>/schedules</code> has it, or you get a 409</td></tr>
       <tr><td><code>POST /schedules/S/runs/N/stop</code>, <code>/stop-waiting</code></td><td>Stop a schedule's run, or wait no more for its agents</td></tr>
-      <tr><td><code>POST /agents/A/quarantine</code>, <code>/quarantine/end</code></td><td>As an admin: refuse the agent, or let it in again</td></tr>
+      <tr><td><code>POST /agents/A/quarantine</code>, <code>/quarantine/end</code></td><td>As an admin: refuse the agent, or let it in again, with the key that the list of machines has now. If that is the one from before, only with <code>"same_key": true</code></td></tr>
     </table></div>
     <p>The lists of runs, changes, activity and a fact's values come a part at a time, the latest first. When there is more, the answer has
       <code>more</code>: send that as <code>?before=</code> for the next part. <code>?before=</code> also takes a time in Unix

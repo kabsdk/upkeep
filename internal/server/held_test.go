@@ -13,6 +13,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/kabsdk/upkeep/internal/keys"
 )
 
 // A schedule skips an agent that somebody paused, also if that happens while it waits for its turn, and goes on.
@@ -69,7 +71,7 @@ func TestHold(t *testing.T) {
 	}
 	const why = `{"reason":"a new disk"}`
 	expect("a.example.com/pause", "op-token-of-at-least-32-characters", why, http.StatusServiceUnavailable, "") // before the server has read what it had
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	expect("a.example.com/pause", "viewer-token-of-at-least-32-characters", why, http.StatusForbidden, "is a viewer's")
 	expect("a.example.com/pause", "op-token-of-at-least-32-characters", `{}`, http.StatusBadRequest, "reason")
 	expect("z.example.com/pause", "op-token-of-at-least-32-characters", why, http.StatusNotFound, "")
@@ -90,11 +92,13 @@ func TestHold(t *testing.T) {
 		t.Errorf("kept: %+v", held)
 	}
 	expect("a.example.com/resume", "op-token-of-at-least-32-characters", why, http.StatusOK, `"paused":false`)
-	expect("b.example.com/quarantine/end", "admin-token-of-at-least-32-characters", why, http.StatusOK, `"quarantined":false`)
+	expect("b.example.com/quarantine/end", "admin-token-of-at-least-32-characters", why, http.StatusConflict, "still has the key that b.example.com had before the quarantine: "+pp.key("b.example.com").Hash().Short())
+	expect("b.example.com/quarantine/end", "op-token-of-at-least-32-characters", why, http.StatusForbidden, "needs an admin")
+	expect("b.example.com/quarantine/end", "admin-token-of-at-least-32-characters", `{"reason":"a false alarm","same_key":true}`, http.StatusOK, `{"quarantined":false,"key":"`+pp.key("b.example.com").Hash().String()+`","since":1797508800000}`)
 	if held, _ := pp.srv.store.Held(); len(held) != 0 {
 		t.Errorf("kept: %+v", held)
 	}
-	if all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 10}); len(all) != 4 || all[0].Text != "ended the agent's quarantine" || all[3].Text != "paused the agent" || all[3].Reason != "a new disk" {
+	if all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 10}); len(all) != 4 || all[0].Text != "ended the agent's quarantine: it keeps its key, "+pp.key("b.example.com").Hash().Short() || all[3].Text != "paused the agent" || all[3].Reason != "a new disk" {
 		t.Errorf("the feed: %+v", all)
 	}
 }
@@ -121,12 +125,19 @@ func TestQuarantineBeforeHello(t *testing.T) {
 	if strings.Contains(w.logs.String(), "a.example.com connected") {
 		t.Error("the server took it as connected")
 	}
-	if err := w.srv.hold("a.example.com", func(h *Held) error { h.Quarantined = nil; return nil }); err != nil {
-		t.Fatal(err)
-	}
+	w.lets("a.example.com")
 	w.connect("a.example.com").Send(leaseTo("b.example.com", "after"))
 	if m, err := b.Recv(); err != nil || string(m.GetLease().GetBody()) != "after" {
 		t.Errorf("b got %v, %v", m, err)
+	}
+}
+
+// lets ends an agent's quarantine with the key that it had.
+func (w *world) lets(agent string) {
+	w.t.Helper()
+	k := w.key(agent).Hash()
+	if err := w.srv.holdAndKeep(agent, func(h *Held) (*keys.Hash, error) { h.Quarantined = nil; return &k, nil }); err != nil {
+		w.t.Fatal(err)
 	}
 }
 
@@ -167,16 +178,14 @@ func TestQuarantine(t *testing.T) {
 		t.Errorf("a's stream: %v", err)
 	}
 	refused("a.example.com")
-	if err := w.srv.hold("a.example.com", func(h *Held) error { h.Quarantined = nil; return nil }); err != nil {
-		t.Fatal(err)
-	}
+	w.lets("a.example.com")
 	w.connect("a.example.com")
 }
 
 // Between a quarantine and the end of the agent's stream, the server asks it nothing more.
 func TestQuarantinedStreamIsAskedNothing(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	sess := pp.open("a.example.com")
 	if err := pp.srv.hold("a.example.com", func(h *Held) error { h.Quarantined = &Action{By: "root", Reason: "its key is out"}; return nil }); err != nil {
 		t.Fatal(err)

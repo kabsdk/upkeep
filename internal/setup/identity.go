@@ -43,7 +43,7 @@ type Identity struct {
 	List *machines.List // with nobody in it if the file can't be read
 	// Why there is no key, and why the list couldn't be read, or nil. That there is no list says ErrNotExist of agentconfig's.
 	KeyWhy, ListWhy error
-	// The server's key is gone, or was never made here, and there is a list whose agents may know this server by it.
+	// The server's key is gone, or was never made here, and there are or were agents that may know this server by it.
 	keyLost bool
 	// The files as they were read, or nil.
 	KeyData, ListData []byte
@@ -59,13 +59,25 @@ func (m Machine) Identity(name string) Identity {
 	if id.ListWhy == nil {
 		id.List = machines.Read(id.ListData)
 	}
-	if none := id.Key == nil && id.KeyWhy == nil; none && m.Kind == keys.Server && (len(id.List.Agents) > 0 || len(of(id.List.Servers, name)) > 0) {
-		id.keyLost, id.KeyWhy = true, fmt.Errorf("there is no %s, and the agents in %s may know this server by the key that it had. Put the copy of that key back: "+
-			"sudo install -m 0600 -o upkeep-server -g upkeep-server COPY %[1]s. If there is no copy, or this server never had a key: sudo %[3]s key --new, "+
-			"and each agent needs the line that it prints", m.keyFile(), m.List, m.Program)
-	} else if none {
-		id.KeyWhy = fmt.Errorf("there is no %s: sudo %s key makes it, and prints this machine's line for the others", m.keyFile(), m.Program)
+	if id.Key != nil || id.KeyWhy != nil {
+		return id
 	}
+	id.KeyWhy = fmt.Errorf("there is no %s: sudo %s key makes it, and prints this machine's line for the others", m.keyFile(), m.Program)
+	if m.Kind != keys.Server {
+		return id
+	}
+	may := "agents may know this server by the key that it had"
+	if len(id.List.Agents) == 0 && len(of(id.List.Servers, name)) == 0 { // then the list may be lost too
+		known, err := m.knows()
+		if err == nil && len(known.Agents) == 0 {
+			return id
+		} else if err != nil {
+			may = "this can't tell whether agents know this server by a key that it had: " + err.Error()
+		}
+	}
+	id.keyLost, id.KeyWhy = true, fmt.Errorf("there is no %[1]s, and %[2]s. Put the copy of that key back: "+
+		"sudo install -m 0600 -o upkeep-server -g upkeep-server COPY %[1]s. If there is no copy, or this server never had a key: sudo %[3]s key --new, "+
+		"and each agent needs the line that it prints", m.keyFile(), may, m.Program)
 	return id
 }
 

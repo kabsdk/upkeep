@@ -402,10 +402,10 @@ func TestReadListAtOnce(t *testing.T) {
 	w.lists("a.example.com", "agent c.example.com none")
 	r.ask("POST", ListPath, "ann", "")
 	w.write("machines", nil)
-	if status, body := r.ask("GET", GoesByPath, "ann", ""); status != 200 || strings.TrimSpace(body) != `{"agents":["a.example.com"]}` { // and not whom the file has
+	if status, body := r.ask("GET", KnowsPath, "ann", ""); status != 200 || strings.TrimSpace(body) != `{"agents":["a.example.com"],"now":true}` { // and not whom the file has
 		t.Errorf("%d %s", status, body)
 	}
-	if resp, _ := newPeople(t, "a.example.com").get("GET", GoesByPath, "op-token-of-at-least-32-characters"); resp.StatusCode != 404 && resp.StatusCode != 405 {
+	if resp, _ := newPeople(t, "a.example.com").get("GET", KnowsPath, "op-token-of-at-least-32-characters"); resp.StatusCode != 404 && resp.StatusCode != 405 {
 		t.Errorf("on the people port: %s", resp.Status)
 	}
 	if status, body := r.ask("POST", ListPath, "ann", ""); status != 409 || !strings.Contains(body, "machines has no line that counts") {

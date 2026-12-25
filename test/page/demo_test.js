@@ -364,7 +364,15 @@ test("an agent is paused, quarantined, and refuses", async () => {
   assert.deepEqual((await d.feed(2)).sort(), ["disconnected: quarantined", "quarantined the agent"]);
   assert.match((await d.run("wrk01", "patch")).error, /^wrk01\S+ is quarantined, by visitor on .*: a try\. The server refuses it until an admin ends that$/);
   assert.match(await d.ends(await d.run("wrk02", "patch")), /needs the lease, and wrk01\S+ didn't answer\. Nobody gets the lease until every member answers/);
-  assert.deepEqual(await d.asks(a + "/quarantine/end"), [200, { quarantined: false }]);
+  const { key } = await d.agent("wrk01"), short = key.hash.slice(0, 16) + "…";
+  assert.match(key.hash, /^sha256\/\/[A-Za-z0-9+/]{42}A=$/);
+  assert.ok(key.out && key.since < key.out);
+  assert.match((await d.asks(a + "/quarantine/end"))[1].error, /^the list of machines still has the key that wrk01\S+ had before the quarantine: sha256\/\/\S{8}…, since [\d-]+ 11:00\. Whoever may have taken it/);
+  assert.match((await d.does(a + "/quarantine/end", { reason: "a try", key: "none" }))[1].error, /^the list of machines has a key for it now: sha256\S+, since .+\. Look again$/);
+  assert.match((await d.does(a + "/quarantine/end", { reason: "a try", key: "sha256//another" }))[1].error, /^the list of machines has another key for it now than the one that you were shown: sha256/);
+  assert.deepEqual(await d.does(a + "/quarantine/end", { reason: "a try", key: key.hash, same_key: true }), [200, { quarantined: false, key: key.hash, since: key.since }]);
+  assert.equal((await d.feed())[0], "ended the agent's quarantine: it keeps its key, " + short);
+  assert.equal((await d.agent("wrk01")).key.out, undefined);
   d.on(MIN);
   assert.match((await d.feed())[0], /^reconnected after 1m\d+s, version/);
 
@@ -800,7 +808,7 @@ test("a reboot too soon, a member that is silent after a boot, and the server's 
   await d.asks(`/agents/${long("ldap01")}/quarantine`);
   assert.match(await d.ends(r), /^succeeded after 3m\d*s?, with a warning at step reboot$/);
   assert.ok((await d.says(r)).includes(`step reboot: warning: nobody knows whether the machine still has the lease: ${long("ldap01")} didn't answer`));
-  await d.asks(`/agents/${long("ldap01")}/quarantine/end`);
+  await d.does(`/agents/${long("ldap01")}/quarantine/end`, { reason: "a try", same_key: true });
   d.on(MIN);
   r = await d.run("ldap02", "reboot");
   assert.match(await d.ends(r), /^reboot pending after \S+: a reboot is still needed: step reboot asked for it; not rebooted: the machine has been up for \d+m\S*, and reboot_limit\.min_uptime is 2h$/);
@@ -950,10 +958,24 @@ test("a control says what happens at that moment, or why it can't be pressed", a
   await d.asks(`/agents/${long("ldap02")}/quarantine`);
   assert.deepEqual(["boot", "config"].map(c), Array(2).fill("ldap02 is quarantined"));
   d.press("key"); // also one that isn't connected
-  await d.asks(`/agents/${long("ldap02")}/quarantine/end`);
+  assert.match((await d.does(`/agents/${long("ldap02")}/quarantine/end`, { reason: "a try", same_key: true }))[1].error, /^the list of machines has no key for it\. So/);
+  assert.deepEqual(await d.asks(`/agents/${long("ldap02")}/quarantine/end`), [200, { quarantined: false, no_key: true }]);
   d.on(MIN);
   assert.equal((await d.agent("ldap02")).status, "lost");
+  await d.asks(`/agents/${long("ldap02")}/quarantine`);
   d.press("key");
+  assert.match((await d.does(`/agents/${long("ldap02")}/quarantine/end`, { reason: "a try", same_key: true }))[1].error, /^the list of machines has another key for it than before the quarantine: sha256/);
+  const { key } = await d.agent("ldap02");
+  assert.deepEqual(await d.asks(`/agents/${long("ldap02")}/quarantine/end`), [200, { quarantined: false, key: key.hash, since: key.since }]);
+  assert.match((await d.feed())[0], /^ended the agent's quarantine: its key is sha256\S+…, and those that it had before stay out$/);
+  const m = d.machine("ldap02"); // an old list is put back
+  [m.key.gone, m.keys[0].since, m.key, m.quarantined] = [d.now(), d.now(), m.keys[0], { at: d.now(), by: "x", reason: "y" }];
+  assert.deepEqual((await d.agent("ldap02")).key.newer, { key: key.hash, until: d.now() });
+  assert.match((await d.asks(`/agents/${long("ldap02")}/quarantine/end`))[1].error, new RegExp(`^the list of machines has an old key for ldap02\\S+ again, sha256\\S+, since .+\\. Until .+ it had ${key.hash.slice(0, 12)}\\S+: put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one$`));
+  m.key.since = d.now() + 1; // it had left the list before that
+  assert.equal((await d.agent("ldap02")).key.newer, undefined);
+  assert.match((await d.asks(`/agents/${long("ldap02")}/quarantine/end`))[1].error, /^the list of machines has an old key for ldap02\S+, sha256\S+, since .+\. It stays out\. If the machine is gone for good, take its line out\. Else the machine needs another key, /);
+  [m.key, m.quarantined] = [m.keys.at(-1), undefined];
   d.on(MIN);
   assert.equal((await d.agent("ldap02")).status, "online");
 
@@ -989,6 +1011,7 @@ const NEVER = [
   /\/config\.now\.why$/, // every agent says which config it has
   /\/config\.member_keys$|\.keys_differ\b/, // its lists of machines are the same everywhere
   /^\/(server|agents)\.list_/, // and right
+  /^\/(server|agents)\.also_quarantined\b/, // and nobody takes an agent's line out of it
   /^\/find\.(cut|back_to)$/, // the server hasn't too much output to look through all of it
 ];
 test("the demo sends every other field, so that a new one, or one with another name, is noticed", () => {

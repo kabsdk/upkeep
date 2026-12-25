@@ -22,11 +22,14 @@ const (
 	DBFile  = "upkeep.db"
 )
 
-// dbFormat is the database's layout. A server refuses one with another.
-const dbFormat = "1"
+// dbFormat is the database's layout. A server refuses one with another, but for the older one, which it makes into this. In that one no key
+// was put out, so a server that knows only that would let those in that are.
+const (
+	dbFormat    = "2"
+	olderFormat = "1"
+)
 
 const schema = `
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS runs (
 	agent    TEXT NOT NULL,
 	run      TEXT NOT NULL,
@@ -128,8 +131,17 @@ func none(path string) (bool, error) {
 }
 
 func (st *SQLStore) init() error {
-	// Tables that a later version adds are made here too: an older server's database takes them, and keeps its format.
-	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema + namesSchema + configsSchema); err != nil {
+	format := dbFormat
+	if _, err := st.db.Exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID`); err != nil {
+		return err
+	}
+	if err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	} else if format != dbFormat && format != olderFormat { // before anything in it changes
+		return fmt.Errorf("its format is %s, and this server knows only %s: it is from another version of the Upkeep server", short(format), dbFormat)
+	}
+	// Tables that a later version adds are made here too: an older server's database takes them.
+	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema + namesSchema + configsSchema + pairsSchema); err != nil {
 		return err
 	}
 	if err := askedOnce(st.db); err != nil {
@@ -153,17 +165,8 @@ func (st *SQLStore) init() error {
 	if err := passedPerJob(st.db); err != nil {
 		return fmt.Errorf("the last run of each job that passed can't be noted: %w", err)
 	}
-	var format string
-	err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		_, err = st.db.Exec(`INSERT INTO meta (key, value) VALUES ('format', ?)`, dbFormat)
+	if _, err := st.db.Exec(`INSERT INTO meta (key, value) VALUES ('format', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, dbFormat); err != nil {
 		return err
-	case err != nil:
-		return err
-	case format != dbFormat:
-		return fmt.Errorf("its format is %s, and this server knows only %s: it is from another version of the Upkeep server",
-			short(format), dbFormat)
 	}
 	return refusalsHaveResult(st.db)
 }

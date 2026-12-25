@@ -205,8 +205,16 @@ func (s *Server) status(info *AgentInfo, differs string) {
 			info.Reboot = &r
 		}
 	}
-	info.NoKey = s.list.Load().agents[info.Name].Key == nil
+	key := s.list.Load().agents[info.Name].Key
+	info.NoKey = key == nil
 	s.mu.Lock()
+	if key != nil {
+		p, _ := s.pairOf(info.Name, *key)
+		info.Key = &KeyInfo{Hash: *key, Since: p.Since, Out: p.Out, Before: s.held[info.Name].Before == key.String()}
+		if p.Out != 0 {
+			info.Key.Newer = newerThan(p, s.pairs[info.Name])
+		}
+	}
 	info.Refused = s.refusalOf(info.Name)
 	s.mu.Unlock()
 	held := s.heldOf(info.Name)

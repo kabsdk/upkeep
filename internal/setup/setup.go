@@ -48,25 +48,17 @@ type Machine struct {
 	InUse func() error
 	// Whether the service runs.
 	Runs func() (bool, error)
-	// Reread has the running service read the list now, and comes back once it goes by it. nil if it reads it only when it starts.
+	// Reread has the running service read the list now, and comes back once it goes by it. nil if it reads the list only when it starts.
 	Reread func() error
-	// Goes are the agents whose keys the running service goes by now, whatever the file says meanwhile. nil if it reads that only when it starts.
-	Goes func() ([]string, error)
+	// Knows is what the server knows, also while it doesn't run. nil for an agent.
+	Knows func() (Known, error)
 }
 
-// goes are those agents, or none if the service doesn't run or doesn't say.
-func (m Machine) goes() []string {
-	if m.Goes == nil {
-		return nil
+func (m Machine) knows() (Known, error) {
+	if m.Knows == nil {
+		return Known{}, nil
 	}
-	if runs, err := m.Runs(); err == nil && !runs {
-		return nil
-	}
-	names, err := m.Goes()
-	if err != nil {
-		return nil
-	}
-	return names
+	return m.Knows()
 }
 
 // Command does what the words after the program's name ask for, key or add. It is false if they were wrong.
@@ -401,15 +393,26 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 	if err != nil {
 		return fail(err)
 	}
-	// The file may have lost lines that the running server still goes by. With only the new ones it would put all the others out.
+	// The file may have lost lines that the server goes by, or did when it could last use it. With only the new ones it would put all the others out.
 	after := machines.Read(out)
-	lost := slices.DeleteFunc(m.goes(), func(name string) bool {
+	known, err := m.knows()
+	if err != nil && machines.Read(data).Empty() && !replace {
+		fail(fmt.Errorf("%s has no line that counts, and this can't tell whether the Upkeep server had agents before: %w. If it had, put the file back first. "+
+			"If it had none, give the same lines to sudo %s add --new", m.List, err, m.Program))
+		fmt.Fprintln(stderr, "Nothing is added.")
+		return 1
+	}
+	lost, now := slices.DeleteFunc(known.Agents, func(name string) bool {
 		o, ok := after.Agents[name]
 		return ok && o.Key != nil || slices.ContainsFunc(lines, func(l machines.Machine) bool { return l.Kind == keys.Agent && l.Name == name })
-	})
+	}), known.Now
 	if len(lost) > 0 && machines.Read(data).Empty() && !replace {
-		fail(fmt.Errorf("%s has no line that counts, and the Upkeep server goes on with the list that it had. With only the new lines it would put out %s. "+
-			"Put the file back first, or add the lines of all agents at once: sudo upkeep key prints each on its machine", m.List, some(lost)))
+		why := fmt.Sprintf("the last list that the Upkeep server could use had a key for %s. With only the new lines they couldn't connect", some(lost))
+		if now {
+			why = "the Upkeep server goes on with the list that it had. With only the new lines it would put out " + some(lost)
+		}
+		fail(fmt.Errorf("%s has no line that counts, and %s. "+
+			"Put the file back first, or add the lines of all agents at once: sudo upkeep key prints each on its machine", m.List, why))
 		fmt.Fprintln(stderr, "Nothing is added.")
 		return 1
 	}
@@ -446,7 +449,7 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 		fmt.Fprintf(stdout, "The list has the lines of %s too. They aren't in this machine's group, so here those change nothing.\n", some(others))
 	}
 	if m.Reread != nil {
-		m.reread(lost, stdout)
+		m.reread(lost, now, stdout)
 	}
 	// An agent that runs goes on with what it had, but for what it doesn't use.
 	here := changed
@@ -470,7 +473,7 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 		}
 		m.start(false, stdout)
 	case n.name != "":
-		m.warn(n, false, stdout)
+		m.warn(n, false, lines, stdout)
 		if k != nil {
 			m.start(false, stdout)
 		}
@@ -479,7 +482,10 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 }
 
 // reread has the running server go by the list, or says when it will.
-func (m Machine) reread(lost []string, w io.Writer) {
+func (m Machine) reread(lost []string, now bool, w io.Writer) {
+	if len(lost) > 0 && !now {
+		fmt.Fprintf(w, "The last list that the Upkeep server could use had a key for %s too. The file has none, so they can't connect.\n", some(lost))
+	}
 	if runs, err := m.Runs(); err == nil && !runs {
 		return
 	}
@@ -488,7 +494,7 @@ func (m Machine) reread(lost []string, w io.Writer) {
 		return
 	}
 	said := "The Upkeep server goes by the list now."
-	if len(lost) > 0 {
+	if len(lost) > 0 && now {
 		said += " It had more, and has put out " + some(lost) + ": the file has no key for them."
 	}
 	fmt.Fprintln(w, said)
@@ -574,7 +580,7 @@ func (m Machine) next(n named, k *keys.Key, old string, changed bool, among func
 		fmt.Fprintf(w, "The key that was here before was made for %s. If there is still such a machine, its line stays as it is on the others. If this is that "+
 			"machine under another name, take that line out there.\n", old)
 	}
-	m.warn(n, changed && old != "", w)
+	m.warn(n, changed && old != "", nil, w)
 	if m.Kind == keys.Server || len(of(list.Servers, n.server)) > 0 { // else add says it, once the server's line is there
 		m.start(changed, w)
 	}
@@ -590,15 +596,15 @@ func (m Machine) start(changed bool, w io.Writer) {
 	}
 }
 
-func (m Machine) warn(n named, replaced bool, w io.Writer) {
-	warnings, problems := m.check(n, replaced)
+func (m Machine) warn(n named, replaced bool, lines []machines.Machine, w io.Writer) {
+	warnings, problems := m.check(n, replaced, lines)
 	for _, p := range slices.Concat(problems, warnings) {
 		fmt.Fprintf(w, "warning: %s\n", p)
 	}
 }
 
 func (m Machine) wrong(n named) bool {
-	warnings, problems := m.check(n, false)
+	warnings, problems := m.check(n, false, nil)
 	return len(warnings)+len(problems) > 0
 }
 

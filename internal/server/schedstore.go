@@ -415,6 +415,7 @@ type memorySchedules struct {
 	configs map[string][]byte
 	entries []Entry
 	held    map[string]Held
+	pairs   map[string][]Pair
 }
 
 func copyOf[T any](v T) []byte {

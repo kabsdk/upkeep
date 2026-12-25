@@ -49,6 +49,16 @@
      "jobs?": [
       "string"
      ],
+     "key?": {
+      "before?": "bool",
+      "hash": "string",
+      "newer?": {
+       "key": "string",
+       "until?": "int"
+      },
+      "out?": "int",
+      "since": "int"
+     },
      "last?": {
       "agent?": "string",
       "by?": "string",
@@ -211,6 +221,14 @@
      "state_unknown?": "string",
      "status": "string",
      "version?": "string"
+    }
+   ],
+   "also_quarantined?": [
+    {
+     "at": "int",
+     "by": "string",
+     "name": "string",
+     "reason": "string"
     }
    ],
    "job?": "string",
@@ -844,6 +862,14 @@
   },
   "/server": {
    "agents": "int",
+   "also_quarantined?": [
+    {
+     "at": "int",
+     "by": "string",
+     "name": "string",
+     "reason": "string"
+    }
+   ],
    "connected": "int",
    "list_lines?": [
     "string"
