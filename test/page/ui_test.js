@@ -2946,11 +2946,11 @@ test("the guide's steps make a schedule on the page", async () => {
   await pg.done();
 });
 
-test("the guide's two pictures can be read at any width, in light and dark, and by a screen reader", async () => {
+test("the guide's pictures can be read at any width, in light and dark, and by a screen reader", async () => {
   for (const [width, colorScheme] of [[1280, "light"], [1280, "dark"], [1110, "light"], [390, "light"], [390, "dark"]]) {
     const c = await browser.newContext({ viewport: { width, height: 900 }, colorScheme }), pg = await c.newPage();
     await pg.goto(new URL("..", at).href);
-    for (const [name, says] of [["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its closing check", /blocked[^]*sudo upkeep unblock/]]) {
+    for (const [name, says] of [["The parts of Upkeep", /server has the schedules[^]*opens a connection[^]*runs the scripts/], ["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its closing check", /blocked[^]*sudo upkeep unblock/]]) {
       const svg = pg.getByRole("img", { name, exact: true });
       assert.match(await svg.locator("desc").textContent(), says);
       const seen = await svg.evaluate((svg) => {
@@ -2966,7 +2966,7 @@ test("the guide's two pictures can be read at any width, in light and dark, and 
           cut: T.filter(([, b]) => !inside(b, whole, 4) || R.some((r) => { const q = r.getBBox(), mid = b.x + b.width / 2; return b.y + b.height > q.y && b.y < q.y + q.height && mid > q.x && mid < q.x + q.width && !inside(b, q, 4); })).map(([t]) => t),
           over: T.flatMap(([t, a], i) => T.slice(i + 1).filter(([, b]) => a.x < b.x + b.width && b.x < a.x + a.width && a.y + 3 < b.y + b.height && b.y + 3 < a.y + a.height).map(([u]) => t + " / " + u)),
           pale: T.filter(([, b, e]) => Math.min(contrast(getComputedStyle(e).fill, paper), contrast(getComputedStyle(e).fill, on(b))) < 7).map(([t]) => t),
-          faint: [...svg.querySelectorAll("path.c, path.m")].filter((e) => [paper, mixed].some((x) => contrast(getComputedStyle(e).stroke, x) < 3)).length,
+          faint: [...svg.querySelectorAll("path.c, path.m")].filter((e) => [paper, mixed].some((x) => x && contrast(getComputedStyle(e).stroke, x) < 3)).length,
           hint: [...box.parentElement.querySelectorAll(".swipe")].map((e) => e.checkVisibility()),
         };
       });
