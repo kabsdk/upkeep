@@ -458,7 +458,9 @@ if out=$(on "${remove[@]}" upkeep-agent 2>&1); then fail "the agent was removed 
 says "not removed, as a job's run hasn't ended" "$out" "removing it between two tries of a check"
 on touch /root/well
 until_ok "the job that waits didn't go on" 60 status_says '^waits  *#1  .*  succeeded'
+on touch /var/lib/upkeep-server.had-ports
 on "${remove[@]}" upkeep-agent upkeep-server >/dev/null 2>&1 || fail "removing them failed"
+! on test -e /var/lib/upkeep-server.had-ports || fail "a server that is installed later counts as having had the right to every port"
 for u in upkeep-agent upkeep-connect upkeep-server; do
 	[ "$(on systemctl is-active $u 2>&1 || true)" = inactive ] || fail "$u still runs"
 	! on pgrep -x "$u" >/dev/null || fail "$u still runs"
