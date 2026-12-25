@@ -114,7 +114,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#introduction">Introduction</a>
       <ol><li><a href="#what">What Upkeep is</a></li><li><a href="#parts">The parts</a></li><li><a href="#words">Terms</a></li><li><a href="#wont">What it won't do</a></li><li><a href="#who">Where to configure and manage Upkeep</a></li></ol></li>
     <li><a href="#getting-started">Getting started</a>
-      <ol><li><a href="#first-need">1. Three machines</a></li><li><a href="#first-packages">2. The packages</a></li><li><a href="#first-ca">3. The CA</a></li><li><a href="#first-token">4. A token for you</a></li><li><a href="#first-server-config">5. The server's config</a></li><li><a href="#first-server">6. The server's certificate, and its start</a></li><li><a href="#first-agent-config">7. The agent's config</a></li><li><a href="#first-agent">8. The agent's certificates, and its start</a></li><li><a href="#first-upkeepctl">9. upkeepctl</a></li><li><a href="#first-run">10. The first run</a></li><li><a href="#first-script">11. A script that reports facts</a></li><li><a href="#first-next">Where to go from here</a></li></ol></li>
+      <ol><li><a href="#first-need">1. Three machines</a></li><li><a href="#first-packages">2. The packages</a></li><li><a href="#first-ca">3. The CA</a></li><li><a href="#first-token">4. A token for you</a></li><li><a href="#first-server-config">5. The server's config</a></li><li><a href="#first-server">6. The server's certificate, and its start</a></li><li><a href="#first-agent-config">7. The job, and the agent's config</a></li><li><a href="#first-agent">8. The agent's certificates, and its start</a></li><li><a href="#first-upkeepctl">9. upkeepctl</a></li><li><a href="#first-run">10. The first run</a></li><li><a href="#first-next">Where to go from here</a></li></ol></li>
     <li><a href="#jobs">Writing jobs</a>
       <ol><li><a href="#steps">Jobs and steps</a></li><li><a href="#patching">Patching</a></li><li><a href="#contract">The script contract</a></li><li><a href="#exit-codes">Exit codes</a></li><li><a href="#retry">Trying again</a></li><li><a href="#early">Undo and abort</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#units">How a command runs</a></li><li><a href="#meanwhile">Changes during a run</a></li><li><a href="#facts">Facts</a></li></ol></li>
     <li><a href="#groups">Groups and leases</a>
@@ -256,11 +256,11 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <p>Put your own two names in place of these, everywhere: full names, in small letters. With two machines, the server's can be the agent too: put its
       name in place of <code>app01</code>'s as well. The CA's key stays on your own computer all the same. You need:</p>
     <ul>
-      <li>AlmaLinux 9 or 10 on all three, on x86-64. On <a href="#need">the other systems</a>, only the packages and the script that patches differ. Your own computer can be a virtual machine.</li>
+      <li>AlmaLinux 9 or 10 on all three, on x86-64. On <a href="#need">the other systems</a>, only the packages and <a href="#other-system">the script that patches</a> differ. Your own computer can be a virtual machine.</li>
       <li>A user on the two machines that you can reach with <code>ssh</code>, and that may use <code>sudo</code>.</li>
       <li>Names that are known, in DNS or in <code>/etc/hosts</code>: your own computer has to find both machines by their full names, and <code>app01</code> the server.</li>
       <li>Clocks that are right on all three.</li>
-      <li>Port 8443 on <code>upkeep01</code> open to <code>app01</code>, and port 443 to your own computer. <code>app01</code> needs no open port.</li>
+      <li>Port 8443 on <code>upkeep01</code> open to <code>app01</code> alone, and port 443 to your own computer alone. <code>app01</code> needs no open port.</li>
     </ul>
     <p><b>Check</b> that the names are known. If one isn't, nothing is printed:</p>
 <pre><code>app01$ getent hosts upkeep01.infra.example.com
@@ -388,8 +388,8 @@ upkeep01$ sudo journalctl --flush</code></pre>
 
   <div class="sub" id="first-agent-config">
     <h3>7. The job, and the agent's config</h3>
-    <p id="first-script">The job <code>patch</code> installs the updates, reboots the machine if they need it, and checks that its web server answers. Upkeep brings no scripts, so <code>app01</code> gets two: one
-      that patches, and one that checks. The package <code>dnf-plugins-core</code> knows whether a reboot is needed. If the machine has a web server already, leave <code>nginx</code> out:</p>
+    <p>The job <code>patch</code> installs the updates, reboots the machine if they need it, and checks that its web server answers. Upkeep brings no scripts, so <code>app01</code> gets two: one
+      that patches, and one that checks. The package <code>dnf-plugins-core</code> knows whether a reboot is needed. If the machine has a web server already, leave out <code>nginx</code> and the line that starts it:</p>
 <pre><code>app01$ sudo dnf install dnf-plugins-core nginx
 app01$ sudo systemctl enable --now nginx
 app01$ sudo install -d /usr/libexec/upkeep/jobs /usr/libexec/upkeep/checks
@@ -406,12 +406,13 @@ exit "$rc"
 EOF
 app01$ sudo tee /usr/libexec/upkeep/checks/web-answers &gt;/dev/null &lt;&lt;'EOF'
 #!/bin/bash
-code=$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$1")
+code=$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$1") || exit 1
 echo "$1 answers with $code"
 [ "$code" = 200 ]                            <span class="c"># and not 301: the page it leads to may be broken</span>
 EOF
 app01$ sudo chmod 0755 /usr/libexec/upkeep/jobs/dnf-patch /usr/libexec/upkeep/checks/web-answers</code></pre>
-    <p><b>Check</b> that the web server passes. If it doesn't, give the check the address of a page that does, here and in the config:</p>
+    <p><b>Check</b> that the web server passes. If it doesn't, give the check another page, here and in the config. Its address has to lead to this machine itself, never to one that several machines
+      share, or another one answers for it. Every viewer sees the address, so no password or token may be in it:</p>
 <pre><code>app01$ /usr/libexec/upkeep/checks/web-answers http://localhost/
 http://localhost/ answers with 200</code></pre>
     <p>Then write the config, <code>/etc/upkeep/agent.yaml</code>. <a href="#steps">Jobs and steps</a> says what each line of the job does:</p>
@@ -492,7 +493,7 @@ app01.infra.example.com                  online</code></pre>
 
   <div class="sub" id="first-run">
     <h3>10. The first run</h3>
-    <p>This patches <code>app01</code> now, and reboots it if the updates need that. If it booted less than two hours ago, the run leaves the reboot out and ends as
+    <p>This patches <code>app01</code> now, and reboots it if the updates need that. If no update needs that, the step says <code>not needed</code>. If the machine booted less than two hours ago, the run leaves the reboot out and ends as
       <a href="#reboots"><i>reboot pending</i></a>. Every action needs a reason, which the server's log keeps. <code>upkeepctl</code> shows the job's output until it ends:</p>
 <pre><code>$ upkeepctl run app01.infra.example.com patch --reason "the first patch"
 app01.infra.example.com started patch-1
@@ -532,7 +533,7 @@ $ upkeepctl watch app01.infra.example.com patch-1</code></pre>
       <li><a href="#sign-in">Sign-in</a>, so that people can use the page, and a <a href="#second-factor">second factor</a>, without which they can only look. Give <code>upkeepctl</code>
         <a href="#browser-certificate">the page's address</a> then. Once you have changed something on the page, take <code>first-steps</code> out of <code>people.tokens</code>, restart the
         server, and delete <code>~/.config/upkeep/token</code>, or the token stays good until its day. From then on, <a href="#upkeepctl"><code>upkeepctl sign-in</code></a> lets you in.</li>
-      <li><a href="#schedules">Schedules</a>, which start the jobs.</li>
+      <li><a href="#schedules">Schedules</a>, which start the jobs. Give <code>patch</code> a <a href="#remote-limit"><code>remote_limit</code></a> then, or whoever breaks into the server can start it at any time.</li>
       <li><a href="#metrics">Alerts</a>, and <a href="#backup">the server's backup</a>.</li>
     </ol>
     <p><b>The certificates end after a year,</b> the server's too, and nothing renews them by itself. <a href="#three-steps">Renew them</a> once a month, from now on.</p>
@@ -574,7 +575,7 @@ $ upkeepctl watch app01.infra.example.com patch-1</code></pre>
         that breaks the service breaks it on one member, and not on all.</li>
       <li><b>It ends with a check,</b> which decides whether the next member may go.</li>
     </ul>
-    <p>To change a job, <a href="#install">check the new config</a>, put it in place, and restart the agent.</p>
+    <p>To change a job, put its scripts on the machine, root's and with mode 0755. Then <a href="#install">check the new config</a>, which refuses a program that isn't there, put it in place, and restart the agent.</p>
     <p><b>A step whose work has to be put back,</b> such as taking the machine out of a load balancer, names in <code>undo</code> the later step that does it: see <a href="#early">Undo and abort</a>.</p>
     <p>These are all keys of a step:</p>
     <div class="tw"><table>
@@ -626,14 +627,20 @@ $ upkeepctl watch app01.infra.example.com patch-1</code></pre>
 
   <div class="sub" id="patching">
     <h3>Patching</h3>
-    <p>Upkeep brings no script for it. <code>dnf-patch</code> is in <a href="#first-script">Getting started</a>. For another package manager, write one that ends with the same <a href="#exit-codes">exit codes</a>.</p>
+    <p>Upkeep brings no script for it. <code>dnf-patch</code> is in <a href="#first-agent-config">Getting started</a>.</p>
     <ul>
-      <li>If the updates can't be fetched, as without a network, nothing was changed. The run is then Deferred, and the agent isn't blocked. The <a href="#metrics">alert</a>
-        <code>UpkeepNoSuccess</code> tells when that goes on for two weeks.</li>
+      <li>It fetches everything first. If that fails, as without a network, or because an update isn't signed or needs a package that nobody has, nothing was changed. The run is then Deferred, and the agent
+        isn't blocked. The <a href="#metrics">alert</a> <code>UpkeepNoSuccess</code> tells when that goes on for two weeks.</li>
       <li><b>A service goes on with the old version of a library,</b> such as openssl, until it restarts, and for most libraries the script doesn't ask for a reboot. Restart the services
         that matter in a step with the lease after <code>patch</code>, or write <code>reboot: always</code>. <code>dnf needs-restarting --services</code> names them.</li>
-      <li>When there is nothing to install, the script still says 0 or 10, so its run counts as the machine's <a href="#last-change">last change</a>. One that exits 11 then ends the run: the reboot is
-        skipped, and the closing check still runs.</li>
+      <li>When there is nothing to install, it still exits 0 or 10. One that exits 11 then ends the run: the reboot is skipped, and the closing check still runs.</li>
+    </ul>
+    <p id="other-system"><b>For another package manager,</b> write a script that ends with the same <a href="#exit-codes">exit codes</a>, and that:</p>
+    <ul>
+      <li>fetches first, and exits 12 only there. Later on, something may have changed;</li>
+      <li>never lets the package manager ask, also not about a config file that you have changed. Nobody can answer, so it would stop halfway;</li>
+      <li>waits when another program has the package manager's lock;</li>
+      <li>exits 10 as long as a reboot is needed. See it do that once, after a new kernel. If it never does, every run succeeds, and the new kernel never runs.</li>
     </ul>
     <p class="warn"><b>Let nothing else upgrade the machine,</b> such as <code>dnf-automatic</code> or <code>unattended-upgrades</code>, or two members of a group may do it at once.</p>
     <p>On the page, a run has its steps at the left and the output of each beside them. <a href="demo/#/agents/app01.infra.example.com/runs/patch-11">See one in the demo.</a></p>
@@ -714,7 +721,7 @@ $ upkeepctl watch app01.infra.example.com patch-1</code></pre>
       the lease can fail, and the run can be held up for too long. Then the agent puts back what was done: it runs the <code>undo</code> of every step that has started.</p>
     <p>If a step with the lease has started, the closing check and the shared checks follow before the lease is over. If putting things back fails, the agent is
       blocked if it has the lease. What the page then calls the run is under <a href="#results">Results</a>.</p>
-    <p>This is the job of <code>app01</code> and <code>app02</code>, two web servers behind a load balancer. The machine leaves the load balancer before it is patched, and comes back afterwards. The three
+    <p>This is the job of <code>app01</code> and <code>app02</code>, two web servers behind a load balancer. The machine leaves the load balancer before it is patched, and comes back afterwards. The four
       <code>lb-</code> scripts are yours to write, as each load balancer has its own way:</p>
 <pre><code>  patch:
     steps:
@@ -728,7 +735,7 @@ $ upkeepctl watch app01.infra.example.com patch-1</code></pre>
       - name: drained
         lease: true
         undo: none                        <span class="c"># it only looks</span>
-        run: [/usr/libexec/upkeep/checks/lb-drained]
+        run: [/usr/libexec/upkeep/checks/lb-drained]   <span class="c"># exits 1 while there are connections: 12 would end the run</span>
         timeout: 2m
         retry: {every: 30s, for: 15m}
       - name: patch                       <span class="c"># the point of no return</span>
@@ -746,9 +753,13 @@ $ upkeepctl watch app01.infra.example.com patch-1</code></pre>
         retry: {every: 30s, for: 10m}
       - name: post-check                  <span class="c"># the closing check</span>
         lease: true
-        run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
+        run:
+          - [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
+          - [/usr/libexec/upkeep/checks/lb-serves]
         timeout: 2m
         retry: {every: 30s, for: 10m}</code></pre>
+    <p><code>lb-serves</code> sees that the load balancer sends to this machine again. The closing check is all that runs at an <code>upkeep unblock</code>. Without <code>lb-serves</code> it would pass while the
+      machine is still out, and the next member would go too.</p>
     <p><b>On a night without updates</b> nothing has to leave the load balancer. Let the pre-check exit 11 then, and nothing else runs. But not if the machine needs a reboot, as 11 skips that too.</p>
     <div class="tw wrap"><table>
       <tr><th>What happens</th><th>What still runs</th><th>Result</th></tr>
@@ -879,10 +890,10 @@ Reboot:   pending since 2027-01-04 14:07:42, asked for by step patch of patch #7
     <p>A script can report facts, such as how many updates there are. They say what a machine is like, and <a href="#find-by-fact">find the ones</a> that are like it. Upkeep
       never interprets a fact, and a fact never changes what the agent does: <code>reboot.required=1</code> asks for no reboot, and
       <a href="#exit-codes">exit code 10</a> does.</p>
-    <p>A fact is a line <code>key=value</code> at the end of the file in <code>$UPKEEP_FACTS</code>. This is <code>/usr/libexec/upkeep/jobs/facts</code>:</p>
+    <p>A fact is a line <code>key=value</code> at the end of the file in <code>$UPKEEP_FACTS</code>. <span id="first-script">This is</span> <code>/usr/libexec/upkeep/jobs/facts</code>:</p>
 <pre><code>#!/bin/bash
 set -euo pipefail
-updates=$(dnf --quiet --refresh repoquery --upgrades --latest-limit=1)   <span class="c"># if dnf fails, so does the script</span>
+updates=$(dnf --quiet --refresh repoquery --upgrades --latest-limit=1) || exit 12   <span class="c"># as without a network: not now</span>
 pending=$(grep -c . &lt;&lt;&lt;"$updates" || true)
 glibc=$(rpm --query --queryformat '%{version}-%{release}' "glibc.$(uname -m)")
 echo "updates.pending=$pending" &gt;&gt;"$UPKEEP_FACTS"
@@ -1140,8 +1151,11 @@ jobs:
       <li>Each is a list of commands, also if it is only one, and each command may take as long as <code>check_timeout</code>, 2 minutes by default.</li>
       <li>What follows if one fails is in the table under <a href="#steps">Jobs and steps</a>.</li>
       <li><b>A check knows only what it asks.</b> Give it a page that needs what the service needs, such as its database.</li>
+      <li><b>The members ask each other,</b> so here port 80 of each has to be open to the other.</li>
+      <li><b>With https,</b> a member's certificate has to have the name that the check asks for: its full name, also in its own check, and the shared one. The machines have to trust its CA. Never let
+        curl skip that with <code>--insecure</code>, or anybody on the way can answer for a member that is down.</li>
     </ul>
-    <p>The two scripts are in <a href="#first-script">Getting started</a>, and go on both machines.</p>
+    <p>The two scripts are in <a href="#first-agent-config">Getting started</a>, and go on both machines.</p>
     <p><b>To put it in force,</b> write the file on both members while no job runs on them. Then, on each:</p>
 <pre><code>app01$ sudo upkeep-agent check-config
 /etc/upkeep/agent.yaml: ok
@@ -1420,7 +1434,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
       started a command or the reboot of a step with <code>lease: true</code> at its <a href="#exit-codes">point of no return</a> or later, and one that blocked the agent also by such a step before that. The closing
       check and a step that puts something back don't count, nor does a run that exit code 11 or 12 ended, or that is Deferred. So:</p>
     <ul>
-      <li>After 0 or 10 a run counts, also when there was nothing to do. The two scripts under <a href="#patching">Patching</a> never exit 11, so each of their runs that gets through counts. The <a href="#facts">fact</a>
+      <li>After 0 or 10 a run counts, also when there was nothing to do. <a href="#patching"><code>dnf-patch</code></a> never exits 11, so each of its runs that gets through counts. The <a href="#facts">fact</a>
         <code>updates.pending</code> says what is still to install.</li>
       <li>What a step without <code>lease: true</code> changes doesn't count.</li>
     </ul>
@@ -1684,7 +1698,7 @@ patch  #4        2026-12-24 09:11:10  succeeded</code></pre>
     <h3>What you need</h3>
     <ul>
       <li><b>Linux with systemd 240 or later</b> and the D-Bus system bus, on every machine. Tested on AlmaLinux 9 and 10, Ubuntu 24.04 and
-        Debian 13. RHEL should do too, but hasn't been tried. With SELinux in enforcing mode, a reboot by Upkeep and a group haven't been tried either: see <a href="#status">Status</a>.</li>
+        Debian 13. RHEL should do too, but hasn't been tried. SELinux can stay in enforcing mode.</li>
       <li><b>One machine for the Upkeep server.</b> It can be small, and needs room for the output of a year. Don't take a member of a group: while
         it reboots, no other member gets the lease.</li>
       <li><b>One place for the CA's key,</b> such as your own computer. Never the Upkeep server.</li>
@@ -1815,7 +1829,7 @@ app01$ sudo systemctl enable --now upkeep-agent</code></pre>
       <li><b>A config that the new version can't use</b> doesn't fail the package, nor does anything else that keeps
         it from running. The package says what is wrong, though <code>dnf -q</code> hides that, and the agent shows as lost. It starts by itself once the file is repaired.</li>
       <li><b>Removing keeps</b> <code>/etc/upkeep</code>, <code>/var/lib/upkeep</code>, <code>/var/lib/upkeep-server</code>
-        and the users: they hold the machine's keys, and whether it is blocked and who has
+        and the users, also with <code>apt purge</code>: they hold the machine's keys, and whether it is blocked and who has
         its group's lease. For a machine that goes for good, see <a href="#retire">Retiring a machine</a>.</li>
       <li><b>The agent can't be removed</b> in the middle of
         a run, while the machine has its group's lease, or if systemd doesn't say whether a job's command runs, and
@@ -1996,8 +2010,8 @@ IPAddressDeny=any
 IPAddressAllow=localhost 192.0.2.30</code></pre>
         Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's is <code>upkeep-server-metrics.socket</code>, with 9139. If another program has the port,
         <code>enable --now</code> says only that a job failed: take another number here and in Prometheus's targets.</li>
-      <li><b>See from a third machine that <code>curl</code> gets no answer</b> from either port, as there is no sign-in and no encryption. In some containers the kernel can't turn anybody away. If it gets one,
-        <code>sudo systemctl revert upkeep-metrics.socket</code> and the same restart close the port again. If the network between them isn't trusted, leave the address as it is, and put a proxy with TLS in front that lets in your Prometheus alone.</li>
+      <li><b>Open the ports to your Prometheus alone,</b> 9138 on each agent's machine and 9139 on the server's, as there is no sign-in and no encryption. That is what counts. systemd's own filter is a
+        second fence, and some kernels don't have it. If the network between them isn't trusted, leave the address as it was, and put a proxy with TLS in front that lets in your Prometheus alone.</li>
       <li><b>Tell Prometheus.</b> Copy <code>/usr/share/doc/upkeep-server/alerts.yml</code> from the server's machine to Prometheus's, as <code>upkeep-alerts.yml</code> beside its config. If it isn't there, as in some containers, it is
         <a href="https://github.com/kabsdk/upkeep/blob/main/monitoring/alerts.yml">in the source</a>. Add these entries to your <code>prometheus.yml</code>. The alerts need these two names of jobs:
 <pre><code>rule_files:
@@ -2009,7 +2023,7 @@ scrape_configs:
   - job_name: upkeep-server
     static_configs:
       - targets: ['upkeep01.infra.example.com:9139']</code></pre></li>
-      <li><b>Check it, and restart Prometheus.</b> A minute or two later both answer with 1:
+      <li><b>Check it, and restart Prometheus.</b> A minute or two later both answer with 1. If one is missing, Prometheus can't reach its port:
 <pre><code>prometheus$ promtool check config /etc/prometheus/prometheus.yml
 Checking /etc/prometheus/prometheus.yml
   SUCCESS: 1 rule files found
@@ -2020,6 +2034,8 @@ Checking /etc/prometheus/upkeep-alerts.yml
 prometheus$ promtool query instant http://localhost:9090 '{__name__=~"upkeep_(agent|server)_up"}'
 upkeep_agent_up{instance="app01.infra.example.com:9138", job="upkeep-agent"} =&gt; 1 …
 upkeep_server_up{instance="upkeep01.infra.example.com:9139", job="upkeep-server"} =&gt; 1 …</code></pre></li>
+      <li><b>Now see from a third machine that <code>curl</code> gets no answer</b> from either port. Before Prometheus got one, that would have said nothing. If it gets one,
+        <code>sudo systemctl revert upkeep-metrics.socket</code> and the same restart as in step 1 close the port again.</li>
       <li><b>See one alert fire,</b> or you don't know that they would. Stop an agent while no job runs on it, with <code>sudo systemctl stop upkeep-agent</code>. After about 7 minutes:
 <pre><code>prometheus$ promtool query instant http://localhost:9090 'ALERTS{alertstate="firing"}'
 ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:9138", …} =&gt; 1 …</code></pre>
@@ -2034,7 +2050,7 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
       <tr><td><code>upkeep_agent_up 0</code>, and nothing else</td><td>The agent hasn't written them for 90 seconds: it has stopped, or can't. Old ones are never shown. The server's is <code>upkeep_server_up</code></td></tr>
       <tr><td>Connection refused</td><td>The machine is up, and the socket isn't enabled, has another address, or failed: <code>sudo upkeep status</code> says which, or on the server's machine <code>sudo upkeep-server check-config</code></td></tr>
       <tr><td>No answer</td><td>The machine is off, a firewall is in the way, or what answers can't start: then the same two commands say so</td></tr>
-      <tr><td>Something else</td><td>Another program has the port. Give the socket another number, as in step 2</td></tr>
+      <tr><td>Something else</td><td>Another program has the port. Give the socket another number, as in step 1</td></tr>
     </table></div>
     <p>The alerts are Prometheus rules. Take the file of the release that the agents and the server have, also after each upgrade, and change the numbers in your copy. A job's
       label is <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
@@ -2585,7 +2601,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
    "last": {"run": "patch-205", "job": "patch", "started": 1799074859037, "ended": 1799074859274,
             "result": "succeeded"}, …,
    "jobs": ["patch"], "lease_jobs": ["patch"]}]}</code></pre>
-    <p>Both have the job <code>patch</code> of <a href="#facts">Facts</a>. The next request starts it on <code>app02</code>: it updates the machine, and may reboot it.</p>
+    <p>Both have the job <code>patch</code> of <a href="#facts">Facts</a>. Once <code>app01</code> is done, the next request starts it on <code>app02</code>: it updates the machine, and may reboot it.</p>
     <p><b>Start a job, and follow its output.</b> <code>-N</code> has <code>curl</code> print each line as it comes:</p>
 <pre><code>$ api /agents/app02.infra.example.com/jobs/patch/run -H "Content-Type: application/json" -d '{"reason": "new kernel"}'
 {"run": "patch-206"}
@@ -2686,7 +2702,7 @@ $ api /agents/nope/runs
   <p>Everything on this page is built. The first release was 0.1.0, on 23 December 2026. The <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> says what is new since then and
     in which release, and what to do first at each. What stands under <i>Unreleased</i> there is on this page too, but in no release yet.</p>
   <p>Nobody outside the project has reviewed Upkeep's security. Settings may change until version 1. With SELinux in enforcing
-    mode, installing, connecting, a small job, the metrics and an upgrade have been tried, on AlmaLinux 9 and 10. A reboot by Upkeep and a group haven't.</p>
+    mode, all of Getting started has been tried, a group whose members patch and reboot, the metrics, and an upgrade, on AlmaLinux 9 and 10. It denied nothing.</p>
   <div class="tw"><table>
     <tr><th>Part</th><th>What works</th><th>How it was tried</th></tr>
     <tr><td>Jobs</td><td>Steps, checks, undo, abort, retries, reboots, facts, limits on output and on what the server may start</td><td>Unit tests, and a real systemd in a container: AlmaLinux 9 and 10, Ubuntu 24.04 and Debian 13</td></tr>

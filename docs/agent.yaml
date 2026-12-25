@@ -186,7 +186,7 @@ jobs:
         lease: true
         run: *checks
         timeout: 2m
-        retry: {every: 30s, for: 1h}
+        retry: {every: 30s, for: 10m}
 
 # How soon this machine may reboot again, and how long it may take. Root can
 # ignore the limit for one run, with `upkeep run <job> --ignore-reboot-limit`.
@@ -220,7 +220,8 @@ runs:
 # each other, and no member goes down until they agree.
 #
 # Put machines in one group that mustn't be down together, whatever runs on
-# them. A member goes down only when every other one has said yes to it. So one
+# them. A check that looks whether another machine is down isn't enough: two
+# can look at the same moment, and both go down. A member goes down only when every other one has said yes to it. So one
 # that is gone for good has to be taken out here, on the others. In a group of
 # two, leave the whole block out of the one that is left. If it had the lease,
 # first run sudo upkeep lease forget NAME on every member that is left: until

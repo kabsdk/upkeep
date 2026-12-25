@@ -324,10 +324,11 @@ func TestGuideMetrics(t *testing.T) {
 	for _, want := range []string{ // in this order
 		"[Socket]\nListenStream=\nListenStream=" + agent + "\nIPAddressDeny=any\nIPAddressAllow=localhost " + prometheus + "\n",
 		"The server's is upkeep-server-metrics.socket, with " + server + ".",
-		"See from a third machine that curl gets no answer",
-		"sudo systemctl revert upkeep-metrics.socket",
+		"Open the ports to your Prometheus alone, " + agent + " on each agent's machine and " + server + " on the server's",
 		"- job_name: upkeep-agent\n    static_configs:\n      - targets: ['app01.infra.example.com:" + agent + "']",
 		"- job_name: upkeep-server\n    static_configs:\n      - targets: ['upkeep01.infra.example.com:" + server + "']",
+		"see from a third machine that curl gets no answer", // after Prometheus got one, or a port that is closed to everybody passes
+		"sudo systemctl revert upkeep-metrics.socket",
 	} {
 		i := strings.Index(shown[at:], want)
 		if i < 0 {

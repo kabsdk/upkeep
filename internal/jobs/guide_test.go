@@ -5,7 +5,11 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -139,6 +143,85 @@ func TestGuideJobs(t *testing.T) {
 	}
 }
 
+// written is what Getting started has the reader write into files on app01: the whole config, and the two scripts.
+func written(t *testing.T) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	for _, m := range regexp.MustCompile(`(?s)sudo tee (/\S+) >/dev/null <<'EOF'\n(.*?\n)EOF\n`).FindAllStringSubmatch(guidetest.Shown(guidetest.Section(t, "first-agent-config"))+"\n", -1) {
+		files[m[1]] = m[2]
+	}
+	if len(files) != 3 {
+		t.Fatalf("it has %d files: %q", len(files), slices.Sorted(maps.Keys(files)))
+	}
+	return files
+}
+
+func TestGuideFirstConfig(t *testing.T) {
+	c, err := agentconfig.Parse([]byte(written(t)["/etc/upkeep/agent.yaml"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
+	for _, p := range slices.Concat(r.Problems, r.Warnings) {
+		if strings.HasPrefix(p.Field, "jobs") { // the certificates come in the next step
+			t.Errorf("%s: %s", p.Field, p.Msg)
+		}
+	}
+	if shown := parsed(t, c.AgentName, "", jobsIn(t, "steps")[0]); !reflect.DeepEqual(c.Jobs, shown.Jobs) {
+		t.Errorf("its job isn't the one that Writing jobs shows:\n%+v\n%+v", c.Jobs["patch"], shown.Jobs["patch"])
+	}
+}
+
+// The two scripts that a reader copies, with a curl and a dnf that end as each case says.
+func TestGuideFirstScripts(t *testing.T) {
+	files, dir := written(t), t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("web-answers", files["/usr/libexec/upkeep/checks/web-answers"])
+	write("dnf-patch", files["/usr/libexec/upkeep/jobs/dnf-patch"])
+	write("curl", "#!/bin/bash\necho -n $code\nexit $curl\n")
+	write("dnf", `#!/bin/bash
+case "$*" in
+  "needs-restarting --help") n=help;;
+  "needs-restarting --reboothint") n=hint;;
+  "--assumeyes --refresh --downloadonly upgrade") n=fetch;;
+  "--assumeyes upgrade") n=upgrade;;
+  *) echo "nobody plays dnf $*"; exit 99;;
+esac
+echo $n >&2
+exit ${!n:-0}
+`)
+	for _, c := range []struct {
+		script, how string
+		exit        int
+		ran         string // which dnf
+	}{
+		{"web-answers", "code=200 curl=0", 0, ""},
+		{"web-answers", "code=301 curl=0", 1, ""},
+		{"web-answers", "code=503 curl=0", 1, ""},
+		{"web-answers", "code=000 curl=7", 1, ""},  // nobody listens
+		{"web-answers", "code=200 curl=18", 1, ""}, // the page breaks off
+		{"dnf-patch", "", 0, "help fetch upgrade hint"},
+		{"dnf-patch", "hint=1", 10, "help fetch upgrade hint"},
+		{"dnf-patch", "hint=3", 3, "help fetch upgrade hint"},
+		{"dnf-patch", "upgrade=1", 1, "help fetch upgrade"},
+		{"dnf-patch", "fetch=1", 12, "help fetch"},
+		{"dnf-patch", "help=1", 1, "help"},
+	} {
+		cmd := exec.CommandContext(t.Context(), filepath.Join(dir, c.script), "http://localhost/")
+		cmd.Env = append(strings.Fields(c.how), "PATH="+dir+":/usr/bin:/bin")
+		var ran strings.Builder
+		cmd.Stderr = &ran
+		out, _ := cmd.Output()
+		if exit := cmd.ProcessState.ExitCode(); exit != c.exit || strings.Join(strings.Fields(ran.String()), " ") != c.ran {
+			t.Errorf("%s with %s: exit code %d, not %d, and it ran %q\n%s", c.script, c.how, exit, c.exit, ran.String(), out)
+		}
+	}
+}
+
 // Which steps have the lease, and which column of a run's facts each step's go into.
 func TestGuideFacts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -204,8 +287,9 @@ func balanced(t *testing.T, change func(job string) string) *network {
 
 const (
 	begins = "pre-check peer app02 shared"
-	closes = " post-check shared post-check shared post-check shared" // three passes in a row
-	back   = " put-back put-back"                                     // it has two commands
+	closes = passes + passes + passes        // three in a row
+	passes = " post-check post-check shared" // it has two commands too
+	back   = " put-back put-back"            // it has two commands
 	goes   = begins + " take-out drained patch" + back + closes
 )
 
@@ -283,6 +367,35 @@ func TestGuideUndo(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The closing check is all that an unblock runs. So it has to notice a machine that nobody has put back.
+func TestGuideStillOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := balanced(t, nil)
+		defer n.down()
+		one := n.all[0]
+		one.cmds.exits["patch"] = []int{1}
+		one.start("patch")
+		one.Wait()
+		one.cmds.set(func(f *fakeCommands) {
+			f.starts = func(c *fakeCommand) {
+				if path.Base(c.Argv[0]) == "lb-serves" { // and its web server answers
+					c.exit = exit(1)
+				}
+			}
+		})
+		id, err := one.Unblock("root", here)
+		if err != nil {
+			t.Fatal(err)
+		}
+		one.Wait()
+		if r := one.read(id); r.Result == Succeeded || strings.Contains(one.cmds.steps(), "put-back") {
+			t.Errorf("%s, and it ran %s", r.Result, one.cmds.steps())
+		}
+		one.cmds.set(func(f *fakeCommands) { f.starts = nil })
+		one.unblocks(t)
+	})
 }
 
 // What each exit code does, by where the command stands.
@@ -393,7 +506,7 @@ func TestGuideTries(t *testing.T) {
 				var want []string
 				for _, row := range rows[1:] {
 					result, count, _ := strings.Cut(row[col], ", ")
-					one.cmds.exits["post-check"] = append(one.cmds.exits["post-check"], map[string]int{"fails": 1}[result])
+					one.cmds.exits["post-check"] = append(one.cmds.exits["post-check"], map[string][]int{"fails": {1}, "passes": {0, 0}}[result]...)
 					want = append(want, row[0]+" "+result)
 					if count != "" && count != "and the lease is over" {
 						want = append(want, count)
@@ -405,8 +518,8 @@ func TestGuideTries(t *testing.T) {
 				var got []string
 				counts := regexp.MustCompile(`passed (\d of \d) times`).FindAllStringSubmatch(one.told(), -1)
 				for _, c := range one.cmds.all {
-					if c.name != "post-check" {
-						continue
+					if c.name != "post-check" || c.exit.Code == 0 && path.Base(c.Argv[0]) != "lb-serves" {
+						continue // a try passes with its second command
 					}
 					began := c.ends.Add(-one.cmds.takes)
 					if from.IsZero() {

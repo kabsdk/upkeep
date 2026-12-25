@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kabsdk/upkeep/internal/guidetest"
 )
 
 // The example of server.yaml in docs/architecture.md is there to be copied, so the server mustn't take it with a token that
@@ -76,7 +78,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		first-agent-config first-ca first-need first-next first-packages first-run first-script first-server first-server-config
 		first-token first-upkeepctl freezes getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
 		journal keep-journal kept last-change lease-rules machine machine-broken-into meanwhile metrics need new-schedule normal-night older
-		one-at-a-time packages page parts patching pause-until reboots rebuilt recover reference remote-limit replace-ca restore restored
+		one-at-a-time other-system packages page parts patching pause-until reboots rebuilt recover reference remote-limit replace-ca restore restored
 		results retire retry revoke roles running safe schedules second-factor security server server-agent server-broken-into
 		server-config server-crl server-zone setup sign-in stable states status steps three-steps token top units upgrades upkeepctl using
 		waysin what who wont words`)
@@ -100,12 +102,20 @@ func TestGuideHasOneExample(t *testing.T) {
 	}
 	text := regexp.MustCompile(` href="[^"]*"`).ReplaceAllString(string(guide), "")
 	names := regexp.MustCompile(`\b[a-z]+0\d\b`).FindAllString(text, -1)
+	for _, m := range regexp.MustCompile(`([a-z][a-z0-9-]*)\.infra\.example\.com|(?m:^(?:<pre><code>)?([a-z][a-z0-9-]*)\$ )`).FindAllStringSubmatch(text, -1) {
+		names = append(names, m[1]+m[2])
+	}
 	for _, name := range names {
-		if !slices.Contains([]string{"upkeep01", "app01", "app02"}, name) {
+		if !slices.Contains([]string{"upkeep01", "app01", "app02", "app", "prometheus"}, name) {
 			t.Errorf("website/index.html has another machine, %s", name)
 		}
 	}
-	shown := regexp.MustCompile(`(?s)<pre><code>.*?</code></pre>`).FindAllString(text, -1)
+	for _, m := range regexp.MustCompile(`/usr/libexec/upkeep/(?:jobs|checks)/([a-z0-9-]+)`).FindAllStringSubmatch(text, -1) {
+		if !slices.Contains([]string{"dnf-patch", "web-answers", "facts"}, m[1]) && !strings.HasPrefix(m[1], "lb-") {
+			t.Errorf("website/index.html has another script, %s", m[1])
+		}
+	}
+	shown := regexp.MustCompile(`(?s)<code>.*?</code>`).FindAllString(strings.ReplaceAll(text, "<code>apt purge</code>", ""), -1)
 	if len(names) == 0 || len(shown) == 0 {
 		t.Fatalf("found %d names of machines, and %d places with commands", len(names), len(shown))
 	}
@@ -113,6 +123,25 @@ func TestGuideHasOneExample(t *testing.T) {
 		if m := regexp.MustCompile(`(?m)^.*\b(apt|apt-get|dpkg|zypper|firewall-cmd|ufw|nft|iptables)\b.*$`).FindString(s); m != "" {
 			t.Errorf("website/index.html has a command of another distribution or of a firewall: %s", m)
 		}
+	}
+}
+
+func TestGuideContents(t *testing.T) {
+	guide, err := os.ReadFile("../../website/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nav, page, _ := strings.Cut(string(guide), "</nav>\n</aside>")
+	_, nav, _ = strings.Cut(nav, `<nav aria-label="Contents">`)
+	var listed, headings []string
+	for _, m := range regexp.MustCompile(`<a href="#([^"]+)">(.*?)</a>`).FindAllStringSubmatch(nav, -1) {
+		listed = append(listed, m[1]+": "+guidetest.Shown(m[2]))
+	}
+	for _, m := range regexp.MustCompile(`<(?:section class="chapter"|div class="sub") id="([^"]+)">\s*(?:<div class="eyebrow">\d+</div>\s*)?<h[23][^>]*>(.*?)</h[23]>`).FindAllStringSubmatch(page, -1) {
+		headings = append(headings, m[1]+": "+guidetest.Shown(m[2]))
+	}
+	if len(listed) < 50 || !slices.Equal(listed, headings) {
+		t.Errorf("the contents have\n%s\nand the headings are\n%s", strings.Join(listed, "\n"), strings.Join(headings, "\n"))
 	}
 }
 

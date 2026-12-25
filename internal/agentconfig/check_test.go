@@ -95,7 +95,7 @@ func TestReference(t *testing.T) {
 	if steps[0].Timeout.Duration != 2*time.Minute || steps[1].Timeout.Duration != time.Hour {
 		t.Errorf("timeouts %v, %v", steps[0].Timeout, steps[1].Timeout)
 	}
-	if rt := steps[3].Retry; rt == nil || rt.Every.Duration != 30*time.Second || rt.For.Duration != time.Hour || steps[0].Retry != nil {
+	if rt := steps[3].Retry; rt == nil || rt.Every.Duration != 30*time.Second || rt.For.Duration != 10*time.Minute || steps[0].Retry != nil {
 		t.Errorf("retry %+v", rt)
 	}
 	if c.Runs.Keep.Duration != 30*24*time.Hour || c.Runs.MaxOutput.Bytes != 5<<20 {
