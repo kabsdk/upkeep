@@ -718,7 +718,8 @@ never deletes:
   going down. After the boot it finds the same as after a power cut.
 
 **Root asks it with `upkeep`** ([decision 26](decisions.md)), which is the same
-program file under another name, so the two are never of different versions:
+program file under another name, so the two are never of different versions, and
+takes the same commands under both ([decision 80](decisions.md)):
 
 | Command | What it does |
 |---|---|
@@ -730,6 +731,8 @@ program file under another name, so the two are never of different versions:
 | `upkeep lease` | Whether this machine has its group's lease, since when and for what, and which other member may have it |
 | `upkeep lease take`, `upkeep lease release` | Take it and give it back, to [work on the machine by hand](#working-on-a-member-by-hand) |
 | `upkeep lease forget <name>` | Forgets the lease of a member that is gone for good, which this machine said yes to: see [Changing a group](#changing-a-group). Without such a note it changes nothing, and says what it has noted |
+| `upkeep check-config [file]` | Checks the config, as the agent does when it starts, also of a file that isn't in place yet |
+| `upkeep certificates` | Until when they are good. With `--requests` it prints what the CA has to sign, and with `--install` it puts in place what the CA signed: see [Certificates](#certificates-and-revocation) |
 
 - Ctrl+C, or a dropped connection, only stops the watching. But if that comes
   before the job has started, because the agent hangs or its disk does, the job
@@ -976,7 +979,7 @@ The agent sends its config when it connects. The Upkeep server shows it but
 can't change it. A request for a job the config doesn't have is refused and
 logged on both sides.
 
-**The config is checked before it is used.** `upkeep-agent check-config`
+**The config is checked before it is used.** `upkeep check-config`
 reads it strictly. The deployment runs it on every new version before putting
 it in place, so a config the agent can't use never reaches it, and again each
 time it runs, so a machine that changed under an unchanged config is found.
@@ -1064,9 +1067,9 @@ or an editor. The UI, the API and every message name the file and the problem,
 never a tool.
 
 **Upkeep comes as four packages,** `.rpm` and `.deb`, each named after its program
-([decision 48](decisions.md)): `upkeep-agent`, with `upkeep`,
-`upkeep-connect` and `upkeep-metrics`; `upkeep-server`, which requires `upkeepctl`; `upkeepctl`; and `upkeep-ca`. The first two have
-their services, and make their users.
+([decision 48](decisions.md)): `upkeep-agent`, whose command is `upkeep`; `upkeep-server`, which requires `upkeepctl`; `upkeepctl`; and `upkeep-ca`.
+The first two have their services, and make their users. `upkeep-agent` also has `upkeep-connect` and `upkeep-metrics`, which
+nobody types: they are in `/usr/libexec/upkeep-agent/` ([decision 80](decisions.md)).
 
 - Installing starts and enables nothing, also in an image whose first boot sets every
   service as systemd's presets say. The config and the certificates come first.
@@ -1892,13 +1895,13 @@ config. If not, the config can't be used, also one that isn't in place yet. It i
   alone and never in `DIR`, and `DIR/ca.pem`, good for ten years, and an empty
   `DIR/crl.pem`. Whoever can change `DIR`, such as by a push to its git
   repository, may plant links in it, so `upkeep-ca` follows none there.
-- **Three steps, for each machine.** On the machine, `upkeep-agent certificates
+- **Three steps, for each machine.** On the machine, `upkeep certificates
   --requests` makes two keys, which never leave it, and prints as JSON a request
   for `agent_name` with each: one for the connection, and one that signs lease
   messages and that only the agent's root process reads. `--dry-run` only says
   what it would ask for. Where the CA's key is, `upkeep-ca sign DIR MACHINE --key
   FILE` reads that and prints what it signed, with the CA's certificate and its
-  CRL. Back on the machine, `upkeep-agent certificates --install` reads that, and
+  CRL. Back on the machine, `upkeep certificates --install` reads that, and
   puts each part in the file that the config names, once it has checked all of
   them: each certificate against the machine's name, its own key for that use and
   the CA; the CA against the one the machine has, if it has one; and the CRL
@@ -1935,7 +1938,7 @@ config. If not, the config can't be used, also one that isn't in place yet. It i
   `tls.lease_key` for lease messages, `tls.ca` and `tls.crl`, all in
   `/etc/upkeep/tls`. Two fields with one file are refused, as `--install` would
   write one over the other, and the same key in both makes the lease's
-  certificate one that can't be used. `upkeep-agent certificates` shows the CA,
+  certificate one that can't be used. `upkeep certificates` shows the CA,
   what it has revoked, and until when each certificate is good. It exits 1 if
   something is wrong, such as a second CA without its CRL.
 - **Lifetime.** A year, and never past the CA's own end. A machine asks for a new

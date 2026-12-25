@@ -74,6 +74,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 38 | The last check | All that the work since 0.1.0 was to do, gone through again by others than who did it. Activity has a schedule's run as one line and goes back a year, a fact is found by its job, and `upkeepctl` lists the facts |
 | 39 | After the last check | The guide has one example from the first page to the last, the parts of Upkeep as a picture, and nothing above its introduction. People reach the server on 9443, and it has no right to open a port below 1024 (decision 78) |
 | 40 | Root on the server | `sudo upkeepctl` on the server's machine asks that server as an admin, without an address, a token or `people` in `server.yaml`, and the record says who it was. The usual token goes to the usual server alone (decision 79) |
+| 41 | One command on an agent's machine | `upkeep` has every command, `check-config` and `certificates` too. `upkeep-agent` goes on working. `upkeep-connect` and `upkeep-metrics`, which nobody types, aren't among the commands any more (decision 80) |
 
 ## Found on 21 December 2026
 

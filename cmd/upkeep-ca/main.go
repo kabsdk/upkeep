@@ -20,7 +20,7 @@ const usage = `Usage:
   upkeep-ca init DIR --key FILE
       make the CA: a new key in FILE, which only you can read, and DIR/ca.pem and DIR/crl.pem
   upkeep-ca sign DIR MACHINE --key FILE [--server] [--rebuilt] < REQUESTS
-      check and sign what MACHINE asks for, as "upkeep-agent certificates --requests" printed it on MACHINE, or
+      check and sign what MACHINE asks for, as "upkeep certificates --requests" printed it on MACHINE, or
       "upkeep-server certificates --requests" with --server; prints that with the CA and its CRL, for
       "certificates --install" on MACHINE. --rebuilt: MACHINE was revoked and has been rebuilt since. On stderr it says
       what it signed, if anything, and in the CA's last year when the CA ends

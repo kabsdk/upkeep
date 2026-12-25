@@ -405,7 +405,7 @@ func TestChanges(t *testing.T) {
 	says := func(got, want string) {
 		t.Helper()
 		if want != "" {
-			want = strings.Replace(want, ":", " changed, and the agent doesn't use that yet. To use it:", 1) + "sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
+			want = strings.Replace(want, ":", " changed, and the agent doesn't use that yet. To use it:", 1) + "sudo upkeep check-config && sudo systemctl restart upkeep-agent"
 		}
 		if got != want {
 			t.Errorf("got  %q\nwant %q", got, want)

@@ -32,13 +32,20 @@ until_ok() { # until_ok WHAT SECONDS COMMAND...
 says() { grep -qE -- "$1" <<<"$2" || fail "$3: it doesn't say /$1/: $2"; }
 status_says() { local out; out=$(on upkeep status 2>&1) || true; grep -qE -- "$1" <<<"$out"; }
 pid() { on systemctl show -p MainPID --value "$1"; }
-runs_installed() { [ "$(on stat -Lc %d:%i "/proc/$(pid "$1")/exe")" = "$(on stat -Lc %d:%i "/usr/bin/$1")" ]; } # not an older program
+program_of() { case $1 in upkeep-connect | upkeep-metrics) echo /usr/libexec/upkeep-agent/$1 ;; *) echo /usr/bin/$1 ;; esac; }
+runs_installed() { [ "$(on stat -Lc %d:%i "/proc/$(pid "$1")/exe")" = "$(on stat -Lc %d:%i "$(program_of "$1")")" ]; } # not an older program
 booted() { until_ok "systemd doesn't boot" 60 on sh -c 'case "$(systemctl is-system-running)" in running | degraded) ;; *) false ;; esac'; }
 unit_of() { on systemctl show -p FragmentPath --value "$1" | sed 's|^/lib/|/usr/lib/|'; }
 as_root() { on sh -ec "$(sed 's/sudo //g' <<<"$1")"; } # what a package says to run
 metrics() { on bash -c "exec 3<>/dev/tcp/127.0.0.1/$1 && printf 'GET /metrics HTTP/1.0\r\n\r\n' >&3 && cat <&3"; } # metrics PORT: what Prometheus gets
 metrics_say() { grep -qE -- "$2" <<<"$(metrics "$1")"; }
 hint() { grep -oE "sudo rm .* && sudo systemctl restart $1" <<<"$2"; }
+cut_off() { # cut_off OUT: the file that keeps upkeep-connect from starting is deleted, as the package says
+	local own
+	own=$(sed -n "s|.*this agent can't connect: \(.*\) starts /usr/bin/upkeep-connect, .*|\1|p" <<<"$1")
+	[ -n "$own" ] || return 1
+	on rm $own && as_root "$(sed -n "s|\r||; s|.*this agent can't connect: .* and then: ||p" <<<"$1")"
+}
 needrestart=/etc/needrestart/conf.d/upkeep.conf
 other_needrestart() { # one with other text, about which dpkg would ask, and fail without a terminal
 	[ "$kind" = rpm ] || on sh -c "mkdir -p ${needrestart%/*} && echo '# somebody wrote this' >$needrestart"
@@ -91,10 +98,13 @@ for u in upkeep-connect upkeep-server upkeep-metrics upkeep-server-metrics; do
 	says '^[^:]*:x:[1-9][0-9]{0,2}:[1-9][0-9]{0,2}:[^:]*:/nonexistent:/usr/sbin/nologin$' "$out" "the user $u"
 	on getent group $u >/dev/null || fail "there is no group $u"
 done
-out=$(on stat -c '%n %U:%G %a' /etc/upkeep /etc/upkeep/tls /usr/bin/upkeep-agent /usr/bin/upkeep-connect /usr/bin/upkeep-server \
+out=$(on stat -c '%n %U:%G %a' /etc/upkeep /etc/upkeep/tls /usr/bin/upkeep-agent /usr/libexec/upkeep-agent \
+	/usr/libexec/upkeep-agent/upkeep-connect /usr/libexec/upkeep-agent/upkeep-metrics /usr/bin/upkeep-server \
 	/usr/bin/upkeepctl /usr/bin/upkeep-ca /usr/lib/systemd/system/upkeep-agent.service)
-[ "$(cut -d' ' -f2- <<<"$out" | tr '\n' ' ')" = "root:root 755 root:root 755 root:root 755 root:root 755 root:root 755 root:root 755 root:root 755 root:root 644 " ] ||
+[ "$(cut -d' ' -f2- <<<"$out" | sort | uniq -c | tr -s '\n ' ' ')" = " 1 root:root 644 9 root:root 755 " ] ||
 	fail "owners and modes: $out"
+out=$(on sh -c "ls /usr/bin/upkeep* | tr '\n' ' '")
+[ "$out" = "/usr/bin/upkeep /usr/bin/upkeep-agent /usr/bin/upkeep-ca /usr/bin/upkeep-server /usr/bin/upkeepctl " ] || fail "there are other commands: $out"
 for p in upkeep-agent upkeep-server upkeepctl upkeep-ca; do
 	out=$(on "${unchanged[@]}" "$p") || fail "$p isn't as the package has it: $out"
 	on grep -q 'modernc.org/sqlite' "/usr/share/doc/$p/copyright" || fail "$p comes without the licences"
@@ -110,7 +120,7 @@ else
 	on rpm -q rpm-plugin-systemd-inhibit >/dev/null || fail "the plugin that holds up a reboot during a dnf upgrade isn't there"
 	! on test -e /etc/needrestart || fail "/etc/needrestart is there"
 fi
-out=$(on upkeep-agent check-config 2>&1) && fail "check-config takes a config that isn't there"
+out=$(on upkeep check-config 2>&1) && fail "check-config takes a config that isn't there"
 says '/etc/upkeep/agent.yaml' "$out" "check-config without a config"
 ok "installed: users, files, licences; nothing is started or enabled"
 
@@ -132,7 +142,7 @@ jobs:
   upgrade:
     steps:
       - {name: upgrade, lease: true, run: [/usr/libexec/upkeep/upgrade]}
-      - {name: check, lease: true, run: [/usr/bin/upkeep-connect, version], timeout: 5s, retry: {every: 1s, for: 30s}}
+      - {name: check, lease: true, run: [/usr/bin/upkeep, version], timeout: 5s, retry: {every: 1s, for: 30s}}
   slow:
     steps:
       - {name: sleep, run: [/usr/bin/sleep, "15"]}
@@ -155,7 +165,7 @@ certify() { # certify PROGRAM [--server]
 	on sh -ec "$1 certificates --requests >/root/r; upkeep-ca sign $ca $host --key $ca.key ${2:-} </root/r >/root/s; $1 certificates --install </root/s" \
 		>"$work/certify" 2>&1 || fail "$1's certificates: $(cat "$work/certify")"
 }
-out=$(on upkeep-agent check-config 2>&1) || fail "check-config: $out"
+out=$(on upkeep check-config 2>&1) || fail "check-config: $out"
 certify upkeep-agent
 certify upkeep-server --server
 on systemctl enable -q --now upkeep-server upkeep-agent || fail "the services don't start"
@@ -187,7 +197,7 @@ on systemctl start upkeep-server
 until_ok "the agent isn't connected again" 30 status_says '^Server:   connected since '
 ok "root on the server's machine asks it without an address or a token, and nobody else does"
 ! status_says '^Changed:' || fail "upkeep status says that something changed right after the install: $(on upkeep status)"
-out=$(on upkeep-agent check-config 2>&1) || fail "check-config: $out"
+out=$(on upkeep check-config 2>&1) || fail "check-config: $out"
 says '^  metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-metrics.socket$' "$out" "check-config"
 as_packaged() { on "${unchanged[@]}" upkeep-agent || true; on "${unchanged[@]}" upkeep-server || true; on find /usr/lib/upkeep-metrics /usr/lib/upkeep-server-metrics | sort; }
 before=$(as_packaged)
@@ -210,7 +220,7 @@ agent=$(pid upkeep-agent) connect=$(pid upkeep-connect) server=$(pid upkeep-serv
 docker exec -d "$name" sh -c 'upkeep run upgrade >/root/run.out 2>&1'
 until_ok "the job that upgrades the agent didn't succeed" 90 status_says '^upgrade  *#1  .*  succeeded'
 on grep -q '^after' /var/lib/upkeep/runs/upgrade-1/01.out || fail "the job's command was cut off: $(on cat /var/lib/upkeep/runs/upgrade-1/01.out)"
-[ "$(on upkeep-agent version)" = "upkeep-agent 0.0.2" ] || fail "the job didn't upgrade the agent"
+[ "$(on upkeep version)" = "upkeep 0.0.2" ] || fail "the job didn't upgrade the agent"
 [ "$(pid upkeep-agent)" != "$agent" ] && [ "$(pid upkeep-connect)" != "$connect" ] || fail "the agent and upkeep-connect weren't both restarted"
 [ "$(pid upkeep-server)" = "$server" ] || fail "the agent's upgrade restarted the server"
 for u in upkeep-agent upkeep-connect; do
@@ -356,7 +366,7 @@ connected "to a server with the new CA's certificate"
 on sh -c "cat $ca/ca.pem >$tls/ca.pem; cat $ca/crl.pem >$tls/crl.pem"
 on systemctl restart upkeep-server upkeep-agent
 connected "with the new CA alone"
-on upkeep-agent certificates | grep -v ' good\| revoked: 0' && fail "the agent's certificates after the CA was replaced: $(on upkeep-agent certificates)"
+on upkeep certificates | grep -v ' good\| revoked: 0' && fail "the agent's certificates after the CA was replaced: $(on upkeep certificates)"
 ok "the CA replaced, and connected after each step"
 ok "the server's upgrade restarted it"
 
@@ -377,6 +387,23 @@ out=$(on "${again[@]}" "$(file upkeep-agent 0.0.2)" 2>&1) || fail "installing it
 until_ok "the agent isn't back" 15 status_says '^Running:  nothing'
 ! status_says '^Changed:' || fail "after the unit in /etc went: $(on upkeep status)"
 ok "a unit that changed, or that is used instead of the package's, is said"
+
+# upkeep-connect where it was in 0.1.0: in a copy of its unit, and in a drop-in. The program is gone from there, so the agent isn't connected.
+path_of() { on sed "s|/usr/libexec/upkeep-agent/upkeep-connect|/usr/bin/upkeep-connect|; ${1:-}" /usr/lib/systemd/system/upkeep-connect.service; }
+for own in upkeep-connect.service upkeep-connect.service.d/own.conf; do
+	case $own in
+	*.conf) text=$(printf '[Service]\nExecStart=\n%s' "$(path_of '/^ExecStart=/!d')") ;;
+	*) text=$(path_of) ;;
+	esac
+	on sh -ec 'mkdir -p /etc/systemd/system/upkeep-connect.service.d; printf "%s\n" "$2" >"/etc/systemd/system/$1"' sh "$own" "$text"
+	out=$(on "${again[@]}" "$(file upkeep-agent 0.0.2)" 2>&1) || fail "installing it again failed: $out"
+	says "this agent can't connect: /etc/systemd/system/$own starts /usr/bin/upkeep-connect" "$out" "installing it with $own"
+	! grep -q 'instead of this package' <<<"$out" || fail "it says that $own may stay: $out"
+	cut_off "$out" || fail "what the package says to do about $own fails"
+	connected "after $own went, as the package said"
+done
+on rmdir /etc/systemd/system/upkeep-connect.service.d
+ok "a unit or a drop-in with upkeep-connect's old path is said"
 
 # The metrics have another address, and nobody has restarted their sockets, so systemd has closed them.
 elsewhere() { # elsewhere COMMAND: with each socket's drop-in
@@ -497,8 +524,9 @@ for u in upkeep-agent upkeep-connect upkeep-server; do
 	[ "$(on systemctl is-active $u 2>&1 || true)" = inactive ] || fail "$u still runs"
 	! on pgrep -x "$u" >/dev/null || fail "$u still runs"
 	! on sh -c "ls /etc/systemd/system/*/$u.service" >/dev/null 2>&1 || fail "$u is still enabled"
-	! on test -e /usr/bin/$u || fail "/usr/bin/$u is still there"
+	! on test -e "$(program_of $u)" || fail "$(program_of $u) is still there"
 done
+! on test -e /usr/libexec/upkeep-agent || fail "/usr/libexec/upkeep-agent is still there"
 for u in upkeep-metrics upkeep-server-metrics; do
 	[ "$(on systemctl is-active $u.socket $u.service 2>&1 | sort -u)" = inactive ] || fail "$u still answers"
 	! on test -e /usr/lib/$u || fail "/usr/lib/$u is still there: $(on find /usr/lib/$u)"
@@ -518,7 +546,7 @@ on "${remove[@]}" upkeep-agent upkeep-server >/dev/null 2>&1 || fail "removing t
 on userdel upkeep-connect
 for p in upkeep-agent upkeep-connect upkeep-server; do docker cp -q "$work/bin-0.0.1/$p" "$name:/usr/bin/$p"; done
 for u in upkeep-agent upkeep-connect upkeep-server; do
-	grep -v '^PartOf=\|^Wants=upkeep-connect' "dist/systemd/$u.service" | docker exec -i "$name" sh -c "cat >/etc/systemd/system/$u.service"
+	sed '/^PartOf=\|^Wants=upkeep-connect/d; s|/usr/libexec/upkeep-agent/|/usr/bin/|' "dist/systemd/$u.service" | docker exec -i "$name" sh -c "cat >/etc/systemd/system/$u.service"
 done
 other_needrestart
 on sh -ec 'chown root:root /usr/bin/upkeep*; ln -sf upkeep-agent /usr/bin/upkeep
@@ -526,15 +554,16 @@ on sh -ec 'chown root:root /usr/bin/upkeep*; ln -sf upkeep-agent /usr/bin/upkeep
 	useradd -r -g upkeep-connect -s /usr/sbin/nologin -d /nonexistent -M upkeep-connect
 	systemctl daemon-reload; systemctl enable -q --now upkeep-server upkeep-agent upkeep-connect'
 until_ok "installed by hand, the agent isn't connected" 30 status_says '^Server:   connected since '
-[ "$(on upkeep-agent version)" = "upkeep-agent 0.0.1" ] || fail "the install by hand isn't the old version"
-connect=$(pid upkeep-connect)
+[ "$(on upkeep version)" = "upkeep 0.0.1" ] || fail "the install by hand isn't the old version"
 out=$(install "$(file upkeep-agent 0.0.2)" "$(file upkeep-server 0.0.2)")
-for u in upkeep-agent upkeep-connect upkeep-server; do runs_installed $u || fail "$u still runs the program that was installed by hand"; done
-[ "$(pid upkeep-connect)" != "$connect" ] || fail "upkeep-connect wasn't restarted"
 for u in upkeep-agent upkeep-server; do
+	runs_installed $u || fail "$u still runs the program that was installed by hand"
 	do=$(hint $u "$out") || fail "the package $u doesn't say what to do with the units in /etc: $out"
 	as_root "$do" || fail "what the package says to do fails: $do"
 done
+cut_off "$out" || fail "the package doesn't say what to do with upkeep-connect.service in /etc: $out"
+runs_installed upkeep-connect || fail "upkeep-connect still runs the program that was installed by hand"
+on rm /usr/bin/upkeep-connect
 [ "$kind" = rpm ] || on grep -q override_rc $needrestart || fail "the needrestart file that somebody wrote is still there"
 docker restart -t 60 "$name" >/dev/null
 booted

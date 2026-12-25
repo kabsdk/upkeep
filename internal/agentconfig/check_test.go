@@ -682,7 +682,7 @@ func TestParseErrors(t *testing.T) {
 		{"an alias to a string where a command goes", "checks:\n  - &tcp [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"]\n" +
 			strings.Replace(base, "name: pre-check\n        "+preCheck, "name: pre-check\n        run: [*tcp, x]", 1),
 			"jobs.patch.steps[pre-check].run[1]: a command is a list"},
-		{"an alias that names no anchor", strings.Replace(base, preCheck, "run: *chekcs", 1), "line 12: the alias *chekcs names no anchor"},
+		{"an alias that names no anchor", strings.Replace(base, preCheck, "run: *chekcs", 1), "line 12: what begins with * is an alias, and this one names no anchor"},
 		{"a merge key with a list", strings.Replace(base, "  check:\n    steps:", "  check:\n    <<: [x]\n    steps:", 1),
 			"jobs.check: a merge key (<<) takes keys and their values, an alias of them, or a list of those (line 6)"},
 		{"a key given twice beside a merge key", strings.Replace(mergeConfig, "    remote: false\n", "    remote: false\n    remote: false\n", 1),
@@ -1025,4 +1025,42 @@ func FuzzParse(f *testing.F) {
 		}
 		Check(c, files)
 	})
+}
+
+// Whoever gives check-config another file by mistake finds nothing of it in the log: neither a private key nor a password's hash.
+func TestAnotherFileIsNotRepeated(t *testing.T) {
+	const base = "version: 1\nagent_name: app01.infra.example.com\n"
+	for name, file := range map[string]string{
+		"a private key":                       "-----BEGIN PRIVATE KEY-----\nMIGHSECRETAEAAAAA\nSECRET==\n-----END PRIVATE KEY-----\n",
+		"a token":                             "SECRET-3f9a\n",
+		"a number":                            "4711471147114711\n",
+		"such a key on one line":              base + "tls: {key: MIGHSECRETAEAAA==}\n",
+		"such a key, folded":                  base + "tls:\n  key: -----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n    -----END PRIVATE KEY-----\n",
+		"such a key, in quotes":               base + "tls:\n  key: \"-----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n    -----END PRIVATE KEY-----\"\n",
+		"such a key, folded with >":           base + "tls:\n  key: >-\n    -----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n",
+		"a password that begins with *":       base + "password: *SECRETpw\n",
+		"and nothing else":                    "*SECRETpw\n",
+		"a password that begins with !":       base + "listen: !SECRETpw x\n",
+		"such a one at the top":               "!SECRETpw x\n",
+		"such a one on a number":              "version: !SECRETpw 1\n",
+		"another program's keys":              base + "tls: postgres://app:SECRETpw@db/app\nconnection: postgres://app:SECRETpw@db/app\npeople: SECRETpw\n",
+		"a key with a line break in it":       "\"SECRET\\npw\": x\n",
+		"a number as a key":                   "4711471147114711: SECRET\n",
+		"a word with a digit first":           "3f9aSECRET: x\n",
+		"a text of two lines for a job":       base + "jobs:\n  patch: |\n    x\n    SECRET\n",
+		"/etc/shadow":                         "root:$y$j9T$SECRET$abc:20000:0:99999:7:::\nbin:*:19000:0:99999:7:::\n",
+		"the same line twice":                 "root:$y$j9T$SECRET$abc:20000:0:99999:7:::\nroot:$y$j9T$SECRET$abc:20000:0:99999:7:::\n",
+		"keys and their values":               "ssh-ed25519 AAAASECRET: x\nPASSWORD: SECRET\n",
+		"one long word and a colon":           strings.Repeat("a", 40) + "SECRET: x\n",
+		"a long text where keys belong":       base + "jobs: SECRET" + strings.Repeat("a", 80) + "\n",
+		"a list":                              "- SECRET\n- 4711471147114711\n",
+		"a key where its file's path belongs": base + "tls:\n  key: |\n    -----BEGIN PRIVATE KEY-----\n    MIGHSECRET\n",
+		"and where keys belong":               base + "tls: |\n  -----BEGIN PRIVATE KEY-----\n  MIGHSECRET\n",
+	} {
+		r := CheckData([]byte(file), Machine)
+		said := fmt.Sprint(r.Problems, r.Warnings)
+		if len(r.Problems) == 0 || strings.Contains(said, "SECRET") || strings.Contains(said, "4711") {
+			t.Errorf("%s: %s", name, said)
+		}
+	}
 }

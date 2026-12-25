@@ -10,7 +10,7 @@ You need Linux (WSL2 works), Go 1.26, Docker and Python 3. `go.mod` names the ex
 `go` fetches by itself.
 
 ```sh
-make build          # bin/upkeep-agent, which is the command upkeep too, under that name; they report the commit
+make build          # the programs, in bin/: upkeep-agent is the command upkeep too; they report the commit
 make packages       # bin/packages: the .rpm and .deb packages, of the version in PACKAGE_VERSION or of the commit
 make test           # go vet and the unit tests
 make check          # formatting, vet, staticcheck, tests, known vulnerabilities

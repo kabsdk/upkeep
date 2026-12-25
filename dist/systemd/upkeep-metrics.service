@@ -8,7 +8,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/upkeep-metrics daemon
+ExecStart=/usr/libexec/upkeep-agent/upkeep-metrics daemon
 Restart=always
 # While it waits for this, systemd doesn't start it for a connection either. Shorter than Prometheus waits for an answer, and long
 # enough that one that ends each time doesn't fill the journal.
@@ -19,7 +19,7 @@ User=upkeep-metrics
 Group=upkeep-metrics
 UMask=0077
 RootDirectory=/usr/lib/upkeep-metrics
-BindReadOnlyPaths=/usr/bin/upkeep-metrics
+BindReadOnlyPaths=/usr/libexec/upkeep-agent/upkeep-metrics
 BindReadOnlyPaths=/run/upkeep-metrics
 ProtectSystem=strict
 # No /dev or /proc either. PrivateDevices= and MountAPIVFS= would share the machine's /dev/shm and message queues with it, and

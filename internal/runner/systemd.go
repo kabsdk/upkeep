@@ -79,7 +79,7 @@ type execLine struct {
 // exec is a line of the unit that runs upkeep-agent unit. None of its parts has a character that systemd, or the file
 // it writes the unit to, reads as anything but itself: start has checked that.
 func (u unit) exec(what string) []execLine {
-	return []execLine{{Path: u.helper, Argv: []string{u.helper, "unit", what, u.base}}}
+	return []execLine{{Path: u.helper, Argv: []string{"upkeep-agent", "unit", what, u.base}}}
 }
 
 func (u unit) properties() []property {

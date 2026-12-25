@@ -302,7 +302,7 @@ install() { # install MACHINE: as the guide does it
 	stage "$m"
 	tar -C "$work/root-$m" --owner=0 --group=0 --numeric-owner -cf - etc usr | docker exec -i "$net-$m" tar -C / -xf - --no-overwrite-dir ||
 		fail "0: $m: its files can't be copied"
-	out=$(on "$m" upkeep-agent check-config 2>&1) || fail "0: $m: its config can't be used: $out"
+	out=$(on "$m" upkeep check-config 2>&1) || fail "0: $m: its config can't be used: $out"
 	certify "$m" upkeep-agent
 	if [ "$m" = upkeep ]; then
 		out=$(on "$m" upkeep-server check-config 2>&1) || fail "0: $m: the server's config can't be used: $out"
@@ -602,8 +602,8 @@ ok "2: $minutes minutes at random, $tick ticks: members went down $(($(downs) - 
 # 3. The end.
 witness_ok "3" end
 for m in "${machines[@]}"; do
-	out=$(on "$m" upkeep-agent check-config 2>&1) || fail "3: $m's config can't be used: $out"
-	out=$(on "$m" upkeep-agent certificates 2>&1) || fail "3: $m can't use its certificates: $out"
+	out=$(on "$m" upkeep check-config 2>&1) || fail "3: $m's config can't be used: $out"
+	out=$(on "$m" upkeep certificates 2>&1) || fail "3: $m can't use its certificates: $out"
 done
 for m in "${members[@]}"; do runs_well "$m" 120 "3"; done
 witness_ok "3" end

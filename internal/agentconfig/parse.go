@@ -10,8 +10,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/kabsdk/upkeep/internal/text"
 )
 
 // ParseError is every problem found while reading a config's YAML, each at its field where that is known.
@@ -156,8 +159,8 @@ func (w *walker) visit() bool {
 // !!merge is what some programs write in front of <<.
 func (w *walker) tags(n *yaml.Node) {
 	if known := n.Kind == yaml.ScalarNode && (n.ShortTag() == "!!str" || n.ShortTag() == "!!merge"); n.Style&yaml.TaggedStyle != 0 && !known {
-		w.note(Problem{Msg: fmt.Sprintf("line %d has the tag %s, and the agent acts on no tags. Whatever writes the config has to put the value "+
-			"itself there", n.Line, show(n.Tag)), Line: n.Line})
+		w.note(Problem{Msg: fmt.Sprintf("line %d has a tag, which begins with !, and the agent acts on no tags. Whatever writes the config has to "+
+			"put the value itself there. If it is a text that begins so, quote it", n.Line), Line: n.Line})
 	}
 	for _, e := range n.Content {
 		w.tags(e)
@@ -243,7 +246,12 @@ func isLeaf(t reflect.Type) bool {
 // mapping checks keys and their values, for a struct (the keys are its fields) or a map (any key).
 func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 	if n.Kind != yaml.MappingNode {
-		w.add(path, at, n, "expected "+wanted(t.String())+", got "+got(n.ShortTag(), n.Value)+hint(n.ShortTag(), n.Value, t.String()))
+		is := got(n.ShortTag(), n.Value)
+		// Not which: in another file, or another program's config, it may be a secret. Those have no jobs.
+		if n.Kind == yaml.ScalarNode && !isNull(n) && !strings.HasPrefix(path, "jobs") {
+			is = "a single value"
+		}
+		w.add(path, at, n, "expected "+wanted(t.String())+", got "+is+hint(n.ShortTag(), n.Value, t.String()))
 		return
 	}
 	given := map[string]int{} // the line each key was given on, here and not through a merge
@@ -263,7 +271,7 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 			if k.Value == "metrics" && t == reflect.TypeFor[Config]() {
 				msg = "; there is no such setting any more: take it out. Prometheus scrapes the agent once upkeep-metrics.socket is enabled"
 			}
-			w.add(path, at, k, "unknown key "+k.Value+msg)
+			w.add(path, at, k, "unknown key "+text.Key(k.Value)+msg)
 			continue
 		}
 		if isNull(resolveAlias(v)) {
@@ -314,12 +322,16 @@ func (w *walker) pairs(n *yaml.Node, path string, at use, given map[string]int) 
 			w.add(path, at, k, "a key with no name; if you mean the text, quote it")
 			continue
 		case k.ShortTag() != "!!str":
+			if path == "" {
+				w.add(path, at, k, "a key that isn't text; the keys here are "+strings.Join(keysAt(path), ", "))
+				continue
+			}
 			// The decoder doesn't take such a key for the same one as its text, so what overrides what would be another than here.
 			w.add(join(path, k.Value), at, k, fmt.Sprintf("YAML doesn't read the key %s as text, but as %s; quote it: %q", k.Value, got(k.ShortTag(), k.Value), k.Value))
 			continue
 		}
 		if first, ok := given[k.Value]; ok {
-			w.add(join(path, k.Value), at, k, fmt.Sprintf("the key %s is given twice, here and on line %d", k.Value, first))
+			w.add(join(path, text.Key(k.Value)), at, k, fmt.Sprintf("the key %s is given twice, here and on line %d", text.Key(k.Value), first))
 			continue
 		}
 		given[k.Value] = k.Line
@@ -385,6 +397,8 @@ func (w *walker) leaf(n *yaml.Node, t reflect.Type, path string, at use) {
 		}
 		if c := cannot.FindStringSubmatch(msg); c != nil {
 			msg = "expected " + wanted(c[3]) + ", got " + got(c[1], c[2]) + hint(c[1], c[2], c[3])
+		} else if strings.HasPrefix(msg, "cannot unmarshal ") { // the tag, which is a problem already
+			msg = "isn't what belongs there"
 		}
 		w.add(path, at, n, msg)
 	}
@@ -513,7 +527,7 @@ var (
 	lineMsg       = regexp.MustCompile(`^line (\d+): (.*)$`)
 	cannot        = regexp.MustCompile("^cannot unmarshal (!!\\w+)(?: `(.*)`)? into (\\S+)$")
 	comment       = regexp.MustCompile(`(^|\s)#`)
-	unknownAnchor = regexp.MustCompile(`^unknown anchor '(.*)' referenced$`)
+	unknownAnchor = regexp.MustCompile(`(?s)^unknown anchor '(.*)' referenced$`)
 )
 
 // syntaxProblem is a problem with the YAML itself, before any field can be told.
@@ -534,12 +548,17 @@ func syntaxProblem(err error, data []byte) Problem {
 		for i, l := range bytes.Split(data, []byte("\n")) {
 			at := alias.FindIndex(l)
 			if at != nil && !comment.Match(l[:at[0]]) {
-				return Problem{Msg: fmt.Sprintf("line %d: the alias *%s names no anchor; write &%s on the value first, "+
-					"then *%s where it is used again", i+1, a[1], a[1], a[1]), Line: i + 1}
+				return Problem{Msg: fmt.Sprintf("line %d: what begins with * is an alias, and this one names no anchor; write & and its name on "+
+					"the value first. If it is a text that begins so, quote it", i+1), Line: i + 1}
 			}
 		}
 	}
-	return Problem{Msg: "the YAML can't be read: " + msg}
+	return Problem{Msg: "the YAML can't be read: " + NoAlias(msg)}
+}
+
+// NoAlias is an error of the YAML library's without the name of an alias: it may be a password that begins with *.
+func NoAlias(msg string) string {
+	return unknownAnchor.ReplaceAllString(msg, "what begins with * is an alias, and one names no anchor; quote a text that begins so")
 }
 
 // wanted says in words what a Go type, as the YAML library names it, is in the config.
@@ -575,6 +594,9 @@ func wanted(goType string) string {
 
 // got says in words what the YAML had, from its tag and value.
 func got(tag, value string) string {
+	if len(value) > 80 || strings.Contains(value, "\n") { // it may be a secret, such as a key where its file's path belongs
+		return fmt.Sprintf("a text of %d characters", utf8.RuneCountInString(value))
+	}
 	switch tag {
 	case "!!seq":
 		return "a list"

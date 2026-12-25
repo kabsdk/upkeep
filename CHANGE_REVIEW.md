@@ -44,7 +44,7 @@ answered "n/a".
 2. **Errors say what to do.** Does every error name the file, the field or the agent, what is wrong, and what is
    expected? Would an operator at 3 a.m. know what to do next?
 3. **Visible.** Can the operator see the new state or failure without logging in to a machine: in the UI, the API,
-   metrics or `upkeep-agent check-config`?
+   metrics or `upkeep check-config`?
 4. **Fails safe and recovers.** After a crash, a restart, a reboot or a lost connection, does it carry on or stop in
    a state that is clear and safe? Does it need a person only when a person must decide?
 5. **Deployed with files.** Is everything the change needs a file or a setting that any tool, or an editor, can write?

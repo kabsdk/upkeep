@@ -44,7 +44,9 @@ CGO_ENABLED=0 go test -c -o "$work/runner.test" ./internal/runner
 CGO_ENABLED=0 go test -c -o "$work/jobs.test" ./internal/jobs
 CGO_ENABLED=0 go test -c -o "$work/agent.test" ./internal/agent
 CGO_ENABLED=0 go test -c -o "$work/scrape.test" ./internal/scrape
-for p in upkeep-agent upkeep-connect upkeep-metrics upkeep-server; do docker cp -q "bin/$p" "$name:/usr/bin/$p"; done
+for p in upkeep-agent upkeep-server; do docker cp -q "bin/$p" "$name:/usr/bin/$p"; done
+docker exec "$name" mkdir -p /usr/libexec/upkeep-agent
+for p in upkeep-connect upkeep-metrics; do docker cp -q "bin/$p" "$name:/usr/libexec/upkeep-agent/$p"; done
 for p in runner jobs agent scrape; do docker cp -q "$work/$p.test" "$name:/usr/bin/$p.test"; done
 docker cp -q dist/systemd/upkeep-agent.service "$name:/etc/systemd/system/upkeep-agent.service"
 for u in upkeep-metrics upkeep-server-metrics; do
@@ -54,7 +56,7 @@ for u in upkeep-metrics upkeep-server-metrics; do
 done
 cat dist/sysusers/*.conf | grep -v '^u upkeep-connect ' | docker exec -i "$name" sh -c 'cat >/usr/lib/sysusers.d/upkeep.conf' # a test makes that one
 docker exec "$name" ln -s upkeep-agent /usr/bin/upkeep
-docker exec "$name" sh -ec 'chown root:root /usr/bin/upkeep* /usr/bin/*.test /etc/systemd/system/upkeep-agent.service /usr/lib/systemd/system/upkeep-*
+docker exec "$name" sh -ec 'chown -R root:root /usr/bin/upkeep* /usr/libexec/upkeep-agent /usr/bin/*.test /etc/systemd/system/upkeep-agent.service /usr/lib/systemd/system/upkeep-*
 	systemd-sysusers; systemctl daemon-reload' >/dev/null 2>&1
 
 part() { # part NAME PATTERN [PROGRAM]: run one part, which must run something and skip nothing

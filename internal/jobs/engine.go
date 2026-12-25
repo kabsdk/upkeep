@@ -432,7 +432,7 @@ func (e *Engine) unblock(by string, there func() bool) (runner.RunID, error) {
 	if b == nil {
 		return none, refused("it isn't blocked")
 	}
-	const again = "in %s, and then: sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep unblock"
+	const again = "in %s, and then: sudo upkeep check-config && sudo systemctl restart upkeep-agent && sudo upkeep unblock"
 	j, ok := e.cfg.Jobs[b.Run.Job]
 	if !ok {
 		return none, refused("it was blocked by %s, and the config that the agent runs with has no job %s any more. Put the job back "+again,

@@ -189,7 +189,7 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 					_, err := m.Unblock("root", here)
 					refuses(t, err, "it was blocked by patch #1, and only its closing check, step post-check, can unblock it. In the config that the agent "+
 						"runs with, that isn't the closing check of job patch any more: "+c.why+". Repair that in /etc/upkeep/agent.yaml, and then: "+
-						"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep unblock")
+						"sudo upkeep check-config && sudo systemctl restart upkeep-agent && sudo upkeep unblock")
 					if m.agent.blocked() == nil || m.agent.Current != nil || m.agent.Numbers["patch"] > 1 || len(m.cmds.all) != ran {
 						t.Errorf("%+v", m.agent)
 					}

@@ -39,3 +39,14 @@ func clean(s string, other rune) string {
 		return other
 	}, s)
 }
+
+var key = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,39}$`)
+
+// Key is a config's key in a message of check-config. That may have been given another file by mistake, such as a private key or
+// /etc/shadow, and what it says goes into logs: so what looks like no key isn't repeated.
+func Key(s string) string {
+	if key.MatchString(s) {
+		return s
+	}
+	return "(not shown, as no key looks like that: is this the config?)"
+}

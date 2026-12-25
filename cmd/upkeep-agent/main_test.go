@@ -3,8 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,7 +217,7 @@ func TestCheckConfigStdin(t *testing.T) {
 	}
 	out.Reset()
 	errs.Reset()
-	if code := run([]string{"check-config", "-"}, strings.NewReader("version: 1\nbogus: 1\n"), &out, &errs); code != 1 {
+	if code := run("upkeep", []string{"check-config", "-"}, strings.NewReader("version: 1\nbogus: 1\n"), &out, &errs); code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	if !strings.HasPrefix(errs.String(), "stdin: ") || !strings.Contains(errs.String(), "unknown key bogus") {
@@ -224,23 +228,100 @@ func TestCheckConfigStdin(t *testing.T) {
 func TestUsage(t *testing.T) {
 	var out, errs bytes.Buffer
 	for _, args := range [][]string{nil, {"bogus"}, {"check-config", "a", "b"}, {"check-config", "--json"}} {
-		if code := run(args, nil, &out, &errs); code != 2 {
+		if code := run("upkeep", args, nil, &out, &errs); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
 	}
-	if code := run([]string{"version"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "upkeep-agent ") {
-		t.Errorf("version: exit %d, %q", code, out.String())
+	for _, name := range []string{"upkeep", "upkeep-agent"} {
+		out.Reset()
+		if code := run(name, []string{"version"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), name+" ") {
+			t.Errorf("%s version: exit %d, %q", name, code, out.String())
+		}
 	}
 	out.Reset()
-	if code := run([]string{"check-config", "--help"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "Usage:") {
+	if code := run("upkeep", []string{"check-config", "--help"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "Usage") {
 		t.Errorf("check-config --help: exit %d, %q", code, out.String())
+	}
+}
+
+// Decision 80: upkeep has every command, and upkeep-agent takes the same ones.
+func TestBothNames(t *testing.T) {
+	commands := regexp.MustCompile(`(?m)^  upkeep ([a-z-]+)`).FindAllStringSubmatch(usage, -1)
+	var names []string
+	for _, c := range commands {
+		names = append(names, c[1])
+	}
+	names = slices.Compact(names)
+	if want := []string{"status", "run", "watch", "abort", "unblock", "lease", "check-config", "certificates", "daemon", "version"}; !slices.Equal(names, want) {
+		t.Errorf("the usage has %q, want %q", names, want)
+	}
+	for _, args := range []string{"status", "run patch", "watch", "abort", "unblock", "lease", "lease take", "check-config /none.yaml", "check-config -",
+		"certificates", "certificates --requests --dry-run", "certificates --install", "daemon now", "help", "frobnicate"} {
+		said := map[string]string{}
+		for _, name := range []string{"upkeep", "upkeep-agent"} {
+			var out, errs bytes.Buffer
+			code := run(name, strings.Fields(args), strings.NewReader("version: 2\n"), &out, &errs)
+			said[name] = fmt.Sprintf("%d %s %s", code, out.String(), errs.String())
+		}
+		if said["upkeep"] != said["upkeep-agent"] {
+			t.Errorf("%s: upkeep says\n%s\nand upkeep-agent\n%s", args, said["upkeep"], said["upkeep-agent"])
+		}
+		if asked := args != "daemon now" && args != "help" && args != "frobnicate"; asked == strings.Contains(said["upkeep"], "Usage") {
+			t.Errorf("upkeep %s: %s", args, said["upkeep"])
+		}
+	}
+	// What systemd and the package call isn't for whoever may run upkeep by a rule of sudo's.
+	for _, args := range []string{"unit stopping " + t.TempDir() + "/01", "metrics-port"} {
+		var out, errs bytes.Buffer
+		if code := run("upkeep", strings.Fields(args), nil, &out, &errs); code != 2 || !strings.Contains(errs.String(), "there is no command") {
+			t.Errorf("upkeep %s: %d, %s", args, code, errs.String())
+		}
+	}
+}
+
+// What a person reads names an agent's commands upkeep, also where the name and the command are on two lines.
+func TestTextsSayUpkeep(t *testing.T) {
+	between := regexp.MustCompile("\"\\s*\\+\\s*\"|</?[a-z][^>]*>|`|\\s+")
+	old, looked := regexp.MustCompile(`upkeep-agent (check-config|certificates)\b`), 0
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		name := filepath.ToSlash(strings.TrimPrefix(path, "../../"))
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir():
+			if slices.Contains([]string{".git", ".cache", "bin", "node_modules", "ansible", "reports", "research_notes", ".VSCodeCounter"}, name) {
+				return fs.SkipDir
+			}
+			return nil
+		case strings.HasSuffix(name, "_test.go"), name == "CHANGELOG.md", name == "docs/decisions.md", name == "docs/roadmap.md", // what was
+			!slices.Contains([]string{".go", ".md", ".html", ".js", ".yaml", ".yml", ".postinstall", ".preremove", ".service"}, filepath.Ext(name)):
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		looked++
+		words := strings.Join(strings.Fields(between.ReplaceAllStringFunc(string(b), func(s string) string {
+			if s[0] == '"' {
+				return ""
+			}
+			return " "
+		})), " ")
+		if at := old.FindStringIndex(words); at != nil {
+			t.Errorf("%s: …%s…", name, words[max(0, at[0]-60):min(len(words), at[1]+20)])
+		}
+		return nil
+	})
+	if err != nil || looked < 100 {
+		t.Errorf("%v, looked at %d files", err, looked)
 	}
 }
 
 // systemd runs this; a person who tries it changes nothing, also when sudo lets them run it as root.
 func TestUnit(t *testing.T) {
 	var out, errs bytes.Buffer
-	if code := run([]string{"unit"}, nil, &out, &errs); code != 2 || !strings.Contains(errs.String(), "systemd runs this") {
+	if code := run("upkeep-agent", []string{"unit"}, nil, &out, &errs); code != 2 || !strings.Contains(errs.String(), "systemd runs this") {
 		t.Errorf("exit %d, %s", code, errs.String())
 	}
 	dir := t.TempDir()
@@ -249,7 +330,7 @@ func TestUnit(t *testing.T) {
 	}
 	t.Setenv("SERVICE_RESULT", "success")
 	errs.Reset()
-	if code := run([]string{"unit", "ended", filepath.Join(dir, "04")}, nil, &out, &errs); code != 1 ||
+	if code := run("upkeep-agent", []string{"unit", "ended", filepath.Join(dir, "04")}, nil, &out, &errs); code != 1 ||
 		!strings.Contains(errs.String(), "it must") {
 		t.Errorf("exit %d, %s", code, errs.String())
 	}

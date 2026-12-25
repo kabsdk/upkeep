@@ -635,7 +635,7 @@ function* carryOut(a, r, unblocks) {
     const no = [], third = [], place = (o) => g.members.indexOf(o.name);
     for (const o of others(a).filter((x) => talks(a, x))) {
       const has = o.lease, [of] = Object.values(o.noted).filter((l) => l.agent !== a.name);
-      if (o.edited !== a.edited) no.push(`the group block in the config of ${o.name} isn't the same as this machine's. \`upkeep-agent check-config\` shows each one's hash; an agent uses a new config once it has been restarted`);
+      if (o.edited !== a.edited) no.push(`the group block in the config of ${o.name} isn't the same as this machine's. \`upkeep check-config\` shows each one's hash; an agent uses a new config once it has been restarted`);
       else if (has?.held) no.push(`${o.name} has it since ${stamp(has.since)}, for ${title(has.run)}, asked for by ${has.by}`);
       else if (has && place(o) < place(a)) no.push(`${o.name} asks for it too, for ${title(has.run)}, and comes first in the group's members`);
       else if (!has && of) third.push(`${o.name} hasn't heard whether the lease that ${of.agent} got for ${title(of.run)} is over`);

@@ -18,10 +18,10 @@ import (
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/scrape"
 	"github.com/kabsdk/upkeep/internal/text"
-	"github.com/kabsdk/upkeep/internal/version"
 )
 
-const upkeepUsage = `Usage, as root:
+const usage = `Usage, as root:
+  upkeep status     show what is running, whether the agent is blocked or the machine needs a reboot, and how each job ended last
   upkeep run JOB    start a job, and show its output until it ends; Ctrl+C only stops watching
       --ignore-reboot-limit   this run may reboot the machine whatever reboot_limit in the config says
   upkeep watch      show the output of the job that is running, until it ends
@@ -31,11 +31,19 @@ const upkeepUsage = `Usage, as root:
   upkeep lease take      take it to work on the machine by hand, so that no other member goes down for a job meanwhile
   upkeep lease release   give it back, once the group's shared checks pass
   upkeep lease forget NAME   forget the lease that this machine said yes to, of a member that is gone for good
-  upkeep status     show what is running, whether the agent is blocked or the machine needs a reboot, and how each job ended last
-  upkeep version    print the version
 
-It ends with exit code 0 if that went well, 1 if it didn't or was refused, and 2 if the agent couldn't be asked or has
-stopped answering, as when the job reboots the machine.
+  upkeep check-config [FILE]   check the agent's config (default ` + agentconfig.DefaultPath + `; - for stdin)
+  upkeep certificates          show until when the CA and the agent's certificates are good, and what is revoked
+  upkeep certificates --requests [--dry-run]
+                               make the keys that aren't there yet, and print as JSON what the CA has to sign;
+                               with --dry-run, make nothing, and print only what it would ask for
+  upkeep certificates --install < SIGNED
+                               check what upkeep-ca sign printed for this machine, and put it where the config says
+  upkeep daemon                run the agent; the service upkeep-agent does this
+  upkeep version               print the version
+
+It ends with exit code 0 if that went well, 1 if it didn't or was refused, and 2 if it was called wrongly or couldn't read its
+input or config, or if the agent couldn't be asked or has stopped answering, as when the job reboots the machine.
 `
 
 const (
@@ -43,9 +51,9 @@ const (
 	leaseCommand = "lease"
 )
 
-// upkeep is the command for root on the machine. It asks the agent on its local socket, and decides nothing itself. Where the metrics
-// are it asks systemd and the kernel, as the agent's unit doesn't let the agent ask.
-func upkeep(args []string, stdout, stderr io.Writer) int {
+// askAgent asks the agent on its local socket, for root on the machine, and decides nothing itself. Where the metrics are it asks
+// systemd and the kernel, as the agent's unit doesn't let the agent ask.
+func askAgent(args []string, stdout, stderr io.Writer) int {
 	var req agent.Request
 	show := func(to io.Writer, s agent.Status) { showStatus(to, s, scrape.Agent.Say(context.Background())) }
 	asked := strings.Join(args, " ")
@@ -63,21 +71,15 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 		req.Do = args[1]
 	case len(args) == 3 && args[0] == leaseCommand && args[1] == agent.DoForget && !strings.HasPrefix(args[2], "-"):
 		req.Do, req.Member, show = agent.DoForget, args[2], showLease
-	case len(args) == 1 && (args[0] == "version" || args[0] == "--version"):
-		fmt.Fprintln(stdout, "upkeep", version.Version)
-		return 0
-	case len(args) == 1 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help"):
-		fmt.Fprint(stdout, upkeepUsage)
-		return 0
 	default:
 		if hint := forUpkeepctl(args); hint != "" {
 			fmt.Fprintf(stderr, "upkeep: %s\n", hint)
 			return 2
 		}
-		if len(args) > 0 && !slices.Contains([]string{agent.DoRun, agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus, leaseCommand, "version", "help"}, args[0]) {
+		if !slices.Contains([]string{agent.DoRun, agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus, leaseCommand}, args[0]) {
 			fmt.Fprintf(stderr, "upkeep: there is no command %q\n", args[0])
 		}
-		fmt.Fprint(stderr, upkeepUsage)
+		fmt.Fprint(stderr, usage)
 		return 2
 	}
 	if os.Geteuid() != 0 {
@@ -101,7 +103,9 @@ func forUpkeepctl(args []string) string {
 	}
 	switch {
 	case len(words) == 0:
-	case slices.Contains([]string{"agent", "agents", "config", "facts", "runs", "schedule", "schedules", "sign-in", "sign-out", "token"}, words[0]):
+	case words[0] == "config":
+		return "for the config of the machine that you are on: sudo upkeep check-config. What the Upkeep server knows of another's: upkeepctl config AGENT"
+	case slices.Contains([]string{"agent", "agents", "facts", "runs", "schedule", "schedules", "sign-in", "sign-out", "token"}, words[0]):
 		return "this is about the machine that you are on. For all of them there is upkeepctl, which asks the Upkeep server: upkeepctl " + words[0]
 	case words[0] == agent.DoRun && len(words) == 3:
 		return fmt.Sprintf("this starts a job on the machine that you are on, and takes only the job: sudo upkeep run %s. Through the Upkeep server, on another one: "+

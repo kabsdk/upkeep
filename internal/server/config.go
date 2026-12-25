@@ -21,6 +21,7 @@ import (
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/identity"
+	"github.com/kabsdk/upkeep/internal/text"
 )
 
 // DefaultPath is where the server's config is.
@@ -241,7 +242,7 @@ func ParseConfig(data []byte) (*Config, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, errors.New("the config is empty")
 		}
-		return nil, fmt.Errorf("the config isn't YAML: %s", strings.TrimPrefix(err.Error(), "yaml: "))
+		return nil, fmt.Errorf("the config isn't YAML: %s", agentconfig.NoAlias(strings.TrimPrefix(err.Error(), "yaml: ")))
 	}
 	if err := d.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return nil, errors.New("the config has more than one YAML document; it is one")
@@ -386,8 +387,11 @@ func (c *Config) check() []string {
 		paths = append(paths, struct{ key, path string }{"people.tls.cert", c.People.TLS.Cert}, struct{ key, path string }{"people.tls.key", c.People.TLS.Key})
 	}
 	for _, x := range paths {
-		if !strings.HasPrefix(x.path, "/") || path.Clean(x.path) != x.path {
-			problem(x.key, "%q isn't a clean absolute path", x.path)
+		if x.path == "" {
+			problem(x.key, "missing; it is the file's full path")
+		} else if !strings.HasPrefix(x.path, "/") || path.Clean(x.path) != x.path {
+			// Without what is there: somebody may have put the key itself where its file's path belongs.
+			problem(x.key, "isn't a clean absolute path, such as /etc/upkeep/tls/server.key")
 		} else if other, ok := files[x.path]; ok {
 			// certificates --install would write one over the other, such as the certificate over the key.
 			problem(x.key, "it is %s's file too; each needs a file of its own", other)
@@ -410,11 +414,19 @@ func (c *Config) check() []string {
 const notAFile = "isn't a clean absolute path. It names the file with the secret, and is never the secret. If you wrote the secret here, get a new one at " +
 	"the provider: this file isn't kept secret"
 
+// noPassword is an address for a message, but for one with a user in it, which may have a password too.
+func noPassword(address string) string {
+	if strings.Contains(address, "@") {
+		return "an address with a user in it"
+	}
+	return strconv.Quote(address)
+}
+
 func (in *SignIn) check() []string {
 	var all []string
 	problem := func(key, msg string, a ...any) { all = append(all, "people.sign_in."+key+": "+fmt.Sprintf(msg, a...)) }
 	if u, err := url.Parse(in.Issuer); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		problem("issuer", "%q isn't the OIDC provider's https:// address, such as https://auth.example.com", in.Issuer)
+		problem("issuer", "%s isn't the OIDC provider's https:// address, such as https://auth.example.com", noPassword(in.Issuer))
 	}
 	if !named(in.ClientID, 255) {
 		problem("client_id", "%q isn't the client's ID at the provider: 1 to 255 printable characters", in.ClientID)
@@ -426,7 +438,7 @@ func (in *SignIn) check() []string {
 	switch {
 	case err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" ||
 		u.Opaque != "" || strings.HasSuffix(in.URL, "?") || strings.HasSuffix(in.URL, "#"):
-		problem("url", "%q isn't the page's address as browsers reach it, https://name or https://name:port, without a path", in.URL)
+		problem("url", "%s isn't the page's address as browsers reach it, https://name or https://name:port, without a path", noPassword(in.URL))
 	case net.ParseIP(u.Hostname()) == nil && agentconfig.NameProblem(u.Hostname()) != "":
 		problem("url", "%s isn't a full name, such as upkeep.example.com", u.Hostname())
 	}
@@ -494,7 +506,8 @@ var (
 	tokenName = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,64}$`)
 	claimName = regexp.MustCompile(`^[A-Za-z0-9_.:/-]{1,64}$`)
 	sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	notFound  = regexp.MustCompile(`^line (\d+): field (\S+) not found in type server\.(\w+)$`)
+	notFound  = regexp.MustCompile(`(?s)^line (\d+): field (.*) not found in type server\.(\w+)$`)
+	twice     = regexp.MustCompile(`(?s)^line (\d+): mapping key "(.*)" already defined at line (\d+)$`)
 	cannot    = regexp.MustCompile("^line (\\d+): cannot unmarshal !!(\\w+)(?: `(.*)`)? into (\\S+)$")
 )
 
@@ -525,15 +538,25 @@ func inWords(err error) []string {
 			case "PeopleTLS":
 				where, t = "in people.tls", reflect.TypeFor[PeopleTLS]()
 			}
-			all = append(all, fmt.Sprintf("line %s: unknown key %s; the keys %s are %s", m[1], m[2], where, strings.Join(keysOf(t), ", ")))
+			all = append(all, fmt.Sprintf("line %s: unknown key %s; the keys %s are %s", m[1], text.Key(m[2]), where, strings.Join(keysOf(t), ", ")))
+		} else if m := twice.FindStringSubmatch(e); m != nil {
+			all = append(all, fmt.Sprintf("line %s: the key %s is given twice, here and on line %s", m[1], text.Key(m[2]), m[3]))
 		} else if m := cannot.FindStringSubmatch(e); m != nil {
 			verb := "is"
-			if m[4] == "server.TLS" {
+			if m[4] == "server.TLS" || m[4] == "server.Config" {
 				verb = "are"
 			}
-			all = append(all, fmt.Sprintf("line %s: %s, where %s %s wanted", m[1], kindOf(m[2], m[3]), wanted(m[4]), verb))
-		} else {
-			all = append(all, e)
+			is := kindOf(m[2], m[3])
+			if strings.HasPrefix(m[4], "server.") && m[3] != "" { // not which: in another file it may be a secret
+				is = "a single value"
+			}
+			all = append(all, fmt.Sprintf("line %s: %s, where %s %s wanted", m[1], is, wanted(m[4]), verb))
+		} else { // without the library's words, which have what is there in them
+			line, _, _ := strings.Cut(strings.TrimPrefix(e, "line "), ":")
+			if _, err := strconv.Atoi(line); err != nil {
+				line = "?"
+			}
+			all = append(all, "line "+line+": this isn't what belongs there, or has a tag, which begins with !. Quote a text that begins so")
 		}
 	}
 	return all
@@ -572,6 +595,8 @@ func wanted(goType string) string {
 		return "a single value"
 	case "[]string":
 		return "a list"
+	case "server.Config":
+		return "the keys " + strings.Join(keysOf(reflect.TypeFor[Config]()), ", ")
 	case "server.TLS":
 		return "the keys " + strings.Join(keysOf(reflect.TypeFor[TLS]()), ", ")
 	}

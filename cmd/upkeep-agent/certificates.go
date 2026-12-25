@@ -89,13 +89,13 @@ func certificates(path string, files agentconfig.Files, ask, dryRun bool, stdout
 			say(false, "%s: %v. Rebuild the machine: then it gets new keys and certificates", x.File, x.Why)
 			continue
 		case errors.Is(x.Why, agentconfig.ErrSharedKey):
-			say(false, "%s, for %s: %v. Delete %s, and run upkeep-agent certificates --requests: it makes another", x.File, x.Use,
+			say(false, "%s, for %s: %v. Delete %s, and run upkeep certificates --requests: it makes another", x.File, x.Use,
 				x.Why, x.KeyFile)
 			continue
 		case x.Key != nil && x.Cert != nil && x.Key.PublicKey.Equal(x.Cert.PublicKey) && !slices.Contains(x.Cert.DNSNames, c.AgentName):
 			// A copy of another machine, or one that was renamed: whoever has the key speaks for the other name too.
 			say(false, "%s, for %s: it is for %q, and this machine is %q in agent_name. So its key is that machine's, as in a copy of it. "+
-				"If agent_name is right, delete %s, and run upkeep-agent certificates --requests: it makes another", x.File, x.Use,
+				"If agent_name is right, delete %s, and run upkeep certificates --requests: it makes another", x.File, x.Use,
 				strings.Join(x.Cert.DNSNames, ", "), c.AgentName, x.KeyFile)
 			continue
 		case x.Why != nil:
@@ -148,7 +148,7 @@ func certificates(path string, files agentconfig.Files, ask, dryRun bool, stdout
 // makeKey makes a key where there is none. One that is there and can't be read stays: it may be the one of a certificate.
 func makeKey(path string, files agentconfig.Files) (*ecdsa.PrivateKey, error) {
 	if _, err := files.FS.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s is there, and can't be used: see upkeep-agent check-config. Repair it, or delete it and run this again for a new one", path)
+		return nil, fmt.Errorf("%s is there, and can't be used: see upkeep check-config. Repair it, or delete it and run this again for a new one", path)
 	}
 	if err := checkDir(files, filepath.Dir(path)); err != nil {
 		return nil, err
@@ -226,7 +226,7 @@ func install(path string, files agentconfig.Files, stdin io.Reader, stdout, stde
 			return 1
 		}
 		if errors.Is(x.Why, agentconfig.ErrSharedKey) {
-			fmt.Fprintf(stderr, "%s, for %s: %v. Delete %s, and ask again with upkeep-agent certificates --requests. Nothing is installed\n",
+			fmt.Fprintf(stderr, "%s, for %s: %v. Delete %s, and ask again with upkeep certificates --requests. Nothing is installed\n",
 				x.File, x.Use, x.Why, x.KeyFile)
 			return 1
 		}

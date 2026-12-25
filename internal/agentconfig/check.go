@@ -767,9 +767,10 @@ func checkPaths(c *Config, f Files, r *Report) {
 func cleanPath(r *Report, field, p string) bool {
 	switch {
 	case strings.ContainsRune(p, 0):
-		r.problem(field, "%s has a NUL character", show(p))
+		r.problem(field, "has a NUL character")
 	case !filepath.IsAbs(p) || filepath.Clean(p) != p:
-		r.problem(field, "%s isn't a clean absolute path, such as /var/lib/upkeep", show(p))
+		// Without what is there: somebody may have put the key itself where its file's path belongs.
+		r.problem(field, "isn't a clean absolute path, such as /etc/upkeep/tls/agent.key")
 	default:
 		return true
 	}

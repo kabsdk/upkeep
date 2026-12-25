@@ -322,8 +322,8 @@ app01$ sudo dnf install ./upkeep-agent-*.rpm</code></pre>
 upkeepctl 0.1.0
 upkeep01$ upkeep-server version
 upkeep-server 0.1.0
-app01$ upkeep-agent version
-upkeep-agent 0.1.0</code></pre>
+app01$ upkeep version
+upkeep 0.1.0</code></pre>
   </div>
 
   <div class="sub" id="first-ca">
@@ -471,7 +471,7 @@ jobs:
 EOF</code></pre>
     <p><b>Check</b> it. The warning is right here, as the certificates come in the next step. If <code>upkeep01</code> is the agent too, it has the CA already, and there are four warnings, one for each
       file of the agent's own that is still missing:</p>
-<pre><code>app01$ sudo upkeep-agent check-config
+<pre><code>app01$ sudo upkeep check-config
 /etc/upkeep/agent.yaml: ok
   agent   app01.infra.example.com
   server  upkeep01.infra.example.com at upkeep01.infra.example.com:8443
@@ -484,13 +484,13 @@ warning: tls: there are no certificates yet, such as /etc/upkeep/tls/agent.pem; 
   <div class="sub" id="first-agent">
     <h3>8. The agent's certificates, and its start</h3>
     <p>As with the server. The agent has two keys, so the CA signs two certificates. On <code>upkeep01</code>, <code>--install</code> names only these two:</p>
-<pre><code>app01$ sudo upkeep-agent certificates --requests &gt;app01.json
+<pre><code>app01$ sudo upkeep certificates --requests &gt;app01.json
 $ scp app01.infra.example.com:app01.json .
 $ upkeep-ca sign upkeep-ca app01.infra.example.com \
     --key ~/upkeep-ca.key &lt;app01.json &gt;app01.signed
 Signed for app01.infra.example.com: for connection, number 12819099763763161492895966594343799782, good until 2027-12-23, for lease, number 87925281256383683835579820652483170056, good until 2027-12-23. Commit all of upkeep-ca, new files too. The CRL that comes with it revokes 0 certificates.
 $ scp app01.signed app01.infra.example.com:
-app01$ sudo upkeep-agent certificates --install &lt;app01.signed
+app01$ sudo upkeep certificates --install &lt;app01.signed
 /etc/upkeep/tls/ca.pem, the CA: installed
 /etc/upkeep/tls/crl.pem, what the CA has revoked: installed
 /etc/upkeep/tls/agent.pem, for the connection to the Upkeep server: installed
@@ -1186,7 +1186,7 @@ jobs:
     </ul>
     <p>The two scripts are in <a href="#first-agent-config">Getting started</a>, and go on both machines.</p>
     <p><b>To put it in force,</b> write the file on both members while no job runs on them. Then, on each:</p>
-<pre><code>app01$ sudo upkeep-agent check-config
+<pre><code>app01$ sudo upkeep check-config
 /etc/upkeep/agent.yaml: ok
 …
   group   app: app01.infra.example.com, app02.infra.example.com; hash 32734185eaa1
@@ -1352,7 +1352,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
       <li id="gone-for-good"><b>A machine that is gone for good</b> goes in this order:
         <ol>
           <li>Run <code>sudo upkeep lease forget NAME</code> on every member that is left. One that has noted no lease of it says so, and nothing changes. Before that,
-            <code>upkeep-agent check-config</code> refuses a config without a machine that may be down in the middle of its run.</li>
+            <code>upkeep check-config</code> refuses a config without a machine that may be down in the middle of its run.</li>
           <li>Take it out of <code>members</code> on the others, and restart their agents. In a group of two, take
             the whole group block out of the one that is left, until it has another member.</li>
           <li>In a group of two, a schedule on <code>group:app</code> would now run on nobody: give it the
@@ -1657,7 +1657,7 @@ $ upkeepctl runs app01.infra.example.com --job patch --result failed,blocked \
 
   <div class="sub" id="machine">
     <h3>On the machine</h3>
-    <p>Root on the machine asks the agent with <code>upkeep</code>:</p>
+    <p>Root on the machine has one command, <code>upkeep</code>:</p>
     <div class="tw"><table>
       <tr><td><code>upkeep run &lt;job&gt;</code></td><td>Starts a job, and shows its output until it ends. With <code>--ignore-reboot-limit</code>, this run may reboot the machine whatever the reboot limit says</td></tr>
       <tr><td><code>upkeep watch</code></td><td>Shows the job that is running, from any terminal, with what it did before</td></tr>
@@ -1667,6 +1667,8 @@ $ upkeepctl runs app01.infra.example.com --job patch --result failed,blocked \
       <tr><td><code>upkeep lease</code></td><td>Whether this machine has its <a href="#lease-rules">group's lease</a>, since when and for what, and which other member may have it</td></tr>
       <tr><td><code>upkeep lease take</code>, <code>release</code></td><td>Takes the lease before you <a href="#by-hand">work on the machine by hand</a>, and gives it back afterwards</td></tr>
       <tr><td><code>upkeep lease forget NAME</code></td><td>Forgets the lease of a member that is gone for good, which this machine said yes to</td></tr>
+      <tr><td><code>upkeep check-config</code></td><td>Says whether the agent <a href="#check-config">can use its config</a>, also of one that isn't in place yet</td></tr>
+      <tr><td><code>upkeep certificates</code></td><td>Says until when its <a href="#certificates">certificates</a> are good. With <code>--requests</code> it prints what the CA has to sign, and with <code>--install</code> it puts in place what the CA signed</td></tr>
     </table></div>
 <pre><code>app01$ sudo upkeep run patch
 14:04:08 patch #5 started, asked for by ann as root
@@ -1707,7 +1709,7 @@ patch  #4        2026-12-24 09:11:10  succeeded</code></pre>
         that blocked it isn't in its history: the unblock has the next number after it, and <code>upkeep status</code> shows
         the unblock with the run that it unblocked.</li>
       <li id="apply"><b>A change of the config, a certificate, the CA or the CRL</b> counts once the agent has restarted. So check it first:
-        <code>sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>. The agent doesn't start with a config that it can't use.
+        <code>sudo upkeep check-config &amp;&amp; sudo systemctl restart upkeep-agent</code>. The agent doesn't start with a config that it can't use.
         <code>upkeep-connect</code> restarts with it, a job that is running carries on, and an upgrade of the package restarts both. <code>upkeep status</code> says on its <code>Changed:</code> line
         what changed since the last start.</li>
       <li id="journal"><b>The job log</b> is the systemd journal: every run, step and command, how it ended, who asked, and what was
@@ -1753,7 +1755,7 @@ patch  #4        2026-12-24 09:11:10  succeeded</code></pre>
     <p>What you write yourself <a href="#who">are files</a>: a config for each machine, its certificates and the jobs' scripts. <b>Installing starts nothing,</b> on any distribution: first come the config and the certificates.</p>
     <div class="tw"><table>
       <tr><th>Package</th><th>Where</th><th>What</th></tr>
-      <tr><td><code>upkeep-agent</code></td><td>Every machine, also the server's if it runs jobs</td><td>The agent, the command <code>upkeep</code> and <code>upkeep-connect</code>, with their services</td></tr>
+      <tr><td><code>upkeep-agent</code></td><td>Every machine, also the server's if it runs jobs</td><td>The agent and its command, <code>upkeep</code>, with its services</td></tr>
       <tr><td><code>upkeep-server</code></td><td>The one Upkeep server</td><td>The server, with its service</td></tr>
       <tr><td><code>upkeepctl</code></td><td>Where you work, and on the server, whose package requires it</td><td>The command for people, which asks the server</td></tr>
       <tr><td><code>upkeep-ca</code></td><td>Where the CA's key is kept, never on the Upkeep server</td><td>The CA</td></tr>
@@ -1793,15 +1795,14 @@ agents:
     <p>First put its name under <code>agents</code> in the server's <code>server.yaml</code>, and <a href="#apply-server">restart the server</a>. Then, on the machine:</p>
 <pre><code>app01$ sudo dnf install ./upkeep-agent-*.rpm
 <span class="c"># write /etc/upkeep/agent.yaml, root's, mode 0640, and the jobs' scripts</span>
-app01$ sudo upkeep-agent check-config
+app01$ sudo upkeep check-config
 <span class="c"># its certificates: see <a href="#certificates">Certificates</a></span>
 app01$ sudo systemctl enable --now upkeep-agent</code></pre>
     <p>That starts <code>upkeep-connect</code> too. The package has:</p>
 <div class="tw"><table>
       <tr><th>File</th><th>What</th></tr>
-      <tr><td><code>/usr/bin/upkeep-agent</code></td><td>The agent. <code>/usr/bin/upkeep</code>, a link to it, is the command with which root asks it for something</td></tr>
-      <tr><td><code>/usr/bin/upkeep-connect</code></td><td>Keeps the connection to the Upkeep server</td></tr>
-      <tr><td><code>/usr/bin/upkeep-metrics</code></td><td>Answers Prometheus, once <a href="#metrics">you enable its socket</a>. <code>/usr/lib/upkeep-metrics/</code> is all that it can see of the machine's files, with the metrics</td></tr>
+      <tr><td><code>/usr/bin/upkeep-agent</code></td><td>The agent. <code>/usr/bin/upkeep</code>, a link to it, is the command for everything that you do on the machine. <code>upkeep-agent</code> takes the same commands, for scripts that call it so</td></tr>
+      <tr><td><code>/usr/libexec/upkeep-agent/</code></td><td><code>upkeep-connect</code>, which keeps the connection to the Upkeep server, and <code>upkeep-metrics</code>, which answers Prometheus once <a href="#metrics">you enable its socket</a>. Their services run them, and nobody else. <code>/usr/lib/upkeep-metrics/</code> is all that <code>upkeep-metrics</code> can see of the machine's files, with the metrics</td></tr>
       <tr><td><code>/usr/lib/systemd/system/</code></td><td><code>upkeep-agent.service</code>, <code>upkeep-connect.service</code>, <code>upkeep-metrics.socket</code> and <code>upkeep-metrics.service</code></td></tr>
       <tr><td><code>/usr/lib/sysusers.d/upkeep-agent.conf</code></td><td>The system users and groups <code>upkeep-connect</code> and <code>upkeep-metrics</code>, with no shell and no home</td></tr>
       <tr><td><code>/etc/upkeep/</code>, <code>/etc/upkeep/tls/</code></td><td>Empty, mode 0755, which an <code>.rpm</code> sets again on each upgrade: for <a href="#config">the agent's config</a>, and for the keys, the certificates, the CA and what it has revoked</td></tr>
@@ -1815,7 +1816,7 @@ app01$ sudo systemctl enable --now upkeep-agent</code></pre>
       every one of them, and gives <code>upkeep-connect</code> the connection's key, never the one that signs lease
       messages.</p>
     <p>Check a new config before it replaces the old one, with the program that will read it:
-      <code>upkeep-agent check-config agent.yaml.new</code>, or <code>-</code> for stdin. A config the agent can't use is
+      <code>upkeep check-config agent.yaml.new</code>, or <code>-</code> for stdin. A config the agent can't use is
       then never put in place. The output shows each job's steps and which of them hold the lease: look there for a
       <code>lease: true</code> that is missing. Then put it in place, and <a href="#apply">restart the agent</a>.</p>
     <p class="warn">YAML 1.1, which many tools write, reads <code>22:00</code> as the number 1320, <code>0755</code> as
@@ -1851,6 +1852,8 @@ app01$ sudo systemctl enable --now upkeep-agent</code></pre>
         off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
       <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent with an older server works, but the server may not show all of its state.
         Its package requires <code>upkeepctl</code>: install the two together, and leave both there.</li>
+      <li><b>After 0.1.0 <code>upkeep-connect</code> is in <code>/usr/libexec/upkeep-agent/</code>,</b> and no longer in <code>/usr/bin</code>. With the old path in a unit, a drop-in or a script of your own, the agent isn't connected afterwards.
+        So before you upgrade it, delete your copy of the unit. If you need one of your own, change its path right after the upgrade: the package says which file it is.</li>
       <li><b>After 0.1.0 the people port is 9443,</b> where it was 443, unless <code>people.listen</code> says which. Before you upgrade the server, see that nothing else listens on 9443, or it doesn't start.
         Then open that port, close 443 if nothing else uses it, and change the page's address in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>. With a proxy in front, only the port that it leads to changes.
         <b>To keep 443,</b> write <code>listen: ":443"</code> below <code>people:</code> before you upgrade: the package then leaves the server <a href="#port-443">its right to that port</a>.</li>
@@ -1873,7 +1876,7 @@ app01$ sudo systemctl enable --now upkeep-agent</code></pre>
         wait for it, or run <code>sudo upkeep abort</code> before you stop the agent.</li>
       <li><b>Units that you installed by hand,</b> <code>/etc/systemd/system/upkeep-*.service</code>, are used in place of
         the packages', and stay as they are when Upkeep is upgraded. Remove them, then
-        <code>sudo systemctl daemon-reload</code>, and restart the services.</li>
+        <code>sudo systemctl daemon-reload</code>, and restart the services. If you copied <code>upkeep-connect</code> to <code>/usr/bin</code> yourself, then delete it there too: the package has it in <code>/usr/libexec/upkeep-agent/</code>.</li>
     </ul>
   </div>
 
@@ -1891,11 +1894,11 @@ $ sudo dnf install ./upkeep-ca-*.rpm
 $ upkeep-ca init upkeep-ca --key ~/upkeep-ca.key
 
 <span class="c"># for each machine</span>
-app01$ sudo upkeep-agent certificates --requests &gt;app01.json
+app01$ sudo upkeep certificates --requests &gt;app01.json
 $ scp app01:app01.json .
 $ upkeep-ca sign upkeep-ca app01.infra.example.com --key ~/upkeep-ca.key &lt;app01.json &gt;app01.signed
 $ scp app01.signed app01:
-app01$ sudo upkeep-agent certificates --install &lt;app01.signed
+app01$ sudo upkeep certificates --install &lt;app01.signed
 app01$ sudo systemctl restart upkeep-agent
 
 <span class="c"># for the Upkeep server</span>
@@ -1918,7 +1921,7 @@ upkeep01$ sudo systemctl restart upkeep-server   <span class="c"># only if its c
       that it installed the server's certificate.</p>
     <p>Each exits 0 when it did it, 1 when it refused and changed nothing, and 2 when it was called wrongly or
       couldn't read its input or config.
-      <code>sudo upkeep-agent certificates</code> shows the CA, what it has revoked, and until when each certificate is
+      <code>sudo upkeep certificates</code> shows the CA, what it has revoked, and until when each certificate is
       good.</p>
     <p><b>If <code>upkeep-ca</code> says that something in the folder is missing or damaged,</b> as after a conflict in git or a commit that left a
       file out, do what it says. Until then no certificate is signed:</p>
@@ -2411,7 +2414,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     <li><b>A machine is rebuilt.</b> It makes new keys, and gets new certificates under the same name. If it had the group's
       lease when it was lost, it is blocked within minutes after it is back, until you have looked at it and run
       <code>upkeep unblock</code>. Its runs count from 1 again. The older ones stay, as <code>patch #1.1</code>.</li>
-    <li><b>An agent can't use its certificates.</b> <code>check-config</code> warns, and <code>sudo upkeep-agent
+    <li><b>An agent can't use its certificates.</b> <code>check-config</code> warns, and <code>sudo upkeep
       certificates</code> says which and why, such as a clock that is wrong. The agent runs root's jobs all the same.
       <code>certificates --install</code> refuses one that can't be used, so that none is signed again on every run.</li>
   </ul>
@@ -2476,7 +2479,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
         reboot, and 1 otherwise, also when the server stops answering while the run goes on. <code>run --detach</code> and <code>abort</code>: 0 once the agent was asked, and <code>watch</code> says what became of it.
         The others: 1 when they fail. All: 2 when called wrongly, or without a server, a token or a CA that they can use</td></tr>
       <tr><td><a href="#machine"><code>upkeep</code></a></td><td>Root on the machine</td><td>See <a href="#machine">On the machine</a></td></tr>
-      <tr><td><code>upkeep-agent</code>: <a href="#check-config"><code>check-config</code></a>, <a href="#certificates"><code>certificates</code></a></td><td>Whoever installs an agent</td><td>0 when it did it, or all is well. 1 when not. 2 when it was called wrongly, or can't read its input or config</td></tr>
+      <tr><td><code>upkeep</code>: <a href="#check-config"><code>check-config</code></a>, <a href="#certificates"><code>certificates</code></a></td><td>Whoever installs an agent</td><td>0 when it did it, or all is well. 1 when not. 2 when it was called wrongly, or can't read its input or config</td></tr>
       <tr><td><code>upkeep-server</code>: <a href="#server"><code>check-config</code>, <code>certificates</code></a>, <a href="#backup"><code>backup</code>, <code>restore</code></a></td><td>Whoever runs the server</td><td>The same</td></tr>
       <tr><td><a href="#certificates"><code>upkeep-ca</code></a></td><td>Whoever has the CA's key</td><td>The same</td></tr>
       <tr><td>A job's script</td><td>The agent</td><td>See <a href="#exit-codes">Exit codes</a></td></tr>
@@ -2550,11 +2553,11 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
 
   <div class="sub" id="check-config">
     <h3>check-config</h3>
-    <p><code>upkeep-agent check-config</code> checks <code>/etc/upkeep/agent.yaml</code>, or the file given; run it as
+    <p><code>upkeep check-config</code> checks <code>/etc/upkeep/agent.yaml</code>, or the file given; run it as
       root. <code>check-config -</code> reads it from stdin. It exits 0 when the agent can use the config, 1 when it
       can't, and 2 when it couldn't read the file. Every problem names the field, what is wrong and what is
       expected:</p>
-<pre><code>app01$ sudo upkeep-agent check-config
+<pre><code>app01$ sudo upkeep check-config
 /etc/upkeep/agent.yaml: ok
   agent   app01.infra.example.com
   server  upkeep01.infra.example.com at upkeep01.infra.example.com:8443
@@ -2562,11 +2565,11 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
   jobs    patch  pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); point of no return: patch; the Upkeep server may start it 22:00-06:00 at most every 16h
   metrics on 127.0.0.1:9138, for this machine only
 
-app01$ sudo upkeep-agent check-config
+app01$ sudo upkeep check-config
 /etc/upkeep/agent.yaml: 1 problem; the agent can't use it
   jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 24)
 
-app01$ sudo upkeep-agent check-config
+app01$ sudo upkeep check-config
 /etc/upkeep/agent.yaml: 2 problems; the agent can't use it
   jobs.patch.steps[reboot].lease: needs lease: true; a reboot takes the machine down
   jobs.patch.steps[patch].run: /usr/libexec/upkeep/jobs/dnf-patch is writable by its group (mode 0775); it must be writable by its owner only</code></pre>

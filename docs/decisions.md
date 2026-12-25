@@ -2716,3 +2716,18 @@ and no admin's token at hand, nobody could quarantine a machine.
   - The same commands in `upkeep-server`: a second client of the same API.
   - A socket that systemd opens: one more unit, and while the server is down a command would hang where it now says so.
   - A port on the loopback address: every user of the machine reaches it.
+
+### 80. An agent's machine has one command
+
+25 December 2026, the owner. A machine with an agent had four of Upkeep's programs in `/usr/bin`: `upkeep`, `upkeep-agent`, `upkeep-connect` and `upkeep-metrics`. A person types one of them on most days, needed another for two
+commands, and never types the others.
+
+- **`upkeep` has every command:** what root asks the agent for, `check-config`, `certificates` and `version`. Everything that a person reads names it so.
+- **`/usr/bin/upkeep-agent` takes the same commands, and stays,** so what a script or a deployment tool calls today goes on working. Only it has the two that systemd and the package call, so a rule of sudo's for `upkeep` doesn't give them. It is the program's file, `upkeep` is the link to it, and the services run it by that name: a list of processes
+  then shows the agent apart from somebody's `upkeep watch`.
+- **`upkeep-connect` and `upkeep-metrics` are in `/usr/libexec/upkeep-agent/`.** They stay programs of their own: the one talks to the network and isn't root (decision 32), and the other is all that whoever breaks into it can start (decision 62).
+- **Rejected:**
+  - Making `upkeep` the file and `upkeep-agent` the link. Nobody would gain anything, and on the way back to 0.1.0 with rpm each of the two is a link to the other for a millisecond or two. The unit of a job's command calls `upkeep-agent` when the command ends: if that is
+    then, the run is lost and the agent blocked.
+  - One program for all three. The part that talks to the network would then contain what root's part can do, and the other way round.
+  - Links in `/usr/bin` to the two that moved: a unit that somebody copied to `/etc/systemd/system` calls them there, and the package says at each upgrade that such a unit can't connect any more, and what to change.
