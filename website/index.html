@@ -216,7 +216,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 </svg>
 </div>
     <ul>
-      <li><b>Upkeep server.</b> Asks an agent to run one of its jobs, and keeps every run with its output.</li>
+      <li><b>Upkeep server.</b> Asks an agent to run a job, by the job's name.</li>
       <li><b>Agent.</b> Its part <code>upkeep-connect</code>, which isn't root, talks to the network and opens the connection, one gRPC stream. The agent runs each command in a transient
         systemd unit of its own, never through a shell, streams the output, and owns the lease and the reboot.</li>
       <li><b>Scripts.</b> The actual work, installed with the machine's other files: patch with dnf, drain a Kubernetes node, put a Ceph

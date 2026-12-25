@@ -2962,7 +2962,13 @@ test("the guide's pictures can be read at any width, in light and dark, and by a
         const rgb = (x) => x.match(/[\d.]+/g).slice(0, 3).map(Number), paper = getComputedStyle(document.body).backgroundColor, Y = R.filter((e) => e.classList.contains("l")), yellow = Y[0] && getComputedStyle(Y[0]);
         const mixed = Y[0] && `rgb(${rgb(yellow.fill).map((v, i) => v * yellow.fillOpacity + rgb(paper)[i] * (1 - yellow.fillOpacity)).join(", ")})`; // the yellow lets the page through
         const on = ({ x, y }) => (Y.some((e) => { const q = e.getBBox(); return x >= q.x && x < q.x + q.width && y >= q.y && y < q.y + q.height; }) ? mixed : paper), whole = { x: 0, y: 0, width: svg.width.baseVal.value, height: svg.height.baseVal.value };
+        const lines = [...svg.querySelectorAll("path:not(.h)")].map((e) => { const n = e.getTotalLength(); return { from: e.getPointAtLength(0), to: e.getPointAtLength(n), at: Array.from({ length: n / 4 }, (_, i) => e.getPointAtLength(i * 4)) }; });
+        const tips = [...svg.querySelectorAll("path.h")].map((e) => e.getPointAtLength(0)), apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+        // How many arrows end at the edge of a box that has this text at its top.
+        const into = (t) => tips.filter((p) => R.some((r) => { const q = r.getBBox(); return T.some(([u, b]) => u === t && inside(b, q, 0) && b.y < q.y + 32) && inside({ x: p.x, y: p.y, width: 0, height: 0 }, q, 0) && !inside({ x: p.x, y: p.y - 1, width: 0, height: 2 }, q, 1); })).length;
         return {
+          loose: tips.filter((p) => !lines.some((l) => Math.abs(apart(p, l.to) - 9) < 0.5)).length, crossed: T.filter(([, b]) => !R.some((r) => !Y.includes(r) && inside(b, r.getBBox(), 0)) && lines.some((l) => l.at.some((p) => p.x > b.x && p.x < b.x + b.width && p.y > b.y + 3 && p.y < b.y + b.height - 3))).map(([t]) => t),
+          arrows: [into("Upkeep server"), into("scripts and checks")], yellow: Y.length > 0,
           wide: box.scrollWidth > box.clientWidth, page: document.documentElement.scrollWidth > innerWidth, tab: box.tabIndex,
           cut: T.filter(([, b]) => !inside(b, whole, 4) || R.some((r) => { const q = r.getBBox(), mid = b.x + b.width / 2; return b.y + b.height > q.y && b.y < q.y + q.height && mid > q.x && mid < q.x + q.width && !inside(b, q, 4); })).map(([t]) => t),
           over: T.flatMap(([t, a], i) => T.slice(i + 1).filter(([, b]) => a.x < b.x + b.width && b.x < a.x + a.width && a.y + 3 < b.y + b.height && b.y + 3 < a.y + a.height).map(([u]) => t + " / " + u)),
@@ -2971,7 +2977,8 @@ test("the guide's pictures can be read at any width, in light and dark, and by a
           hint: [...box.parentElement.querySelectorAll(".swipe")].map((e) => e.checkVisibility()),
         };
       });
-      assert.deepEqual(seen, { wide: width < 1152, page: false, tab: 0, cut: [], over: [], pale: [], faint: 0, hint: [width < 1152] }, `${name}, ${width}, ${colorScheme}`);
+      const parts = name === "The parts of Upkeep";
+      assert.deepEqual(seen, { loose: 0, crossed: [], arrows: parts ? [3, 3] : [0, 0], yellow: !parts, wide: width < 1152, page: false, tab: 0, cut: [], over: [], pale: [], faint: 0, hint: [width < 1152] }, `${name}, ${width}, ${colorScheme}`);
     }
     await c.close();
   }
