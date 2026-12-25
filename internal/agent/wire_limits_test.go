@@ -64,6 +64,11 @@ func TestRequestsWithoutEnd(t *testing.T) {
 	if f.lastSeq() != 0 {
 		t.Fatal("the request that was one too many was answered")
 	}
+	eventually(t, "the agent has taken all from its queue", func() bool { // a full one drops the next
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return len(w.requests) == 0
+	})
 	w.later.Store(int64(10 * time.Second)) // when the server asks again
 	c.send(link.Msg{Request: &link.Request{Seq: 1, Job: "patch", BootID: "b", By: "kabs", Reason: "x"}})
 	eventually(t, "answered, once it is asked again", func() bool { return f.lastSeq() == 1 })

@@ -863,8 +863,12 @@ func (c *client) agents(job string, stdout, stderr io.Writer) error {
 	for _, q := range r.AlsoQuarantined {
 		fmt.Fprintf(stderr, "%s is quarantined too, and isn't in the server's list of machines: by %s%s: %s\n", q.Name, q.By, since(q.At), q.Reason)
 	}
-	if job != "" && len(r.Agents) == 0 {
+	switch {
+	case len(r.Agents) > 0:
+	case job != "":
 		fmt.Fprintf(stderr, "no agent is known to have the job %s\n", job)
+	case r.ListProblem == "":
+		fmt.Fprintln(stderr, "the server's list of machines has no agent")
 	}
 	for _, x := range []struct {
 		names []string

@@ -296,7 +296,7 @@ out=$(on upkeepctl agent quarantine "$host" --end --reason "another key" 2>&1) |
 on systemctl start upkeep-agent
 until_ok "the agent isn't connected with its new key" 60 status_says '^Server:   connected since '
 on cp -p /root/old.machines /etc/upkeep/machines
-putback="the server refuses $host: the list of machines has an old key for it again, sha256//.*\. Its key is $(cut -c1-16 <<<"${line##* }")…(, which the list had until .*)?: put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one" # without it while the server has not looked yet
+putback="the server refuses $host: the list of machines has an old key for it again, sha256//.*\. Its key is $(cut -c1-16 <<<"${line##* }" | sed 's/+/[+]/g')…(, which the list had until .*)?: put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one" # without it while the server has not looked yet
 out=$(on upkeep-server check-config 2>&1) || fail "check-config fails for an old line: $out"
 says "$putback" "$out" "check-config with an old line"
 out=$(on upkeep-server add agent another.test.example none 2>&1) || fail "another line isn't added: $out"
@@ -399,7 +399,7 @@ kept=$(sed -n 's/^What was there before is \([^ ,]*\),.*/\1/p' <<<"$out")
 says "sudo rm $kept$" "$out" "a restore"
 says "^As in the database that was here, gone.test.example is still quarantined.$" "$out" "a restore"
 says "^Agents that are quarantined now: gone.test.example. Paused: none.$" "$out" "a restore"
-says "^Then start the server: sudo systemctl start upkeep-server$" "$out" "a restore"
+says "^Then start the server: sudo systemctl enable --now upkeep-server$" "$out" "a restore"
 [ -z "$(on find /var/lib/upkeep-server -name 'upkeep.db.*' ! -path "$kept")" ] || fail "a restore left something: $(on ls -la /var/lib/upkeep-server)"
 [ -z "$(on find /var/lib/upkeep-server ! -user upkeep-server)" ] || fail "root owns files in the server's directory: $(on ls -la /var/lib/upkeep-server)"
 # Root takes only a file that nobody else can swap, and whoever has the server's user gets nothing of root's.

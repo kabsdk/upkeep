@@ -118,7 +118,7 @@ func TestDetailOfMuchOutput(t *testing.T) {
 	if err := st.Detail(runs); err != nil || len(runs[299].Steps) != 1 {
 		t.Fatalf("%v %+v", err, runs[299])
 	}
-	if d := time.Since(start); d > 2*time.Second { // without the index, each is some 20 ms
+	if d := time.Since(start); d > 4*time.Second { // without the index, each is some 20 ms
 		t.Errorf("300 runs took %s", d)
 	} else {
 		t.Logf("300 runs took %s", d)

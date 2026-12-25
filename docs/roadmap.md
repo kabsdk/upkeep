@@ -78,6 +78,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 42 | The key and the list | Each machine makes one key, and `/etc/upkeep/machines` says whose keys count: `key` and `add` on both sides, and what `check-config` says about them (decision 81) |
 | 43 | No certificates | The connection and the lease messages go by those keys, `upkeep-connect` has none, and whoever is put out is out on the spot. `upkeep-ca`, the CA and its CRL are gone (decision 82) |
 | 44 | Old keys stay out | The server remembers which keys its agents have had. A quarantine puts them out, and its end shows the one that it lets in. Each change of the list of machines is in Activity (decision 83) |
+| 45 | A shorter start | *Getting started* takes two machines and 19 commands. What went from it is in the chapters that it leads to, and the chapter on keys begins with a table of what to do when |
 
 ## Found on 21 December 2026
 

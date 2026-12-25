@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/guidetest"
 	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/server"
 	"github.com/kabsdk/upkeep/internal/setup"
@@ -135,6 +136,55 @@ func TestCheckConfigFiles(t *testing.T) {
 	}
 }
 
+// Getting started shows what check-config says of the server's config, before there is an agent. A token's lines go where the guide has them.
+func TestGuideCheckConfig(t *testing.T) {
+	dir, m := newServer(t, "")
+	written, printed, _ := guidetest.Console(t, "first-server-config")
+	const etc = "/etc/upkeep/"
+	config := written[etc+"server.yaml"]
+	if config.Mode != "0644" {
+		t.Errorf("its mode is %s", config.Mode)
+	}
+	k, err := keys.New(keys.Server, "upkeep01.infra.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := k.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string][]byte{m.Config: []byte(config.Text), m.ServerKey: key} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.Remove(m.List)
+	check := func() string {
+		t.Helper()
+		var both bytes.Buffer
+		if code := checkConfig(m.Config, m.Files, nil, &both, &both); code != 0 {
+			t.Fatalf("exit %d\n%s", code, &both)
+		}
+		return strings.ReplaceAll(both.String(), dir+"/", etc)
+	}
+	shown, _, _ := strings.Cut(printed["sudo upkeep-server check-config && sudo systemctl enable --now upkeep-server"], "Created symlink")
+	want := regexp.MustCompile(`(?m)^  metrics off; .*\n`).ReplaceAllString(shown, "")
+	if says := check(); says != want || want == shown {
+		t.Errorf("it says\n%s\nand the guide has\n%s", says, shown)
+	}
+
+	section := guidetest.Section(t, "token")
+	_, lines, _ := strings.Cut(section, "<pre><code>people:\n")
+	lines, _, _ = strings.Cut(lines, "</code></pre>")
+	lines = "people:\n" + strings.Replace(lines, "0f3b9c… (64 characters)", strings.Repeat("0f3b9c12", 8), 1)
+	if err := os.WriteFile(m.Config, []byte(config.Text+lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if says, want := check(), "  people  on :9443, 1 token\n"; !strings.Contains(says, want) || !strings.Contains(section, strings.TrimSpace(want)) {
+		t.Errorf("with a token it says\n%s", says)
+	}
+}
+
 // newServer is a server's machine in a directory of its own, with its key, one agent in its list, and more in its config, where DIR is that
 // directory. It is this machine until the test ends.
 func newServer(t *testing.T, more string) (string, setup.Machine) {
@@ -177,7 +227,7 @@ func TestCheckConfigSignIn(t *testing.T) {
 	os.WriteFile(filepath.Join(private, "sign-in.secret"), []byte("s3cret\n"), 0o600)
 	cfg, files := m.Config, m.Files
 	var stdout, stderr bytes.Buffer
-	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :9443, 1 tokens\n"+
+	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :9443, 1 token\n"+
 		"  page    sign-in with https://auth.example.com, at https://upkeep.example.com; it can only look, as there is no people.sign_in.second_factor\n") ||
 		!strings.Contains(stderr.String(), "people.tokens: old expired on 2001-01-01") {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
@@ -523,13 +573,13 @@ func TestBackupCommand(t *testing.T) {
 	out, _ := do(0, "", "restore", file)
 	said := regexp.MustCompile(`What was there before is (` + regexp.QuoteMeta(filepath.Join(dataDir, "upkeep.db.old-")) + `\d{8}-\d{6}), 1 MB\. To put that back: sudo upkeep-server restore (\S+)\n` +
 		`Nothing else deletes it\. Once you don't need it any more: sudo rm (\S+)\n`).FindStringSubmatch(out)
-	if said == nil || said[2] != said[1] || said[3] != said[1] || strings.Contains(out, "Earlier restores") || !strings.Contains(out, "systemctl start upkeep-server") {
+	if said == nil || said[2] != said[1] || said[3] != said[1] || strings.Contains(out, "Earlier restores") || !strings.Contains(out, "systemctl enable --now upkeep-server") {
 		t.Fatalf("restore says %q", out)
 	}
 	if out, _ := do(0, "", "restore", said[1]); !strings.Contains(out, "\nEarlier restores kept these, 1 MB in all: "+said[1]+"\n") {
 		t.Errorf("the next restore says %q", out)
 	}
-	if out, _ := do(0, string(good), "restore", "-"); !strings.HasSuffix(out, "\nThen start the server: sudo systemctl start upkeep-server\n") ||
+	if out, _ := do(0, string(good), "restore", "-"); !strings.HasSuffix(out, "\nThen start the server: sudo systemctl enable --now upkeep-server\n") ||
 		!strings.Contains(out, "\nThe copy has no schedules.\nAgents that are quarantined now: none. Paused: none.\n") {
 		t.Errorf("restore says %q", out)
 	}

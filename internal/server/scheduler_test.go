@@ -414,6 +414,9 @@ func TestLost(t *testing.T) {
 		time.Sleep(4 * time.Minute)
 		w.expect("c", 1, "c running, a waiting, b waiting")
 		set("c.example.com", false)
+		f.mu.Lock()
+		delete(f.k.configs, "c.example.com") // it leaves the server's list, and its boot_timeout still counts
+		f.mu.Unlock()
 		time.Sleep(5*time.Minute + lookAgain)
 		r := w.expect("c", 1, "c lost, a skipped, b skipped")
 		if !strings.Contains(r.Agents[0].Note, "longer than its boot_timeout of 5m0s, while it ran patch-1") {

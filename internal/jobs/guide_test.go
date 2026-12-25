@@ -149,8 +149,15 @@ func TestGuideJobs(t *testing.T) {
 func written(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	for _, m := range regexp.MustCompile(`(?s)sudo tee (/\S+) >/dev/null <<'EOF'\n(.*?\n)EOF\n`).FindAllStringSubmatch(guidetest.Shown(guidetest.Section(t, "first-agent-config"))+"\n", -1) {
-		files[m[1]] = m[2]
+	all, _, _ := guidetest.Console(t, "first-agent-config")
+	for path, f := range all {
+		mode := "0640"
+		if strings.HasPrefix(f.Text, "#!") {
+			mode = "0755"
+		}
+		if files[path] = f.Text; f.Mode != mode {
+			t.Errorf("%s has mode %s", path, f.Mode)
+		}
 	}
 	if len(files) != 3 {
 		t.Fatalf("it has %d files: %q", len(files), slices.Sorted(maps.Keys(files)))
@@ -165,7 +172,7 @@ func TestGuideFirstConfig(t *testing.T) {
 	}
 	r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
 	for _, p := range slices.Concat(r.Problems, r.Warnings) {
-		if strings.HasPrefix(p.Field, "jobs") { // the certificates come in the next step
+		if strings.HasPrefix(p.Field, "jobs") { // the keys come in the next step
 			t.Errorf("%s: %s", p.Field, p.Msg)
 		}
 	}

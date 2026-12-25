@@ -67,12 +67,12 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := strings.Fields(`
-		after-a-boot agent agent-status api api-examples apply apply-server audit-log backup bad-night browser-certificate by-hand certificates
-		check-config commands config contract early exit-codes facts failed-night failures find-by-fact first-agent
+		after-a-boot agent agent-status api api-examples apply apply-server audit-log backup bad-night browser-certificate by-hand by-program certificates
+		check-config commands config contract copied early exit-codes facts failed-night failures find-by-fact first-agent
 		first-agent-config first-ca first-need first-next first-packages first-run first-script first-server first-server-config
 		first-token first-upkeepctl freezes from-0-1-0 getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
-		journal keep-journal kept keys last-change lease-rules machine machine-broken-into machines meanwhile metrics need new-schedule normal-night older
-		one-at-a-time other-system packages page parts patching pause-until pem port-443 reboots rebuilt recover reference remote-limit replace-ca restore restored
+		journal keep-journal kept keys last-change lease-rules machine machine-broken-into machines meanwhile metrics move-server need new-schedule normal-night older
+		one-at-a-time other-system packages page parts patching pause-until pem port-443 reboots rebuilt recover reference remote-limit rename replace-ca restore restored
 		results retire retry revoke roles root-on-the-server running safe schedules second-factor security server server-agent server-broken-into
 		server-config server-crl server-zone setup sign-in spare-key stable states status steps three-steps token top units upgrades upkeepctl using
 		waysin what who wont words`)
@@ -84,6 +84,25 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 	for _, m := range regexp.MustCompile(` id="([^"]+)"`).FindAllStringSubmatch(string(guide), -1) {
 		if !slices.Contains(ids, m[1]) {
 			t.Errorf("website/index.html has a new place, %s: put it into this test's list, so that it stays", m[1])
+		}
+	}
+}
+
+// What Getting started calls step 5 is a link to the section with that number.
+func TestGuideCountsItsSteps(t *testing.T) {
+	b, err := os.ReadFile("../../website/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := regexp.MustCompile(`<a href="#([^"]+)">step (\d+)</a>`)
+	for _, m := range links.FindAllStringSubmatch(string(b), -1) {
+		if h := regexp.MustCompile(`<h3[^>]*>`).Split(guidetest.Section(t, m[1]), 2); len(h) < 2 || !strings.HasPrefix(h[1], m[2]+". ") {
+			t.Errorf("step %s isn't %s", m[2], m[1])
+		}
+	}
+	for _, id := range []string{"first-need", "first-packages", "first-server-config", "first-agent-config", "first-agent", "first-run", "first-next"} {
+		if m := regexp.MustCompile(`\bsteps? \d`).FindString(links.ReplaceAllString(guidetest.Section(t, id), "")); m != "" {
+			t.Errorf("%s: %s has no link", id, m)
 		}
 	}
 }
@@ -132,7 +151,7 @@ func TestDocsNameThePorts(t *testing.T) {
 		"docs/architecture.md": {"listens, on " + agents + " and " + people, `  listen: ":` + people + `"`, "    url: https://upkeep.example.com:" + people + " "},
 		"docs/decisions.md":    {"| Agent port, " + agents + " |", "| People port, " + people + " |"},
 		"website/index.html": {"listens, on " + agents + " for the agents and on " + people + " for people", "the agent port, " + agents + ", for agents alone, and the people port, " + people + ",",
-			"  server  upkeep01.infra.example.com, on :" + agents + "\n", "  people  on :" + people + ", 1 tokens\n", "$ echo https://upkeep01.infra.example.com:" + people + " sha256//",
+			"  server  upkeep01.infra.example.com, on :" + agents + "\n", "<code>https://upkeep01.infra.example.com:" + people + " sha256//",
 			// Without one of these, nginx doesn't reach the server, takes any certificate, or holds back the output.
 			"    proxy_pass https://127.0.0.1:" + people + ";\n    proxy_ssl_protocols TLSv1.3;\n    proxy_ssl_verify on;\n", "    proxy_ssl_trusted_certificate /etc/upkeep/server.pem;\n", "    proxy_buffering off;\n",
 			"<code>listen</code></td><td>:" + agents + "</td>", "<code>people.listen</code></td><td>:" + people + "</td>", "    url: https://upkeep.example.com:" + people + "\n"},

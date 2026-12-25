@@ -1005,7 +1005,7 @@ func (s *scheduler) ask(g *going, i int, agent string) {
 // lost: it may not be back from its reboot, or it may be cut off, and the server can't tell which (decision 44).
 func (s *scheduler) watch(g *going, i int, turn Turn) {
 	var away time.Time
-	agent := turn.Agent
+	agent, bt := turn.Agent, 15*time.Minute // the last one that the server knew, also once the agent has left the list
 	for {
 		run := turn.Run
 		woken, done := s.f.wait(agent, run)
@@ -1025,7 +1025,6 @@ func (s *scheduler) watch(g *going, i int, turn Turn) {
 			return
 		}
 		now := s.now()
-		bt := 15 * time.Minute
 		if c := s.f.view().configs[agent]; c != nil {
 			bt = time.Duration(c.BootTimeout)
 		}

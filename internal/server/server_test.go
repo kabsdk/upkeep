@@ -301,7 +301,7 @@ func (w *world) opened(name string, was *session) {
 	w.t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if now := w.session(name); now != nil && now != was {
+		if now := w.session(name); now != nil && now != was && w.srv.wasHere(name) {
 			return
 		}
 		if time.Now().After(deadline) {

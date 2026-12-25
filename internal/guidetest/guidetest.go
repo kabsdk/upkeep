@@ -37,6 +37,35 @@ var tag = regexp.MustCompile(`<[^>]*>`)
 // Shown is HTML as a reader sees it.
 func Shown(s string) string { return html.UnescapeString(tag.ReplaceAllString(s, "")) }
 
+// File is what the guide has a reader write into a file.
+type File struct{ Mode, Text string }
+
+var (
+	block   = regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`)
+	prompt  = regexp.MustCompile(`(?m)^[a-z0-9]*\$ `)
+	written = regexp.MustCompile(`(?s)^sudo install (?:-D )?-m (0\d{3}) /dev/stdin (/\S+) <<'EOF'\n(.*?\n)EOF`)
+)
+
+// Console is what a reader does at a prompt in some sections of the guide: the files that are written, what each command prints, and the
+// commands in their order.
+func Console(t testing.TB, ids ...string) (files map[string]File, printed map[string]string, order []string) {
+	t.Helper()
+	files, printed = map[string]File{}, map[string]string{}
+	for _, id := range ids {
+		for _, b := range block.FindAllStringSubmatch(Section(t, id), -1) {
+			for _, one := range prompt.Split(Shown(b[1])+"\n", -1)[1:] {
+				if w := written.FindStringSubmatch(one); w != nil {
+					files[w[2]] = File{w[1], w[3]}
+				} else {
+					command, out, _ := strings.Cut(one, "\n")
+					printed[command], order = out, append(order, command)
+				}
+			}
+		}
+	}
+	return files, printed, order
+}
+
 var (
 	tableRow  = regexp.MustCompile(`(?s)<tr>(.*?)</tr>`)
 	tableCell = regexp.MustCompile(`(?s)<t[hd]>(.*?)</t[hd]>`)

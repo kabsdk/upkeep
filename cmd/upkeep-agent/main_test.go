@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/guidetest"
 	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
@@ -145,6 +146,41 @@ func TestCheckConfigHash(t *testing.T) {
 		if got := hash(list, installed); got == both {
 			t.Errorf("%s: the same hash", what)
 		}
+	}
+
+	// It takes either key of a server that has two lines: a spare one, or one that somebody put there.
+	server := func(of byte) string { return fmt.Sprintf("server patch01.infra.example.com %s\n", keys.Hash{of}) }
+	for list, want := range map[string]string{server(1): ":8443\n", server(1) + server(2): ":8443, known by 2 keys\n"} {
+		hash(list+line(two, 2), func(out, errs *bytes.Buffer) int {
+			code := installed(out, errs)
+			if !strings.Contains(out.String(), "  server  patch01.infra.example.com at patch01.infra.example.com"+want) {
+				t.Errorf("no %q in %s", want, out)
+			}
+			return code
+		})
+	}
+}
+
+// Getting started shows what check-config says of the config that it has the reader write.
+func TestGuideCheckConfig(t *testing.T) {
+	dir, files := machine(t)
+	written, printed, _ := guidetest.Console(t, "first-agent-config", "first-agent")
+	const etc, scripts = "/etc/upkeep/agent.yaml", "/usr/libexec/upkeep"
+	for path := range written {
+		if name, ok := strings.CutPrefix(path, scripts); ok { // without its text, whose bash belongs to another user than the test's
+			if err := os.WriteFile(dir+name, []byte("x\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	path := writeConfig(t, dir, strings.ReplaceAll(written[etc].Text, scripts, dir))
+	var out, errs bytes.Buffer
+	if code := checkConfig(path, files, noLeases, &out, &errs); code != 0 || errs.Len() > 0 {
+		t.Fatalf("exit %d\n%s%s", code, &out, &errs)
+	}
+	shown := printed["sudo upkeep check-config && sudo systemctl enable --now upkeep-agent"]
+	if want, _, ok := strings.Cut(shown, "  metrics off; "); !ok || strings.ReplaceAll(out.String(), path, etc) != want {
+		t.Errorf("it says\n%s\nand the guide has\n%s", &out, shown)
 	}
 }
 

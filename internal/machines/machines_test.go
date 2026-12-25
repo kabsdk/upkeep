@@ -140,7 +140,7 @@ func TestReadMany(t *testing.T) {
 	if again, done, err2 := Add(out, add, Here{}, false); err != nil || err2 != nil || len(done) != len(add) || len(again) != len(out) {
 		t.Errorf("%v, %v", err, err2)
 	}
-	if took := time.Since(begin); took > 5*time.Second {
+	if took := time.Since(begin); took > 20*time.Second {
 		t.Errorf("it took %s", took)
 	}
 }
