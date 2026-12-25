@@ -121,6 +121,7 @@ func TestPostinstallGivesTheRight(t *testing.T) {
 		{"the right by a unit of its own", "exit 3", own, "", true, true, false},
 		{"such a port, and a link to nowhere", "exit 1", packaged, "->", true, false, false},
 		{"such a port, and the file can't be written", "exit 1", packaged, "no folder", true, false, true},
+		{"such a port, and a full disk", "exit 1", packaged, "full", true, false, true},
 		{"it can't tell", "exit 2", packaged, "", true, false, true},
 		{"it can't be run", "exit 126", packaged, "", true, false, true},
 		{"it isn't there", "exit 127", own, "", true, false, true},
@@ -149,9 +150,13 @@ func TestPostinstallGivesTheRight(t *testing.T) {
 			want := ""
 			switch c.there {
 			case "":
-			case "->":
+			case "->", "full":
 				os.MkdirAll(filepath.Dir(right), 0o755)
-				if err := os.Symlink(filepath.Join(dir, "nowhere"), right); err != nil {
+				from, to := right, filepath.Join(dir, "nowhere")
+				if c.there == "full" {
+					from, to = right+".new", "/dev/full"
+				}
+				if err := os.Symlink(to, from); err != nil {
 					t.Fatal(err)
 				}
 			case "no folder":
@@ -171,6 +176,9 @@ func TestPostinstallGivesTheRight(t *testing.T) {
 			}
 			if got, _ := os.ReadFile(right); string(got) != want {
 				t.Errorf("port.conf is %q, not %q\n%s", got, want, out)
+			}
+			if _, err := os.Lstat(right + ".new"); err == nil {
+				t.Errorf("port.conf.new is still there\n%s", out)
 			}
 			if said := strings.Contains(string(out), "The server keeps it by"); said != c.given {
 				t.Errorf("it says that the server keeps the right: %v\n%s", said, out)

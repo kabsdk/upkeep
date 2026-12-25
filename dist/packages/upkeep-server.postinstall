@@ -43,10 +43,12 @@ if [ -e $had ]; then
 	esac
 	if [ -n "$give" ] && [ ! -e "$right" ] && [ ! -L "$right" ]; then
 		umask 022
-		if mkdir -p "${right%/*}" && printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n' >"$right"; then
+		if mkdir -p "${right%/*}" && printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n' >"$right.new" &&
+			mv -f "$right.new" "$right"; then # half a file would count as the owner's at the next install
 			echo "upkeep-server: server.yaml has a port below 1024, which the package's unit gives no right to any more. The server keeps it by $right: https://kabsdk.github.io/upkeep/#port-443"
 			systemctl daemon-reload || :
 		else
+			rm -f "$right.new"
 			had=
 		fi
 	fi
