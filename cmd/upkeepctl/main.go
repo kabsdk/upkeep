@@ -84,7 +84,7 @@ const usage = `Usage:
   upkeepctl version
 
 Where the server is, and how upkeepctl knows it:
-  UPKEEP_SERVER       https://upkeep01.infra.example.com, or https://host:port (default: what ~/.config/upkeep/server says)
+  UPKEEP_SERVER       https://upkeep01.infra.example.com:9443 (default: what ~/.config/upkeep/server says)
   UPKEEP_CA           the CA's certificate, to check the server's (default ~/.config/upkeep/ca.pem; without
                       it, the system's CAs check it, as for a server with people.tls). A crl.pem beside it, the
                       CA's too, says which certificates were revoked
@@ -330,7 +330,10 @@ func connect(base string) (*client, error) {
 	}
 	base = strings.TrimRight(base, "/")
 	if u, err := url.Parse(base); base == "" || err != nil || u.Scheme != "https" || u.Host == "" {
-		return nil, errors.New("UPKEEP_SERVER, or ~/.config/upkeep/server, isn't the server's address, such as https://upkeep01.infra.example.com")
+		return nil, errors.New("UPKEEP_SERVER, or ~/.config/upkeep/server, isn't the server's address, such as https://upkeep01.infra.example.com:9443")
+	}
+	if u, _ := url.Parse(base); u.User != nil { // not shown: there may be a password in it
+		return nil, errors.New("UPKEEP_SERVER, or ~/.config/upkeep/server, has a user in the server's address: upkeepctl shows who it is with a sign-in or a token")
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	ca := os.Getenv("UPKEEP_CA")
@@ -432,7 +435,7 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, c.unknownCA(err)
+		return nil, c.noAnswer(err)
 	}
 	if resp.StatusCode >= 300 {
 		defer resp.Body.Close()
@@ -461,6 +464,16 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 		return nil, errors.New(e.Error)
 	}
 	return resp, nil
+}
+
+// noAnswer says what to do about a certificate that isn't from the CA that this uses, and about an address without a port.
+func (c *client) noAnswer(err error) error {
+	err = c.unknownCA(err)
+	dial, name := (*net.OpError)(nil), (*net.DNSError)(nil)
+	if u, perr := url.Parse(c.base); perr == nil && u.Port() == "" && errors.As(err, &dial) && dial.Op == "dial" && !errors.As(err, &name) {
+		return fmt.Errorf("%w. %s has no port, which means 443: the Upkeep server is on 9443 unless people.listen in server.yaml says otherwise", err, c.base)
+	}
+	return err
 }
 
 // unknownCA says what to do about a certificate that isn't from the CA that this uses. The CA alone checks the server, so that no

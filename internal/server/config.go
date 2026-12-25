@@ -48,7 +48,7 @@ type Config struct {
 // People is the port for people: HTTPS with the server's certificate, an API token for each program that uses it, and
 // the page, which people sign in to with OIDC.
 type People struct {
-	Listen string `yaml:"listen"` // host:port; ":443" unless it says otherwise
+	Listen string `yaml:"listen"` // host:port; ":9443" unless it says otherwise (decision 78)
 	// A certificate that browsers can check, such as one from the organisation's own web CA, and its key. Without it, the
 	// port has the server's certificate, which only programs given the Upkeep CA, such as upkeepctl, can check.
 	TLS    *PeopleTLS `yaml:"tls"`
@@ -206,14 +206,27 @@ func Check(cfg *Config, f agentconfig.Files) (problems, warnings []string, until
 			}
 		}
 	}
-	if p := cfg.People; p != nil && p.SignIn != nil {
-		_, mine, _ := net.SplitHostPort(p.Listen)
-		if u, err := url.Parse(p.SignIn.URL); err == nil && cmp.Or(u.Port(), "443") != mine {
-			warnings = append(warnings, fmt.Sprintf("people.sign_in.url's port is %s, and people.listen's %s: browsers sent there find "+
-				"nothing, unless a proxy in front has the page there", cmp.Or(u.Port(), "443"), mine))
+	if p := cfg.People; p != nil {
+		if elsewhere := p.PageElsewhere(); elsewhere != "" {
+			warnings = append(warnings, elsewhere)
 		}
 	}
 	return problems, warnings, until
+}
+
+// PageElsewhere is a warning if people.sign_in.url leads to another port than the page's, and nothing says that a proxy has it there.
+func (p *People) PageElsewhere() string {
+	if p.SignIn == nil {
+		return ""
+	}
+	host, mine, _ := net.SplitHostPort(p.Listen)
+	u, err := url.Parse(p.SignIn.URL)
+	// On this machine alone, only a proxy can have the page at the URL.
+	if err != nil || cmp.Or(u.Port(), "443") == mine || net.ParseIP(host).IsLoopback() {
+		return ""
+	}
+	return fmt.Sprintf("people.sign_in.url's port is %s, and the server has the page on %s: browsers find nothing there, unless a proxy in front leads to it",
+		cmp.Or(u.Port(), "443"), mine)
 }
 
 // ParseConfig reads a config as strictly as the agent reads its own: an unknown or duplicate key, a second document, an
@@ -301,7 +314,7 @@ func (c *Config) defaults() {
 		}
 	}
 	if c.People != nil && c.People.Listen == "" {
-		c.People.Listen = ":443"
+		c.People.Listen = ":9443"
 	}
 	if c.People != nil && c.People.SignIn != nil {
 		in := c.People.SignIn
@@ -333,9 +346,9 @@ func (c *Config) check() []string {
 	}
 	listen("listen", c.Listen, ":8443")
 	if p := c.People; p != nil {
-		listen("people.listen", p.Listen, ":443")
+		listen("people.listen", p.Listen, ":9443")
 		if p.Listen == c.Listen {
-			problem("people.listen", "%s is where the agents connect; people have a port of their own (decision 19)", p.Listen)
+			problem("people.listen", "%s is where the agents connect; people have a port of their own, :9443 unless this says otherwise (decision 19)", p.Listen)
 		}
 		names, sums := map[string]bool{}, map[string]bool{}
 		for i, t := range p.Tokens {

@@ -101,6 +101,95 @@ func TestPostinstallShowsTheLogAsItIs(t *testing.T) {
 	}
 }
 
+// Which answer of "upkeep-server ports" gives the server the right to a port below 1024. No answer, as when it is killed, gives nothing,
+// and the package asks again at the next install.
+func TestPostinstallGivesTheRight(t *testing.T) {
+	need(t, "dash")
+	const packaged, own = "/usr/lib/systemd/system/upkeep-server.service", "/etc/systemd/system/upkeep-server.service"
+	const file = "[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n"
+	for _, c := range []struct {
+		name, ports, unit, there string
+		had, given, asksAgain    bool
+	}{
+		{"no such port", "exit 0", packaged, "", true, false, false},
+		{"no such port, and a unit of its own", "exit 0", own, "", true, false, false},
+		{"such a port", "exit 1", packaged, "", true, true, false},
+		{"such a port, and a unit of its own", "exit 1", own, "", true, true, false},
+		{"such a port, but it never had the right", "exit 1", packaged, "", false, false, false},
+		{"such a port, and a file of the owner's", "exit 1", packaged, "theirs", true, false, false},
+		{"the right by a file under another name", "exit 3", packaged, "", true, false, false},
+		{"the right by a unit of its own", "exit 3", own, "", true, true, false},
+		{"such a port, and a link to nowhere", "exit 1", packaged, "->", true, false, false},
+		{"such a port, and the file can't be written", "exit 1", packaged, "no folder", true, false, true},
+		{"such a port, and a full disk", "exit 1", packaged, "full", true, false, true},
+		{"it can't tell", "exit 2", packaged, "", true, false, true},
+		{"it can't be run", "exit 126", packaged, "", true, false, true},
+		{"it isn't there", "exit 127", own, "", true, false, true},
+		{"it is killed", "kill -9 $$", packaged, "", true, false, true},
+		{"it is told to end", "kill $$", own, "", true, false, true},
+		{"another code", "exit 13", packaged, "", true, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin, etc, mark := filepath.Join(dir, "bin"), filepath.Join(dir, "etc"), filepath.Join(dir, "lib/upkeep-server.had-ports")
+			script := read(t, "dist/packages/upkeep-server.postinstall")
+			for from, to := range map[string]string{"/etc/systemd/system/$unit.d/": etc + "/$unit.d/", "/var/lib/": dir + "/lib/", "[ -d /run/systemd/system ]": "[ -d / ]"} {
+				if strings.Count(script, from) != 1 {
+					t.Fatalf("%s is in the script %d times", from, strings.Count(script, from))
+				}
+				script = strings.Replace(script, from, to, 1)
+			}
+			write(t, filepath.Join(dir, "script"), script, 0o644)
+			write(t, filepath.Join(bin, "systemd-sysusers"), "#!/bin/sh\n", 0o755)
+			write(t, filepath.Join(bin, "upkeep-server"), "#!/bin/sh\n[ \"$1\" = ports ] || exit 9\n"+c.ports+"\n", 0o755)
+			write(t, filepath.Join(bin, "systemctl"), "#!/bin/sh\ncase \"$*\" in\n*FragmentPath*) echo "+c.unit+" ;;\nis-active*) exit 3 ;;\nesac\n", 0o755)
+			right := filepath.Join(etc, "upkeep-server.service.d/port.conf")
+			if c.had {
+				write(t, mark, "", 0o644)
+			}
+			want := ""
+			switch c.there {
+			case "":
+			case "->", "full":
+				os.MkdirAll(filepath.Dir(right), 0o755)
+				from, to := right, filepath.Join(dir, "nowhere")
+				if c.there == "full" {
+					from, to = right+".new", "/dev/full"
+				}
+				if err := os.Symlink(to, from); err != nil {
+					t.Fatal(err)
+				}
+			case "no folder":
+				write(t, filepath.Dir(right), "", 0o644)
+			default:
+				write(t, right, c.there, 0o644)
+				want = c.there
+			}
+			cmd := exec.Command("dash", filepath.Join(dir, "script"))
+			cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			if c.given {
+				want = file
+			}
+			if got, _ := os.ReadFile(right); string(got) != want {
+				t.Errorf("port.conf is %q, not %q\n%s", got, want, out)
+			}
+			if _, err := os.Lstat(right + ".new"); err == nil {
+				t.Errorf("port.conf.new is still there\n%s", out)
+			}
+			if said := strings.Contains(string(out), "The server keeps it by"); said != c.given {
+				t.Errorf("it says that the server keeps the right: %v\n%s", said, out)
+			}
+			if _, err := os.Stat(mark); (err == nil) != c.asksAgain {
+				t.Errorf("it asks again at the next install: %v, not %v", err == nil, c.asksAgain)
+			}
+		})
+	}
+}
+
 // The version says -dirty when a build has something in it that isn't in the commit, or the build doesn't use that.
 func TestVersionCoversAllThatIsCompiled(t *testing.T) {
 	need(t, "git", "make", "bash")

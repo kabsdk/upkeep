@@ -69,7 +69,8 @@ ubuntu* | debian*)
 	;;
 esac
 printf 'FROM %s\nRUN %s\nSTOPSIGNAL SIGRTMIN+3\nCMD ["/sbin/init"]\n' "$base" "$image" | docker build -q -t "$tag" - >/dev/null
-docker run -d --name "$name" --hostname upkeep.test.example --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock "$tag" >/dev/null
+# Docker lets every user of a container open any port.
+docker run -d --name "$name" --hostname upkeep.test.example --sysctl net.ipv4.ip_unprivileged_port_start=1024 --privileged --cgroupns=private --tmpfs /run --tmpfs /run/lock "$tag" >/dev/null
 booted
 for v in 0.0.1 0.0.2; do docker cp -q "$work/$v" "$name:/packages-$v"; done
 on chown -R root:root /packages-0.0.1 /packages-0.0.2
@@ -211,10 +212,11 @@ until_ok "the agent didn't connect to the new server" 30 status_says '^Server:  
 
 # The people port, with a token that may quarantine.
 out=$(on upkeepctl token test --role admin --expires 2999-01-01 --out /root/token) || fail "no token: $out"
-{ printf 'people:\n  listen: ":8444"\n  tokens:\n'; sed -n '/^    - name:/,$p' <<<"$out"; } |
+{ printf 'people:\n  tokens:\n'; sed -n '/^    - name:/,$p' <<<"$out"; } |
 	docker exec -i "$name" sh -c 'cat >>/etc/upkeep/server.yaml'
 on systemctl restart upkeep-server || fail "the server doesn't start with a people port: $(on journalctl -u upkeep-server --no-pager -n 5)"
-ctl() { docker exec -e UPKEEP_SERVER="https://$host:8444" -e UPKEEP_CA=/etc/upkeep/tls/ca.pem -e UPKEEP_TOKEN_FILE=/root/token "$name" upkeepctl "$@"; }
+port=:9443
+ctl() { docker exec -e UPKEEP_SERVER="https://$host$port" -e UPKEEP_CA=/etc/upkeep/tls/ca.pem -e UPKEEP_TOKEN_FILE=/root/token "$name" upkeepctl "$@"; }
 until_ok "the people port doesn't answer" 30 ctl agents
 until_ok "the agent didn't connect to the server with a people port" 30 status_says '^Server:   connected since '
 
@@ -374,6 +376,75 @@ on sh -ec 'cp -p /root/agent.json /var/lib/upkeep/; mv /root/server.pem /etc/upk
 until_ok "the agent doesn't come back once it is repaired" 60 status_says '^Server:   connected since '
 ok "why a service can't run is said, and it comes back once that is repaired"
 
+# The people port on 443, as the guide gives the server the right to it, and without that.
+guide=$(sed -n '/ id="port-443"/,/<\/div>/p' website/index.html | sed -n '/^<pre><code>upkeep01\$ /,/<\/code>/p' | sed 's/<[^>]*>//g; s/^upkeep01\$ //; s/&lt;/</g; s/&gt;/>/g')
+right=/etc/systemd/system/upkeep-server.service.d/port.conf
+rights() { on sh -c "sed -n 's/^CapBnd:.//p' /proc/$(pid upkeep-server)/status"; }
+listen() { on sh -ec "sed -i '/^  listen:/d; s/^people:/&\n  listen: \"$1\"/' /etc/upkeep/server.yaml"; }
+[ "$(on sh -c "grep -c '^Cap.*:.*[1-9a-f]' /proc/$(pid upkeep-server)/status")" = 0 ] || fail "the server has a right that it doesn't need"
+listen :443
+if out=$(on upkeep-server check-config 2>&1); then fail "check-config takes a port that the server may not open: $out"; fi
+says "people.listen: upkeep-server.service has no right to open :443" "$out" "check-config"
+out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "a port that it may not open fails the package: $out"
+says "upkeep-server: the server doesn't run" "$out" "with port 443 and no right to it"
+says "people.listen: upkeep-server.service has no right to open :443" "$out" "with port 443 and no right to it"
+on test ! -e $right || fail "the package gives a right that the server didn't have"
+port=
+if out=$(ctl agents 2>&1); then fail "it runs on port 443 without a right to it"; fi
+says "https://$host has no port, which means 443: the Upkeep server is on 9443 unless people.listen" "$out" "upkeepctl without a port"
+for lines in AmbientCapabilities=CAP_NET_RAW AmbientCapabilities=CAP_NET_BIND_SERVICE CapabilityBoundingSet=CAP_NET_BIND_SERVICE; do # another one, and halves of it
+	on sh -ec "mkdir -p ${right%/*}; printf '[Service]\n%s\nCapabilityBoundingSet=CAP_NET_RAW\n' $lines >$right; systemctl daemon-reload"
+	if out=$(on upkeep-server check-config 2>&1); then fail "check-config takes $lines for the right to port 443: $out"; fi
+done
+as_root "$guide" >/dev/null || fail "the guide's commands for port 443 fail: $guide"
+on upkeep-server check-config >/dev/null 2>&1 || fail "check-config after the guide's commands: $(on upkeep-server check-config 2>&1)"
+until_ok "the server doesn't come back once it has the right" 30 ctl agents
+[ "$(rights)" = 0000000000000400 ] || fail "the guide's commands give more than the one right: $(rights)"
+[ "$(on journalctl -u upkeep-server -o cat --no-pager | grep -c 'is up, for agents on :8443 and for people on :443')" -ge 1 ] || fail "the server's log doesn't say its ports"
+given=$(on cat $right)
+# 0.1.0's unit had that right: an upgrade leaves it to a server that is to use it, running or not, and says where the page is when it moves.
+as_before() { on sh -ec "rm $right; sed -i 's/^CapabilityBoundingSet=.*/AmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE/' /usr/lib/systemd/system/upkeep-server.service
+	systemctl daemon-reload; systemctl restart upkeep-server; ${1:-}"; [ "$(on systemctl show -p AmbientCapabilities --value upkeep-server)" = cap_net_bind_service ] || fail "the server's unit isn't as 0.1.0's was"; }
+without_after=(rpm -U --force --nopost)
+[ "$kind" = rpm ] || without_after=(dpkg --unpack)
+upgrade() { if [ "$kind:$1" = "deb:had an upgrade that was interrupted" ]; then on dpkg --configure -a; else on "${again[@]}" "$(file upkeep-server 0.0.2)"; fi; }
+own=/etc/systemd/system/upkeep-server.service
+for state in runs "is stopped" "has a unit of its own" "had a config that the new version refused" "had an upgrade that was interrupted"; do
+	case "$state" in
+	runs) as_before ;;
+	"is stopped") as_before "systemctl stop upkeep-server" ;;
+	"has a unit of its own") as_before "cp /usr/lib/systemd/system/upkeep-server.service $own; systemctl daemon-reload" ;;
+	"had a config that the new version refused")
+		as_before "cp -p /etc/upkeep/server.yaml /root/good-server; echo 'colour: red' >>/etc/upkeep/server.yaml"
+		out=$(upgrade "$state" 2>&1) || fail "an upgrade with a server.yaml that can't be used: $out"
+		on test ! -e $right || fail "the package gives a right without knowing that it is needed: $out"
+		on cp -p /root/good-server /etc/upkeep/server.yaml ;;
+	*) as_before; on "${without_after[@]}" "$(file upkeep-server 0.0.2)" >/dev/null 2>&1 || fail "an upgrade without its last script"
+		on sh -ec "systemctl daemon-reload; test -e /var/lib/upkeep-server.had-ports" || fail "after a boot the package doesn't know any more that the server had the right" ;;
+	esac
+	out=$(upgrade "$state" 2>&1) || fail "an upgrade with port 443, and the server $state: $out"
+	says "The server keeps it by $right" "$out" "an upgrade with port 443, and the server $state"
+	! grep "people reach it" <<<"$out" || fail "an upgrade that keeps port 443 says that the page moves"
+	[ "$(on cat $right)" = "$given" ] || fail "the package gives another right than the guide: $(on cat $right)"
+	[ "$state" != "has a unit of its own" ] || on sh -ec "rm $own; systemctl daemon-reload; systemctl restart upkeep-server" # as the package says
+	on systemctl start upkeep-server
+	until_ok "an upgrade took port 443 from a server that $state" 15 ctl agents
+	[ "$(rights)" = 0000000000000400 ] || fail "after the upgrade the server has other rights: $(rights)"
+	on test ! -e /var/lib/upkeep-server.had-ports || fail "the package leaves its mark"
+done
+out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "the next upgrade with port 443: $out"
+! grep "upkeep-server: " <<<"$out" || fail "the next upgrade says it again"
+as_before "sed -i '/^  listen:/d' /etc/upkeep/server.yaml"
+out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "an upgrade that moves the page: $out"
+says "upkeep-server: the server has no right to a port below 1024 any more, and people reach it on :9443" "$out" "an upgrade that moves the page"
+on test ! -e $right || fail "the package gives a right that nothing needs"
+out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "the upgrade after the page moved: $out"
+! grep "upkeep-server: " <<<"$out" || fail "the upgrade after the page moved says it again"
+port=:9443
+until_ok "the people port isn't 9443 again" 15 ctl agents
+until_ok "the agent isn't back" 60 status_says '^Server:   connected since '
+ok "the people port on 443 by the guide's commands, why it isn't without them, and an upgrade that keeps it or says that it moves"
+
 # 7. Not removed while a job's command runs. Then removed, and what the packages didn't bring stays. Installed again, the
 # agent knows its runs.
 docker exec -d "$name" upkeep run slow
@@ -387,7 +458,9 @@ if out=$(on "${remove[@]}" upkeep-agent 2>&1); then fail "the agent was removed 
 says "not removed, as a job's run hasn't ended" "$out" "removing it between two tries of a check"
 on touch /root/well
 until_ok "the job that waits didn't go on" 60 status_says '^waits  *#1  .*  succeeded'
+on touch /var/lib/upkeep-server.had-ports
 on "${remove[@]}" upkeep-agent upkeep-server >/dev/null 2>&1 || fail "removing them failed"
+! on test -e /var/lib/upkeep-server.had-ports || fail "a server that is installed later counts as having had the right to every port"
 for u in upkeep-agent upkeep-connect upkeep-server; do
 	[ "$(on systemctl is-active $u 2>&1 || true)" = inactive ] || fail "$u still runs"
 	! on pgrep -x "$u" >/dev/null || fail "$u still runs"

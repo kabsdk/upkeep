@@ -44,6 +44,7 @@ contents:
   - {src: monitoring/alerts.yml, dst: /usr/share/doc/upkeep-server/alerts.yml, file_info: {mode: 0644}}
   - {src: "${NOTICES}", expand: true, dst: /usr/share/doc/upkeep-server/copyright, file_info: {mode: 0644}}
 scripts:
+  preinstall: dist/packages/upkeep-server.preinstall
   postinstall: dist/packages/upkeep-server.postinstall
   preremove: dist/packages/upkeep-server.preremove
   postremove: dist/packages/postremove

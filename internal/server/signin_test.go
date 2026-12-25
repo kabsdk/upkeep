@@ -393,11 +393,22 @@ func TestPeopleCertificate(t *testing.T) {
 		t.Errorf("an expired people.tls: %v", err)
 	}
 	w.expectLog(`level=ERROR msg="people.tls.cert: it expired on`)
-	// The page's address at another port than people.listen's is a warning: a proxy in front may have it there.
+	// The page's address at another port than people.listen's is a warning: a proxy in front may have it there. On this machine alone
+	// there has to be one.
 	issue(10)
-	w.cfg.People.SignIn.URL = "https://upkeep.example.com:8444"
-	if _, warnings, _ := Check(w.cfg, w.files()); !strings.Contains(strings.Join(warnings, "\n"), "people.sign_in.url's port is 8444, and people.listen's 0") {
-		t.Errorf("warnings: %v", warnings)
+	for _, c := range []struct{ listen, url, want string }{
+		{":9443", "https://upkeep.example.com", "people.sign_in.url's port is 443, and the server has the page on 9443"},
+		{"192.0.2.10:9443", "https://upkeep.example.com:8444", "people.sign_in.url's port is 8444, and the server has the page on 9443"},
+		{":9443", "https://upkeep.example.com:9443", ""},
+		{":443", "https://upkeep.example.com", ""},
+		{"127.0.0.1:9443", "https://upkeep.example.com", ""},
+		{"[::1]:9443", "https://upkeep.example.com", ""},
+	} {
+		w.cfg.People.Listen, w.cfg.People.SignIn.URL = c.listen, c.url
+		_, warnings, _ := Check(w.cfg, w.files())
+		if got := strings.Join(warnings, "\n"); c.want == "" && strings.Contains(got, "people.sign_in.url") || !strings.Contains(got, c.want) {
+			t.Errorf("%s, and the page at %s: %q, want %q", c.listen, c.url, got, c.want)
+		}
 	}
 }
 

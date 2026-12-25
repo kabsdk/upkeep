@@ -120,7 +120,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#running">Running Upkeep</a>
       <ol><li><a href="#need">What you need</a></li><li><a href="#packages">The packages</a></li><li><a href="#server">The server</a></li><li><a href="#install">Installing an agent</a></li><li><a href="#server-agent">The server's machine as an agent</a></li><li><a href="#retire">Retiring a machine</a></li><li><a href="#upgrades">Upgrading, going back and removing</a></li><li><a href="#certificates">Certificates</a></li><li><a href="#backup">Backing up the server</a></li><li><a href="#metrics">Metrics and alerts</a></li><li><a href="#kept">Run history and output</a></li></ol></li>
     <li><a href="#security">Security and access</a>
-      <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Access methods</a></li><li><a href="#sign-in">Sign-in and roles</a></li><li><a href="#browser-certificate">A certificate for browsers</a></li><li><a href="#second-factor">A second factor for changes</a></li><li><a href="#token">API tokens</a></li><li><a href="#audit-log">The audit log</a></li></ol></li>
+      <ol><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">Access methods</a></li><li><a href="#sign-in">Sign-in and roles</a></li><li><a href="#browser-certificate">A certificate for browsers</a></li><li><a href="#port-443">The page on port 443</a></li><li><a href="#second-factor">A second factor for changes</a></li><li><a href="#token">API tokens</a></li><li><a href="#audit-log">The audit log</a></li></ol></li>
     <li><a href="#failures">When something fails</a>
       <ol><li><a href="#machine-broken-into">Somebody has broken into a machine</a></li><li><a href="#server-broken-into">Somebody has broken into the Upkeep server</a></li></ol></li>
     <li><a href="#reference">Reference</a>
@@ -140,7 +140,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <p>Upkeep runs the maintenance jobs that you define on each Linux machine, such as patching. You put machines that mustn't be down at the same time in a group. Its members go down one at a
       time, and the next one doesn't go down until the last has passed its checks.</p>
     <p class="warn">Upkeep is early. Nobody outside the project has reviewed its security yet, and settings may change until version 1: see <a href="#status">Status</a>.</p>
-    <p>Every machine runs an agent, which connects to one Upkeep server. No agent opens a port for that: the server listens, on 8443 for the agents and on 443 for people. Nobody has to
+    <p>Every machine runs an agent, which connects to one Upkeep server. No agent opens a port for that: the server listens, on 8443 for the agents and on 9443 for people. Nobody has to
       log in to a machine to patch it.</p>
     <p>Who decides what:</p>
     <ul>
@@ -233,7 +233,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Freeze</td><td>Whole days on which no schedule starts anything by itself, such as <a href="#pause-until">over Christmas</a>.</td></tr>
       <tr><td>Quarantine</td><td>The server refuses the agent, until an admin ends that. For a machine that <a href="#machine-broken-into">somebody may have broken into</a>.</td></tr>
       <tr><td>CRL</td><td>The CA's list of the certificates that it has revoked. Every machine has a copy.</td></tr>
-      <tr><td>Ports</td><td>The server has two: the agent port, 8443, for agents alone, and the people port, 443, for the page, the API and <code>upkeepctl</code>, once <code>server.yaml</code> has <code>people</code>. <a href="#metrics">Metrics</a> can have one on each machine.</td></tr>
+      <tr><td>Ports</td><td>The server has two: the agent port, 8443, for agents alone, and the people port, 9443, for the page, the API and <code>upkeepctl</code>, once <code>server.yaml</code> has <code>people</code>. <a href="#metrics">Metrics</a> can have one on each machine.</td></tr>
     </table></div>
   </div>
 
@@ -288,7 +288,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <li>A user on the two machines that you can reach with <code>ssh</code>, and that may use <code>sudo</code>.</li>
       <li>Names that are known, in DNS or in <code>/etc/hosts</code>: your own computer has to find both machines by their full names, and <code>app01</code> the server.</li>
       <li>Clocks that are right on all three.</li>
-      <li>Port 8443 on <code>upkeep01</code> open to <code>app01</code> alone, and port 443 to your own computer alone. <code>app01</code> needs no open port.</li>
+      <li>Port 8443 on <code>upkeep01</code> open to <code>app01</code> alone, and port 9443 to your own computer alone. <code>app01</code> needs no open port.</li>
     </ul>
     <p><b>Check</b> that the names are known. If one isn't, nothing is printed:</p>
 <pre><code>app01$ getent hosts upkeep01.infra.example.com
@@ -377,7 +377,7 @@ EOF</code></pre>
 /etc/upkeep/server.yaml: ok
   server  upkeep01.infra.example.com, on :8443
   agents  1
-  people  on :443, 1 tokens
+  people  on :9443, 1 tokens
   page    nobody can sign in: no people.sign_in
   metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-server-metrics.socket
 warning: tls.ca: /etc/upkeep/tls/ca.pem doesn't exist; the server doesn't start until it is there
@@ -408,7 +408,7 @@ Created symlink /etc/systemd/system/multi-user.target.wants/upkeep-server.servic
 Starting Upkeep server...
 Started Upkeep server.
 the Upkeep server made a new, empty database: it knows of no schedule and no run, and of nobody who is paused or quarantined. If this server had one before, stop it, and put a copy back: sudo upkeep-server restore FILE
-the Upkeep server is up</code></pre>
+the Upkeep server is up, for agents on :8443 and for people on :9443</code></pre>
     <p>That log is also the <a href="#audit-log">audit log</a>. AlmaLinux and RHEL keep it only until the machine restarts. This has them keep it:</p>
 <pre><code>upkeep01$ sudo mkdir -p /var/log/journal
 upkeep01$ sudo journalctl --flush</code></pre>
@@ -512,9 +512,9 @@ patch  never</code></pre>
   <div class="sub" id="first-upkeepctl">
     <h3>9. upkeepctl</h3>
     <p>Tell <code>upkeepctl</code> where the server is, and give it the CA's certificate and its list of revoked certificates:</p>
-<pre><code>$ echo https://upkeep01.infra.example.com &gt;~/.config/upkeep/server
+<pre><code>$ echo https://upkeep01.infra.example.com:9443 &gt;~/.config/upkeep/server
 $ cp upkeep-ca/ca.pem upkeep-ca/crl.pem ~/.config/upkeep/</code></pre>
-    <p><b>Check</b> that the agent is online. Here <code>no route to host</code> or <code>i/o timeout</code> is about port 443:</p>
+    <p><b>Check</b> that the agent is online. Here <code>no route to host</code> or <code>i/o timeout</code> is about port 9443:</p>
 <pre><code>$ upkeepctl agents
 app01.infra.example.com                  online</code></pre>
   </div>
@@ -1626,13 +1626,13 @@ revision 8:
     <ol>
       <li>Install the package <code>upkeepctl</code> where you work.</li>
       <li>Make the directory <code>~/.config/upkeep</code>, and put the server's address in the file <code>server</code> there. With <a href="#browser-certificate"><code>people.tls</code></a> that is the page's, such as
-        <code>https://upkeep.example.com</code>. Without it, it is the <code>name</code> in <code>server.yaml</code>, such as <code>https://upkeep01.infra.example.com</code>, which is all that the Upkeep
+        <code>https://upkeep.example.com:9443</code>. Without it, it is the <code>name</code> in <code>server.yaml</code>, with the people port, such as <code>https://upkeep01.infra.example.com:9443</code>, which is all that the Upkeep
         CA has signed, and the CA's <code>ca.pem</code> and <code>crl.pem</code> go in the directory too. With <code>crl.pem</code>, <code>upkeepctl</code> sends nothing to a server
         whose certificate was revoked.</li>
       <li>Sign in: choose <b>Command line</b> on the page, and type the code that it shows. Without a page, or for a script, there are <a href="#token">API tokens</a>.</li>
     </ol>
 <pre><code>$ upkeepctl sign-in
-On https://upkeep.example.com choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
+On https://upkeep.example.com:9443 choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
 Signed in as ann, operator, until 2027-01-14 22:10 or until you sign out of the page.
 $ upkeepctl run app01.infra.example.com patch --reason "new kernel"</code></pre>
     <p>A list has the latest. Its last line, on stderr, says how to get what came before:</p>
@@ -1730,7 +1730,7 @@ patch  #4        2026-12-24 09:11:10  succeeded</code></pre>
       <li><b>One machine for the Upkeep server.</b> It can be small, and needs room for the output of a year. Don't take a member of a group: while
         it reboots, no other member gets the lease.</li>
       <li><b>One place for the CA's key,</b> such as your own computer. Never the Upkeep server.</li>
-      <li><b>The network:</b> from every agent to the server, TCP port 8443; from people to the server, port 443; and from the server to your
+      <li><b>The network:</b> from every agent to the server, TCP port 8443; from people to the server, port 9443; and from the server to your
         sign-in provider. An agent needs no port. If <a href="#metrics">Prometheus</a> is to get the metrics: from it to every agent, TCP port 9138, and to the server, 9139. What a group's checks ask of the other members is yours to open.</li>
       <li><b>Names:</b> each machine has a full name in small letters, such as <code>app01.infra.example.com</code>, which is its
         <code>agent_name</code>. The agents have to find the server's in DNS or in <code>/etc/hosts</code>.</li>
@@ -1846,6 +1846,9 @@ app01$ sudo systemctl enable --now upkeep-agent</code></pre>
         upgrade its agent too, if the packages are in a repository that the machine uses. Whoever watches with <code>sudo upkeep run</code> is cut
         off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
       <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent with an older server works, but the server may not show all of its state.</li>
+      <li><b>After 0.1.0 the people port is 9443,</b> where it was 443, unless <code>people.listen</code> says which. Before you upgrade the server, see that nothing else listens on 9443, or it doesn't start.
+        Then open that port, close 443 if nothing else uses it, and change the page's address in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>. With a proxy in front, only the port that it leads to changes.
+        <b>To keep 443,</b> write <code>listen: ":443"</code> below <code>people:</code> before you upgrade: the package then leaves the server <a href="#port-443">its right to that port</a>.</li>
       <li><b>Going back to an older server:</b> put back <a href="#backup">a copy of its database</a> from before the upgrade. An older one doesn't start with what it can't read, such as
         a pause that has an end, or a freeze. The changelog says which, and what can be done before going back.</li>
       <li><b>The metrics' ports stay open</b> during an upgrade, so that nobody else can take them. So
@@ -2166,9 +2169,9 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
     <div class="tw"><table>
       <tr><th>Way in</th><th>Who</th><th>Credential</th></tr>
       <tr><td>Agent port, 8443</td><td>agents</td><td>A client certificate from the Upkeep CA, for a name in the server's list of agents</td></tr>
-      <tr><td>People port, 443</td><td>people in a browser</td><td>OIDC, with the role that their groups give; to change anything, the provider's word that there was a <a href="#second-factor">second factor</a></td></tr>
-      <tr><td>People port, 443</td><td>people with <code>upkeepctl</code></td><td>A sign-in made with a code from the page, which ends with the page's</td></tr>
-      <tr><td>People port, 443</td><td>scripts</td><td>An API token with a role and an expiry, listed by its SHA-256 in <code>server.yaml</code></td></tr>
+      <tr><td>People port, 9443</td><td>people in a browser</td><td>OIDC, with the role that their groups give; to change anything, the provider's word that there was a <a href="#second-factor">second factor</a></td></tr>
+      <tr><td>People port, 9443</td><td>people with <code>upkeepctl</code></td><td>A sign-in made with a code from the page, which ends with the page's</td></tr>
+      <tr><td>People port, 9443</td><td>scripts</td><td>An API token with a role and an expiry, listed by its SHA-256 in <code>server.yaml</code></td></tr>
       <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>
       <tr><td>Local socket for <code>upkeep-connect</code></td><td><code>upkeep-connect</code></td><td>The caller's user ID, <code>upkeep-connect</code>'s</td></tr>
       <tr><td>Metrics, 9138 on an agent and 9139 on the server, each off until you enable it</td><td>Prometheus</td><td>None: they can only be read, by whoever reaches the port</td></tr>
@@ -2181,15 +2184,15 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
 
   <div class="sub" id="sign-in">
     <h3>Sign-in and roles</h3>
-    <p>People sign in to the server's page, such as <code>https://upkeep.example.com/</code>, at an
-      OIDC provider, such as Authelia or Keycloak. Register a client there with the redirect URI
-      <code>https://upkeep.example.com/sign-in/done</code>, the scopes <code>openid profile email groups</code>
+    <p>People sign in to the server's page, such as <code>https://upkeep.example.com:9443/</code>, at an
+      OIDC provider, such as Authelia or Keycloak. For an address without a number, begin with <a href="#port-443">port 443</a>. Register a client there with the redirect URI
+      <code>https://upkeep.example.com:9443/sign-in/done</code>, the scopes <code>openid profile email groups</code>
       and a secret. Put the secret in <code>/etc/upkeep/sign-in.secret</code>, the <code>upkeep-server</code> user's,
       mode 0600, or in the file that <code>client_secret_file</code> names. An editor or <code>cp</code> would make a file that
       everybody can read at first. This makes it right from the start, and then asks for the secret: end with Enter and Ctrl-D.</p>
 <pre><code>upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server /dev/null /etc/upkeep/sign-in.secret
 upkeep01$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
-    <p>Then make the name <code>upkeep.example.com</code> lead to the server, open port 443 there to everybody who is to use the page, and put
+    <p>Then make the name <code>upkeep.example.com</code> lead to the server. Use a name that no other site has, on whatever port: a browser sends a name's cookies to all of its ports. Open port 9443 there to everybody who is to use the page, and put
       <a href="#browser-certificate">the page's certificate</a> in place. Only then add this to <code>server.yaml</code>, below the <code>people:</code> that you have, with the groups that give each role:</p>
 <pre><code>people:
   tls:
@@ -2198,7 +2201,7 @@ upkeep01$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
   sign_in:
     issuer: https://auth.example.com
     client_id: upkeep
-    url: https://upkeep.example.com
+    url: https://upkeep.example.com:9443
     roles:
       viewer: [staff]
       operator: [ops]
@@ -2230,11 +2233,44 @@ upkeep01$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
 upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/people.key</code></pre>
     <p>The server reads them again within a minute of a change. An expired one is shown until it is renewed,
       with a warning and an alert, while the server serves agents all the same.</p>
-    <p><b>Then change <code>upkeepctl</code> too,</b> wherever it is used. Put <code>https://upkeep.example.com</code> in <code>~/.config/upkeep/server</code>, and delete <code>ca.pem</code> and
+    <p><b>Then change <code>upkeepctl</code> too,</b> wherever it is used. Put <code>https://upkeep.example.com:9443</code> in <code>~/.config/upkeep/server</code>, and delete <code>ca.pem</code> and
       <code>crl.pem</code> there: it checks this certificate with the system's CAs, and with <code>ca.pem</code> it refuses the server.</p>
-    <p><b>Or put a proxy with that certificate in front,</b> which checks the server's with
+    <p><b>Or put <a href="#port-443">a proxy</a> with that certificate in front,</b> which checks the server's with
       the Upkeep CA. If <code>upkeepctl</code> goes through it, it mustn't answer with a redirect, to a sign-in of its own for
       example: <code>upkeepctl</code> doesn't follow one, as its token would go along.</p>
+  </div>
+
+  <div class="sub" id="port-443">
+    <h3>The page on port 443</h3>
+    <p>A port below 1024 takes a right that the Upkeep server doesn't need for anything else, so the people port is 9443. For an address without a number there are two ways.
+      Either way the address loses its number in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>, and 443 is the port to open to people.</p>
+    <p><b>Give the service that right,</b> with a file beside its unit:</p>
+<pre><code>upkeep01$ sudo mkdir -p /etc/systemd/system/upkeep-server.service.d
+upkeep01$ sudo tee /etc/systemd/system/upkeep-server.service.d/port.conf &lt;&lt;'EOF'
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+EOF
+upkeep01$ sudo systemctl daemon-reload</code></pre>
+    <p>Only then put <code>listen: ":443"</code> below <code>people:</code> in <code>server.yaml</code>, and <a href="#apply-server">check the config and restart the server</a>.
+      With this right the server may open any port below 1024, and nothing more. To go back to 9443 one day, remove both that line and <code>port.conf</code>, and run <code>sudo systemctl daemon-reload</code> before you restart the server.</p>
+    <p><b>Or a proxy in front has port 443.</b> If it runs on the server's machine, put <code>listen: "127.0.0.1:9443"</code> below <code>people:</code>, so that nobody gets past it. On another machine, the proxy needs the server's name in place of <code>127.0.0.1</code>, copies of <code>ca.pem</code> and <code>crl.pem</code>, and port 9443 open to it alone.
+      Leave <code>people.tls</code> out, as the page's certificate is the proxy's then. In nginx these lines lead to the server:</p>
+<pre><code>location / {
+    proxy_pass https://127.0.0.1:9443;
+    proxy_ssl_protocols TLSv1.3;
+    proxy_ssl_verify on;
+    proxy_ssl_trusted_certificate /etc/upkeep/tls/ca.pem;
+    proxy_ssl_crl /etc/upkeep/tls/crl.pem;
+    proxy_ssl_name upkeep01.infra.example.com;
+    proxy_buffering off;
+}</code></pre>
+    <ul>
+      <li>nginx reads the two files again only when you reload it.</li>
+      <li>With SELinux it may connect to the server only after <code>sudo setsebool -P httpd_can_network_connect on</code>, which lets it connect to any port of any machine.</li>
+      <li>Another proxy needs the same. The server speaks only TLS 1.3, and people's tokens go to whoever has a certificate that the proxy takes. Output has to be passed on as it comes, or <code>upkeepctl</code> gives up on a run after a minute.</li>
+      <li><code>upkeepctl</code> checks the proxy's certificate then, <a href="#browser-certificate">as with <code>people.tls</code></a>. The server's log has the proxy's address in place of the browser's.</li>
+    </ul>
   </div>
 
   <div class="sub" id="second-factor">
@@ -2278,7 +2314,7 @@ upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc
       there, and <a href="#apply-server">restart the server</a>. It takes no token shorter than 32 characters, whoever made it.</p>
     <p>With <code>people:</code> and only
       <code>tokens:</code> under it, there is an API for <code>upkeepctl</code> without any provider; without <code>people:</code>, nothing listens on
-      port 443.</p>
+      port 9443.</p>
     <p><b>A script should set <code>UPKEEP_TOKEN_FILE</code></b> to its token's file: it then never runs as whoever signed in on the same
       account. <a href="#upkeepctl"><code>upkeepctl</code></a> goes by that first, then by a sign-in, and then by <code>~/.config/upkeep/token</code>.
       <code>UPKEEP_SERVER</code> takes the place of the file <code>server</code> in <code>~/.config/upkeep</code>, and <code>UPKEEP_CA</code> names a
@@ -2412,6 +2448,7 @@ upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc
           <li><code>upkeepctl</code> needs the new <code>crl.pem</code> beside its <code>ca.pem</code>, in <code>~/.config/upkeep</code>, on every
             machine where it is used. Without that file it still trusts the old certificate.</li>
           <li><code>curl</code> needs <code>--crlfile crl.pem</code> with its <code>--cacert</code>.</li>
+          <li><a href="#port-443">A proxy in front</a> needs the new <code>crl.pem</code> too, and has to read it again.</li>
           <li>Browsers don't look at the CRL, and a proxy may not. If yours trust the Upkeep CA, <a href="#replace-ca">replace the CA</a> as well.</li>
         </ul></li>
       <li>Rebuild the machine, sign its new request with <code>--server --rebuilt</code>, and <a href="#restore">put a copy of the database back</a> that is older than the break-in.</li>
@@ -2545,7 +2582,7 @@ app01$ sudo upkeep-agent check-config
       <tr><td><code>people</code></td><td>none</td><td>Without it there is no page, no API and no <code>upkeepctl</code>. With it, give at least one of the next two, or nobody gets in</td></tr>
       <tr><td><code>people.tokens</code></td><td>none</td><td>API tokens: <code>name</code>, <code>role</code>, <code>sha256</code> and <code>expires</code>. <code>upkeepctl token</code> <a href="#token">prints the lines</a></td></tr>
       <tr><td><code>people.sign_in</code></td><td>none</td><td>The page's sign-in: see <a href="#sign-in">Sign-in and roles</a></td></tr>
-      <tr><td><code>people.listen</code></td><td>:443</td><td>Where people connect</td></tr>
+      <tr><td><code>people.listen</code></td><td>:9443</td><td>Where people connect. For 443 the service needs <a href="#port-443">a right of its own</a></td></tr>
       <tr><td><code>people.tls</code></td><td>the server's own</td><td><code>cert</code> and <code>key</code> that browsers can check: see <a href="#browser-certificate">A certificate for browsers</a></td></tr>
     </table></div>
   </div>
@@ -2556,9 +2593,9 @@ app01$ sudo upkeep-agent check-config
       <code>/api/v1</code>. Give it an <a href="#token">API token</a>, and a reason with everything that changes something, as one
       line of text of at most 1024 bytes:</p>
 <pre><code>$ auth() { printf 'Authorization: Bearer %s\n' "$(cat ~/.config/upkeep/token)"; }
-$ auth | curl -H @- https://upkeep.example.com/api/v1/agents
+$ auth | curl -H @- https://upkeep.example.com:9443/api/v1/agents
 $ auth | curl -H @- -H "Content-Type: application/json" \
-    -d '{"reason": "new kernel"}' https://upkeep.example.com/api/v1/agents/app01.infra.example.com/jobs/patch/run
+    -d '{"reason": "new kernel"}' https://upkeep.example.com:9443/api/v1/agents/app01.infra.example.com/jobs/patch/run
 {"run":"patch-15"}</code></pre>
     <p><code>curl</code> reads the token from its input here (from version 7.55 on). Don't write it among its arguments: every user of
       the machine can read those while it runs. Without <code>people.tls</code>, use the server's own <code>name</code> in the address, and add <code>--cacert ca.pem --crlfile crl.pem</code> with the Upkeep CA's two files: without the second, <code>curl</code> also sends the token to a server whose certificate is revoked.</p>
@@ -2613,7 +2650,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
   <div class="sub" id="api-examples">
     <h3>The API by example</h3>
     <p>These are answers of a real server, laid out for reading. A … stands for what is left out. <code>auth</code> is the function above, and this one saves typing the rest:</p>
-<pre><code>$ api() { auth | curl -sS -H @- "https://upkeep.example.com/api/v1$1" "${@:2}"; }</code></pre>
+<pre><code>$ api() { auth | curl -sS -H @- "https://upkeep.example.com:9443/api/v1$1" "${@:2}"; }</code></pre>
     <p>Without <code>people.tls</code>, as at the end of <a href="#getting-started">Getting started</a>, write the server's own name there, and after <code>-sS</code> <code>--cacert ~/.config/upkeep/ca.pem --crlfile ~/.config/upkeep/crl.pem</code>.</p>
     <p><b>Every agent, with its status.</b> A running step has no <code>to</code> yet, and <code>bad</code> says that its last try failed:</p>
 <pre><code>$ api /agents

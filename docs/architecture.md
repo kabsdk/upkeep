@@ -23,7 +23,7 @@ Upkeep knows no package manager, kernel or cluster. A job is a list of steps,
 named by whoever writes it, and each step runs a script. The agent owns the parts no script can do safely on
 its own: taking the group's lease, rebooting, and carrying on after the
 reboot. Nobody logs in to a machine to patch it, and no agent opens a port for
-it. The Upkeep server listens, on 8443 and 443.
+it. The Upkeep server listens, on 8443 and 9443.
 
 ## Words
 
@@ -1666,7 +1666,7 @@ agents:                             # who may connect, by agent_name
   - ldap01.infra.example.com
   - ldap02.infra.example.com
 people:                             # the port for people; without it, none
-  listen: ":443"
+  listen: ":9443"                   # this unless it says otherwise (decision 78)
   tls:                              # a certificate that browsers can check, and
                                     # its key; without it, the server's own,
                                     # which only upkeepctl, given the CA, checks
@@ -1684,7 +1684,7 @@ people:                             # the port for people; without it, none
     client_secret_file: /etc/upkeep/sign-in.secret  # this unless it says
                                               # otherwise; the server's user's,
                                               # only it may read it
-    url: https://upkeep.example.com           # the page, as browsers reach it;
+    url: https://upkeep.example.com:9443      # the page, as browsers reach it;
                                               # its port may be a proxy's
     groups_claim: groups                      # this unless it says otherwise
     roles:                                    # the groups that give each role
@@ -1868,6 +1868,12 @@ list of agents and a certificate that expires within 30 days. It says until
 when the server's certificate is good, and exits 2 if `server.yaml` isn't there
 or can't be read.
 
+**The server's unit has no capability,** so a port below 1024 needs one of the machine's owner
+([decision 78](decisions.md)). `check-config` asks systemd whether the unit may open the ports in the
+config. If not, the config can't be used, also one that isn't in place yet. It is a warning where there is no
+`server.yaml` yet, or if systemd doesn't say. A server that had the right from 0.1.0's unit, and has such a port in
+`server.yaml`, gets it from the package as a file beside the unit.
+
 ## Certificates and revocation
 
 - **No join token.** Upkeep's CA is `upkeep-ca`, run where the deployment keeps
@@ -2021,9 +2027,9 @@ or can't be read.
   | Way in | Who | Credential |
   |---|---|---|
   | Agent port, 8443 | agents | a client certificate from the Upkeep CA, for a name in the list of agents |
-  | People port, 443 | people in a browser | OIDC as viewer, operator or admin; for changes, the provider's word in the ID token that there was a second factor |
-  | People port, 443 | `upkeepctl` and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
-  | People port, 443 | `upkeepctl`, for a person | a session of its own, for a code that the page showed that person; it has their name and role, and ends with the page's: when they sign out there, sign in again, or get another role |
+  | People port, 9443 | people in a browser | OIDC as viewer, operator or admin; for changes, the provider's word in the ID token that there was a second factor |
+  | People port, 9443 | `upkeepctl` and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
+  | People port, 9443 | `upkeepctl`, for a person | a session of its own, for a code that the page showed that person; it has their name and role, and ends with the page's: when they sign out there, sign in again, or get another role |
   | Local socket | root | the caller's user ID; on the server, the break-glass way in |
   | The agent's socket for `upkeep-connect` | that service | the caller's user ID |
   | Metrics, 9138 and 9139, each off until it is enabled | Prometheus | none: they can only be read, and a firewall says by whom |

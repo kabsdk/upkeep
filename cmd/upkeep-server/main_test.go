@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -146,7 +148,7 @@ func TestCheckConfigSignIn(t *testing.T) {
 	installed = cfg
 	serverAccount = func() (account, bool) { return account{uid: uint32(os.Getuid())}, true }
 	var stdout, stderr bytes.Buffer
-	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :443, 1 tokens\n"+
+	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :9443, 1 tokens\n"+
 		"  page    sign-in with https://auth.example.com, at https://upkeep.example.com; it can only look, as there is no people.sign_in.second_factor\n") ||
 		!strings.Contains(stderr.String(), "people.tokens: old expired on 2001-01-01") {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
@@ -157,6 +159,141 @@ func TestCheckConfigSignIn(t *testing.T) {
 	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 1 ||
 		!strings.Contains(stderr.String(), private+"/sign-in.secret: user upkeep-server can't search "+private+", which has mode 0055") {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
+	}
+}
+
+// A port that the service has no right to is a problem, of a draft too: with it in place, the server wouldn't start again. Where none ran
+// yet, it is a warning.
+func TestPortsWithoutARight(t *testing.T) {
+	dir := t.TempDir()
+	files := mine(t, dir)
+	cfg := filepath.Join(dir, "server.yaml")
+	defer func(was string, a func() (account, bool), f func() int, m func() (bool, error)) {
+		installed, serverAccount, firstFree, mayBind = was, a, f, m
+	}(installed, serverAccount, firstFree, mayBind)
+	serverAccount = func() (account, bool) { return account{uid: uint32(os.Getuid())}, true }
+	firstFree = func() int { return 1024 }
+	there := filepath.Join(dir, "there")
+	os.WriteFile(there, nil, 0o600)
+	const how = "Use a port from 1024 up, or give upkeep-server.service the right to it, and run sudo systemctl daemon-reload: https://kabsdk.github.io/upkeep/#port-443\n"
+	agents, people := "listen: upkeep-server.service has no right to open :1023. "+how, "people.listen: upkeep-server.service has no right to open 192.0.2.10:443. "+how
+	const low = "listen: \":1023\"\npeople: {listen: \"192.0.2.10:443\"}\n"
+	for _, c := range []struct {
+		name, ports string
+		may         bool
+		err         error
+		code, asked int
+		want        string
+	}{
+		{"neither named", "people: {}\n", false, nil, 0, 0, ""},
+		{"no port for people", "", false, nil, 0, 0, ""},
+		{"the first that anybody may open", "people: {listen: \":1024\"}\n", false, nil, 0, 0, ""},
+		{"both without the right", low, false, nil, 1, 1, ": 2 problems; the server can't use it\n  " + agents + "  " + people},
+		{"both with the right", low, true, nil, 0, 1, ""},
+		{"nobody knows", low, false, errors.New("can't ask systemd"), 0, 1, "warning: listen: can't tell whether upkeep-server.service has the right to open :1023: can't ask systemd\n" +
+			"warning: people.listen: can't tell whether upkeep-server.service has the right to open 192.0.2.10:443: can't ask systemd\n"},
+	} {
+		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\n"+c.ports), 0o600)
+		for _, installed = range []string{cfg, there, filepath.Join(dir, "none")} {
+			if installed != cfg && installed != there && c.code == 1 {
+				c.code, c.want = 0, "warning: "+agents+"warning: "+people
+			}
+			asked := 0
+			mayBind = func() (bool, error) { asked++; return c.may, c.err }
+			var stdout, stderr bytes.Buffer
+			code := checkConfig(cfg, files, nil, &stdout, &stderr)
+			if code != c.code || asked != c.asked || !strings.Contains(stderr.String(), c.want) || c.want == "" && strings.Contains(stderr.String(), "right to open") {
+				t.Errorf("%s, with %s installed: %d, systemd was asked %d times\n%s%s", c.name, installed, code, asked, stdout.String(), stderr.String())
+			}
+		}
+	}
+	guide, err := os.ReadFile("../../website/index.html")
+	if err != nil || !strings.Contains(string(guide), ` id="port-443"`) {
+		t.Errorf("the guide has no #port-443, which the message leads to: %v", err)
+	}
+}
+
+// The package gives a server the right by this answer, so nothing that the server's user can write has a say in it.
+func TestPortsForThePackage(t *testing.T) {
+	dir := t.TempDir()
+	files := mine(t, dir)
+	cfg, cert, key := filepath.Join(dir, "server.yaml"), filepath.Join(dir, "people.pem"), filepath.Join(dir, "people.key")
+	defer func(f func() int, m func() (bool, error), i string) { firstFree, mayBind, installed = f, m, i }(firstFree, mayBind, installed)
+	firstFree = func() int { return 1024 }
+	os.WriteFile(cert, []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"), 0o600)
+	os.WriteFile(key, []byte("-----BEGIN has no right to open-----\n-----END has no right to open-----\n"), 0o600)
+	const low = "people: {listen: \":443\"}\n"
+	for _, c := range []struct {
+		name, more string
+		may        bool
+		err        error
+		want       int
+	}{
+		{"no such port, and what the server's user wrote", "people:\n  tls: {cert: " + cert + ", key: " + key + "}\n", false, nil, 0},
+		{"one without the right", low, false, nil, 1},
+		{"one with the right", low, true, nil, 3},
+		{"nobody knows", low, false, errors.New("can't ask systemd"), 2},
+		{"a config that can't be used", low + "colour: red\n", false, nil, 2},
+	} {
+		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\nagents: [a.example.com]\n"+c.more), 0o600)
+		mayBind = func() (bool, error) { return c.may, c.err }
+		if said := (&bytes.Buffer{}); strings.Contains(c.more, key) {
+			if installed = cfg; checkConfig(cfg, files, nil, said, said) != 1 || !strings.Contains(said.String(), "has no right to open") {
+				t.Errorf("check-config doesn't repeat what is in the key's file, so this shows nothing: %s", said)
+			}
+		}
+		if got := ports(cfg, files); got != c.want {
+			t.Errorf("%s: %d, not %d", c.name, got, c.want)
+		}
+	}
+	if got := ports(filepath.Join(dir, "none"), files); got != 2 {
+		t.Errorf("without a config: %d", got)
+	}
+}
+
+// The log has the ports in its text, and a warning when the page isn't where people are sent.
+func TestSayUp(t *testing.T) {
+	const both = "level=INFO msg=\"the Upkeep server is up, for agents on :8443 and for people on :9443\" name=a\n"
+	for _, c := range []struct {
+		people *server.People
+		want   string
+	}{
+		{nil, "level=INFO msg=\"the Upkeep server is up, for agents on :8443\" name=a\n"},
+		{&server.People{Listen: ":9443"}, both},
+		{&server.People{Listen: ":9443", SignIn: &server.SignIn{URL: "https://upkeep.example.com:9443"}}, both},
+		{&server.People{Listen: ":9443", SignIn: &server.SignIn{URL: "https://upkeep.example.com"}}, "level=WARN msg=\"people.sign_in.url's port is 443, " +
+			"and the server has the page on 9443: browsers find nothing there, unless a proxy in front leads to it\"\n" + both},
+	} {
+		var out bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		}}))
+		if sayUp(log, &server.Config{Name: "a", Listen: ":8443", People: c.people}); out.String() != c.want {
+			t.Errorf("%s\nand not\n%s", out.String(), c.want)
+		}
+	}
+}
+
+// The kernel's error is always said. What a port below 1024 takes is only said of one: SELinux, for example, can refuse any.
+func TestCantOpen(t *testing.T) {
+	defer func(f func() int) { firstFree = f }(firstFree)
+	firstFree = func() int { return 1024 }
+	for _, c := range []struct {
+		at   string
+		err  error
+		hint bool
+	}{
+		{":443", syscall.EACCES, true}, {"192.0.2.10:1023", syscall.EACCES, true}, {":9443", syscall.EACCES, false}, {"[2001:db8::1]:1024", syscall.EACCES, false},
+		{":443", syscall.EADDRINUSE, false},
+	} {
+		err := &net.OpError{Op: "listen", Err: os.NewSyscallError("bind", c.err)}
+		got := cantOpen("people.listen", c.at, err)
+		if !errors.Is(got, c.err) || !strings.HasPrefix(got.Error(), "people.listen: "+err.Error()) || strings.Contains(got.Error(), "takes CAP_NET_BIND_SERVICE. Use a port from 1024 up") != c.hint {
+			t.Errorf("%s, %v: %v", c.at, c.err, got)
+		}
 	}
 }
 

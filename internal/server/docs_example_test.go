@@ -78,7 +78,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		first-agent-config first-ca first-need first-next first-packages first-run first-script first-server first-server-config
 		first-token first-upkeepctl freezes getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
 		journal keep-journal kept last-change lease-rules machine machine-broken-into meanwhile metrics need new-schedule normal-night older
-		one-at-a-time other-system packages page parts patching pause-until reboots rebuilt recover reference remote-limit replace-ca restore restored
+		one-at-a-time other-system packages page parts patching pause-until port-443 reboots rebuilt recover reference remote-limit replace-ca restore restored
 		results retire retry revoke roles running safe schedules second-factor security server server-agent server-broken-into
 		server-config server-crl server-zone setup sign-in stable states status steps three-steps token top units upgrades upkeepctl using
 		waysin what who wont words`)
@@ -122,6 +122,44 @@ func TestGuideHasOneExample(t *testing.T) {
 	for _, s := range shown {
 		if m := regexp.MustCompile(`(?m)^.*\b(apt|apt-get|dpkg|zypper|firewall-cmd|ufw|nft|iptables)\b.*$`).FindString(s); m != "" {
 			t.Errorf("website/index.html has a command of another distribution or of a firewall: %s", m)
+		}
+	}
+}
+
+// The documents name the two ports that the server takes when server.yaml says nothing.
+func TestDocsNameThePorts(t *testing.T) {
+	c, err := ParseConfig([]byte("version: 1\nname: upkeep01.infra.example.com\npeople: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, people := strings.TrimPrefix(c.Listen, ":"), strings.TrimPrefix(c.People.Listen, ":")
+	for file, says := range map[string][]string{
+		"README.md":            {"listens, on " + agents + " for the agents and on " + people + " for people"},
+		"docs/architecture.md": {"listens, on " + agents + " and " + people, `  listen: ":` + people + `"`, "    url: https://upkeep.example.com:" + people + " "},
+		"docs/decisions.md":    {"| Agent port, " + agents + " |", "| People port, " + people + " |"},
+		"website/index.html": {"listens, on " + agents + " for the agents and on " + people + " for people", "the agent port, " + agents + ", for agents alone, and the people port, " + people + ",",
+			"  server  upkeep01.infra.example.com, on :" + agents + "\n", "  people  on :" + people + ", 1 tokens\n", "$ echo https://upkeep01.infra.example.com:" + people + " &gt;",
+			// Without one of these, nginx doesn't reach the server, takes any certificate, or holds back the output.
+			"    proxy_pass https://127.0.0.1:" + people + ";\n    proxy_ssl_protocols TLSv1.3;\n    proxy_ssl_verify on;\n", "    proxy_ssl_crl /etc/upkeep/tls/crl.pem;\n", "    proxy_buffering off;\n",
+			"<code>listen</code></td><td>:" + agents + "</td>", "<code>people.listen</code></td><td>:" + people + "</td>", "    url: https://upkeep.example.com:" + people + "\n"},
+	} {
+		text, err := os.ReadFile("../../" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range says {
+			if !strings.Contains(string(text), s) {
+				t.Errorf("%s doesn't say %q", file, s)
+			}
+		}
+		if file == "website/index.html" {
+			before, section, _ := strings.Cut(string(text), `<div class="sub" id="port-443">`)
+			_, after, _ := strings.Cut(section, "\n  </div>\n")
+			for _, l := range regexp.MustCompile(`<(?:p|li|tr|pre)[ >]`).Split(before+after, -1) {
+				if regexp.MustCompile(`\b443\b`).MatchString(l) && !strings.Contains(l, "#port-443") {
+					t.Errorf("%s has port 443 outside of the section on it: %s", file, l)
+				}
+			}
 		}
 	}
 }

@@ -4,12 +4,13 @@
 systemd-sysusers upkeep-server.conf || echo "upkeep-server: the users upkeep-server and upkeep-server-metrics couldn't be made: the server can't run" \
 	"without the first, and Prometheus gets no metrics without the other" >&2
 [ -d /run/systemd/system ] || exit 0 # systemd doesn't run here, as in an image that is being built
-systemctl daemon-reload || :
 unit=upkeep-server.service
+systemctl daemon-reload || :
 path=$(systemctl show -p FragmentPath --value $unit)
 case "$path" in
-"" | /usr/lib/systemd/system/$unit | /lib/systemd/system/$unit) ;;
+"" | /usr/lib/systemd/system/$unit | /lib/systemd/system/$unit) other= ;;
 *)
+	other=yes
 	[ "$(systemctl show -p LoadState --value $unit)" = masked ] ||
 		echo "upkeep-server: used instead of this package's: $path. Unless you want that:" \
 			"sudo rm $path && sudo systemctl daemon-reload && sudo systemctl restart upkeep-server" >&2
@@ -27,13 +28,44 @@ if [ "$held" = 1 ]; then
 else
 	systemctl try-restart upkeep-server-metrics.service || :
 fi
+# One that had the right to such a port and is to use it keeps it, or the upgrade would take the server from its agents.
+had=/var/lib/upkeep-server.had-ports # upkeep-server.preinstall made it
+right=/etc/systemd/system/$unit.d/port.conf
+moved=
+if [ -e $had ]; then
+	give=
+	upkeep-server ports
+	case $? in
+	0) moved=yes ;;
+	1) give=yes ;;
+	3) give=$other ;; # another unit gives it, which may go, as said above
+	*) had= ;; # no answer gives nothing, and the next install asks again
+	esac
+	if [ -n "$give" ] && [ ! -e "$right" ] && [ ! -L "$right" ]; then
+		umask 022
+		if mkdir -p "${right%/*}" && printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n' >"$right.new" &&
+			mv -f "$right.new" "$right"; then # half a file would count as the owner's at the next install
+			echo "upkeep-server: server.yaml has a port below 1024, which the package's unit gives no right to any more. The server keeps it by $right: https://kabsdk.github.io/upkeep/#port-443"
+			systemctl daemon-reload || :
+		else
+			rm -f "$right.new"
+			had=
+		fi
+	fi
+	[ -z "$had" ] || rm -f $had
+fi
 case "$(systemctl is-active $unit)" in
 active | activating) ;; # also one that can't run now, and is started again and again
 *) exit 0 ;;
 esac
 systemctl restart $unit || :
 sleep 2 # its service counts as started before the server has read its files
-if ! systemctl is-active -q $unit; then
+if systemctl is-active -q $unit; then
+	if [ -n "$moved" ] && [ -z "$(systemctl show -p AmbientCapabilities --value $unit)" ]; then
+		people=$(upkeep-server check-config 2>/dev/null | sed -n 's/^  people  on \(.*\), .*/\1/p')
+		[ -z "$people" ] || echo "upkeep-server: the server has no right to a port below 1024 any more, and people reach it on $people: https://kabsdk.github.io/upkeep/#port-443"
+	fi
+else
 	echo "upkeep-server: the server doesn't run. Once what is wrong is repaired, it starts by itself:" >&2
 	if why=$(upkeep-server check-config 2>&1); then # it isn't the config
 		why=$(journalctl -u $unit -n 5 -o cat --no-pager)

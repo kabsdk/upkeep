@@ -14,6 +14,13 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 Between the first step and the last, nothing alerts about a machine that is blocked.
 
+**Before you upgrade the server,** if it has `people:` in `server.yaml`: the page, the API and `upkeepctl` move from port 443 to 9443, unless `people.listen` says which port.
+
+- **To go along:** see that nothing else listens on 9443, or the server doesn't start. After the upgrade open that port, close 443 if nothing else uses it, and change the page's address in
+  `people.sign_in.url`, the redirect URI at your provider, and `~/.config/upkeep/server` wherever `upkeepctl` is used. With a proxy in front, change only the port that it leads to.
+- **To keep 443:** write `listen: ":443"` below `people:` before you upgrade. The package then leaves the server its right to that port, and says so. In an image that is being built systemd doesn't run, and the package can't tell:
+  put the [file for port 443](https://kabsdk.github.io/upkeep/#port-443) in it yourself.
+
 - **Prometheus scrapes each agent and the server,** and node_exporter isn't needed any more. The agent's metrics are on port 9138, and the server's on
   9139. Both are off until you enable `upkeep-metrics.socket` and `upkeep-server-metrics.socket`, and then for the machine itself alone, until you give
   them another address. What answers is a program of its own that can read the metrics and do nothing else. `upkeep status` and `check-config` say where they are.
@@ -120,6 +127,7 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **The guide has one example,** `dnf-patch` with a check of a web server, on `app01` and `app02`, and `docs/agent.yaml` has the same.
 - **The guide shows the parts of Upkeep as a picture,** where it had a drawing made of text.
 - **The guide begins with its introduction.**
+- **The server has no right to open a port below 1024 any more,** and people reach it on 9443 (decision 78). `check-config` says when `server.yaml` has a port that the service may not open.
 - **The guide says each thing once,** such as when to restart what, what each role may do and how to revoke a certificate, and leads there from the other places. A warning is repeated where missing
   it could do harm. Long paragraphs are lists or tables now.
 - **The guide has a new order:** what Upkeep is, writing jobs, groups, using it, running it, security, what to do when something fails, and a reference. Every link to a
