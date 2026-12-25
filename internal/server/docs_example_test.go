@@ -92,6 +92,30 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 	}
 }
 
+// A second example is a second thing to learn, and so is a second distribution. A link into the demo may name any of the demo's machines.
+func TestGuideHasOneExample(t *testing.T) {
+	guide, err := os.ReadFile("../../website/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := regexp.MustCompile(` href="[^"]*"`).ReplaceAllString(string(guide), "")
+	names := regexp.MustCompile(`\b[a-z]+0\d\b`).FindAllString(text, -1)
+	for _, name := range names {
+		if !slices.Contains([]string{"upkeep01", "app01", "app02"}, name) {
+			t.Errorf("website/index.html has another machine, %s", name)
+		}
+	}
+	shown := regexp.MustCompile(`(?s)<pre><code>.*?</code></pre>`).FindAllString(text, -1)
+	if len(names) == 0 || len(shown) == 0 {
+		t.Fatalf("found %d names of machines, and %d places with commands", len(names), len(shown))
+	}
+	for _, s := range shown {
+		if m := regexp.MustCompile(`(?m)^.*\b(apt|apt-get|dpkg|zypper|firewall-cmd|ufw|nft|iptables)\b.*$`).FindString(s); m != "" {
+			t.Errorf("website/index.html has a command of another distribution or of a firewall: %s", m)
+		}
+	}
+}
+
 // The site is published as it is, under a path of its own, for people who shouldn't be told on to a third party. So it loads
 // nothing from elsewhere, has every file and place that it links to, and links to none from the root of its host.
 func TestSiteStandsAlone(t *testing.T) {

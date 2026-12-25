@@ -26,7 +26,7 @@ import (
 // What the API's example shows of an agent's refusal is what the agent says.
 func TestGuideRefusal(t *testing.T) {
 	m := newMachine(t)
-	m.cfg = parsed(t, "app01.infra.example.com", "", "  find-updates: {steps: [{name: a, run: [/a]}]}\n  patch: {steps: [{name: a, run: [/a]}]}\n")
+	m.cfg = parsed(t, "app01.infra.example.com", "", "  patch: {steps: [{name: a, run: [/a]}]}\n")
 	m.up()
 	defer m.down()
 	_, err := m.Start("nope", "ann", false, here)
@@ -63,9 +63,9 @@ func parsed(t *testing.T, name, group, jobs string) *agentconfig.Config {
 	return c
 }
 
-const dbGroup = `group:
-  name: postgres
-  members: [db01.infra.example.com, db02.infra.example.com]
+const appGroup = `group:
+  name: app
+  members: [app01.infra.example.com, app02.infra.example.com]
   peer_check: [[/peer, "{peer}"]]
   shared_check: [[/shared]]
 `
@@ -117,18 +117,18 @@ func (rootsFile) Sys() any            { return &syscall.Stat_t{} }
 
 // Each job in the chapter can be used as it is, also in a group, and check-config has nothing to say about it.
 func TestGuideJobs(t *testing.T) {
-	for id, n := range map[string]int{"steps": 3, "early": 1, "facts": 1} {
+	for id, n := range map[string]int{"steps": 1, "early": 1, "facts": 1} {
 		jobs := jobsIn(t, id)
 		if len(jobs) != n {
 			t.Errorf("section %s has %d jobs, want %d", id, len(jobs), n)
 		}
 		for _, j := range jobs {
-			for name, group := range map[string]string{"app01.infra.example.com": "", "db01.infra.example.com": dbGroup} {
-				c := parsed(t, name, group, j)
+			for _, group := range []string{"", appGroup} {
+				c := parsed(t, "app01.infra.example.com", group, j)
 				r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
 				for _, p := range slices.Concat(r.Problems, r.Warnings) {
 					if strings.HasPrefix(p.Field, "jobs") {
-						t.Errorf("%s, on %s: %s: %s\n%s", id, name, p.Field, p.Msg, j)
+						t.Errorf("%s, in a group %t: %s: %s\n%s", id, group != "", p.Field, p.Msg, j)
 					}
 				}
 				if p := c.Jobs["patch"]; p != nil && p.Steps[p.NoReturn()].Name != "patch" {
@@ -181,8 +181,8 @@ func TestGuideFacts(t *testing.T) {
 	})
 }
 
-// databases are db01 and db02 with the guide's job for them.
-func databases(t *testing.T, change func(job string) string) *network {
+// balanced are app01 and app02 behind a load balancer, with the guide's job for them.
+func balanced(t *testing.T, change func(job string) string) *network {
 	t.Helper()
 	n, job := &network{t: t, how: atOnce}, jobsIn(t, "early")[0]
 	if change != nil {
@@ -191,9 +191,9 @@ func databases(t *testing.T, change func(job string) string) *network {
 			t.Fatal("the job has nothing to change")
 		}
 	}
-	for _, name := range []string{"db01.infra.example.com", "db02.infra.example.com"} {
+	for _, name := range []string{"app01.infra.example.com", "app02.infra.example.com"} {
 		m := &member{machine: newMachine(t), name: name}
-		m.cfg, m.upFor, m.machine.wire = parsed(t, name, dbGroup, job), 100*time.Hour, wire{n, name}
+		m.cfg, m.upFor, m.machine.wire = parsed(t, name, appGroup, job), 100*time.Hour, wire{n, name}
 		n.all = append(n.all, m)
 	}
 	for _, m := range n.all {
@@ -203,12 +203,13 @@ func databases(t *testing.T, change func(job string) string) *network {
 }
 
 const (
-	begins = "pre-check peer db02 shared"
+	begins = "pre-check peer app02 shared"
 	closes = " post-check shared post-check shared post-check shared" // three passes in a row
-	goes   = begins + " failover post-failover-check patch failback" + closes
+	back   = " put-back put-back"                                     // it has two commands
+	goes   = begins + " take-out drained patch" + back + closes
 )
 
-// What happens to db01, what still runs then, and how the run ends.
+// What happens to app01, what still runs then, and how the run ends.
 func TestGuideUndo(t *testing.T) {
 	type play struct {
 		exits map[string][]int
@@ -223,13 +224,13 @@ func TestGuideUndo(t *testing.T) {
 		}
 	}
 	plays := map[string]play{
-		"db02 has the lease":                {ran: "pre-check", do: func(*testing.T, *member, *member) {}},
-		"failover exits 12":                 {exits: map[string][]int{"failover": {12}}, ran: begins + " failover=12"},
-		"post-failover-check exits 12":      {exits: map[string][]int{"post-failover-check": {12}}, ran: begins + " failover post-failover-check=12"},
-		"patch exits 11":                    {exits: map[string][]int{"patch": {11}}, ran: begins + " failover post-failover-check patch=11"},
-		"Somebody aborts during failover":   {do: abort(3500 * time.Millisecond), ran: begins},
-		"The same, and failover then fails": {exits: map[string][]int{"failover": {1}}, do: abort(3500 * time.Millisecond), ran: begins + " failover=1"},
-		"Somebody aborts during patch": {ran: begins + " failover post-failover-check patch", do: func(t *testing.T, one, _ *member) {
+		"app02 has the lease":               {ran: "pre-check", do: func(*testing.T, *member, *member) {}},
+		"take-out exits 12":                 {exits: map[string][]int{"take-out": {12}}, ran: begins + " take-out=12"},
+		"drained exits 12":                  {exits: map[string][]int{"drained": {12}}, ran: begins + " take-out drained=12"},
+		"patch exits 11":                    {exits: map[string][]int{"patch": {11}}, ran: begins + " take-out drained patch=11"},
+		"Somebody aborts during take-out":   {do: abort(3500 * time.Millisecond), ran: begins},
+		"The same, and take-out then fails": {exits: map[string][]int{"take-out": {1}}, do: abort(3500 * time.Millisecond), ran: begins + " take-out=1"},
+		"Somebody aborts during patch": {ran: begins + " take-out drained patch", do: func(t *testing.T, one, _ *member) {
 			time.Sleep(5500 * time.Millisecond)
 			id, _ := one.Current()
 			if err := one.Abort(t.Context(), id, "kabs"); err == nil || !strings.Contains(err.Error(), "past its point of no return") {
@@ -237,16 +238,16 @@ func TestGuideUndo(t *testing.T) {
 			}
 		}},
 		"pre-check fails":                      {exits: map[string][]int{"pre-check": {1}}, ran: "pre-check=1"},
-		"post-failover-check fails":            {exits: map[string][]int{"post-failover-check": slices.Repeat([]int{1}, 99)}, ran: begins + " failover" + strings.Repeat(" post-failover-check=1", 30)},
-		"failover fails":                       {exits: map[string][]int{"failover": {1}}, ran: begins + " failover=1"},
-		"The script of patch can't be started": {gone: "patch", ran: begins + " failover post-failover-check"},
-		"patch fails":                          {exits: map[string][]int{"patch": {1}}, ran: begins + " failover post-failover-check patch=1"},
+		"drained fails":                        {exits: map[string][]int{"drained": slices.Repeat([]int{1}, 99)}, ran: begins + " take-out" + strings.Repeat(" drained=1", 30)},
+		"take-out fails":                       {exits: map[string][]int{"take-out": {1}}, ran: begins + " take-out=1"},
+		"The script of patch can't be started": {gone: "patch", ran: begins + " take-out drained"},
+		"patch fails":                          {exits: map[string][]int{"patch": {1}}, ran: begins + " take-out drained patch=1"},
 	}
 	rest := map[string]string{
 		"nothing": "",
-		"failback, post-check and the shared checks":                      " failback" + closes,
-		"failover to its end, failback, post-check and the shared checks": " failover failback" + closes,
-		"everything: the abort is refused":                                " failback" + closes,
+		"put-back, post-check and the shared checks":                      back + closes,
+		"take-out to its end, put-back, post-check and the shared checks": " take-out" + back + closes,
+		"everything: the abort is refused":                                back + closes,
 	}
 	rows := guidetest.Table(t, "early")[1:]
 	if len(rows) != len(plays) {
@@ -260,13 +261,13 @@ func TestGuideUndo(t *testing.T) {
 				t.Fatalf("nobody plays the row %q", row)
 			}
 			synctest.Test(t, func(t *testing.T) {
-				n := databases(t, nil)
+				n := balanced(t, nil)
 				defer n.down()
 				one, two := n.all[0], n.all[1]
 				if one.cmds.gone = p.gone; p.exits != nil {
 					one.cmds.exits = p.exits
 				}
-				if row[0] == "db02 has the lease" {
+				if row[0] == "app02 has the lease" {
 					two.start("patch")
 					time.Sleep(4 * time.Second)
 				}
@@ -296,11 +297,11 @@ func TestGuideExitCodes(t *testing.T) {
 		return strings.Replace(job, "run: [/usr/libexec/upkeep/jobs/dnf-patch]", "run: [[/one], [/two]]", 1)
 	}
 	places := map[string][]place{
-		"Up to the first command of the point of no return":         {{step: "pre-check"}, {step: "failover"}, {step: "post-failover-check"}, {step: "patch"}, {step: "patch", change: twoCommands}},
-		"Each one after that":                                       {{step: "patch", before: []int{0}, change: twoCommands}, {step: "failback"}},
-		"In the closing check":                                      {{step: "post-check"}, {step: "post-check", more: map[string][]int{"post-failover-check": {12}}}},
-		"In a step that puts something back, when a run ends early": {{step: "failback", more: map[string][]int{"post-failover-check": {12}}}},
-		"A group's peer check or shared check":                      {{step: "peer db02"}, {step: "shared"}},
+		"Up to the first command of the point of no return":         {{step: "pre-check"}, {step: "take-out"}, {step: "drained"}, {step: "patch"}, {step: "patch", change: twoCommands}},
+		"Each one after that":                                       {{step: "patch", before: []int{0}, change: twoCommands}, {step: "put-back"}},
+		"In the closing check":                                      {{step: "post-check"}, {step: "post-check", more: map[string][]int{"drained": {12}}}},
+		"In a step that puts something back, when a run ends early": {{step: "put-back", more: map[string][]int{"drained": {12}}}},
+		"A group's peer check or shared check":                      {{step: "peer app02"}, {step: "shared"}},
 	}
 	rows := guidetest.Table(t, "exit-codes")
 	if len(rows)-1 != len(places) {
@@ -309,7 +310,7 @@ func TestGuideExitCodes(t *testing.T) {
 	codes := map[string][]int{"0": {0}, "10": {10}, "11": {11}, "12": {12}, "Any other": {1, 13, timedOut, killed}}
 	play := func(t *testing.T, p place, code int) (r Run, ran []string, rebooted bool) {
 		synctest.Test(t, func(t *testing.T) {
-			n := databases(t, p.change)
+			n := balanced(t, p.change)
 			defer n.down()
 			one := n.all[0]
 			one.cmds.exits = map[string][]int{}
@@ -328,7 +329,7 @@ func TestGuideExitCodes(t *testing.T) {
 			}()
 			<-over
 			one.Wait()
-			r, ran = one.read(id), strings.Split(strings.ReplaceAll(one.cmds.steps(), "peer db02", "peer-db02"), " ")
+			r, ran = one.read(id), strings.Split(strings.ReplaceAll(one.cmds.steps(), "peer app02", "peer-app02"), " ")
 		})
 		return r, ran, rebooted
 	}
@@ -385,7 +386,7 @@ func TestGuideTries(t *testing.T) {
 	for col := 1; col < len(rows[0]); col++ {
 		t.Run(rows[0][col], func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				n := databases(t, nil)
+				n := balanced(t, nil)
 				defer n.down()
 				one := n.all[0]
 				one.cmds.takes = 100 * time.Millisecond
@@ -428,19 +429,16 @@ func TestGuideTries(t *testing.T) {
 	}
 }
 
-// ldaps are the two members of the guide's group, with the config that it shows.
-func ldaps(t *testing.T) []*agentconfig.Config {
+// apps are the two members of the guide's group, with the config that it shows.
+func apps(t *testing.T) []*agentconfig.Config {
 	t.Helper()
 	conf, configs := guidetest.Shown(regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, "group-config"))[1]), []*agentconfig.Config(nil)
-	for _, name := range []string{"ldap01.infra.example.com", "ldap02.infra.example.com"} {
-		text := conf
-		for _, own := range []string{"agent_name: ", "ldaps://"} { // the two places that the text names
-			if strings.Count(text, own+"ldap01.infra.example.com") != 1 {
-				t.Fatalf("%sldap01 isn't there once", own)
-			}
-			text = strings.Replace(text, own+"ldap01.infra.example.com", own+name, 1)
+	for _, name := range []string{"app01.infra.example.com", "app02.infra.example.com"} {
+		const own = "agent_name: app01.infra.example.com\n" // all that differs, as the text says
+		if strings.Count(conf, own) != 1 {
+			t.Fatal("its agent_name isn't app01's")
 		}
-		c, err := agentconfig.Parse([]byte(text))
+		c, err := agentconfig.Parse([]byte(strings.Replace(conf, own, "agent_name: "+name+"\n", 1)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -450,7 +448,7 @@ func ldaps(t *testing.T) []*agentconfig.Config {
 }
 
 func TestGuideGroup(t *testing.T) {
-	configs := ldaps(t)
+	configs := apps(t)
 	for _, c := range configs {
 		r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
 		for _, p := range slices.Concat(r.Problems, r.Warnings) {
@@ -467,7 +465,7 @@ func TestGuideGroup(t *testing.T) {
 	}
 }
 
-// night writes down what ldap01 and ldap02 do, in the words of the guide's pictures.
+// night writes down what app01 and app02 do, in the words of the guide's pictures.
 type night struct {
 	*network
 	mu    sync.Mutex
@@ -506,7 +504,7 @@ func newNight(t *testing.T) *night {
 		}
 		return atOnce(m)
 	}
-	for _, c := range ldaps(t) {
+	for _, c := range apps(t) {
 		m := &member{machine: newMachine(t), name: c.AgentName}
 		m.cfg, m.upFor, m.machine.wire = c, 100*time.Hour, wire{n.network, m.name}
 		m.cmds.starts = func(c *fakeCommand) {
@@ -577,8 +575,8 @@ func (n *night) said(m *member, from int, but string) string {
 	}
 	s, me := b.String(), short(m.name)
 	for _, r := range [][2]string{
-		{`((?:\* )?)ME: pre-check\nME: pre-check\n`, "${1}ME: pre-check passes\n"},
-		{`(?:\* ME: post-check\n\* ME: post-check\n\* ME: shared\n){3}`, "* ME: closing check and shared check pass, three times in a row\n"},
+		{`ME: pre-check\n`, "ME: pre-check passes\n"},
+		{`(?:\* ME: post-check\n\* ME: shared\n){3}`, "* ME: closing check and shared check pass, three times in a row\n"},
 		{`(?:\* ME: post-check fails\n)+`, "* ME: closing check fails, until its retry runs out\n"},
 		{`ME: shared\n`, "ME: shared check passes\n"},
 	} {
@@ -597,26 +595,26 @@ func TestGuideNormalNight(t *testing.T) {
 		half := len(n.lines)
 		n.patches(n.all[1], true, Succeeded)
 		second := n.said(n.all[1], half, "")
-		if got := strings.NewReplacer("ldap01", "ldap02", "ldap02", "ldap01").Replace(second); got != first {
-			t.Errorf("ldap02 does\n%s\nand ldap01\n%s", second, first)
+		if got := strings.NewReplacer("app01", "app02", "app02", "app01").Replace(second); got != first {
+			t.Errorf("app02 does\n%s\nand app01\n%s", second, first)
 		}
 		first = strings.Replace(strings.Replace(first, "peer check\n", "peer check: does it serve?\n", 1), "peer check\n", "peer check again\n", 1)
-		got := first + "Upkeep server > ldap02: start patch\nldap02: the same, with ldap01 as the other member"
+		got := first + "Upkeep server > app02: start patch\napp02: the same, with app01 as the other member"
 		guidetest.Same(t, strings.Split(got, "\n"), guidetest.Picture(t, "normal-night"))
 	})
-	if got, want := guidetest.Desc(t, "normal-night"), "The Upkeep server starts patch on ldap01. Its pre-check passes. It asks ldap02 for the lease, through the server, and ldap02 says yes. "+
-		"From here on ldap01 has the lease. ldap01 checks directly that ldap02 serves, and then that the shared address answers. It patches, checks ldap02 again, and reboots. "+
-		"After the boot it asks ldap02 whether it still has the lease, and ldap02 says yes. The closing check and the shared check pass three times in a row. "+
-		"ldap01 tells ldap02 that the lease is over, and the server that patch has succeeded. Then the server starts patch on ldap02."; got != want {
+	if got, want := guidetest.Desc(t, "normal-night"), "The Upkeep server starts patch on app01. Its pre-check passes. It asks app02 for the lease, through the server, and app02 says yes. "+
+		"From here on app01 has the lease. app01 checks directly that app02 serves, and then that the shared address answers. It patches, checks app02 again, and reboots. "+
+		"After the boot it asks app02 whether it still has the lease, and app02 says yes. The closing check and the shared check pass three times in a row. "+
+		"app01 tells app02 that the lease is over, and the server that patch has succeeded. Then the server starts patch on app02."; got != want {
 		t.Errorf("the picture is described as %q, and it goes %q", got, want)
 	}
 }
 
-// What ldap01 does on the other night goes as the picture says. TestGuideFailedNight in internal/server has the schedule.
+// What app01 does on the other night goes as the picture says. TestGuideFailedNight in internal/server has the schedule.
 func TestGuideFailedNight(t *testing.T) {
 	var want []string
 	for _, l := range guidetest.Picture(t, "failed-night") {
-		if strings.Contains(l, "ldap01") && !strings.HasPrefix(l, "Upkeep server: ") || strings.HasSuffix(l, "has the lease") {
+		if strings.Contains(l, "app01") && !strings.HasPrefix(l, "Upkeep server: ") || strings.HasSuffix(l, "has the lease") {
 			want = append(want, l)
 		}
 	}
@@ -629,25 +627,25 @@ func TestGuideFailedNight(t *testing.T) {
 		id := two.start("patch")
 		two.Wait()
 		if r := two.read(id); r.Result != Deferred {
-			t.Errorf("ldap02: %s", r.Result)
+			t.Errorf("app02: %s", r.Result)
 		}
 		time.Sleep(24 * time.Hour)
 		one.has("for patch #1")
 		one.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
-		n.add("ldap01: you repair ldap01, and run sudo upkeep unblock")
+		n.add("app01: you repair app01, and run sudo upkeep unblock")
 		one.unblocks(t)
 		n.patches(one, false, Succeeded)
 
-		got := n.said(one, 0, "^ldap02|: no$")
+		got := n.said(one, 0, "^app02|: no$")
 		// What the first picture has is left out here.
-		got = regexp.MustCompile(`(?s)^.*?(\* has the lease\n).*?\* ldap01: patch\n.*?\* ldap01: reboot\n.*?(\* ldap01: closing)`).ReplaceAllString(got, "$1* ldap01: patch, reboot\n$2")
-		got = regexp.MustCompile(`(?s)(ldap01: start patch\n).*?(\* has the lease\n).*(ldap01 > Upkeep)`).ReplaceAllString(got, "$1$2* ldap01: patch, as on a normal night\n$3")
+		got = regexp.MustCompile(`(?s)^.*?(\* has the lease\n).*?\* app01: patch\n.*?\* app01: reboot\n.*?(\* app01: closing)`).ReplaceAllString(got, "$1* app01: patch, reboot\n$2")
+		got = regexp.MustCompile(`(?s)(app01: start patch\n).*?(\* has the lease\n).*(app01 > Upkeep)`).ReplaceAllString(got, "$1$2* app01: patch, as on a normal night\n$3")
 		guidetest.Same(t, strings.Split(strings.TrimSpace(got), "\n"), want)
 	})
-	if got, want := guidetest.Desc(t, "failed-night"), "ldap01 has the lease, and has patched and rebooted. Its closing check fails until its retry runs out. It tells the server that patch failed, "+
-		"and that the agent is blocked. It keeps the lease. The schedule is blocked and skips ldap02, which stays up and serves. A person repairs ldap01 and runs sudo upkeep unblock. "+
-		"The closing check and the shared check pass three times in a row, and ldap01 tells ldap02 that the lease is over. The schedule is still blocked, so a person starts patch on "+
-		"ldap01 through the server. ldap01 has the lease meanwhile, and patch succeeds. Now the block is over, and the next night is a normal one."; got != want {
+	if got, want := guidetest.Desc(t, "failed-night"), "app01 has the lease, and has patched and rebooted. Its closing check fails until its retry runs out. It tells the server that patch failed, "+
+		"and that the agent is blocked. It keeps the lease. The schedule is blocked and skips app02, which stays up and serves. A person repairs app01 and runs sudo upkeep unblock. "+
+		"The closing check and the shared check pass three times in a row, and app01 tells app02 that the lease is over. The schedule is still blocked, so a person starts patch on "+
+		"app01 through the server. app01 has the lease meanwhile, and patch succeeds. Now the block is over, and the next night is a normal one."; got != want {
 		t.Errorf("the picture is described as %q, and it goes %q", got, want)
 	}
 }

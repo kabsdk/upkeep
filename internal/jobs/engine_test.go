@@ -64,7 +64,7 @@ type fakeCommand struct {
 // called is the name of a command in a test: its step's, or for the checks of a group "peer app02" or "shared".
 func called(c runner.Command) string {
 	switch {
-	case c.Argv[0] == "/shared", slices.Contains(c.Argv, "ldaps://ldap.infra.example.com"): // the guide's
+	case c.Argv[0] == "/shared", slices.Contains(c.Argv, "http://app.infra.example.com/"): // the guide's
 		return "shared"
 	case c.Peer != "":
 		peer, _, _ := strings.Cut(c.Peer, ".")

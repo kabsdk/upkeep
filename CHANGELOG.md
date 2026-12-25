@@ -109,14 +109,15 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **A blocked member's tile says for how long it has had the lease.**
 - **The guide goes through every view of the page,** each with a link that opens it in the demo, and says who may do what. It makes a schedule step by step, and has two nights of it by the
   clock, one of which fails. *Metrics and alerts* goes as far as an alert that you see fire, and *The API by example* has the answers of a real server.
-- **The guide's chapter *Writing jobs* is new.** A job grows from one step to a check, the lease, a reboot and a step back. Tables say what each exit code does at each place, how a check is
-  tried again, and what still runs when a run ends early. There are scripts for a patch and for facts, with what they printed on AlmaLinux.
+- **The guide's chapter *Writing jobs* is new.** It explains one job, a patch with a check of a web server, and has a second script for facts. Tables say what each exit code does at each place, how a check is
+  tried again, and what still runs when a run ends early.
 - **The guide's chapter *Groups and leases* begins with two pictures,** a normal night and one that fails. Then come a whole config with checks that work, the way from a failure back to normal with
   what each command prints, and work on a member by hand. The rules have sections of their own, and the page's notes on members that disagree lead to them.
-- **The guide has a chapter *Getting started*:** from three machines to a server, an agent and a first run, one command after the other, each with what it prints and a check
+- **The guide has a chapter *Getting started*:** from three machines to a server, and an agent that patches its machine, one command after the other, each with what it prints and a check
   that it worked.
 - **`upkeepctl` gives up after 10 seconds** when a firewall drops what it sends, where it said nothing for two minutes. `upkeepctl token` refuses an end that has passed, and says what to do
   when the token's file is there already. `upkeep-server check-config` warns of a token that has expired.
+- **The guide has one example,** `dnf-patch` with a check of a web server, on `app01` and `app02`, and `docs/agent.yaml` has the same.
 - **The guide says each thing once,** such as when to restart what, what each role may do and how to revoke a certificate, and leads there from the other places. A warning is repeated where missing
   it could do harm. Long paragraphs are lists or tables now.
 - **The guide has a new order:** what Upkeep is, writing jobs, groups, using it, running it, security, what to do when something fails, and a reference. Every link to a

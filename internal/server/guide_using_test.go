@@ -85,7 +85,7 @@ func TestGuideAPIExamples(t *testing.T) {
 		method, path := methodOf(path)
 		templates[method+" "+path] = of
 	}
-	asked, pp := 0, newPeople(t, "app01.infra.example.com")
+	asked, pp := 0, newPeople(t, "app01.infra.example.com", "app02.infra.example.com")
 	var refusals []int
 	section := guidetest.Section(t, "api-examples")
 	for _, pre := range regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`).FindAllStringSubmatch(section, -1) {
@@ -152,7 +152,7 @@ func TestGuideAPIExamples(t *testing.T) {
 
 // The two nights of the guide's schedule go as its tables say.
 func TestGuideNights(t *testing.T) {
-	says := regexp.MustCompile(`runs patch on the group ldap, in the window (\S+), and waits (\d+) minutes between two agents:`).
+	says := regexp.MustCompile(`runs patch on the group app, in the window (\S+), and waits (\d+) minutes between two agents:`).
 		FindStringSubmatch(guidetest.Shown(guidetest.Section(t, "schedules")))
 	if says == nil {
 		t.Fatal("the text above the tables doesn't say what the schedule is")
@@ -160,13 +160,13 @@ func TestGuideNights(t *testing.T) {
 	for _, id := range []string{"good-night", "bad-night"} {
 		t.Run(id, func(t *testing.T) {
 			rows := guidetest.Table(t, id)
-			if want := []string{"Time", "ldap01", "ldap02", "The schedule"}; !slices.Equal(rows[0], want) {
+			if want := []string{"Time", "app01", "app02", "The schedule"}; !slices.Equal(rows[0], want) {
 				t.Fatalf("the table has the columns %q", rows[0])
 			}
 			synctest.Test(t, func(t *testing.T) {
-				f := newFleet() // of its group lb, a is ldap01 and b is ldap02
+				f := newFleet() // of its group lb, a is app01 and b is app02
 				w := newSched(t, f, NewMemoryStore())
-				w.put("kabs", Schedule{Name: "ldap-nightly", Job: "patch", Targets: []string{"group:lb"}, Window: says[1], Wait: says[2] + "m"})
+				w.put("kabs", Schedule{Name: "app-nightly", Job: "patch", Targets: []string{"group:lb"}, Window: says[1], Wait: says[2] + "m"})
 				clock := func(ms int64) string { return time.UnixMilli(ms).UTC().Format("15:04") }
 				for _, row := range rows[1:] {
 					at, err := time.Parse("15:04", row[0][:5])
@@ -203,8 +203,8 @@ func TestGuideNights(t *testing.T) {
 							t.Errorf("%s: nobody knows what %q means", row[0], cell)
 						}
 					}
-					st := w.status("ldap-nightly")
-					run := w.run("ldap-nightly", st.Runs)
+					st := w.status("app-nightly")
+					run := w.run("app-nightly", st.Runs)
 					for _, turn := range run.Agents {
 						want := turns[turn.Agent]
 						if want != "" && turn.State != want {
@@ -321,9 +321,7 @@ func TestGuideMetrics(t *testing.T) {
 	agent := one(file("dist/systemd/upkeep-metrics.socket"), `(?m)^ListenStream=127\.0\.0\.1:(\d+)$`)
 	server := one(file("dist/systemd/upkeep-server-metrics.socket"), `(?m)^ListenStream=127\.0\.0\.1:(\d+)$`)
 	at := 0
-	for _, want := range []string{ // in this order: the port is open to everybody if the firewall comes after it
-		"app01$ sudo firewall-cmd --permanent --add-rich-rule=\\\n'rule family=ipv4 source address=" + prometheus + " port port=" + agent + " protocol=tcp accept'\n",
-		"upkeep01$ sudo firewall-cmd --permanent --add-rich-rule=\\\n'rule family=ipv4 source address=" + prometheus + " port port=" + server + " protocol=tcp accept'\n",
+	for _, want := range []string{ // in this order
 		"[Socket]\nListenStream=\nListenStream=" + agent + "\nIPAddressDeny=any\nIPAddressAllow=localhost " + prometheus + "\n",
 		"The server's is upkeep-server-metrics.socket, with " + server + ".",
 		"See from a third machine that curl gets no answer",
@@ -337,9 +335,6 @@ func TestGuideMetrics(t *testing.T) {
 			continue
 		}
 		at += i
-	}
-	if n := strings.Count(shown, "--add-rich-rule="); n != 2 {
-		t.Errorf("%d rules of the firewall, not 2", n)
 	}
 	for _, m := range regexp.MustCompile(`[{,]job=~?"([^"]+)"`).FindAllStringSubmatch(file("monitoring/alerts.yml"), -1) {
 		for _, job := range strings.Split(m[1], "|") {
