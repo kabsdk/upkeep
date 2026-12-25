@@ -383,7 +383,7 @@ func TestUpkeepArguments(t *testing.T) {
 		{"help", 0}, {"--help", 0}, {"version", 0},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := upkeep(strings.Fields(c.args), &stdout, &stderr); code != c.code || (stdout.Len() > 0) != (code == 0) || (stderr.Len() > 0) == (code == 0) {
+		if code := run("upkeep", strings.Fields(c.args), nil, &stdout, &stderr); code != c.code || (stdout.Len() > 0) != (code == 0) || (stderr.Len() > 0) == (code == 0) {
 			t.Errorf("upkeep %s: %d, %q, %q", c.args, code, stdout.String(), stderr.String())
 		}
 		if unknown := strings.HasPrefix(stderr.String(), `upkeep: there is no command "start"`); unknown != (c.args == "start patch") {
@@ -396,7 +396,7 @@ func TestUpkeepArguments(t *testing.T) {
 	for _, args := range []string{"lease", "lease take", "lease release", "lease forget app02.example.com", "run patch --ignore-reboot-limit",
 		"run --ignore-reboot-limit patch"} {
 		var stdout, stderr bytes.Buffer
-		if code := upkeep(strings.Fields(args), &stdout, &stderr); code != 2 || stderr.String() != "upkeep: only root may do this: sudo upkeep "+args+"\n" {
+		if code := run("upkeep", strings.Fields(args), nil, &stdout, &stderr); code != 2 || stderr.String() != "upkeep: only root may do this: sudo upkeep "+args+"\n" {
 			t.Errorf("upkeep %s: %d, %q", args, code, stderr.String())
 		}
 	}
@@ -405,12 +405,13 @@ func TestUpkeepArguments(t *testing.T) {
 // Whoever gives upkeep what upkeepctl takes is told so, with the command to use.
 func TestForUpkeepctl(t *testing.T) {
 	for args, want := range map[string]string{
-		"agents":                                           "which asks the Upkeep server: upkeepctl agents\n",
-		"schedule pause nightly --reason x":                "upkeepctl schedule\n",
-		"run app01 patch --reason x":                       "sudo upkeep run patch. Through the Upkeep server, on another one: upkeepctl run app01 patch --reason TEXT\n",
-		"run app01 patch":                                  "upkeepctl run app01 patch --reason TEXT\n",
-		"run --reason x app01 patch":                       "upkeepctl run app01 patch --reason TEXT\n",
-		"run --reason=x --detach app01 patch":              "upkeepctl run app01 patch --reason TEXT\n",
+		"agents":                              "which asks the Upkeep server: upkeepctl agents\n",
+		"schedule pause nightly --reason x":   "upkeepctl schedule\n",
+		"config":                              "upkeep: for the config of the machine that you are on: sudo upkeep check-config. What the Upkeep server knows of another's: upkeepctl config AGENT\n",
+		"run app01 patch --reason x":          "sudo upkeep run patch. Through the Upkeep server, on another one: upkeepctl run app01 patch --reason TEXT\n",
+		"run app01 patch":                     "upkeepctl run app01 patch --reason TEXT\n",
+		"run --reason x app01 patch":          "upkeepctl run app01 patch --reason TEXT\n",
+		"run --reason=x --detach app01 patch": "upkeepctl run app01 patch --reason TEXT\n",
 		"run app01 patch --reason x --ignore-reboot-limit": "upkeepctl run app01 patch --reason TEXT\n",
 		"abort app01 patch-5":                              "sudo upkeep abort. Through the Upkeep server, for another one: upkeepctl abort AGENT RUN\n",
 		"watch app01":                                      "upkeepctl watch AGENT RUN\n",
@@ -420,7 +421,7 @@ func TestForUpkeepctl(t *testing.T) {
 		"unblock app01":                                    "",
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := upkeep(strings.Fields(args), &stdout, &stderr); want != "" && (code != 2 || stdout.Len() > 0 || !strings.HasSuffix(stderr.String(), want)) {
+		if code := run("upkeep", strings.Fields(args), nil, &stdout, &stderr); want != "" && (code != 2 || stdout.Len() > 0 || !strings.HasSuffix(stderr.String(), want)) {
 			t.Errorf("upkeep %s: %d, %q", args, code, stderr.String())
 		}
 		if strings.Contains(stderr.String(), "upkeepctl") != (want != "") {

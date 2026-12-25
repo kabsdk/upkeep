@@ -104,7 +104,7 @@ func TestUnknownAliasInComment(t *testing.T) {
 	doc := "# use *health here\n" + strings.Replace(base, dnfCheck, "        run: *health\n", 1)
 	line := 1 + strings.Count(doc[:strings.Index(doc, "run: *health")], "\n")
 	r := slipReport(doc)
-	if len(r.Problems) != 1 || r.Problems[0].Line != line || !strings.Contains(r.Problems[0].Msg, "health") {
+	if len(r.Problems) != 1 || r.Problems[0].Line != line || !strings.Contains(r.Problems[0].Msg, "names no anchor") || strings.Contains(r.Problems[0].Msg, "health") {
 		t.Errorf("expected the unresolved alias on line %d, got %v", line, r.Problems)
 	}
 }

@@ -270,5 +270,5 @@ groups:
             people.tls in its server.yaml. Renew it as it was set up: the server reads it again within a minute of a
             change, without a restart. If this stays, the server's log says why it didn't take the new one.{{ else }}It
             should have been renewed at 60 days left. Renew it as the machine's files were set up, and restart the
-            agent, which reads its certificates when it starts. sudo upkeep-agent check-config says which file it
+            agent, which reads its certificates when it starts. sudo upkeep check-config says which file it
             is.{{ end }}

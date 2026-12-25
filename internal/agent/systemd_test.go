@@ -256,7 +256,7 @@ func TestSystemdConnect(t *testing.T) {
 	// Once there is, the agent asks for a restart.
 	must(t, "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "upkeep-connect")
 	says(t, "status", 0, "Changed:  the user or group upkeep-connect changed, and the agent doesn't use that yet. To use it: "+
-		"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent")
+		"sudo upkeep check-config && sudo systemctl restart upkeep-agent")
 	must(t, "systemctl", "restart", service)
 	if out, _ := sh(t, "/usr/bin/upkeep", "status"); strings.Contains(out, "Changed:") {
 		t.Errorf("after the restart: %s", out)
@@ -270,7 +270,7 @@ func TestSystemdConnect(t *testing.T) {
 
 	// Nobody else can open the socket. One in its group is refused by user ID.
 	connect := func(group string) string {
-		out, _ := sh(t, "setpriv", "--reuid=65534", "--regid="+group, "--clear-groups", "timeout", "3", "/usr/bin/upkeep-connect", "daemon")
+		out, _ := sh(t, "setpriv", "--reuid=65534", "--regid="+group, "--clear-groups", "timeout", "3", "/usr/libexec/upkeep-agent/upkeep-connect", "daemon")
 		return out
 	}
 	if out := connect("65534"); !strings.Contains(out, "can't reach the agent: dial unix /run/upkeep/connect.sock: connect: permission denied") {
@@ -286,7 +286,7 @@ func TestSystemdConnect(t *testing.T) {
 	}
 
 	// upkeep-connect itself connects, and gets its settings. This machine has no certificates, and the agent says so.
-	cmd := osexec.Command("setpriv", "--reuid=upkeep-connect", "--regid=upkeep-connect", "--clear-groups", "/usr/bin/upkeep-connect", "daemon")
+	cmd := osexec.Command("setpriv", "--reuid=upkeep-connect", "--regid=upkeep-connect", "--clear-groups", "/usr/libexec/upkeep-agent/upkeep-connect", "daemon")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestSystemdMetrics(t *testing.T) {
 		out, _ := sh(t, "/usr/bin/upkeep", "status")
 		return strings.Contains(out, "Metrics:  the agent can't write them: there is no group upkeep-metrics")
 	})
-	if out := must(t, "/usr/bin/upkeep-agent", "check-config"); !strings.Contains(out, "warning: there is no user or no group upkeep-metrics") {
+	if out := must(t, "/usr/bin/upkeep", "check-config"); !strings.Contains(out, "warning: there is no user or no group upkeep-metrics") {
 		t.Errorf("check-config: %s", out)
 	}
 }
@@ -558,7 +558,7 @@ func TestSystemdOlderService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := "Changed:  " + serviceFile + " changed, and the agent doesn't use that yet. To use it: sudo systemctl daemon-reload && sudo upkeep-agent check-config && "
+	changed := "Changed:  " + serviceFile + " changed, and the agent doesn't use that yet. To use it: sudo systemctl daemon-reload && sudo upkeep check-config && "
 	older := func() bool { out, _ := sh(t, "/usr/bin/upkeep", "status"); return strings.Contains(out, changed) }
 	pid := func() string {
 		return strings.TrimSpace(must(t, "systemctl", "show", "-p", "MainPID", "--value", service))

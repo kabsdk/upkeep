@@ -1,20 +1,13 @@
-// Command upkeep-agent is Upkeep's agent.
-//
-//	upkeep-agent daemon                run the agent, as the upkeep-agent service does
-//	upkeep-agent check-config [FILE]   check the config, /etc/upkeep/agent.yaml if no FILE is given, or stdin for -
-//	upkeep-agent certificates          how it is with the agent's certificates; with --requests, what has to be signed;
-//	                                   with --install, put in place what the CA signed
-//	upkeep-agent version               print the version
+// Command upkeep-agent is Upkeep's agent, and the command upkeep, with which root on the machine asks it for something. They are one
+// program file, so that they can't be of two versions, and take the same commands under both names (decision 80): see usage.
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
 // read the file, as when it isn't run as root. The deployment runs it on every new config before putting it in place: it
 // also refuses one that takes a machine out of the group whose lease this machine said yes to (decision 43).
 //
-// upkeep-agent unit is for systemd alone: the units of a job's commands run it. See internal/runner. And upkeep-agent
-// metrics-port is for the package alone. See scrape.Source.Port.
-//
-// Under the name upkeep, it is the command with which root on the machine asks the agent for something: see upkeep. One
-// program file under two names can't be of two versions.
+// Two commands aren't in the usage, and only upkeep-agent has them: nobody types them, and whoever may run upkeep by a rule of sudo's
+// must not get them with it. The units of a job's commands run upkeep-agent unit: see internal/runner. And the package runs
+// upkeep-agent metrics-port: see scrape.Source.Port.
 package main
 
 import (
@@ -42,29 +35,26 @@ import (
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
-const usage = `Usage:
-  upkeep-agent daemon                run the agent; the service upkeep-agent does this
-  upkeep-agent check-config [FILE]   check the agent's config (default ` + agentconfig.DefaultPath + `; - for stdin)
-  upkeep-agent certificates          show until when the CA and the agent's certificates are good, and what is revoked
-  upkeep-agent certificates --requests [--dry-run]
-                                     make the keys that aren't there yet, and print as JSON what the CA has to sign;
-                                     with --dry-run, make nothing, and print only what it would ask for
-  upkeep-agent certificates --install < SIGNED
-                                     check what upkeep-ca sign printed for this machine, and put it where the config says
-  upkeep-agent version               print the version
-`
+// program is the name of the file, and upkeep that of the link to it.
+const program = "upkeep-agent"
 
 func main() {
-	if filepath.Base(os.Args[0]) == "upkeep" {
-		os.Exit(upkeep(os.Args[1:], os.Stdout, os.Stderr))
-	}
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(run(filepath.Base(os.Args[0]), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// run does what the arguments ask for. name is what the program was called by.
+func run(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
+	}
+	if name != "upkeep" {
+		switch args[0] {
+		case "metrics-port":
+			return scrape.Agent.Port(context.Background(), program, stderr)
+		case "unit":
+			return runner.UnitCommand(args[1:], agentconfig.Machine, os.Getenv, stderr)
+		}
 	}
 	switch args[0] {
 	case "check-config":
@@ -111,26 +101,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		defer stop()
 		// Else a write to stderr would kill the agent while the journal at its other end is stopped.
 		signal.Ignore(syscall.SIGPIPE)
-		log := journal.Logger(stderr, os.Getenv, "upkeep-agent")
+		log := journal.Logger(stderr, os.Getenv, program)
 		if err := agent.Daemon(ctx, log); err != nil {
 			log.Error("the agent can't run", "error", err)
 			return 1
 		}
 		return 0
-	case "metrics-port":
-		return scrape.Agent.Port(context.Background(), "upkeep-agent", stderr)
-	case "unit":
-		return runner.UnitCommand(args[1:], agentconfig.Machine, os.Getenv, stderr)
 	case "version", "--version":
-		fmt.Fprintln(stdout, "upkeep-agent", version.Version)
+		fmt.Fprintln(stdout, name, version.Version)
 		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
-	default:
-		fmt.Fprintf(stderr, "upkeep-agent: unknown command %q\n%s", args[0], usage)
-		return 2
 	}
+	return askAgent(args, stdout, stderr)
 }
 
 // leaseFile is where the agent keeps what it knows of its group's lease.

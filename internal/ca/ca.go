@@ -212,8 +212,8 @@ func (ca *CA) Sign(machine string, reqs []Request, server, rebuilt bool, now tim
 				"without --dry-run")
 		case !server && r.Use == "server":
 			return nil, fmt.Errorf("these ask for the Upkeep server's certificate. If %[1]s is the Upkeep server, and "+
-				"upkeep-server certificates --requests printed them there, sign them with --server. If upkeep-agent printed "+
-				"them, somebody has changed %[1]s: find out who, and revoke it if it may have been broken into", machine)
+				"upkeep-server certificates --requests printed them there, sign them with --server. If upkeep certificates "+
+				"printed them, somebody has changed %[1]s: find out who, and revoke it if it may have been broken into", machine)
 		case server && (r.Use == "connection" || r.Use == "lease"):
 			return nil, errors.New("these ask for an agent's certificates, and --server signs only the Upkeep server's: sign " +
 				"them without --server")

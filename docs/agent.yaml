@@ -18,7 +18,7 @@
 # start a job at all, and when the machine may reboot. Until version 1, names
 # may still change.
 #
-# `upkeep-agent check-config` checks the file; run it as root. The deployment
+# `upkeep check-config` checks the file; run it as root. The deployment
 # runs it on every new version before putting it in place, and again on every
 # run, and
 # the agent refuses a config it can't use: an unknown key, a key with no
@@ -67,7 +67,7 @@ upkeep_server:
 # one thing only (decision 38). If one isn't there yet, has expired or can't be
 # used, the config is still accepted, with a warning: the agent runs local jobs,
 # but can't connect, and the others don't take its lease messages.
-# upkeep-agent certificates shows until when each is good. With --requests it
+# upkeep certificates shows until when each is good. With --requests it
 # makes the keys and says what upkeep-ca has to sign; --install takes what it
 # signed, with the CA and the CRL, and puts each where this section says.
 tls:

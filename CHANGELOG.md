@@ -21,6 +21,11 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **To keep 443:** write `listen: ":443"` below `people:` before you upgrade. The package then leaves the server its right to that port, and says so. In an image that is being built systemd doesn't run, and the package can't tell:
   put the [file for port 443](https://kabsdk.github.io/upkeep/#port-443) in it yourself.
 
+**If you have a unit, a drop-in or a script of your own with `/usr/bin/upkeep-connect`:** the upgrade moves that program to `/usr/libexec/upkeep-agent/upkeep-connect`, and with the old path the agent isn't connected afterwards. Before you upgrade an agent, delete your copy
+of the unit. If you need one of your own, change its path right after the upgrade: the package says which file it is. If you copied the program to `/usr/bin` yourself, delete it there after the upgrade.
+
+**If a sudo rule allows one of the two** without saying which commands, name them in it, such as `/usr/bin/upkeep status`: `/usr/bin/upkeep` now has `check-config`, `certificates` and `daemon` too, and `/usr/bin/upkeep-agent` has `run`, `abort`, `unblock` and `lease`.
+
 **The package `upkeep-server` needs `upkeepctl` now:** on the server's machine, install both together, such as `sudo dnf install ./upkeep-server-*.rpm ./upkeepctl-*.rpm`, and leave `upkeepctl` there. Whoever removes it, removes the server.
 
 - **Root on the server's machine needs no token.** `sudo upkeepctl` there asks that server as an admin, on a local socket, also without `people` in `server.yaml` and with the sign-in provider down. The log and Activity have "ann as root on the server". An address in
@@ -28,6 +33,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 - **`upkeepctl` sends the token in `~/.config/upkeep/token` only to the server in `~/.config/upkeep/server`.** A script that sets `UPKEEP_SERVER` to another one, or has no such file, has to set `UPKEEP_TOKEN_FILE` too, or it stops and says so. It also stops if one of the two is set and empty.
 - **Without `HOME`, as in a systemd unit, `upkeepctl` uses the account's own directory.** Until now it found no address and no token there.
 - **`upkeep` and `upkeepctl` point to each other** when one is called with what the other takes, such as `upkeep run app01 patch`.
+- **`check-config` doesn't repeat what looks like no config,** of a file that it was given by mistake, such as a private key. Until now that ended up in the log of whatever ran it.
+- **`upkeep` has every command on an agent's machine:** `sudo upkeep check-config` and `sudo upkeep certificates` too. `upkeep-agent` takes the same ones, so scripts go on working.
 - **Prometheus scrapes each agent and the server,** and node_exporter isn't needed any more. The agent's metrics are on port 9138, and the server's on
   9139. Both are off until you enable `upkeep-metrics.socket` and `upkeep-server-metrics.socket`, and then for the machine itself alone, until you give
   them another address. What answers is a program of its own that can read the metrics and do nothing else. `upkeep status` and `check-config` say where they are.

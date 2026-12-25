@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -81,7 +82,7 @@ func TestPostinstallShowsTheLogAsItIs(t *testing.T) {
 	for _, name := range []string{"upkeep-agent", "upkeep-server"} {
 		t.Run(name, func(t *testing.T) {
 			bin := t.TempDir()
-			for _, p := range []string{"systemd-sysusers", "sleep", name} {
+			for _, p := range []string{"systemd-sysusers", "sleep", "upkeep", name} {
 				write(t, filepath.Join(bin, p), "#!/bin/sh\nexit 0\n", 0o755)
 			}
 			// The service was running, and doesn't after its restart.
@@ -96,6 +97,90 @@ func TestPostinstallShowsTheLogAsItIs(t *testing.T) {
 			}
 			if !strings.Contains(string(out), line+"\n") {
 				t.Errorf("the log has the line\n%s\nand the package shows\n%s", line, out)
+			}
+		})
+	}
+}
+
+// Every program that a unit starts is one that its package puts there.
+func TestUnitsStartWhatThePackagesHave(t *testing.T) {
+	has := ""
+	packages, _ := filepath.Glob(filepath.Join(root, "dist/packages/*.yaml"))
+	for _, p := range packages {
+		has += read(t, "dist/packages/"+filepath.Base(p))
+	}
+	units, _ := filepath.Glob(filepath.Join(root, "dist/systemd/*.service"))
+	if len(units) < 5 {
+		t.Fatalf("%d units", len(units))
+	}
+	for _, u := range units {
+		starts := regexp.MustCompile(`(?m)^ExecStart=(\S+)`).FindStringSubmatch(read(t, "dist/systemd/"+filepath.Base(u)))
+		if starts == nil || !strings.Contains(has, "dst: "+starts[1]+", file_info: {mode: 0755}}") && !strings.Contains(has, "dst: "+starts[1]+"}") {
+			t.Errorf("%s starts %q, which no package has", filepath.Base(u), starts)
+		}
+	}
+}
+
+// A unit or a drop-in in /etc that starts upkeep-connect where it was in 0.1.0 cuts the agent off, so the package says which file it is.
+func TestPostinstallNamesTheOldPath(t *testing.T) {
+	need(t, "dash")
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		t.Skip("systemd doesn't run here, and the scripts stop before that")
+	}
+	const old, now = "/usr/bin/upkeep-connect", "/usr/libexec/upkeep-agent/upkeep-connect"
+	const cut, own = "upkeep-agent: this agent can't connect: ", "upkeep-agent: used instead of this package's: "
+	for _, c := range []struct {
+		name, starts, unit, dropIn string // what systemd would start, and what the unit in /etc and the drop-in have
+		want                       string // UNIT and DROPIN are the two files
+	}{
+		{"the package's", now, "", "", ""},
+		{"a copy from before", old, old, "", cut + "UNIT starts " + old},
+		{"a copy of today's", now, now, "", own + "UNIT. Unless"},
+		{"a drop-in from before", old, "", old, cut + "DROPIN starts " + old},
+		{"a drop-in from before, on a copy of today's", old, now, old, cut + "DROPIN starts " + old},
+		{"a drop-in about something else, on a copy from before", old, old, "Nice=5", cut + "UNIT starts " + old},
+		{"a copy from before, repaired by a drop-in", now, old, now, own + "UNIT. Unless"},
+		{"a copy of the metrics' unit", now, "metrics", "", own + "METRICS. Unless you want that: sudo rm METRICS && sudo systemctl daemon-reload && sudo systemctl restart upkeep-agent && sudo systemctl try-restart upkeep-metrics.service\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			bin := t.TempDir()
+			unit, dropIn := filepath.Join(bin, "etc.service"), filepath.Join(bin, "own.conf")
+			for _, p := range []string{"systemd-sysusers", "upkeep", "upkeep-agent"} {
+				write(t, filepath.Join(bin, p), "#!/bin/sh\nexit 0\n", 0o755)
+			}
+			path, dropIns := "/usr/lib/systemd/system/upkeep-connect.service", "/usr/lib/systemd/system/service.d/of-the-system.conf"
+			metrics := "/usr/lib/systemd/system/upkeep-metrics.service"
+			if c.unit == "metrics" {
+				metrics = filepath.Join(bin, "metrics.service")
+			} else if c.unit != "" {
+				path = unit
+				write(t, unit, "ExecStart="+c.unit+"\n", 0o644)
+			}
+			if c.dropIn != "" {
+				dropIns += " " + dropIn
+				write(t, dropIn, "ExecStart=\nExecStart="+c.dropIn+"\n", 0o644)
+			}
+			write(t, filepath.Join(bin, "systemctl"), `#!/bin/sh
+case "$*" in
+"show -p LoadState --value "*) echo loaded ;;
+"show -p FragmentPath --value upkeep-connect.service") echo "`+path+`" ;;
+"show -p FragmentPath --value upkeep-metrics.service") echo "`+metrics+`" ;;
+"show -p DropInPaths --value upkeep-connect.service") echo "`+dropIns+`" ;;
+"show -p ExecStart --value upkeep-connect.service") echo "{ path=`+c.starts+` ; argv[]=`+c.starts+` ; ignore_errors=no ; start_time=[n/a] }" ;;
+"show -p ExecStart --value upkeep-agent.service") echo "{ path=/usr/bin/upkeep-agent ; argv[]=/usr/bin/upkeep-agent daemon ; ignore_errors=no }" ;;
+"show "*) ;;
+is-active*) exit 3 ;;
+esac
+`, 0o755)
+			cmd := exec.Command("dash", filepath.Join(root, "dist/packages/upkeep-agent.postinstall"))
+			cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			want := strings.NewReplacer("UNIT", unit, "DROPIN", dropIn, "METRICS", metrics).Replace(c.want)
+			if got := string(out); !strings.HasPrefix(got, want) || strings.Count(got, "\n") != min(len(want), 1) {
+				t.Errorf("it says\n%s\nand not\n%s", got, want)
 			}
 		})
 	}

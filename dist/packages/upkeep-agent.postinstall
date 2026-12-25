@@ -6,17 +6,30 @@ systemd-sysusers upkeep-agent.conf || echo "upkeep-agent: the users upkeep-conne
 	"without the first, and Prometheus gets no metrics without the other" >&2
 [ -d /run/systemd/system ] || exit 0 # systemd doesn't run here, as in an image that is being built
 systemctl daemon-reload || :
-others=
-for unit in upkeep-agent.service upkeep-connect.service; do
+others= metrics=
+for unit in upkeep-agent.service upkeep-connect.service upkeep-metrics.service; do
 	[ "$(systemctl show -p LoadState --value $unit)" != masked ] || continue
 	path=$(systemctl show -p FragmentPath --value $unit)
+	case "$(systemctl show -p ExecStart --value $unit)" in
+	*"path=/usr/bin/upkeep-connect ;"*) # where it was in 0.1.0
+		# shellcheck disable=SC2046 # one file each
+		files=$(grep -ls /usr/bin/upkeep-connect /dev/null "$path" $(systemctl show -p DropInPaths --value $unit) | tr '\n' ' ')
+		echo "upkeep-agent: this agent can't connect: ${files:-$unit }starts /usr/bin/upkeep-connect, which is" \
+			"/usr/libexec/upkeep-agent/upkeep-connect now. Change or delete that, and then:" \
+			"sudo systemctl daemon-reload && sudo systemctl restart upkeep-agent upkeep-connect" >&2
+		continue
+		;;
+	esac
 	case "$path" in
 	"" | /usr/lib/systemd/system/$unit | /lib/systemd/system/$unit) ;;
-	*) others="$others $path" ;;
+	*)
+		others="$others $path"
+		[ $unit != upkeep-metrics.service ] || metrics=" && sudo systemctl try-restart $unit"
+		;;
 	esac
 done
 [ -z "$others" ] || echo "upkeep-agent: used instead of this package's:$others. Unless you want that:" \
-	"sudo rm$others && sudo systemctl daemon-reload && sudo systemctl restart upkeep-agent" >&2
+	"sudo rm$others && sudo systemctl daemon-reload && sudo systemctl restart upkeep-agent$metrics" >&2
 # Not its socket: while that is closed, any user could take the port, so a changed one counts from the next boot. If its
 # address changed, systemd has closed it at the reload, and only the program that is to be restarted still has the port.
 held=
@@ -37,7 +50,7 @@ esac
 systemctl restart upkeep-agent.service upkeep-connect.service || :
 if ! systemctl is-active -q upkeep-agent.service; then
 	echo "upkeep-agent: the agent doesn't run. Once what is wrong is repaired, it starts by itself:" >&2
-	if why=$(upkeep-agent check-config 2>&1); then # it isn't the config
+	if why=$(upkeep check-config 2>&1); then # it isn't the config
 		why=$(journalctl -t upkeep-agent _UID=0 -n 5 -o cat --no-pager)
 	fi
 	printf '%s\n' "$why" >&2 # as it is: the echo of Debian's sh would read codes such as \n in it

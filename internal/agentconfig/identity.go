@@ -149,7 +149,7 @@ func (c *Config) identity(f Files, to *Report) Identity {
 		// Before the certificate: else a machine would ask for one for this key.
 		if x.Use == identity.LeaseMessages && x.Key != nil && id.Connection.Key != nil && x.Key.Equal(id.Connection.Key) {
 			if x.KeyFile != id.Connection.KeyFile { // else that is a problem already
-				r.warn(x.key, "%s has the key of %s, and each use needs a key of its own. Delete it, and upkeep-agent "+
+				r.warn(x.key, "%s has the key of %s, and each use needs a key of its own. Delete it, and upkeep "+
 					"certificates --requests makes another; until then, %s", x.KeyFile, id.Connection.KeyFile, meaning[x.key])
 			}
 			x.Why = ErrSharedKey

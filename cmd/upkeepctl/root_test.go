@@ -511,8 +511,12 @@ func TestForUpkeep(t *testing.T) {
 		"unblock app01":                   "upkeepctl unblock: the Upkeep server can't do this. On the machine itself, root asks the agent: sudo upkeep unblock\n",
 		"run patch --ignore-reboot-limit": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep run patch --ignore-reboot-limit\n",
 		"run --ignore-reboot-limit app01 patch --reason x": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep run patch --ignore-reboot-limit\n",
-		"run patch": "upkeepctl run: takes AGENT and JOB. On the machine itself, root asks the agent: sudo upkeep run patch\n",
-		"abort":     "upkeepctl abort: takes AGENT and RUN. On the machine itself, root asks the agent: sudo upkeep abort\n",
+		"run patch":                           "upkeepctl run: takes AGENT and JOB. On the machine itself, root asks the agent: sudo upkeep run patch\n",
+		"check-config /etc/upkeep/agent.yaml": "upkeepctl check-config: each program checks its own. On an agent's machine: sudo upkeep check-config. On the server's: sudo upkeep-server check-config\n",
+		"certificates --requests":             "upkeepctl certificates: each program checks its own. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
+		"certificates --install":              "upkeepctl certificates: each program checks its own. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
+		"certificates":                        "upkeepctl certificates: each program checks its own. On an agent's machine: sudo upkeep certificates. On the server's: sudo upkeep-server certificates\n",
+		"abort":                               "upkeepctl abort: takes AGENT and RUN. On the machine itself, root asks the agent: sudo upkeep abort\n",
 	} {
 		if out := try(t, 2, strings.Fields(args)...); out != want {
 			t.Errorf("upkeepctl %s: %q", args, out)

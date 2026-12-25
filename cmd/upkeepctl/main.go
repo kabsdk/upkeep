@@ -133,11 +133,15 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "upkeepctl run:", hint)
 		return 2
 	}
+	cmd := args[0]
+	if slices.Contains(ownCommands, cmd) { // whose flags parse doesn't know
+		fmt.Fprintf(stderr, "upkeepctl %s: %s\n", cmd, forUpkeep(cmd, nil))
+		return 2
+	}
 	pos, err := parse(fs, args[1:])
 	if err != nil {
 		return 2
 	}
-	cmd := args[0]
 	if (cmd == "schedules" || cmd == "schedule" || cmd == "agent") && len(pos) > 0 {
 		cmd, pos = cmd+" "+pos[0], pos[1:]
 	}
@@ -298,6 +302,9 @@ func forLimit(args []string) string {
 	return "the Upkeep server can't go over a machine's reboot limit. " + there + "run " + job + " " + flag
 }
 
+// ownCommands are those that upkeep and upkeep-server have, each about its own files.
+var ownCommands = []string{"check-config", "certificates"}
+
 // forUpkeep says how root on a machine asks its agent, to somebody who gives upkeepctl the arguments of upkeep.
 func forUpkeep(cmd string, pos []string) string {
 	switch {
@@ -307,6 +314,8 @@ func forUpkeep(cmd string, pos []string) string {
 		return "the Upkeep server can't do this. " + there + cmd
 	case cmd == "lease":
 		return "the Upkeep server can't do this. " + there + strings.Join(append([]string{cmd}, pos...), " ")
+	case slices.Contains(ownCommands, cmd):
+		return "each program checks its own. On an agent's machine: sudo upkeep " + cmd + ". On the server's: sudo upkeep-server " + cmd
 	case cmd == "run" && len(pos) == 1:
 		return "takes AGENT and JOB. " + there + "run " + pos[0]
 	case (cmd == "watch" || cmd == "abort") && len(pos) == 0:

@@ -52,7 +52,7 @@ type one struct {
 }
 
 var both = []one{
-	{Agent, "9138", "upkeep-metrics.service", "/usr/bin/upkeep-metrics", "root:upkeep-metrics 750"},
+	{Agent, "9138", "upkeep-metrics.service", "/usr/libexec/upkeep-agent/upkeep-metrics", "root:upkeep-metrics 750"},
 	{Server, "9139", "upkeep-server-metrics.service", "/usr/bin/upkeep-server", "upkeep-server:upkeep-server 755"},
 }
 
