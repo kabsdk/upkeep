@@ -30,7 +30,6 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--info);outline-offse
 .layout{max-width:1180px;margin:0 auto;padding:32px max(16px,env(safe-area-inset-left,0px)) 64px;display:grid;grid-template-columns:minmax(0,1fr);gap:40px}
 main{display:grid;gap:56px;min-width:0;max-width:860px}
 h1,h2,h3{line-height:1.2;margin:0;text-wrap:balance}
-h1{font-size:clamp(28px,4vw,40px);font-weight:800;letter-spacing:-.01em}
 h2{font-size:26px;font-weight:800}
 h3{font-size:18px;font-weight:800;padding-top:8px}
 p,ul,ol{margin:0;max-width:70ch}
@@ -38,8 +37,8 @@ ul,ol{padding-left:1.3em;display:grid;grid-template-columns:minmax(0,1fr);gap:4p
 section{display:grid;gap:16px;scroll-margin-top:16px;min-width:0}
 section.chapter{border-top:3px solid var(--ink);padding-top:24px;gap:18px}
 .sub{display:grid;gap:12px;scroll-margin-top:16px;min-width:0}
+.unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .eyebrow{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--sl)}
-.lede{font-size:19px}
 .muted{color:var(--sl)}
 strong,b{font-weight:800}
 code{font:.86em var(--mono);background:var(--pn);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
@@ -65,9 +64,6 @@ td:first-child{font-weight:700;white-space:nowrap}
 .note,.warn{padding:10px 14px;border-radius:0 6px 6px 0;max-width:72ch}
 .note{border-left:4px solid var(--y);background:var(--pn)}
 .warn{border-left:4px solid var(--warn);background:var(--pn)}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
-.cards div{border:1px solid var(--ln);border-radius:8px;padding:12px 14px;display:grid;gap:2px;min-width:0}
-.cards b{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--sl)}
 .tag{display:inline-block;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:1px 8px;border-radius:99px;border:1px solid var(--bd);color:var(--sl);vertical-align:2px;margin-left:6px}
 .tag.built{border-color:var(--ok);color:var(--ok)}
 .flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-weight:700;font-size:14px}
@@ -134,28 +130,16 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 </aside>
 
 <main>
-<header class="sub">
-  <div class="eyebrow">Documentation</div>
-  <h1>Upkeep</h1>
-  <p class="lede">Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and
-    doesn't let the next one start until the last has passed its checks. Patching is its first job. Nobody logs in to a
-    machine to patch it, and no agent opens a port for it. The Upkeep server listens, on 8443 and 443.</p>
-  <div class="cards">
-    <div><b>Status</b><span>Early: before version 1. See <a href="https://github.com/kabsdk/upkeep/releases/latest">the latest release</a></span></div>
-    <div><b>Runs on</b><span>Linux with systemd: see <a href="#need">What you need</a></span></div>
-    <div><b>The page</b><span><a href="demo/">The demo</a>, on made-up machines that you can break. It is 02:00 UTC there, and time runs ten times as fast</span></div>
-  </div>
-  <p class="warn">Nobody outside the project has reviewed Upkeep's security yet, and settings may
-    change until version 1: see <a href="#status">Status</a>.</p>
-</header>
-
+<h1 class="unseen">Upkeep documentation</h1>
 <section class="chapter" id="introduction">
   <div class="eyebrow">1</div>
   <h2>Introduction</h2>
 
   <div class="sub" id="what">
     <h3>What Upkeep is</h3>
-    <p>Every machine runs an agent, which keeps a connection open to one Upkeep server.</p>
+    <p>Upkeep runs the maintenance jobs that you define on each Linux machine, such as patching. Machines that mustn't be down at the same time are a group: one member goes down at a
+      time, and the next one doesn't start until the last has passed its checks. Nobody logs in to a machine for that.</p>
+    <p>Every machine runs an agent, which connects to one Upkeep server. No agent opens a port for that, and the server has <a href="#words">two</a>. Who decides what:</p>
     <ul>
       <li>The <b>Upkeep server</b> decides <b>when</b>: schedules, and people pressing Run.</li>
       <li>Each <b>agent's config</b>, a file on the machine, decides <b>what</b> a job does and <b>whether</b> it is safe
@@ -164,6 +148,9 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <p>Upkeep knows no package manager, kernel or cluster. A job is a list of steps that you name, and each runs a script. You
       mark the steps that may take the machine down, and only one member of a group is in those at a time. The agent owns
       what no script can do safely on its own: taking the group's lease, rebooting, and carrying on after the reboot.</p>
+    <p>It runs on Linux with systemd: see <a href="#need">What you need</a>. <a href="demo/">The demo</a> is its page on made-up machines, which you can break. It is 02:00 UTC there, and time runs ten
+      times as fast.</p>
+    <p class="warn">Upkeep is early. Nobody outside the project has reviewed its security yet, and settings may change until version 1: see <a href="#status">Status</a>.</p>
   </div>
 
   <div class="sub" id="parts">
