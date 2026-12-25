@@ -110,7 +110,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <li><a href="#introduction">Introduction</a>
       <ol><li><a href="#what">What Upkeep is</a></li><li><a href="#parts">The parts</a></li><li><a href="#words">Terms</a></li><li><a href="#wont">What it won't do</a></li><li><a href="#who">Where to configure and manage Upkeep</a></li></ol></li>
     <li><a href="#getting-started">Getting started</a>
-      <ol><li><a href="#first-need">1. Three machines</a></li><li><a href="#first-packages">2. The packages</a></li><li><a href="#first-token">3. A token for you</a></li><li><a href="#first-server-config">4. The server's config</a></li><li><a href="#first-server">5. The server's key, and its start</a></li><li><a href="#first-agent-config">6. The job, and the agent's config</a></li><li><a href="#first-agent">7. The agent's key, and its start</a></li><li><a href="#first-upkeepctl">8. upkeepctl</a></li><li><a href="#first-run">9. The first run</a></li><li><a href="#first-next">Where to go from here</a></li></ol></li>
+      <ol><li><a href="#first-need">1. Two machines</a></li><li><a href="#first-packages">2. The packages</a></li><li><a href="#first-server-config">3. The server</a></li><li><a href="#first-agent-config">4. The job, and the agent's config</a></li><li><a href="#first-agent">5. The agent's key, and its start</a></li><li><a href="#first-run">6. The first run</a></li><li><a href="#first-next">Where to go from here</a></li></ol></li>
     <li><a href="#jobs">Writing jobs</a>
       <ol><li><a href="#steps">Jobs and steps</a></li><li><a href="#patching">Patching</a></li><li><a href="#contract">The script contract</a></li><li><a href="#exit-codes">Exit codes</a></li><li><a href="#retry">Trying again</a></li><li><a href="#early">Undo and abort</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#units">How a command runs</a></li><li><a href="#meanwhile">Changes during a run</a></li><li><a href="#facts">Facts</a></li></ol></li>
     <li><a href="#groups">Groups and leases</a>
@@ -276,101 +276,35 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <code>sudo journalctl -u upkeep-server</code> on the server, and the line <code>Server</code> of <code>sudo upkeep status</code> on the agent.</p>
 
   <div class="sub" id="first-need">
-    <h3>1. Three machines</h3>
-    <div class="tw"><table>
-      <tr><th>Machine</th><th>In the commands</th><th>What it is for</th></tr>
-      <tr><td>Your own computer</td><td><code>$</code></td><td>You run <code>upkeepctl</code> on it</td></tr>
-      <tr><td><code>upkeep01.infra.example.com</code></td><td><code>upkeep01$</code></td><td>The Upkeep server</td></tr>
-      <tr><td><code>app01.infra.example.com</code></td><td><code>app01$</code></td><td>The first agent. Jobs run on it</td></tr>
-    </table></div>
-    <p>Put your own two names in place of these, everywhere: full names, in small letters. With two machines, the server's can be the agent too: put its
+    <h3>1. Two machines</h3>
+    <p><code>upkeep01.infra.example.com</code> gets the Upkeep server, and you start jobs from there. <code>app01.infra.example.com</code> gets the first agent, and jobs run on it. Each command here begins with the machine that it is for, such as <code>app01$</code>.</p>
+    <p>Put your own two names in place of these, everywhere: full names, in small letters. With one machine, the server's can be the agent too: put its
       name in place of <code>app01</code>'s as well. You need:</p>
     <ul>
-      <li>AlmaLinux 9 or 10 on all three, on x86-64. On <a href="#need">the other systems</a>, only the packages and <a href="#other-system">the script that patches</a> differ. Your own computer can be a virtual machine.</li>
-      <li>A user on the two machines that you can reach with <code>ssh</code>, and that may use <code>sudo</code>.</li>
-      <li>Names that are known, in DNS or in <code>/etc/hosts</code>: your own computer has to find both machines by their full names, and <code>app01</code> the server.</li>
-      <li>Port 8443 on <code>upkeep01</code> open to <code>app01</code> alone, and port 9443 to your own computer alone. <code>app01</code> needs no open port.</li>
+      <li>AlmaLinux 9 or 10 on both, on x86-64. On <a href="#need">the other systems</a>, only the packages and <a href="#other-system">the script that patches</a> differ.</li>
+      <li>A user on both that may use <code>sudo</code>.</li>
+      <li>Port 8443 on <code>upkeep01</code> open to <code>app01</code> alone. <code>app01</code> needs no open port.</li>
     </ul>
-    <p><b>Check</b> that the names are known. If one isn't, nothing is printed:</p>
+    <p><b>Check</b> that <code>app01</code> finds the server by its name, in DNS or in <code>/etc/hosts</code>. If it doesn't, nothing is printed:</p>
 <pre><code>app01$ getent hosts upkeep01.infra.example.com
-192.0.2.10      upkeep01.infra.example.com
-$ getent hosts upkeep01.infra.example.com
-192.0.2.10      upkeep01.infra.example.com
-$ getent hosts app01.infra.example.com
-192.0.2.11      app01.infra.example.com</code></pre>
+192.0.2.10      upkeep01.infra.example.com</code></pre>
   </div>
 
   <div class="sub" id="first-packages">
     <h3>2. The packages</h3>
-    <p>Download the three packages of <a href="https://github.com/kabsdk/upkeep/releases/latest">the latest release</a> and its <code>SHA256SUMS</code> to your own computer, into a new
-      directory, such as <code>~/upkeep</code>. First see that the download is
-      whole. That doesn't say who made the packages, as <a href="#packages">they aren't signed</a>:</p>
-<pre><code>$ cd ~/upkeep
-$ sha256sum --check --ignore-missing SHA256SUMS
-upkeep-agent-0.2.0-1.x86_64.rpm: OK
-upkeep-server-0.2.0-1.x86_64.rpm: OK
-upkeepctl-0.2.0-1.x86_64.rpm: OK</code></pre>
-    <p>The package manager asks before it installs: answer <code>y</code>.</p>
-<pre><code>$ sudo dnf install ./upkeepctl-*.rpm
-$ scp upkeep-server-*.rpm upkeepctl-*.rpm upkeep01.infra.example.com:
-$ scp upkeep-agent-*.rpm app01.infra.example.com:
-upkeep01$ sudo dnf install ./upkeep-server-*.rpm ./upkeepctl-*.rpm
+    <p>From <a href="https://github.com/kabsdk/upkeep/releases/latest">the latest release</a>, copy <code>upkeep-server</code> and <code>upkeepctl</code> to <code>upkeep01</code>, and <code>upkeep-agent</code> to <code>app01</code>. They aren't signed: <a href="#packages">The packages</a> says how to see that they are whole. Installing starts nothing yet:</p>
+<pre><code>upkeep01$ sudo dnf install ./upkeep-server-*.rpm ./upkeepctl-*.rpm
 app01$ sudo dnf install ./upkeep-agent-*.rpm</code></pre>
-    <p><b>Check</b> that each has its program, of the release that you downloaded, which is 0.2.0 here. Nothing runs yet: the config and the keys come first.</p>
-<pre><code>$ upkeepctl version
-upkeepctl 0.2.0
-upkeep01$ upkeep-server version
-upkeep-server 0.2.0
-app01$ upkeep version
-upkeep 0.2.0</code></pre>
-  </div>
-
-  <div class="sub" id="first-token">
-    <h3>3. A token for you</h3>
-    <p><code>upkeepctl</code> shows the Upkeep server a token. Make one with the role <a href="#roles"><code>operator</code></a>. Choose the day on which
-      it ends, and keep the lines that this prints for step 4. If you lose them, delete the token's file and run it again:</p>
-<pre><code>$ mkdir -p ~/.config/upkeep
-$ upkeepctl token first-steps --role operator --expires 2027-06-30 \
-    --out ~/.config/upkeep/token
-The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the server's server.yaml:
-
-    - name: first-steps
-      role: operator
-      sha256: 0f3b9c… (64 characters)
-      expires: "2027-06-30"</code></pre>
-    <p><b>Check</b> that only you can read the token. It is nowhere else:</p>
-<pre><code>$ stat -c '%A %n' ~/.config/upkeep/token
--rw------- /home/ann/.config/upkeep/token</code></pre>
   </div>
 
   <div class="sub" id="first-server-config">
-    <h3>4. The server's config</h3>
-    <p>Write <code>/etc/upkeep/server.yaml</code> on <code>upkeep01</code>, with the four lines that step 3 printed at its end:</p>
-<pre><code>upkeep01$ sudo install -m 0644 /dev/null /etc/upkeep/server.yaml
-upkeep01$ sudo tee /etc/upkeep/server.yaml &gt;/dev/null &lt;&lt;'EOF'
+    <h3 id="first-ca">3. The server</h3>
+    <p>Its config needs only its name. This writes the file, with the mode that it needs:</p>
+<pre><code>upkeep01$ sudo install -m 0644 /dev/stdin /etc/upkeep/server.yaml &lt;&lt;'EOF'
 version: 1
 name: upkeep01.infra.example.com
-people:
-  tokens:
-    - name: first-steps
-      role: operator
-      sha256: <span class="c">64 characters, from step 3</span>
-      expires: "2027-06-30"
 EOF</code></pre>
-    <p><b>Check</b> it. The two warnings are right here: the key comes in the next step, and the agent in step 7.</p>
-<pre><code>upkeep01$ sudo upkeep-server check-config
-/etc/upkeep/server.yaml: ok
-  server  upkeep01.infra.example.com, on :8443
-  people  on :9443, 1 tokens
-  page    nobody can sign in: no people.sign_in
-  metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-server-metrics.socket
-warning: there is no /etc/upkeep/server.key: sudo upkeep-server key makes it, and prints this machine's line for the others
-warning: /etc/upkeep/machines has no agent that counts, so none can connect. On an agent's machine, sudo upkeep key prints its line</code></pre>
-  </div>
-
-  <div class="sub" id="first-server">
-    <h3 id="first-ca">5. The server's key, and its start</h3>
-    <p>By its key the agents know the server. The server makes it itself, and says what comes next:</p>
+    <p id="first-server">By its key the agents know the server. This makes the key, and says what comes next:</p>
 <pre><code>upkeep01$ sudo upkeep-server key
 /etc/upkeep/server.key is made, for upkeep01.infra.example.com.
 server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=
@@ -380,31 +314,24 @@ Each agent needs this line. On its machine:
 warning: /etc/upkeep/machines has no agent that counts, so none can connect. On an agent's machine, sudo upkeep key prints its line
 Then here:
   sudo upkeep-server check-config &amp;&amp; sudo systemctl enable --now upkeep-server</code></pre>
-    <p>What begins with <code>sha256//</code> is the key's hash. It isn't secret. Keep the command <code>sudo upkeep add</code> for step 7, and run the last one here:</p>
+    <p>What begins with <code>sha256//</code> is the key's hash. It isn't secret. Keep the command <code>sudo upkeep add</code> for <a href="#first-agent">step 5</a>, and run the last one here:</p>
 <pre><code>upkeep01$ sudo upkeep-server check-config &amp;&amp; sudo systemctl enable --now upkeep-server
 /etc/upkeep/server.yaml: ok
-…
+  server  upkeep01.infra.example.com, on :8443
+  people  none: no page and no API, and upkeepctl only for root on the server's machine
+  metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-server-metrics.socket
+warning: /etc/upkeep/machines has no agent that counts, so none can connect. On an agent's machine, sudo upkeep key prints its line
 Created symlink /etc/systemd/system/multi-user.target.wants/upkeep-server.service → /usr/lib/systemd/system/upkeep-server.service.</code></pre>
-    <p><b>Check</b> that its log says that it is up. It says once that its database is new, which is right for a new server:</p>
-<pre><code>upkeep01$ sudo journalctl -u upkeep-server -o cat
-Starting Upkeep server...
-Started Upkeep server.
-the Upkeep server made a new, empty database: it knows of no schedule and no run, and of nobody who is paused or quarantined. If this server had one before, stop it, and put a copy back: sudo upkeep-server restore FILE
-the Upkeep server is up, for agents on :8443 and for people on :9443
-there is no /etc/upkeep/machines yet, so no agent can connect. On an agent's machine, sudo upkeep key prints its line</code></pre>
-    <p>That log is also the <a href="#audit-log">audit log</a>. AlmaLinux and RHEL keep it only until the machine restarts. This has them keep it:</p>
-<pre><code>upkeep01$ sudo mkdir -p /var/log/journal
-upkeep01$ sudo journalctl --flush</code></pre>
+    <p>The warning is right here: the agent comes in <a href="#first-agent">step 5</a>.</p>
   </div>
 
   <div class="sub" id="first-agent-config">
-    <h3>6. The job, and the agent's config</h3>
+    <h3>4. The job, and the agent's config</h3>
     <p>The job <code>patch</code> installs the updates, reboots the machine if they need it, and checks that its web server answers. Upkeep brings no scripts, so <code>app01</code> gets two: one
       that patches, and one that checks. The package <code>dnf-plugins-core</code> knows whether a reboot is needed. If the machine has a web server already, leave out <code>nginx</code> and the line that starts it:</p>
 <pre><code>app01$ sudo dnf install dnf-plugins-core nginx
 app01$ sudo systemctl enable --now nginx
-app01$ sudo install -d /usr/libexec/upkeep/jobs /usr/libexec/upkeep/checks
-app01$ sudo tee /usr/libexec/upkeep/jobs/dnf-patch &gt;/dev/null &lt;&lt;'EOF'
+app01$ sudo install -D -m 0755 /dev/stdin /usr/libexec/upkeep/jobs/dnf-patch &lt;&lt;'EOF'
 #!/bin/bash
 set -euo pipefail
 dnf needs-restarting --help &gt;/dev/null       <span class="c"># fails without dnf-plugins-core</span>
@@ -415,20 +342,18 @@ dnf needs-restarting --reboothint || rc=$?   <span class="c"># 0: no reboot is n
 [ "$rc" = 1 ] &amp;&amp; exit 10                     <span class="c"># Upkeep reboots, if the job has a step for it</span>
 exit "$rc"
 EOF
-app01$ sudo tee /usr/libexec/upkeep/checks/web-answers &gt;/dev/null &lt;&lt;'EOF'
+app01$ sudo install -D -m 0755 /dev/stdin /usr/libexec/upkeep/checks/web-answers &lt;&lt;'EOF'
 #!/bin/bash
 code=$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$1") || exit 1
 echo "$1 answers with $code"
 [ "$code" = 200 ]                            <span class="c"># and not 301: the page it leads to may be broken</span>
-EOF
-app01$ sudo chmod 0755 /usr/libexec/upkeep/jobs/dnf-patch /usr/libexec/upkeep/checks/web-answers</code></pre>
+EOF</code></pre>
     <p><b>Check</b> that the web server passes. If it doesn't, give the check another page, here and in the config. Its address has to lead to this machine itself, never to one that several machines
       share, or another one answers for it. Every viewer sees the address, so no password or token may be in it:</p>
 <pre><code>app01$ /usr/libexec/upkeep/checks/web-answers http://localhost/
 http://localhost/ answers with 200</code></pre>
     <p>Then write the config, <code>/etc/upkeep/agent.yaml</code>. <a href="#steps">Jobs and steps</a> says what each line of the job does:</p>
-<pre><code>app01$ sudo install -m 0640 /dev/null /etc/upkeep/agent.yaml
-app01$ sudo tee /etc/upkeep/agent.yaml &gt;/dev/null &lt;&lt;'EOF'
+<pre><code>app01$ sudo install -m 0640 /dev/stdin /etc/upkeep/agent.yaml &lt;&lt;'EOF'
 version: 1
 agent_name: app01.infra.example.com
 upkeep_server:
@@ -451,21 +376,11 @@ jobs:
         timeout: 2m
         retry: {every: 30s, for: 10m}
 EOF</code></pre>
-    <p><b>Check</b> it. The two warnings are right here, as the keys come in the next step:</p>
-<pre><code>app01$ sudo upkeep check-config
-/etc/upkeep/agent.yaml: ok
-  agent   app01.infra.example.com
-  server  upkeep01.infra.example.com at upkeep01.infra.example.com:8443
-  group   none: a single agent
-  jobs    patch  pre-check; with the lease: patch, reboot (if requested), post-check; point of no return: patch; the Upkeep server may start it at any time, with at most 10 runs an hour on this machine
-  metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-metrics.socket
-warning: there is no /etc/upkeep/agent.key: sudo upkeep key makes it, and prints this machine's line for the others
-warning: /etc/upkeep/machines has no line that counts for the Upkeep server, upkeep01.infra.example.com. On that machine, sudo upkeep-server key prints it</code></pre>
   </div>
 
   <div class="sub" id="first-agent">
-    <h3>7. The agent's key, and its start</h3>
-    <p>Run the command that step 5 printed for the agents. <code>add</code> makes the agent's key too, and prints two more commands:</p>
+    <h3>5. The agent's key, and its start</h3>
+    <p>Run the command that <a href="#first-server-config">step 3</a> printed for the agents. <code>add</code> makes the agent's key too, and prints two more commands:</p>
 <pre><code>app01$ sudo upkeep add server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=
 server upkeep01.infra.example.com is added.
 The others need this machine's line. On upkeep01.infra.example.com:
@@ -478,77 +393,64 @@ agent app01.infra.example.com is added.
 The Upkeep server goes by the list now.
 app01$ sudo upkeep check-config &amp;&amp; sudo systemctl enable --now upkeep-agent
 /etc/upkeep/agent.yaml: ok
-…
+  agent   app01.infra.example.com
+  server  upkeep01.infra.example.com at upkeep01.infra.example.com:8443
+  group   none: a single agent
+  jobs    patch  pre-check; with the lease: patch, reboot (if requested), post-check; point of no return: patch; the Upkeep server may start it at any time, with at most 10 runs an hour on this machine
+  metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-metrics.socket
 Created symlink '/etc/systemd/system/multi-user.target.wants/upkeep-agent.service' → '/usr/lib/systemd/system/upkeep-agent.service'.</code></pre>
     <p>Now each of the two knows the other by its key, and takes nobody else for it. So copy the commands over connections that you trust, such as <code>ssh</code>.</p>
-    <p><b>Check</b> that the line <code>Server</code> says <i>connected</i>. That can take half a minute. If it says <code>no route to host</code> or <code>i/o timeout</code>, this machine can't reach
-      port 8443 of <code>upkeep01</code>:</p>
-<pre><code>app01$ sudo upkeep status
-Running:  nothing
-Blocked:  no
-Server:   connected since 2026-12-23 19:00:39
-Metrics:  off; for Prometheus to get them: sudo systemctl enable --now upkeep-metrics.socket
-
-JOB    LAST RUN  ENDED  RESULT
-patch  never</code></pre>
-  </div>
-
-  <div class="sub" id="first-upkeepctl">
-    <h3>8. upkeepctl</h3>
-    <p>Tell <code>upkeepctl</code> where the server is, and its key's hash from step 5. It sends your token to nobody else:</p>
-<pre><code>$ echo https://upkeep01.infra.example.com:9443 sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90= \
-    &gt;~/.config/upkeep/server</code></pre>
-    <p><b>Check</b> that the agent is online. Here <code>no route to host</code> or <code>i/o timeout</code> is about port 9443:</p>
-<pre><code>$ upkeepctl agents
+    <p><b>Check</b> on the server that the agent is online, which can take a minute. If it isn't, <code>sudo upkeep status</code> on <code>app01</code> says why. <code>no route to host</code> or <code>i/o timeout</code> there means that port 8443 of <code>upkeep01</code> isn't open to it:</p>
+<pre><code>upkeep01$ sudo upkeepctl agents
 app01.infra.example.com                  online</code></pre>
   </div>
 
   <div class="sub" id="first-run">
-    <h3>9. The first run</h3>
+    <h3>6. The first run</h3>
     <p>This patches <code>app01</code> now, and reboots it if the updates need that. If no update needs that, the step says <code>not needed</code>. If the machine booted less than two hours ago, the run leaves the reboot out and ends as
       <a href="#reboots"><i>reboot pending</i></a>. Every action needs a reason, which the server's log keeps. <code>upkeepctl</code> shows the job's output until it ends:</p>
-<pre><code>$ upkeepctl run app01.infra.example.com patch --reason "the first patch"
+<pre><code>upkeep01$ sudo upkeepctl run app01.infra.example.com patch --reason "the first patch"
 app01.infra.example.com started patch-1
-19:00:43 == started, asked for by the Upkeep server, for first-steps
-19:00:43 == step pre-check: command 01, /usr/libexec/upkeep/checks/web-answers http://localhost/
-19:00:43   http://localhost/ answers with 200
-19:00:43 == step pre-check passed in 0s
-19:00:43 == step patch: command 02, /usr/libexec/upkeep/jobs/dnf-patch
-           …
-19:01:03   Reboot is required to fully utilize these updates.
-19:01:03   More information: https://access.redhat.com/solutions/27943
-19:01:03 == step patch passed in 19s
-19:01:03 == step reboot: the agent asks systemd to reboot the machine, because step patch asked for it. The run goes on after the boot
-19:01:49 == the agent is back after a reboot
-19:01:49 == step reboot: the machine was back after 47s
-19:01:49 == step post-check: command 03, /usr/libexec/upkeep/checks/web-answers http://localhost/
-19:01:50   http://localhost/ answers with 200
-19:01:50 == step post-check passed in 0s
-19:01:50 == succeeded after 1m7s</code></pre>
-    <p>The lines with <code>==</code> are the agent's, and the others are what the commands print. The last line says how the run ended.</p>
-    <p>If <code>upkeep01</code> is the agent too, its reboot takes the server down, and <code>upkeepctl</code> ends there with an error. The run goes on. Once the machine is back, the
+16:39:24 == started, asked for by the Upkeep server, for ann as root on the server
+16:39:24 == step pre-check: command 01, /usr/libexec/upkeep/checks/web-answers http://localhost/
+16:39:24   http://localhost/ answers with 200
+16:39:24 == step pre-check passed in 0s
+16:39:24 == step patch: command 02, /usr/libexec/upkeep/jobs/dnf-patch
+…
+16:40:38   Reboot is required to fully utilize these updates.
+16:40:38   More information: https://access.redhat.com/solutions/27943
+16:40:38 == step patch passed in 1m14s
+16:40:38 == step reboot: the agent asks systemd to reboot the machine, because step patch asked for it. The run goes on after the boot
+16:40:49 == the agent is back after a reboot
+16:40:49 == step reboot: the machine was back after 10s
+16:40:49 == step post-check: command 03, /usr/libexec/upkeep/checks/web-answers http://localhost/
+16:40:49   curl: (7) Failed to connect to localhost port 80 after 2 ms: Could not connect to server
+16:40:49 == step post-check: command 03, /usr/libexec/upkeep/checks/web-answers http://localhost/: exit code 1; the next try is in 30s
+16:41:19 == step post-check, try 2: command 04, /usr/libexec/upkeep/checks/web-answers http://localhost/
+16:41:19   http://localhost/ answers with 200
+16:41:19 == step post-check passed in 30s
+16:41:19 == succeeded after 1m55s</code></pre>
+    <p>The lines with <code>==</code> are the agent's, and the others are what the commands print. Most of <code>dnf</code>'s are left out here. Right after the boot the web server didn't answer yet, so the check was made again. The last line says how the run ended.</p>
+    <p>If <code>upkeep01</code> is the agent too, have it <a href="#keep-journal">keep its journal on disk</a> before this run, or the reboot may empty the audit log. The reboot also ends <code>upkeepctl</code> and your connection to the machine. The run goes on. Once the machine is back, the
       last command below shows all of it.</p>
-    <p>The server keeps each run with its output. This lists the runs, also with <code>--job</code>, <code>--result failed,blocked</code> or
-      <code>--before 2026-12-17</code>, and shows one again:</p>
-<pre><code>$ upkeepctl runs app01.infra.example.com
-patch-1                  2026-12-23 19:00:43  succeeded
-$ upkeepctl watch app01.infra.example.com patch-1</code></pre>
+    <p>The server keeps each run with its output. This lists the runs, and shows one again:</p>
+<pre><code>upkeep01$ sudo upkeepctl runs app01.infra.example.com
+patch-1                  2026-12-25 16:39:24  succeeded
+upkeep01$ sudo upkeepctl watch app01.infra.example.com patch-1</code></pre>
   </div>
 
   <div class="sub" id="first-next">
     <h3>Where to go from here</h3>
-    <p>In this order, each works before the next one begins:</p>
+    <p>Do this now: keep a copy of <code>/etc/upkeep/server.key</code> where your passwords are, and have the server <a href="#keep-journal">keep its journal on disk</a>, which is the <a href="#audit-log">audit log</a>. The <a href="#keys">keys</a> don't expire, so there is nothing to renew.</p>
+    <p>Then, in this order, each works before the next one begins:</p>
     <ol>
-      <li><a href="#install">More agents</a>: for each, port 8443 open to it, the package, and steps 6 and 7.</li>
+      <li><a href="#install">More agents</a>: for each, port 8443 open to it, the package, <a href="#first-agent-config">step 4</a> and <a href="#first-agent">step 5</a>.</li>
       <li><a href="#jobs">Writing jobs</a>: what the job <code>patch</code> does when something fails, and how to write your own.</li>
       <li><a href="#groups">Groups</a>, for machines that mustn't be down at the same time.</li>
-      <li><a href="#sign-in">Sign-in</a>, so that people can use the page, and a <a href="#second-factor">second factor</a>, without which they can only look. Give <code>upkeepctl</code>
-        <a href="#browser-certificate">the page's address</a> then. Once you have changed something on the page, take <code>first-steps</code> out of <code>people.tokens</code>, restart the
-        server, and delete <code>~/.config/upkeep/token</code>, or the token stays good until its day. From then on, <a href="#upkeepctl"><code>upkeepctl sign-in</code></a> lets you in.</li>
+      <li><a href="#sign-in">Sign-in</a>, so that people can use the page, with a <a href="#second-factor">second factor</a>, without which they can only look. Then <a href="#upkeepctl"><code>upkeepctl</code></a> works on your own computer too. Without a sign-in provider it takes <a href="#token">a token</a>.</li>
       <li><a href="#schedules">Schedules</a>, which start the jobs. Give <code>patch</code> a <a href="#remote-limit"><code>remote_limit</code></a> then, or whoever breaks into the server can start it at any time.</li>
       <li><a href="#metrics">Alerts</a>, and <a href="#backup">the server's backup</a>.</li>
     </ol>
-    <p>Keep a copy of <code>/etc/upkeep/server.key</code> where your passwords are, if you haven't yet. The <a href="#keys">keys</a> don't expire, so there is nothing to renew.</p>
   </div>
 </section>
 
@@ -1329,7 +1231,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
         says on each whether it has it, and so does the group's page. Pause the group's schedules meanwhile. This matters most when two
         groups become one: if a machine of each is in the middle of a run then, both are down, both are blocked, and each needs
         <code>sudo upkeep unblock</code> once you have looked at it.</li>
-      <li><b>Rename a member only while it has no lease:</b> its old name is taken out, as if that machine were gone.</li>
+      <li><b><a href="#rename">Rename</a> a member only while it has no lease:</b> its old name is taken out, as if that machine were gone.</li>
       <li id="gone-for-good"><b>A machine that is gone for good</b> goes in this order:
         <ol>
           <li>Run <code>sudo upkeep lease forget NAME</code> on every member that is left. One that has noted no lease of it says so, and nothing changes. Before that,
@@ -1607,7 +1509,7 @@ revision 8:
     <h3>upkeepctl</h3>
     <ol>
       <li>Install the package <code>upkeepctl</code> where you work.</li>
-      <li>Make the directory <code>~/.config/upkeep</code>, and put the server's address in the file <code>server</code> there. With <a href="#browser-certificate"><code>people.tls</code></a> that is the page's, such as
+      <li id="first-upkeepctl">Make the directory <code>~/.config/upkeep</code>, and put the server's address in the file <code>server</code> there. With <a href="#browser-certificate"><code>people.tls</code></a> that is the page's, such as
         <code>https://upkeep.example.com:9443</code>. Without it, write the hash of the server's key behind the address, on the same line. <code>sudo upkeep-server key</code> prints it on the server:
         <code>https://upkeep01.infra.example.com:9443 sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=</code>. Then <code>upkeepctl</code> sends nothing to a server with another key.</li>
       <li>Sign in: choose <b>Command line</b> on the page, and type the code that it shows. Without a page, or for a script, there are <a href="#token">API tokens</a>.</li>
@@ -1699,8 +1601,7 @@ patch  #4        2026-12-24 09:11:10  succeeded</code></pre>
         line: <code>;</code> stands where a script's or a person's text had a line break. What the
         commands wrote is in the run's folder, <code>/var/lib/upkeep/runs/patch-5</code>.</li>
       <li id="keep-journal"><b>Keep the journal on disk.</b> On a distribution that keeps
-        it in memory, such as AlmaLinux, a reboot empties it. Make the directory
-        <code>/var/log/journal</code> and run <code>journalctl --flush</code>.</li>
+        it in memory, such as AlmaLinux, a reboot empties it. This has it keep the journal: <code>sudo mkdir -p /var/log/journal &amp;&amp; sudo journalctl --flush</code>.</li>
     </ul>
   </div>
 </section>
@@ -1732,6 +1633,12 @@ patch  #4        2026-12-24 09:11:10  succeeded</code></pre>
     <p>Upkeep comes as three packages, <code>.rpm</code> for AlmaLinux and RHEL and <code>.deb</code> for Debian and Ubuntu. Those of <a href="https://github.com/kabsdk/upkeep/releases/latest">the latest release</a> are for
       x86-64, and aren't signed. To make them yourself, as for another kind of processor, run <code>make packages</code> on such a machine, in a checkout of
       <a href="https://github.com/kabsdk/upkeep">the source</a>, with git, make, Go 1.27 and access to the internet: they are in <code>bin/packages/</code>. Copy each to its machines.</p>
+    <p>The release has their sums too, in the file <code>SHA256SUMS</code>. With that beside the packages, this says whether each is whole. Who made them, it doesn't say:</p>
+<pre><code>$ sha256sum --check --ignore-missing SHA256SUMS
+upkeep-agent-0.2.0-1.x86_64.rpm: OK
+upkeep-server-0.2.0-1.x86_64.rpm: OK
+upkeepctl-0.2.0-1.x86_64.rpm: OK</code></pre>
+    <p><code>upkeep version</code>, <code>upkeep-server version</code> and <code>upkeepctl version</code> say which release a machine has.</p>
     <p>What you write yourself <a href="#who">are files</a>: a config for each machine and the jobs' scripts. <b>Installing starts nothing,</b> on any distribution: first come the config and the key.</p>
     <div class="tw"><table>
       <tr><th>Package</th><th>Where</th><th>What</th></tr>
@@ -1758,7 +1665,7 @@ name: upkeep01.infra.example.com</code></pre>
     <p><b>Don't restart it while a schedule runs,</b> unless somebody has to lose their access at once. The agents that are left are skipped, and one that is
       just being asked counts as lost, which can block the schedule. Everybody has to sign in again.</p>
     <p><code>sudo upkeep-server key</code> makes its <a href="#keys">key</a>, readable by its own user alone. The commands, from the package to the start, are in
-      Getting started, steps <a href="#first-packages">2</a>, <a href="#first-server-config">4</a> and <a href="#first-server">5</a>.</p>
+      Getting started, steps <a href="#first-packages">2</a> and <a href="#first-server-config">3</a>.</p>
     <p><code>sudo upkeep-server check-config</code> checks its config, its key and its list, also whether its user can read them. It exits 1 if the server couldn't start again or would let nobody in, and 0 with a warning for a line that isn't right.</p>
     <p>Its metrics, for Prometheus, are off until you enable <code>upkeep-server-metrics.socket</code>: see <a href="#metrics">Metrics and alerts</a>.</p>
   </div>
@@ -1808,7 +1715,7 @@ app02$ sudo upkeep add server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB
     <p>For a machine that is sold, given away or used for something else. Removing the package keeps its key.</p>
     <ol>
       <li>Take it out of the schedules, and <a href="#group-changes">out of its group</a> while no member has the lease.</li>
-      <li>On the machine itself, remove the package. Then delete
+      <li>On the machine itself, if it is still there, remove the package. Then delete
         <code>/etc/upkeep</code> and <code>/var/lib/upkeep</code>.</li>
       <li>Take it out of Prometheus's targets, or <code>UpkeepNotScraped</code> rings after 20 minutes. </li>
       <li>Delete its line in <code>/etc/upkeep/machines</code> on the server, or whoever has its key can go on as this machine, and <code>UpkeepAgentMetricsMissing</code> rings a day later. The server goes by that within 30 seconds. Delete the line on the other
@@ -1867,6 +1774,19 @@ app02$ sudo upkeep add server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB
     <h3 id="certificates">Keys</h3>
     <p>Each machine makes itself a key, which never leaves it: an agent <code>/etc/upkeep/agent.key</code>, which only root can read, and the server <code>/etc/upkeep/server.key</code>, which only root and its own
       user can. The first line in it says whose it is. Keys don't expire, and nobody signs them.</p>
+    <div class="tw wrap"><table>
+      <tr><th>When</th><th>What to do</th></tr>
+      <tr><td>A machine is new</td><td><a href="#install">Add it</a>, or <a href="#three-steps">many at once</a>. A copy of another machine needs <a href="#copied">a key of its own</a> first</td></tr>
+      <tr><td>One is sold, or gets other work</td><td><a href="#retire">Retire it</a>, which takes its line out</td></tr>
+      <tr><td>One is gone for good</td><td>If it was in a group, <a href="#gone-for-good">take it out there</a> first. Then <a href="#retire">take its line out</a></td></tr>
+      <tr><td>One was rebuilt</td><td>It has <a href="#revoke">another key</a>, so the others need its new line</td></tr>
+      <tr><td>One gets another name</td><td>It needs another key too: <a href="#rename">the steps</a></td></tr>
+      <tr><td>Somebody has broken into one</td><td>First a quarantine, then rebuild it, and only then another key: <a href="#machine-broken-into">the steps</a></td></tr>
+      <tr><td>One was stolen, or somebody may have read its key</td><td>First <a href="#machine-broken-into">a quarantine</a>, which keeps the old key out for good. If the machine is gone, take it <a href="#gone-for-good">out of its group</a> and <a href="#retire">its line out</a>. Else give it <a href="#revoke">another key</a></td></tr>
+      <tr><td>The Upkeep server moves, or its machine is broken</td><td>Its key, its list and its database <a href="#move-server">go along</a>, and nothing changes on the agents</td></tr>
+      <tr><td>The server's key is lost and has no copy, or somebody else may have it</td><td><a href="#replace-ca">Another key for the server</a>, and a line for every agent. After a break-in, <a href="#server-broken-into">more than that</a></td></tr>
+      <tr><td>There are machines that you can't reach quickly</td><td>Before you begin, <a href="#spare-key">a spare key for the server</a></td></tr>
+    </table></div>
     <p id="machines"><b>The list of machines,</b> <code>/etc/upkeep/machines</code>, says whose key is which, each on a line, by the key's hash:</p>
 <pre><code>server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=
 agent app01.infra.example.com sha256//ZeBdPgvLr+TunYR1yY2zdeaMKvRNyG3PZd222/zMAGg=
@@ -1881,30 +1801,51 @@ agent app02.infra.example.com sha256//Q4KgAvWlrnld/LtHTD1G4920VFfEemsY1pdnAusvnZ
       <li><b>An old copy of the file</b> lets in again whom you have taken out since, so look at it after you have restored files. A key that <a href="#machine-broken-into">a quarantine</a> put out stays out. <a href="demo/#/activity"><em>Activity</em></a> has each line that came, went or changed on the server.</li>
     </ul>
     <p><code>sudo upkeep key</code> and <code>sudo upkeep-server key</code> make a machine's key if it has none, and print its line. <code>sudo upkeep add</code> and <code>sudo upkeep-server add</code> put lines
-      into the file, and never put one in place of another without <code>--new</code>. Or have the file written by whatever writes your other files.</p>
-    <p id="three-steps"><b>Many machines at once:</b> collect the lines of all, and give every machine the same ones. Only the line goes to standard output, and what else there is to say to the terminal. Here <code>ssh</code> lands on a user
-      whose <code>sudo</code> asks for no password:</p>
-<pre><code>$ ssh upkeep01.infra.example.com sudo upkeep-server key &gt;machines
-$ agents="app01.infra.example.com app02.infra.example.com"
-$ for name in $agents; do ssh -n $name sudo upkeep key; done &gt;&gt;machines
-$ ssh upkeep01.infra.example.com sudo upkeep-server add &lt;machines
-$ for name in $agents; do ssh $name sudo upkeep add &lt;machines; done</code></pre>
-    <p>Then start each agent, or restart it, as <code>add</code> says.</p>
-    <p id="revoke"><b>Another key for a machine,</b> as when somebody may have read the one that it has: once no list has the old one, it is worth nothing. Nothing else ends it, as nobody notices a key that was copied.</p>
+      into the file, and never put one in place of another without <code>--new</code>.</p>
+    <p id="three-steps"><b>Many machines at once:</b> collect the lines of all, and give every machine the same ones. Only the hash is taken from what a machine prints, and the name from your own list:
+      a machine that somebody has broken into could print another's. One hash has 52 characters. Here <code>ssh</code> lands on a user whose <code>sudo</code> asks for no password:</p>
+<pre><code>$ server=upkeep01.infra.example.com agents=(app01.infra.example.com app02.infra.example.com)
+$ line() {
+  hash=$(grep -oE 'sha256//[A-Za-z0-9+/]{43}=')
+  [ ${#hash} = 52 ] &amp;&amp; echo "$1 $2 $hash" || echo "not exactly one key from $2" &gt;&amp;2
+}
+$ ssh -n $server sudo upkeep-server key | line server $server &gt;machines
+$ for name in "${agents[@]}"; do ssh -n $name sudo upkeep key | line agent $name; done &gt;&gt;machines
+$ ssh $server sudo upkeep-server add &lt;machines
+$ for name in "${agents[@]}"; do ssh $name sudo upkeep add &lt;machines; done</code></pre>
+    <p>Then start each agent, or restart it, as <code>add</code> says. <code>key</code> also prints how to do it by hand, which isn't needed here. If there is <code>not exactly one key from</code> a machine, it didn't answer, has no config yet, or printed more than it should, as one could that somebody has broken into. Once that is clear, do all of this again: lines that are there already change nothing.</p>
+    <p id="by-program"><b>If a program writes your files,</b> have it write this one too, the same for every machine, and never a key:</p>
+    <ul>
+      <li><b>Collect the hashes:</b> once its config is there, <code>upkeep key</code>, as root on each machine, prints the same line every time, and makes the key only the first time. On the server it is <code>upkeep-server key</code>, which has to make that key before the list has
+        an agent. Take only the hash out of what a machine prints, exactly one, and write the rest of the line yourself, as above.</li>
+      <li><b>Keep the line of a machine that doesn't answer,</b> or that this run leaves out: without its line it is refused, and its group gets no lease.</li>
+      <li><b>Let a person decide</b> when a line has to go, or a hash is another than the last time, or you have put the machine out. <code>add</code> would have asked for <code>--new</code>.</li>
+      <li><b>Read what <code>check-config</code> says,</b> also when it exits with 0: a line that it can't use is only a warning. On an agent, the server is <code>known by 2 keys</code> if it has two lines.</li>
+      <li><b>Restart an agent</b> where <code>sudo upkeep status</code> has a line <code>Changed</code>. The server needs no restart for this file.</li>
+    </ul>
+    <p id="revoke"><b>Another key for a machine:</b> once no list has the old one, it is worth nothing. If somebody may have read the old one, begin with <a href="#machine-broken-into">a quarantine</a>, which keeps it out also when an old list comes back.</p>
 <pre><code>app01$ sudo systemctl stop upkeep-agent
 app01$ sudo upkeep key --new</code></pre>
-    <p>It prints the commands for the server and for each other member of the group. Then restart the agents of those members, and start this one. A machine that was rebuilt has a new key too, and the others need its line in place of the old one in the same way.</p>
+    <p>It prints the commands for the server and for each other member of the group. Then restart the agents of those members, and start this one. A machine that was rebuilt has a new key too, and the others need its line in place of the old one in the same way. If you began with a quarantine, compare the key and end it, as <a href="#machine-broken-into">its last step</a> says.</p>
+    <p id="rename"><b>Another name for a machine.</b> Do this while no job runs on it and, in a group, <a href="#group-changes">no member has the lease</a>:</p>
+    <ol>
+      <li>Stop its agent, and write the new name in <code>agent_name</code>, and in <code>members</code> on every member of its group.</li>
+      <li>Run <code>sudo upkeep key --new</code> on it, as no agent uses a key that was made for another name.</li>
+      <li>Run what that prints for the server and for the other members, and delete the line with the old name there.</li>
+      <li>Start its agent, and restart those of the other members.</li>
+      <li>Write the new name in the schedules and in Prometheus's targets. The server doesn't show the runs that it had under the old name any more.</li>
+    </ol>
     <p id="replace-ca"><b>Another key for the server:</b> <code>sudo upkeep-server key --new</code>. Give every agent the line that it prints, with <code>sudo upkeep add --new</code>, and restart the agents and the server. An agent isn't connected until it has the line, and the same goes for
       <a href="#upkeepctl"><code>upkeepctl</code></a> and <a href="#pem">other programs</a>.</p>
     <p id="spare-key"><b>A spare key for the server</b> saves that on the agents, if there are machines that you can't reach quickly. <code>upkeepctl</code> and other programs know one key, and need the new one all the same. An agent may have two lines for the server, and takes either key. So before you give anybody the server's line, make a key, move it off the machine to where your passwords are, and make the
-      second one, which the server uses. Write both lines into the file on every agent by hand, and so any later change of them, as <code>add</code> keeps one key for a name. To use the spare one day, put it back and restart the server:</p>
+      second one, which the server uses. Write both lines into the file on every agent by hand, and so any later change of them, as <code>add</code> keeps one key for a name. To use the spare one day, put it back and restart the server. If somebody else may have the other one, its line has to go from every agent too, as after <a href="#server-broken-into">a break-in</a>:</p>
 <pre><code>upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server spare.key /etc/upkeep/server.key
 upkeep01$ sudo systemctl restart upkeep-server</code></pre>
     <p id="pem"><b>Programs that aren't Upkeep's,</b> such as <code>curl</code> or a proxy, can't check a hash. For them <code>sudo upkeep-server key --pem</code> prints two certificates, which the server makes of its key and shows on the people port. Put both in one file, and give the
       program that file as its CA. It is good for as long as the key.</p>
-    <p><b>Copying a machine.</b> Each needs a key of its own, so make a copy or a template before you set Upkeep up. In a copy
+    <p id="copied"><b>Copying a machine.</b> Each needs a key of its own, so make a copy or a template before you set Upkeep up. In a copy
       that has it already, stop the agent, give <code>agent_name</code> the new name, and delete <code>/etc/upkeep/agent.key</code>
-      and everything in <code>/var/lib/upkeep</code>: then it is a new machine. No agent uses a key that was made for another name. A machine that was renamed needs <code>sudo upkeep key --new</code>. For one that comes back from a backup, see <a href="#restored">When something fails</a>.</p>
+      and everything in <code>/var/lib/upkeep</code>: then it is a new machine. For one that comes back from a backup, see <a href="#restored">When something fails</a>.</p>
   </div>
 
   <div class="sub" id="backup">
@@ -1938,7 +1879,7 @@ upkeep01$ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
         it can't understand what that database says is quarantined, and named. If that database was gone or
         broken, it says that this isn't known. Then the server lets in an agent that was quarantined after the copy was made, and a key that was put out since: if
         somebody else may have its key, take its line out of <a href="#machines"><code>/etc/upkeep/machines</code></a> before you start it. A restore doesn't change that file.</li>
-      <li><b>Start the server:</b> <code>sudo systemctl start upkeep-server</code>.</li>
+      <li><b>Start the server:</b> <code>sudo systemctl enable --now upkeep-server</code>.</li>
       <li><b>Do the changes of the schedules again</b> that were made after the copy, as they are lost. The
         server's journal has them, if the machine still has it: <code>journalctl -u upkeep-server --since</code> the time of the copy,
         which <code>restore</code> says by the last run in it.</li>
@@ -1954,8 +1895,9 @@ upkeep01$ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       another: if you put back the wrong copy first, the oldest one is what the server had. Each is as large as the database was and has a year of
       output too, and nothing else deletes it: do that once you don't need it any more. <code>sudo ls -lh /var/lib/upkeep-server</code>
       shows them.</p>
-    <p><b>Moving the server.</b> Install the packages on the new machine, and put <code>server.yaml</code>, <code>machines</code> and <code>server.key</code> in its <code>/etc/upkeep</code>, the last one the <code>upkeep-server</code> user's, mode 0600. On the old one, <code>sudo systemctl disable --now upkeep-server</code>, so that it doesn't start again
-      at the next boot, and back up. Restore on the new one, start the server there, point the name at it, and resume the schedules. The
+    <p id="move-server"><b>Moving the server.</b> On the old machine, <code>sudo systemctl disable --now upkeep-server</code>, so that it doesn't start again
+      at the next boot, and back up. If that machine is broken, take everything from your copies. An older copy of <code>machines</code> lets in machines that you have taken out since, and keys that you have replaced, so put its lines right first. On the new one, install the packages, and put <code>machines</code>, <code>server.key</code> and <code>server.yaml</code>, with the files that it names, in <code>/etc/upkeep</code>, the key as the <code>upkeep-server</code> user's, mode 0600.
+      Restore the database there, and start the server with <code>sudo systemctl enable --now upkeep-server</code>. Then point the name at it, and resume the schedules. The
       agents find it by themselves, and know it by its key.</p>
     <p><b>The server says that its database is empty or isn't there,</b> and doesn't start: it was lost, and a new one would know of nobody
       who is quarantined. Put a copy back as above. To start over without one, move what is left in
@@ -2132,7 +2074,7 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
 <pre><code>upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server /dev/null /etc/upkeep/sign-in.secret
 upkeep01$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
     <p>Then make the name <code>upkeep.example.com</code> lead to the server. Use a name that no other site has, on whatever port: a browser sends a name's cookies to all of its ports. Open port 9443 there to everybody who is to use the page, and put
-      <a href="#browser-certificate">the page's certificate</a> in place. Only then add this to <code>server.yaml</code>, below the <code>people:</code> that you have, with the groups that give each role:</p>
+      <a href="#browser-certificate">the page's certificate</a> in place. Only then add this to <code>server.yaml</code>, with the groups that give each role. If it has a <code>people:</code> already, put <code>tls</code> and <code>sign_in</code> under that one:</p>
 <pre><code>people:
   tls:
     cert: /etc/upkeep/people.pem
@@ -2246,11 +2188,26 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
 
   <div class="sub" id="token">
     <h3>API tokens</h3>
-    <p>For a script, or without a sign-in provider, make an API token, with one of <a href="#roles">the three roles</a>:</p>
-<pre><code>$ upkeepctl token NAME --role operator --expires 2027-06-30 --out ~/.config/upkeep/token</code></pre>
-    <p>It writes the token to a file only you can read, and prints the lines for
-      <code>people.tokens</code> in <code>server.yaml</code>: its SHA-256, never the token. Put them
-      there, and <a href="#apply-server">restart the server</a>. It takes no token shorter than 32 characters, whoever made it.</p>
+    <p id="first-token">For a script, or without a sign-in provider, make an API token, with a name, one of <a href="#roles">the three roles</a> and the day on which it ends:</p>
+<pre><code>$ mkdir -p ~/.config/upkeep
+$ upkeepctl token first-steps --role operator --expires 2027-06-30 --out ~/.config/upkeep/token
+The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the server's server.yaml:
+
+    - name: first-steps
+      role: operator
+      sha256: 0f3b9c… (64 characters)
+      expires: "2027-06-30"</code></pre>
+    <p>Only you can read the token's file, and the token is nowhere else: those lines have its SHA-256. Put them into <code>server.yaml</code>, under
+      <code>people:</code> and <code>tokens:</code>, each of which is there once:</p>
+<pre><code>people:
+  tokens:
+    - name: first-steps
+      role: operator
+      sha256: 0f3b9c… (64 characters)
+      expires: "2027-06-30"</code></pre>
+    <p><code>sudo upkeep-server check-config</code> then says <code>people  on :9443, 1 token</code>. That port listens on every address: open it only to those who use <code>upkeepctl</code> or the API. <a href="#apply-server">Restart the server</a>. It takes no token shorter than 32 characters, whoever made it. To end one before its day, take its lines out,
+      restart the server, and delete the token's file.</p>
+    <p>Now tell <code>upkeepctl</code> <a href="#first-upkeepctl">where the server is</a>.</p>
     <p>With <code>people:</code> and only
       <code>tokens:</code> under it, there is an API for <code>upkeepctl</code> without any provider; without <code>people:</code>, nothing listens on
       port 9443.</p>
@@ -2579,7 +2536,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
     <h3>The API by example</h3>
     <p>These are answers of a real server, laid out for reading. A … stands for what is left out. <code>auth</code> is the function above, and this one saves typing the rest:</p>
 <pre><code>$ api() { auth | curl -sS -H @- "https://upkeep.example.com:9443/api/v1$1" "${@:2}"; }</code></pre>
-    <p>Without <code>people.tls</code>, as at the end of <a href="#getting-started">Getting started</a>, write the server's own name there, and <code>--cacert upkeep.pem</code> after <code>-sS</code>, as above.</p>
+    <p>Without <code>people.tls</code>, write the server's own name there, and <code>--cacert upkeep.pem</code> after <code>-sS</code>, as above.</p>
     <p><b>Every agent, with its status.</b> A running step has no <code>to</code> yet, and <code>bad</code> says that its last try failed:</p>
 <pre><code>$ api /agents
 {"agents": [

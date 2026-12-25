@@ -276,6 +276,44 @@ func TestConfigOfWhoComesBack(t *testing.T) {
 	}
 }
 
+// Whoever has left the list counts in no group any more, as after a restart: a machine has another name now, and then one is gone though the
+// other still names it.
+func TestGroupOfWhoLeftTheList(t *testing.T) {
+	const a, b, c = "a.example.com", "b.example.com", "c.example.com"
+	w := newWorld(t, a, b)
+	w.store = openStore(t)
+	app := func(members ...string) *AgentConfig {
+		return &AgentConfig{Group: "app", Members: members, Jobs: []JobInfo{{Name: "patch", Lease: true, Remote: true}}, BootTimeout: Duration(time.Hour)}
+	}
+	for name, cfg := range map[string]*AgentConfig{a: app(a, b), b: app(b, c), c: app(b, c)} {
+		must(0, w.store.SaveConfig(name, cfg))
+	}
+	w.start()
+	says := func() string {
+		return strings.Join(w.srv.view().warnings([]Schedule{{Name: "night", Job: "patch", Targets: []string{"group:app"}, At: "02:00"}}, time.UTC, "UTC", w.now), "\n")
+	}
+	if got := says(); !strings.Contains(got, a) {
+		t.Fatalf("a isn't in it at first: %q", got)
+	}
+	for _, step := range []struct {
+		list []string
+		want string
+	}{
+		{[]string{b, c}, ""},
+		{[]string{b}, "schedule night: group app has " + c + ", which isn't in the Upkeep server's list of machines, so its run skips the group"},
+	} {
+		w.lists(step.list...)
+		if err := w.looks(); err != nil {
+			t.Fatal(err)
+		}
+		at := says()
+		w.start()
+		if got := says(); got != step.want || at != got {
+			t.Errorf("with %v: %q, after a restart %q, not %q", step.list, at, got, step.want)
+		}
+	}
+}
+
 // Whoever wasn't let in is on the page for an hour: a name of the list's at its agent, and others by themselves, of which there are only
 // so many, as whoever reaches the port can make them up.
 func TestRefusalsOnThePage(t *testing.T) {

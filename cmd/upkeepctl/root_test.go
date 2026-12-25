@@ -430,7 +430,8 @@ func TestAddressBeforeSocket(t *testing.T) {
 func TestWithoutAnAddress(t *testing.T) {
 	got := onServer(t)
 	isRoot = func() bool { return false }
-	const name = "upkeepctl: which server? Name it in UPKEEP_SERVER, or in ~/.config/upkeep/server, such as https://upkeep01.infra.example.com:9443"
+	const name = "upkeepctl: which server? Name it in UPKEEP_SERVER, or in ~/.config/upkeep/server, such as https://upkeep01.infra.example.com:9443, and behind it, " +
+		"after a space, the hash that sudo upkeep-server key prints there, unless the page has a certificate that the system's CAs answer for"
 	for _, cmd := range []string{"agents", "sign-in"} {
 		if out := try(t, 2, cmd); out != name+". Root needs neither for the one on this machine: sudo upkeepctl\n" {
 			t.Errorf("%s, not root: %s", cmd, out)

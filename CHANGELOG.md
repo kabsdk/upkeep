@@ -155,8 +155,13 @@ of the unit. If you need one of your own, change its path right after the upgrad
   tried again, and what still runs when a run ends early.
 - **The guide's chapter *Groups and leases* begins with two pictures,** a normal night and one that fails. Then come a whole config with checks that work, the way from a failure back to normal with
   what each command prints, and work on a member by hand. The rules have sections of their own, and the page's notes on members that disagree lead to them.
-- **The guide has a chapter *Getting started*:** from three machines to a server, and an agent that patches its machine, one command after the other, each with what it prints and a check
+- **The guide has a chapter *Getting started*:** from two machines to a server, and an agent that patches its machine, one command after the other, each with what it prints and a check
   that it worked.
+- **The guide's chapter *Keys* begins with what to do when:** a new machine, one that is sold, rebuilt, renamed, stolen or broken into, and the server moved or lost. It has the commands for many machines at
+  once, and what a program has to know that writes these files.
+- **`upkeep check-config` says `known by 2 keys` behind the server** if the list has two lines for it, as with a spare key, or if somebody put one there. `upkeepctl agents` says so when the server's list has no agent, instead of nothing.
+  "Which server?" has the hash in its example, and the last line of `upkeep-server restore` also has the server start after a boot.
+- **A machine that has left the server's list counts in no group any more.** Until the server restarted, a schedule went by what it had last said, as after another name for a machine, and warned of the old one.
 - **`upkeepctl` gives up after 10 seconds** when a firewall drops what it sends, where it said nothing for two minutes. `upkeepctl token` refuses an end that has passed, and says what to do
   when the token's file is there already. `upkeep-server check-config` warns of a token that has expired.
 - **The guide has one example,** `dnf-patch` with a check of a web server, on `app01` and `app02`, and `docs/agent.yaml` has the same.

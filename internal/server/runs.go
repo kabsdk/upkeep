@@ -781,11 +781,13 @@ func jobOf(run string) string {
 // What the scheduler needs of the server, besides ask.
 func (s *Server) connected(agent string) bool { return s.session(agent) != nil }
 
+// view has nothing of whoever isn't in the list any more, as if the server had just started: what such a one said of its group counts for nobody.
 func (s *Server) view() known {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := known{listed: s.list.Load().has, configs: maps.Clone(s.configs), said: maps.Clone(s.said),
-		quarantined: map[string]bool{}}
+	listed := s.list.Load().has
+	k := known{listed: listed, configs: maps.Clone(s.configs), said: maps.Clone(s.said), quarantined: map[string]bool{}}
+	maps.DeleteFunc(k.configs, func(a string, _ *AgentConfig) bool { return !listed(a) })
 	for a, h := range s.held {
 		k.quarantined[a] = h.Quarantined != nil
 	}

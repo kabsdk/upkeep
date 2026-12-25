@@ -92,6 +92,8 @@ func (w known) members(g string) ([]string, string) {
 	for _, m := range members {
 		switch c := w.configs[m]; {
 		case w.quarantined[m]:
+		case c == nil && !w.listed(m):
+			return nil, fmt.Sprintf("group %s has %s, which isn't in the Upkeep server's list of machines", g, m)
 		case c == nil:
 			return nil, fmt.Sprintf("group %s has %s, and the server has nothing of its config%s", g, m, w.why(m))
 		case c.Group != g:

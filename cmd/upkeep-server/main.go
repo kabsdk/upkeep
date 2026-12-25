@@ -483,11 +483,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		}
 	}
 	if n := len(problems); n > 0 {
-		word := "problems"
-		if n == 1 {
-			word = "problem"
-		}
-		fmt.Fprintf(stderr, "%s: %d %s; the server can't use it\n", path, n, word)
+		fmt.Fprintf(stderr, "%s: %s; the server can't use it\n", path, count(n, "problem"))
 		for _, p := range problems {
 			fmt.Fprintf(stderr, "  %s\n", p)
 		}
@@ -498,7 +494,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	fmt.Fprintf(stdout, "%s: ok\n", path)
 	fmt.Fprintf(stdout, "  server  %s, on %s\n%s", c.Name, c.Listen, agents)
 	if p := c.People; p != nil {
-		fmt.Fprintf(stdout, "  people  on %s, %d tokens\n", p.Listen, len(p.Tokens))
+		fmt.Fprintf(stdout, "  people  on %s, %s\n", p.Listen, count(len(p.Tokens), "token"))
 		if p.SignIn != nil {
 			can := "it can only look, as there is no people.sign_in.second_factor"
 			if p.SignIn.SecondFactor != nil {
@@ -520,6 +516,13 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		return 1
 	}
 	return 0
+}
+
+func count(n int, thing string) string {
+	if n == 1 {
+		return "1 " + thing
+	}
+	return fmt.Sprintf("%d %ss", n, thing)
 }
 
 func printOther(w io.Writer, problems []string) {

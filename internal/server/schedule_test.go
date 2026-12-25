@@ -285,6 +285,8 @@ func TestMembersAgree(t *testing.T) {
 	}
 	k.configs["d.example.com"] = &AgentConfig{Group: "web", Members: []string{"d.example.com", "e.example.com"}}
 	k.said = map[string]string{"e.example.com": "its version, v0.9, doesn't say what its config is"}
+	was := k.listed
+	k.listed = func(a string) bool { return a == "e.example.com" || was(a) }
 	if _, why := k.members("web"); why != "group web has e.example.com, and the server has nothing of its config: its version, "+
 		"v0.9, doesn't say what its config is" {
 		t.Errorf("web: %q", why)

@@ -202,10 +202,15 @@ func report(path string, r *agentconfig.Report, stdout, stderr io.Writer) int {
 		return 1
 	}
 	c := r.Config
-	c.Keys = thisMachine().Identity(c.AgentName).Agents() // for the hash: the list that is here now, also for a draft of the config
+	id := thisMachine().Identity(c.AgentName)
+	c.Keys = id.Agents() // for the hash: the list that is here now, also for a draft of the config
 	fmt.Fprintf(stdout, "%s: ok\n", path)
 	fmt.Fprintf(stdout, "  agent   %s\n", c.AgentName)
-	fmt.Fprintf(stdout, "  server  %s at %s\n", c.UpkeepServer.Name, c.UpkeepServer.Address)
+	known := ""
+	if n := len(id.Servers(c.UpkeepServer.Name)); n > 1 { // a spare one, or one that somebody put there
+		known = fmt.Sprintf(", known by %d keys", n)
+	}
+	fmt.Fprintf(stdout, "  server  %s at %s%s\n", c.UpkeepServer.Name, c.UpkeepServer.Address, known)
 	if g := c.Group; g != nil {
 		fmt.Fprintf(stdout, "  group   %s: %s; hash %s\n", g.Name, strings.Join(g.Members, ", "), c.GroupHash()[:12])
 	} else {

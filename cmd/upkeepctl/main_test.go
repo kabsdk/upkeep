@@ -798,7 +798,8 @@ func TestAgentsOfJob(t *testing.T) {
 				"the server's list of machines: line 3: a line has 3 parts\nthe server's list of machines: line 4: x\n" +
 				"the server refused b.example.com at " + at + ", from 192.0.2.7: it isn't in the list of machines\nsomebody at 192.0.2.8 refused the server at " + at + ": it doesn't take this server's key\n"},
 		{`{"agents":[],"also_quarantined":[{"name":"gone.example.com","at":946692000000,"by":"eve","reason":"it is sold"}]}`, "",
-			"gone.example.com is quarantined too, and isn't in the server's list of machines: by eve since " + at + ": it is sold\n"},
+			"gone.example.com is quarantined too, and isn't in the server's list of machines: by eve since " + at + ": it is sold\nthe server's list of machines has no agent\n"},
+		{`{"agents":[]}`, "", "the server's list of machines has no agent\n"},
 		{`{"agents":[],"list_problem":"it isn't there"}`, "", "the Upkeep server can't use its list of machines, so no agent can connect: it isn't there\n"},
 		{`{"agents":[{"name":"a.example.com","status":"lost","no_key":true,"refused":{"name":"a.example.com","from":"192.0.2.7","why":"it has no key (none) in the list","at":946692000000,"times":2}}]}`,
 			fmt.Sprintf("%-40s %s\n", "a.example.com", "lost; the server's list of machines has no key for it; somebody with its name was refused at "+at+", from 192.0.2.7"), ""},
