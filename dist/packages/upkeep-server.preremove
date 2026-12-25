@@ -1,6 +1,9 @@
 #!/bin/sh
 # Before upkeep-server is removed, and not before an upgrade: rpm says 0 then, and dpkg remove.
 case "$1" in
-0 | remove) systemctl disable --now upkeep-server.service upkeep-server-metrics.socket upkeep-server-metrics.service || : ;;
+0 | remove)
+	systemctl disable --now upkeep-server.service upkeep-server-metrics.socket upkeep-server-metrics.service || :
+	rm -f /var/lib/upkeep-server.had-ports # upkeep-server.preinstall's
+	;;
 esac
 exit 0

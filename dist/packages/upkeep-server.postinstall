@@ -33,19 +33,24 @@ had=/var/lib/upkeep-server.had-ports # upkeep-server.preinstall made it
 right=/etc/systemd/system/$unit.d/port.conf
 moved=
 if [ -e $had ]; then
+	give=
 	upkeep-server ports
-	case $?$other in
-	0*) moved=yes ;;
-	1* | 3yes) # also where another unit gives it, which may go, as said above
-		if [ ! -e "$right" ] && [ ! -L "$right" ]; then
-			umask 022
-			mkdir -p "${right%/*}" && printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n' >"$right" &&
-				echo "upkeep-server: server.yaml has a port below 1024, which the package's unit gives no right to any more. The server keeps it by $right: https://kabsdk.github.io/upkeep/#port-443"
-			systemctl daemon-reload || :
-		fi
-		;;
+	case $? in
+	0) moved=yes ;;
+	1) give=yes ;;
+	3) give=$other ;; # another unit gives it, which may go, as said above
+	*) had= ;; # no answer gives nothing, and the next install asks again
 	esac
-	rm -f $had
+	if [ -n "$give" ] && [ ! -e "$right" ] && [ ! -L "$right" ]; then
+		umask 022
+		if mkdir -p "${right%/*}" && printf '[Service]\nAmbientCapabilities=CAP_NET_BIND_SERVICE\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\n' >"$right"; then
+			echo "upkeep-server: server.yaml has a port below 1024, which the package's unit gives no right to any more. The server keeps it by $right: https://kabsdk.github.io/upkeep/#port-443"
+			systemctl daemon-reload || :
+		else
+			had=
+		fi
+	fi
+	[ -z "$had" ] || rm -f $had
 fi
 case "$(systemctl is-active $unit)" in
 active | activating) ;; # also one that can't run now, and is started again and again

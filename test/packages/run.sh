@@ -409,11 +409,16 @@ without_after=(rpm -U --force --nopost)
 [ "$kind" = rpm ] || without_after=(dpkg --unpack)
 upgrade() { if [ "$kind:$1" = "deb:had an upgrade that was interrupted" ]; then on dpkg --configure -a; else on "${again[@]}" "$(file upkeep-server 0.0.2)"; fi; }
 own=/etc/systemd/system/upkeep-server.service
-for state in runs "is stopped" "has a unit of its own" "had an upgrade that was interrupted"; do
+for state in runs "is stopped" "has a unit of its own" "had a config that the new version refused" "had an upgrade that was interrupted"; do
 	case "$state" in
 	runs) as_before ;;
 	"is stopped") as_before "systemctl stop upkeep-server" ;;
 	"has a unit of its own") as_before "cp /usr/lib/systemd/system/upkeep-server.service $own; systemctl daemon-reload" ;;
+	"had a config that the new version refused")
+		as_before "cp -p /etc/upkeep/server.yaml /root/good-server; echo 'colour: red' >>/etc/upkeep/server.yaml"
+		out=$(upgrade "$state" 2>&1) || fail "an upgrade with a server.yaml that can't be used: $out"
+		on test ! -e $right || fail "the package gives a right without knowing that it is needed: $out"
+		on cp -p /root/good-server /etc/upkeep/server.yaml ;;
 	*) as_before; on "${without_after[@]}" "$(file upkeep-server 0.0.2)" >/dev/null 2>&1 || fail "an upgrade without its last script"
 		on sh -ec "systemctl daemon-reload; test -e /var/lib/upkeep-server.had-ports" || fail "after a boot the package doesn't know any more that the server had the right" ;;
 	esac
