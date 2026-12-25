@@ -417,6 +417,24 @@ test("an agent has its whole name where another one has the same first label", (
   assert.equal(P.DO.pause("db01.south.example.com").title, "Pause db01.south.example.com?");
 });
 
+test("the answer to a quarantine names the other machines that it cuts off, and its end those that it lets in again", () => {
+  const P = page(), key = { hash: "sha256//" + "a".repeat(43) + "=", since: t }, also = ["web01.example.com", "db01.example.com"];
+  P.setD({ ...known, twice: new Set(), agents: [{ name: "a.example.com", status: "online", connected: true, jobs: [], key }, { name: "b.example.com", status: "quarantined", jobs: [], quarantined: { at: t, by: "x", reason: "y" } }] });
+  const says = (what, a, is) => P.DO[what](a).said(is);
+  assert.equal(says("quarantine", "a.example.com", { quarantined: true }), "Quarantined");
+  assert.equal(says("quarantine", "a.example.com", { also }), "Quarantined. web01, db01 had the same key, and the server refuses that there too");
+  assert.equal(says("unquarantine", "a.example.com", { key: key.hash }), "It may connect again");
+  assert.equal(says("unquarantine", "a.example.com", { key: key.hash, also }), "It may connect again, and so may web01, db01");
+  assert.equal(says("unquarantine", "b.example.com", { no_key: true }), "Ended");
+  // Before that, the dialog says whom the box lets in too, and which quarantine is to end first.
+  const body = (k) => (P.setD({ ...known, twice: new Set(), agents: [{ name: "a.example.com", status: "quarantined", jobs: [], quarantined: { at: t, by: "x", reason: "y" }, key: { ...key, out: t, ...k } }] }), text([P.DO.unquarantine("a.example.com").body]));
+  assert.match(body({ before: true, also }), /\nWith the box ticked, web01, db01 may connect again too\.$/);
+  assert.doesNotMatch(body({ before: true }), /ticked/);
+  assert.match(body({ of: "web01.example.com" }), /^The list of machines has a key for it that a quarantine of web01\.example\.com put out: \S+ Put in the line that sudo upkeep key prints on that machine\. If that has the same key, it needs another one\./);
+  assert.match(body({ of: "web01.example.com", first: true }), /: \S+ If that was a false alarm too, end that one first\. Else put in the line that sudo/);
+  assert.match(body({}), /^The list of machines has an old key for it: \S+ It stays out, so this can't end before the list has another one, or none\./);
+});
+
 test("what asks for a reason names a schedule's run as every page does", () => {
   const P = page(), body = (what, ...of) => text([P.DO[what](...of).body]);
   withGroup(P, { st: { going: 6 }, next: { at: t, waits: 6 } });
@@ -621,6 +639,7 @@ test("a status says what somebody needs to know next, and its note what to do", 
   // Its key is out. If the list had a newer one, that isn't the machine's fault.
   const out = { hash: "sha256//" + "a".repeat(43) + "=", since: t, out: t };
   assert.match(says(b({ status: "online", key: out })), /^The server refuses its key, which a quarantine put out .* ago\. If the machine is gone for good, take its line out\. Else it needs another key\. Once the agent there is stopped: sudo upkeep key --new/);
+  assert.match(says(b({ status: "online", key: { ...out, of: "b.example.com" } })), /^The server refuses its key, which a quarantine of b\S* put out .* ago\. Put in the line that sudo upkeep key prints on that machine\. If that has the same key, it needs another one\. Once the agent there is stopped: sudo upkeep key --new/);
   assert.match(says(b({ status: "online", key: { ...out, newer: { key: "sha256//" + "b".repeat(43) + "=", until: t } } })), /^The server refuses its key, .* ago\. An old list has been put back: until .* it had sha256\/\/bbbbbbbb…\. Put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one\. /);
   assert.doesNotMatch(says(b({ status: "quarantined", quarantined: { at: t, by: "x", reason: "y" }, key: out })), /refuses its key/);
 

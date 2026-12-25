@@ -65,10 +65,10 @@ func TestWriteFile(t *testing.T) {
 }
 
 func TestWriteReadable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "agent.pem")
+	path := filepath.Join(t.TempDir(), "machines")
 	old := syscall.Umask(0o077) // as in the agent's service
 	defer syscall.Umask(old)
-	if err := WriteReadable(path, []byte("certificate")); err != nil {
+	if err := WriteReadable(path, []byte("agent a.example.com none")); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o644 {

@@ -422,13 +422,13 @@ func TestUpkeepArguments(t *testing.T) {
 // Whoever gives upkeep what upkeepctl takes is told so, with the command to use.
 func TestForUpkeepctl(t *testing.T) {
 	for args, want := range map[string]string{
-		"agents":                              "which asks the Upkeep server: upkeepctl agents\n",
-		"schedule pause nightly --reason x":   "upkeepctl schedule\n",
-		"config":                              "upkeep: for the config of the machine that you are on: sudo upkeep check-config. What the Upkeep server knows of another's: upkeepctl config AGENT\n",
-		"run app01 patch --reason x":          "sudo upkeep run patch. Through the Upkeep server, on another one: upkeepctl run app01 patch --reason TEXT\n",
-		"run app01 patch":                     "upkeepctl run app01 patch --reason TEXT\n",
-		"run --reason x app01 patch":          "upkeepctl run app01 patch --reason TEXT\n",
-		"run --reason=x --detach app01 patch": "upkeepctl run app01 patch --reason TEXT\n",
+		"agents":                                           "which asks the Upkeep server: upkeepctl agents\n",
+		"schedule pause nightly --reason x":                "upkeepctl schedule\n",
+		"config":                                           "upkeep: for the config of the machine that you are on: sudo upkeep check-config. What the Upkeep server knows of another's: upkeepctl config AGENT\n",
+		"run app01 patch --reason x":                       "sudo upkeep run patch. Through the Upkeep server, on another one: upkeepctl run app01 patch --reason TEXT\n",
+		"run app01 patch":                                  "upkeepctl run app01 patch --reason TEXT\n",
+		"run --reason x app01 patch":                       "upkeepctl run app01 patch --reason TEXT\n",
+		"run --reason=x --detach app01 patch":              "upkeepctl run app01 patch --reason TEXT\n",
 		"run app01 patch --reason x --ignore-reboot-limit": "upkeepctl run app01 patch --reason TEXT\n",
 		"abort app01 patch-5":                              "sudo upkeep abort. Through the Upkeep server, for another one: upkeepctl abort AGENT RUN\n",
 		"watch app01":                                      "upkeepctl watch AGENT RUN\n",

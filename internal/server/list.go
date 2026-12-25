@@ -14,6 +14,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/machines"
+	"github.com/kabsdk/upkeep/internal/setup"
 )
 
 // Whom the server lets in: the agents in the list of machines, each by its name and its key together (decision 82). The server never
@@ -168,6 +169,9 @@ func (s *Server) takeList(r *roster) {
 	for name, c := range s.conns { // also one whose key is out: the list has another one now, or had
 		if why := s.refuses(name, c.key); why != "" {
 			out[c] = why
+		} else if o := s.outOf(name, c.key); o != nil { // since now: another agent that is quarantined has it in this list
+			out[c] = keyIsOut
+			s.log.Warn(name+": "+o.Why(s.sched.when), "agent", name)
 		}
 	}
 	for _, a := range r.names {
@@ -233,7 +237,12 @@ func (s *Server) sayChanges(old, now *roster, was map[string][]Pair, seen string
 			if _, had := before.agents[a]; !had && seen != "" {
 				what = "gave the agent the key " + key.Short() + " in the list of machines"
 			}
-			if i := find(was[a], *key); i >= 0 && was[a][i].Out != 0 {
+			s.mu.Lock()
+			others := setup.AsAnothers(a, s.out(*key))
+			s.mu.Unlock()
+			if i := find(was[a], *key); others != nil && (i < 0 || was[a][i].Out == 0) {
+				what += ". A quarantine of " + others.Of + " put that key out on " + s.sched.when(others.At) + ", so the server refuses it"
+			} else if i >= 0 && was[a][i].Out != 0 {
 				what += ". A quarantine put that key out on " + s.sched.when(was[a][i].Out) + ", so the server refuses it"
 			} else if i >= 0 {
 				what += ". It had that key before, until " + s.sched.when(was[a][i].Gone)
@@ -292,7 +301,7 @@ func (s *Server) firstList(held map[string]Held, had map[string][]Pair, knows bo
 	s.listing.Lock()
 	defer s.listing.Unlock()
 	s.mu.Lock()
-	s.held, s.pairs = held, had
+	s.held, s.pairs, s.outs = held, had, nil
 	s.mu.Unlock()
 	r := s.list.Load()
 	if was := s.takePairs(r); !r.empty && len(was) > 0 {

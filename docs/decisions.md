@@ -2492,7 +2492,7 @@ wasn't there.
 - **It is fast enough.** Measured with a year of 1,000 agents, 365,000 runs and 500,000 entries: 6 ms for the newest part, 10 ms for those that failed, 1 ms for a result that nothing has. The end of a schedule's run with 1,000 agents takes 0.1 s to write. The first start after
   the upgrade puts the old runs under theirs, which took 6 s.
 - **The server has the last 1,000 runs of each schedule,** as before, which is six weeks of an hourly one. An older entry still says how it went, and its link where its agents' runs are.
-- **A server of 0.1.0 still starts with this database.** It deletes what is past its 10,000 of each kind, and the newer server says so afterwards.
+- **A server of 0.1.0 would still start with this database** and delete what is past its 10,000 of each kind. [Decision 83](#83-the-server-remembers-which-keys-were-put-out) ended that: it starts with none of a newer server.
 - **Rejected:**
   - Folding them in the page alone. It gets 200 things at a time, so one night of 1,000 agents would be five parts with nothing to see in them.
   - Asking the server for all runs once somebody types a text. The list was another one then, and what *Older* had loaded was gone.
@@ -2597,7 +2597,7 @@ What the CA said, "this key is app01's", that list can say itself.
 - **The agents' port takes only key exchanges that a quantum computer doesn't break.** Whoever records a connection today could read it then.
 - **A lease message names the key of its receiver,** so an old one is worth nothing to a machine that was rebuilt since. The group's hash is of the members and their keys, so two that have different keys for a third don't give each other the lease.
 - **The server takes a changed list while it runs, and an agent only when it starts.** That puts a machine out within 30 seconds, and root's process stays without one more file to watch. The server takes it when two looks a second apart see the same, as whatever writes it may be in the middle. A list that is gone or has no line that counts changes nothing: a
-  full disk would put out every machine at once. So the last agent is put out with `none`.
+  full disk would put out every machine at once. So an agent whose line is the only one in the list is put out with `none`.
 - **Who isn't let in is on the page,** with the reason and the address, and without a line to paste. Whoever reaches the port can show any name and key, and nobody should copy one from there. The machine itself prints its line.
 - **The people port also has the server's P-384 key,** for programs that can't check ML-DSA. A proxy trusts one file with both certificates. It is the same, byte for byte, each time, also from a newer version, or every proxy would need it again after an upgrade.
 - **No time with both ways.** Whoever comes from 0.1.0 changes all machines in one go. The new programs name each old setting and say what takes its place. With both, an attacker would choose the older one, and nobody would know when the last machine has changed.
@@ -2626,13 +2626,15 @@ What the CA said, "this key is app01's", that list can say itself.
 
 With the list alone, a key was out only for as long as its line was. A quarantine that ended before the line had changed, or an old copy of the file, let it in again, and nobody was told. So the order of the steps after a break-in mattered most when people have the least time to think of it.
 
-- **A quarantine puts out every key that the agent's name has had,** and its end lets in one at most: the one that the list has at that moment. The server reads the list for that and shows the beginning of the key and since when it is there. If the list has changed since the page showed it, the end is refused.
+- **A quarantine puts out every key that the agent's name has had,** and its end lets in one of them at most: the one that the list has at that moment. The server reads the list for that and shows the beginning of the key and since when it is there. If the list has changed since the page showed it, the end is refused.
 - **Of the keys from before, only the one that the list had when the quarantine began can come back,** and only if a person says that nobody else can have it. That is for a false alarm. Once the quarantine has ended without that key, the machine needs another one, as nobody can say any more what the key went through. The refusal doesn't name that way, only the right one: another key. Whoever is in a hurry does what the message says.
-- **All other keys of that name are refused for good,** also in an old list. The server says so in its log, on the page, and to root at `add` and `check-config`. If the old line took the place of one that counts, they say to put that one back: another key would be the third, and the old list would come again. If the agent had left the list before, they say to take the line out.
+- **All other keys of that name are refused for good,** also in an old list, and for each name that the list may have them for. The server says so in its log, on the page, and to root at `add` and `check-config`. If the old line took the place of one that counts, they say to put that one back: another key would be the third, and the old list would come again. If the agent had left the list before, they say to take the line out.
+- **Another machine is cut off too if its line has one of those keys,** by a mistake in the list, now or before. The answer names it. Only the end of a false alarm lets it in again, and only if its line had that key when the quarantine began. The server never says to put back a key that two machines have had, as it can't tell whose it is.
 - **A machine that has left the list can be quarantined,** if the server has had a key for it. Somebody may notice later that it was broken into, and its line may come back with an old file.
 - **Each line that comes, goes or changes is in the log and in Activity,** by root on the server, as nobody else can write the file. Whoever adds a machine unseen is seen. The server compares with what it noted, so what changed while it was off is there too, but for lines without a key.
 - **It is all in the server's database,** in a table that an older version doesn't know: it would let the old keys in. So the database has format 2, and an older server doesn't start with it. A restore keeps the keys of both databases, and one that is out in either stays out.
 - **Only the server knows it.** An agent goes by its own list, read when it starts. Lease messages come only through the server, which passes on nothing of whom it refuses.
+- **A quarantine that can't be written down,** as on a full disk, counts until the server restarts. The answer says so, and to make room and take the line out until then.
 - **Not known:** which keys a name had before the server first noted them, or in a database that was lost.
 - **Rejected:**
   - A number in the list that may only go up, as a CRL has. Whoever writes the file by hand or by a tool would have to keep it, and one mistake puts out everybody.

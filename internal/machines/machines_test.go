@@ -2,6 +2,7 @@ package machines
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -69,6 +70,7 @@ func TestRead(t *testing.T) {
 			is{counts: []string{"server " + upkeep01 + " s1", "agent " + app01 + " a1"}, bad: []string{"line 2: a server without a key can't be: leave its line out", "line 3: a key's hash begins with sha256//"}}},
 		"a private key by mistake": {[]string{"-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "-----END PRIVATE KEY-----"},
 			is{bad: []string{"line 1: a line begins with agent or server", "line 2: a line begins with agent or server", "line 3: a line begins with agent or server"}}},
+		"a name that is no name": {[]string{"agent app01\x1b[2j none"}, is{bad: []string{`line 1: "app01\x1b[2j" isn't a full name; use the full DNS name`}}},
 		"a key twice": {[]string{line("agent", app01, "a1"), line("agent", app02, "a1")},
 			is{counts: []string{"agent " + app01 + " a1", "agent " + app02 + " a1"}, odd: []string{"line 2: " + app02 + " has the same key as " + app01 + " in line 1. Each machine has one of its own: was one of them copied from the other?"}}},
 		"an agent with the server's key, whose line comes later": {[]string{line("agent", app01, "s1"), line("agent", app02, "a2"), line("server", upkeep01, "s1")},
@@ -125,23 +127,41 @@ func TestRead(t *testing.T) {
 	}
 }
 
-// However often a name is there, the server reads its list in no time, and can say what is wrong with it in a few lines.
+// However often a name is there, the server can say what is wrong with its list in a few lines. And ten times as many lines take about ten
+// times as long, not a hundred times: how long that is, depends on the computer.
 func TestReadMany(t *testing.T) {
-	begin := time.Now()
-	l := Read([]byte(strings.Repeat(line("agent", app01, "a1")+"\n", 9000)))
-	if len(l.Bad) != 1 || len(l.Bad[0].Msg) > 200 {
-		t.Errorf("%d problems, the first %.300s", len(l.Bad), l.Bad[0])
+	took := func(n int) (d time.Duration) {
+		same := strings.Repeat(line("agent", app01, "a1")+"\n", n)
+		var each, few []Machine // with a key each, and with 12 keys for all
+		for i := range n {
+			each = append(each, machine(t, line("agent", fmt.Sprintf("a%d.example.com", i), fmt.Sprint(i))))
+			few = append(few, machine(t, line("agent", fmt.Sprintf("a%04d.example.com", i), fmt.Sprint(i%12))))
+		}
+		begin := time.Now()
+		l := Read([]byte(same))
+		out, _, err := Add(nil, each, Here{}, false)
+		again, done, err2 := Add(out, each, Here{}, false)
+		_, _, err3 := Add(nil, few, Here{}, true)
+		d = time.Since(begin)
+		if len(l.Bad) != 1 || len(l.Bad[0].Msg) > 200 {
+			t.Errorf("%d problems, the first %.300s", len(l.Bad), l.Bad[0])
+		}
+		if err != nil || err2 != nil || len(done) != n || len(again) != len(out) {
+			t.Errorf("%v, %v", err, err2)
+		}
+		var no *RefusedError
+		if !errors.As(err3, &no) || len(no.Why) != Most+1 || !strings.HasPrefix(no.Why[0], "a0000.example.com, a0012.example.com, ") ||
+			!strings.Contains(no.Why[0], fmt.Sprintf(", a0108.example.com and %d more would have the same key here", n/12-Most)) || no.Why[Most] != "and 2 more keys that several machines would have" {
+			t.Errorf("many with the same keys: %.2000v", err3)
+		}
+		return d
 	}
-	var add []Machine
-	for i := range 9000 {
-		add = append(add, machine(t, line("agent", fmt.Sprintf("a%d.example.com", i), fmt.Sprint(i))))
+	var ten time.Duration
+	for range 10 {
+		ten += took(900)
 	}
-	out, _, err := Add(nil, add, Here{}, false)
-	if again, done, err2 := Add(out, add, Here{}, false); err != nil || err2 != nil || len(done) != len(add) || len(again) != len(out) {
-		t.Errorf("%v, %v", err, err2)
-	}
-	if took := time.Since(begin); took > 20*time.Second {
-		t.Errorf("it took %s", took)
+	if all := took(9000); all > 4*ten+time.Second/10 {
+		t.Errorf("9,000 lines took %s, and ten times 900 took %s", all, ten)
 	}
 }
 

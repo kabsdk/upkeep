@@ -410,7 +410,13 @@ func keyIn(pairs []Pair, key string) (in, out bool) {
 // one. But a key that either has put out stays out: again are those of the copy alone, unless the
 // agent is quarantined, which says more. A key that both have in the list has been there since the earlier time: the newer one may have begun anew.
 func (st *SQLStore) keepPairs(held map[string]Held, has map[string][]Pair, was decided, now int64) (again []string, err error) {
-	all := map[string][]Pair{}
+	all, late := map[string][]Pair{}, map[string][]keys.Hash{} // late are those that the server refuses now, and that one did not
+	var began []int64                                          // the quarantines that go on: what came during one has to stay as new as it is, see falseAlarm
+	for _, h := range was.held {
+		if h.Quarantined != nil {
+			began = append(began, h.Quarantined.At)
+		}
+	}
 	for _, a := range slices.Sorted(maps.Keys(was.pairs)) {
 		is, gone := slices.Clone(has[a]), now
 		if i := slices.IndexFunc(was.pairs[a], func(p Pair) bool { return p.Gone == 0 }); i >= 0 {
@@ -421,7 +427,6 @@ func (st *SQLStore) keepPairs(held map[string]Held, has map[string][]Pair, was d
 				is[i].Gone = max(gone, is[i].Since)
 			}
 		}
-		var late []keys.Hash // which the server refuses now, and that one did not
 		for _, p := range was.pairs[a] {
 			i := find(is, p.Key)
 			if i < 0 {
@@ -431,21 +436,23 @@ func (st *SQLStore) keepPairs(held map[string]Held, has map[string][]Pair, was d
 			if out := is[i].Out; p.Out == 0 && out != 0 {
 				p.Out = out
 				if p.Gone == 0 && held[a].Quarantined == nil && was.held[a].Quarantined == nil {
-					late = append(late, p.Key)
+					late[a] = append(late[a], p.Key)
 				}
 			} else if q := was.held[a].Quarantined; out != 0 && q != nil && p.Out == q.At {
 				p.Out = out // another quarantine than the one that goes on put it out, so it isn't the key from before: see knowBefore
 			}
-			if p.Gone == 0 && is[i].Gone == 0 {
+			if p.Gone == 0 && is[i].Gone == 0 && !slices.ContainsFunc(began, func(at int64) bool { return is[i].Since <= at && at < p.Since }) {
 				p.Since = min(p.Since, is[i].Since)
 			}
 			is[i] = p
 		}
 		all[a] = is
-		for _, o := range putOutOf(a, is) {
-			if slices.Contains(late, o.Key) {
-				again = append(again, fmt.Sprintf("By the copy, a key of %s is out, and the database that was here didn't say so. The server refuses it now: %s.", a, o.Why(onClock)))
-			}
+	}
+	both := maps.Clone(has)
+	maps.Copy(both, all)
+	for _, o := range outOfAll(both, nil) {
+		if slices.Contains(late[o.Agent], o.Key) {
+			again = append(again, fmt.Sprintf("By the copy, a key of %s is out, and the database that was here didn't say so. The server refuses it now: %s.", o.Agent, o.Why(onClock)))
 		}
 	}
 	return again, st.SaveKeys(KeyNotes{Pairs: all})

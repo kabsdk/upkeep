@@ -373,7 +373,7 @@ func (s *Server) noteStart(ctx context.Context) {
 	}
 }
 
-// allCame is the feed's entry for how the agents connected after the server's start, or false while it is too soon to say.
+// allCame is the feed's entry for how the agents connected after the server's start, or false while it is too soon to say, or if nobody is expected.
 func (s *Server) allCame() (Entry, bool) {
 	var last time.Time
 	var not []string
@@ -388,6 +388,9 @@ func (s *Server) allCame() (Entry, bool) {
 	}
 	s.mu.Unlock()
 	n := len(agents)
+	if n == 0 { // the last one has just lost its key or its line
+		return Entry{}, false
+	}
 	e := Entry{Kind: actConnection, Text: fmt.Sprintf("all %d agents connected within %s of the server's start", n, last.Sub(s.started).Round(time.Second))}
 	if len(not) == 0 {
 		return e, true

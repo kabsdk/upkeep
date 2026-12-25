@@ -31,6 +31,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/journal"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/promtext"
 	"github.com/kabsdk/upkeep/internal/sealed"
 	"github.com/kabsdk/upkeep/internal/setup"
@@ -86,24 +87,25 @@ type Server struct {
 	stopping    atomic.Bool
 
 	mu        sync.Mutex
-	listed    listState             // how it is with that file
-	fresh     bool                  // no agent was there before this server's start
-	conns     map[string]*agentConn // each agent's connection
-	started   time.Time             // when New made it
-	gone      map[string]went       // when each agent's stream ended, since the server started
-	came      map[string]time.Time  // when each agent first connected, since the server started
-	boots     map[string]string     // the boot that each agent was in, as its last Hello said
-	held      map[string]Held       // the agents that are paused or quarantined; nil until the store has been read
-	holding   sync.Mutex            // held while one of them changes
-	noted     map[string]noted      // how many entries each agent's connection has in the feed, lately
-	asides    map[string]noted      // how many runs of each agent it put aside, lately (see putAside)
-	days      map[string]*day       // what it kept of each agent's runs, lately (see keep)
-	unsaved   map[string]bool       // the agents whose quarantine isn't written down yet
-	pairs     map[string][]Pair     // the keys that each agent has had; nil until the store has been read. Another list takes its place, with holding held too
-	unnoted   map[string]bool       // those of whom that isn't written down yet
-	unsaid    []Entry               // what the feed gets with it
-	unwritten bool                  // and that the log has said so
-	people    *peopleCert           // the people port's own certificate, if people.tls names one
+	listed    listState                    // how it is with that file
+	fresh     bool                         // no agent was there before this server's start
+	conns     map[string]*agentConn        // each agent's connection
+	started   time.Time                    // when New made it
+	gone      map[string]went              // when each agent's stream ended, since the server started
+	came      map[string]time.Time         // when each agent first connected, since the server started
+	boots     map[string]string            // the boot that each agent was in, as its last Hello said
+	held      map[string]Held              // the agents that are paused or quarantined; nil until the store has been read
+	holding   sync.Mutex                   // held while one of them changes
+	noted     map[string]noted             // how many entries each agent's connection has in the feed, lately
+	asides    map[string]noted             // how many runs of each agent it put aside, lately (see putAside)
+	days      map[string]*day              // what it kept of each agent's runs, lately (see keep)
+	unsaved   map[string]bool              // the agents whose quarantine isn't written down yet
+	pairs     map[string][]Pair            // the keys that each agent has had; nil until the store has been read. Another list takes its place, with holding held too
+	outs      map[keys.Hash][]setup.PutOut // those of them that are out, with whose they were; nil until somebody asks: see out
+	unnoted   map[string]bool              // those of whom that isn't written down yet
+	unsaid    []Entry                      // what the feed gets with it
+	unwritten bool                         // and that the log has said so
+	people    *peopleCert                  // the people port's own certificate, if people.tls names one
 	// The stamps of people.tls's files when they had a certificate that wasn't good yet, which is said once.
 	peopleSoon [2]stamp
 	sessions   map[string]*session

@@ -35,6 +35,8 @@ func TestOnlyTheServerGetsASignature(t *testing.T) {
 	}
 	with := func(all ...tls.Certificate) *tls.Config { return &tls.Config{Certificates: all} }
 	copied, two := real, real // the certificate isn't secret
+	breakable := with(real)
+	breakable.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521}
 	copied.PrivateKey = newKey(t, keys.Server, serverName).Main
 	two.Certificate = append([][]byte{real.Certificate[0]}, certificate(t, w.key("a.example.com")).Certificate...)
 	for _, c := range []struct {
@@ -47,6 +49,7 @@ func TestOnlyTheServerGetsASignature(t *testing.T) {
 		{"the server's certificate without its key", with(copied), "tls: invalid signature by the server certificate"},
 		{"two certificates", with(two), "it isn't one, or an older one: it shows 2 certificates, and Upkeep's programs show one"},
 		{"a certificate of version 0.1", old(tls.VersionTLS13, serverName), "it isn't one, or an older one: it shows a key of another kind (ECDSA) than Upkeep's programs have"},
+		{"only key exchanges that a quantum computer breaks", breakable, "tls: "},
 		{"no TLS 1.3", old(tls.VersionTLS12, serverName), "tls: "},
 	} {
 		t.Run(c.name, func(t *testing.T) {

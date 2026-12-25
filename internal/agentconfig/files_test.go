@@ -123,16 +123,16 @@ func TestTrusted(t *testing.T) {
 		{"a loop of links", newFS(nil).link("/a", "/b").link("/b", "/a"), "/a", executable,
 			"more than 40 symbolic links"},
 		{"a link to nothing", newFS(nil).link(script, "/nowhere"), script, executable, "doesn't exist"},
-		{"a key readable by root only", newFS(map[string]fs.FileMode{"/etc/upkeep/tls/agent.key": 0o600}),
-			"/etc/upkeep/tls/agent.key", private, ""},
-		{"a key its group can read", newFS(map[string]fs.FileMode{"/etc/upkeep/tls/agent.key": 0o640}),
-			"/etc/upkeep/tls/agent.key", private, "can be read or written by its group (mode 0640)"},
-		{"a key anyone can read", newFS(map[string]fs.FileMode{"/etc/upkeep/tls/agent.key": 0o644}),
-			"/etc/upkeep/tls/agent.key", private, "its group and others"},
-		{"a certificate anyone can read", newFS(map[string]fs.FileMode{"/etc/upkeep/tls/ca.pem": 0o644}),
-			"/etc/upkeep/tls/ca.pem", readable, ""},
-		{"a certificate its group can write", newFS(map[string]fs.FileMode{"/etc/upkeep/tls/ca.pem": 0o664}),
-			"/etc/upkeep/tls/ca.pem", readable, "writable by its group"},
+		{"a key readable by root only", newFS(map[string]fs.FileMode{"/etc/upkeep/agent.key": 0o600}),
+			"/etc/upkeep/agent.key", private, ""},
+		{"a key its group can read", newFS(map[string]fs.FileMode{"/etc/upkeep/agent.key": 0o640}),
+			"/etc/upkeep/agent.key", private, "can be read or written by its group (mode 0640)"},
+		{"a key anyone can read", newFS(map[string]fs.FileMode{"/etc/upkeep/agent.key": 0o644}),
+			"/etc/upkeep/agent.key", private, "its group and others"},
+		{"a list anyone can read", newFS(map[string]fs.FileMode{"/etc/upkeep/machines": 0o644}),
+			"/etc/upkeep/machines", readable, ""},
+		{"a list its group can write", newFS(map[string]fs.FileMode{"/etc/upkeep/machines": 0o664}),
+			"/etc/upkeep/machines", readable, "writable by its group"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -151,7 +151,7 @@ func TestTrusted(t *testing.T) {
 }
 
 func TestTrustedMissingIsNotExist(t *testing.T) {
-	err := newFS(nil).files().trusted("/etc/upkeep/tls/ca.pem", readable)
+	err := newFS(nil).files().trusted("/etc/upkeep/machines", readable)
 	if !errors.Is(err, errNotExist) {
 		t.Fatalf("got %v, want errNotExist", err)
 	}

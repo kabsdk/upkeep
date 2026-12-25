@@ -31,8 +31,9 @@ vet:
 test: vet
 	$(GO) test ./...
 
+# With the gofmt of the Go that go.mod names: another version's can want something else.
 fmt-check:
-	@out=$$(gofmt -l $(GO_FILES) </dev/null); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	@root=$$($(GO) env GOROOT) && out=$$("$${root:?}/bin/gofmt" -l $(GO_FILES) </dev/null) || exit 1; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 # staticcheck, built with the Go that go.mod names: one that an older Go built can't read this code. tools.mod names its version, so that
 # go.mod has only what the programs need.

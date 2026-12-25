@@ -141,6 +141,52 @@ esac
 	}
 }
 
+// Another name for a machine, with the guide's command for it and with what that prints: the server's list has the new name with a new key.
+func TestGuideRename(t *testing.T) {
+	_, s, _ := strings.Cut(guidetest.Section(t, "keys"), `id="rename"`)
+	s, _, _ = strings.Cut(s, "</ol>")
+	command := regexp.MustCompile(`<code>sudo upkeep (key[^<]*)</code>`).FindStringSubmatch(s)
+	if command == nil {
+		t.Fatal("the steps for another name have no command for the key")
+	}
+	const config = "version: 1\nagent_name: %s\nupkeep_server: {name: upkeep01.infra.example.com}\njobs: {}\n"
+	upkeep01 := newMachine(t, keys.Server, "version: 1\nname: upkeep01.infra.example.com\n")
+	m := newMachine(t, keys.Agent, strings.ReplaceAll(config, "%s", "app01.infra.example.com"))
+	run := func(m *machine, args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if code, ok := m.Command(args, strings.NewReader(""), &out, &out); code != 0 || !ok {
+			t.Fatalf("%s %q: %d %v\n%s", m.Program, args, code, ok, &out)
+		}
+		return out.String()
+	}
+	run(m, "key")
+	was := m.line()
+	m.write(m.Config, strings.ReplaceAll(config, "%s", "app09.infra.example.com"), 0o644)
+	said := run(m, strings.Fields(command[1])...)
+	add := regexp.MustCompile(`(?m)^  sudo upkeep-server (add agent .*)$`).FindStringSubmatch(said)
+	if add == nil {
+		t.Fatalf("%s doesn't say what to run on the server:\n%s", command[1], said)
+	}
+	run(upkeep01, strings.Fields(add[1])...)
+	now := machinesIn(upkeep01)
+	if want := "agent app09.infra.example.com " + hash.FindString(m.line()) + "\n"; now != want || hash.FindString(was) == hash.FindString(now) {
+		t.Errorf("the server's list has %q, want %q; the line was %q", now, want, was)
+	}
+}
+
+// The spare key goes back with the owner and the mode that a copy of the server's key gets, as key says it when the file is gone.
+func TestGuideSpareKey(t *testing.T) {
+	m := newMachine(t, keys.Server, "version: 1\nname: upkeep01.infra.example.com\n")
+	m.goesBy = []string{"app01.infra.example.com"} // so it had a key
+	why := strings.ReplaceAll(m.Identity("upkeep01.infra.example.com").KeyWhy.Error(), m.dir()+"/", "/etc/upkeep/")
+	says := regexp.MustCompile(`sudo install .*? COPY /etc/upkeep/server\.key`).FindString(why)
+	_, _, order := guidetest.Console(t, "keys")
+	if want := strings.Replace(says, "COPY", "spare.key", 1); says == "" || !slices.Contains(order, want) {
+		t.Errorf("the guide doesn't have %q, only %q; %s", want, order, why)
+	}
+}
+
 // machinesIn is the list without its remarks.
 func machinesIn(m *machine) string {
 	return regexp.MustCompile(`(?m)^(#.*)?\n`).ReplaceAllString(m.read(m.List), "")

@@ -215,7 +215,7 @@ func TestLastKnown(t *testing.T) {
 	if names, err := names(); err != nil || !slices.Equal(names, want) { // a server may be starting
 		t.Errorf("while something has the database open: %q, %v", names, err)
 	}
-	// Keys that are out are for whoever looks at the file, but those of an agent that is quarantined: the server refuses it anyway.
+	// Keys that are out are for whoever looks at the file, and whether the quarantine goes on: then the server refuses that agent anyway.
 	q := server.Held{Quarantined: &server.Action{At: 5, By: "x", Reason: "y"}}
 	if err := errors.Join(st.SaveHeld("b.example.com", server.Held{Paused: &server.Pause{Action: *q.Quarantined}}, server.Pair{Key: [32]byte{2}, Since: 1, Gone: 2, Out: 5}),
 		st.SaveHeld("c.example.com", q, server.Pair{Key: [32]byte{2}, Since: 1, Out: 5})); err != nil {
@@ -226,7 +226,7 @@ func TestLastKnown(t *testing.T) {
 	if names, err := names(); err != nil || !slices.Equal(names, want) {
 		t.Errorf("it gives %q, %v", names, err)
 	}
-	if is, _ := lastKnown(); is.Now || len(is.Out) != 1 || is.Out[0].Agent != "b.example.com" || is.Out[0].Key != [32]byte{2} || is.Out[0].At != 5 || *is.Out[0].Newer != (setup.Newer{Key: [32]byte{1}}) {
+	if is, _ := lastKnown(); is.Now || len(is.Out) != 2 || is.Out[0].Goes || !is.Out[1].Goes || is.Out[1].Agent != "c.example.com" || is.Out[0].Agent != "b.example.com" || is.Out[0].Key != [32]byte{2} || is.Out[0].At != 5 || *is.Out[0].Newer != (setup.Newer{Key: [32]byte{1}}) {
 		t.Errorf("the keys that are out: %+v", is)
 	}
 	if files, _ := os.ReadDir(dataDir); len(files) != 1 {

@@ -59,7 +59,7 @@ func TestConfigCheckedIsConfigRead(t *testing.T) {
 	}
 }
 
-// The same for a certificate or a key.
+// The same for a key or the list of machines.
 func TestFileCheckedIsFileRead(t *testing.T) {
 	dir, path, others := twoFiles(t, "checked", "not checked")
 	f := Files{FS: &swapFS{FS: OS, path: path, with: others, n: 2}, Owner: uint32(os.Getuid()), Top: dir}

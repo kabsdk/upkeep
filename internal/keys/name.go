@@ -26,7 +26,11 @@ func NameProblem(name string) string {
 		return fmt.Sprintf("%q ends with a dot; leave it out", name)
 	}
 	if len(labels) < 2 {
-		return fmt.Sprintf("%q isn't a full name; use the full DNS name, such as %s.infra.example.com", name, name)
+		such := ""
+		if dnsLabel.MatchString(name) { // else it may be anything
+			such = ", such as " + name + ".infra.example.com"
+		}
+		return fmt.Sprintf("%q isn't a full name; use the full DNS name", name) + such
 	}
 	for _, l := range labels {
 		if !dnsLabel.MatchString(l) {

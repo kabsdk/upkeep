@@ -801,8 +801,11 @@ func (c *client) endQuarantine(agent, why string, same bool, stdout io.Writer) e
 		fmt.Fprintf(stdout, "%s may connect again\n", agent)
 	case same:
 		fmt.Fprintf(stdout, "%s may connect again, and keeps its key, %s\n", agent, is.Key.Short())
+		if len(is.Also) > 0 {
+			fmt.Fprintf(stdout, "so may %s\n", strings.Join(is.Also, ", "))
+		}
 	default:
-		fmt.Fprintf(stdout, "%s may connect again, with the key %s, which the list of machines has had%s; those that it had before stay out. sudo upkeep key prints on that machine the one that it really has\n", agent, is.Key.Short(), since(is.Since))
+		fmt.Fprintf(stdout, "%s may connect again, with the key %s, which the list of machines has had%s; those that it had before stay out. sudo upkeep key prints on that machine the one that it really has\n", agent, is.Key, since(is.Since))
 	}
 	return nil
 }
@@ -817,10 +820,14 @@ func (c *client) hold(what, agent, until, why string, stdout io.Writer) error {
 		said = "the schedules skip %s until " + until + " by the server's clock, or until somebody resumes it before; a run that goes on finishes"
 		more = map[string]any{"until": until}
 	}
-	if err := olderFor("--until", "until", c.postWith("/api/v1/agents/"+url.PathEscape(agent)+path, why, more, nil)); err != nil {
+	var is struct{ Also []string }
+	if err := olderFor("--until", "until", c.postWith("/api/v1/agents/"+url.PathEscape(agent)+path, why, more, &is)); err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, said+"\n", agent)
+	if len(is.Also) > 0 {
+		fmt.Fprintf(stdout, "%s had the same key in the list of machines, now or before, so the server refuses that key there too\n", strings.Join(is.Also, ", "))
+	}
 	return nil
 }
 
@@ -992,7 +999,13 @@ func says(a server.AgentInfo) []string {
 	if q := a.Quarantined; q != nil {
 		also("quarantined", "quarantined", "by "+q.By+since(q.At)+": "+q.Reason)
 	}
-	if k := a.Key; k != nil && k.Newer != nil { // which only one has that is out
+	if k := a.Key; k != nil && k.Of != "" {
+		then := ": put in the line that sudo upkeep key prints on that machine; if that has the same key, it needs another one"
+		if a.Quarantined != nil {
+			then = ", which stays out"
+		}
+		parts = append(parts, "the list of machines has a key for it, "+k.Hash.Short()+since(k.Since)+", that a quarantine of "+k.Of+" put out"+then)
+	} else if k != nil && k.Newer != nil { // which only one has that is out
 		until := ""
 		if a.Quarantined == nil {
 			until = " that a quarantine put out"

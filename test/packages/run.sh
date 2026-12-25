@@ -178,6 +178,11 @@ as_root "$(sed -n 's/^  sudo \(upkeep-server add .*\)/\1/p' <<<"$added")" >"$wor
 says "^agent $host is added\.$" "$(cat "$work/add")" "upkeep-server add"
 says "^The Upkeep server goes by the list now\.$" "$(cat "$work/add")" "upkeep-server add"
 until_ok "the agent isn't connected" 30 status_says '^Server:   connected since '
+for d in /etc/upkeep /var/lib/upkeep; do
+	on ls -A "$d" | grep -q . || fail "$d is empty"
+	out=$(on ls -A "/proc/$(pid upkeep-connect)/root$d") || fail "$d, as upkeep-connect has it: $out"
+	[ -z "$out" ] || fail "upkeep-connect can see what is in $d: $out"
+done
 on sh -c 'echo "agent gone.test.example none" | upkeep-server add' >/dev/null 2>&1 || fail "a machine without a key"
 # Root asks the server without an address, a token or a people port, and nobody else does.
 out=$(on upkeepctl agents 2>&1) || fail "root can't ask the server on its machine: $out"

@@ -209,6 +209,9 @@ func (s *Server) admits(c *agentConn) error {
 	return nil
 }
 
+// keyIsOut is how a connection with such a key ends. The agent hears it, so it doesn't say more: see admits. The log does.
+const keyIsOut = "a quarantine put its key out"
+
 // errUnsaved is a quarantine that counts, and isn't written down yet.
 var errUnsaved = errors.New("not written down")
 
@@ -245,12 +248,12 @@ const quarantinedIt = "quarantined the agent"
 // hold changes what holds an agent back. It is written down before it counts, so a restarted server knows it. Only the start of a
 // quarantine counts also when it can't be, as on a full disk: whoever asks for that has a reason to hurry, and it may be the agent
 // that filled the disk. A quarantine puts out every key that the agent has had, as of the moment that it says it began, and none of them is
-// let in again but the one that change returns as it ends.
+// let in again but those that change returns as it ends.
 func (s *Server) hold(agent string, change func(h *Held) error) error {
-	return s.holdAndKeep(agent, func(h *Held) (*keys.Hash, error) { return nil, change(h) })
+	return s.holdAndKeep(agent, func(h *Held) ([]keys.Hash, error) { return nil, change(h) })
 }
 
-func (s *Server) holdAndKeep(agent string, change func(h *Held) (*keys.Hash, error)) error {
+func (s *Server) holdAndKeep(agent string, change func(h *Held) ([]keys.Hash, error)) error {
 	s.holding.Lock() // one change at a time
 	defer s.holding.Unlock()
 	s.mu.Lock()
@@ -275,7 +278,8 @@ func (s *Server) holdAndKeep(agent string, change func(h *Held) (*keys.Hash, err
 		return fmt.Errorf("it can't be written down, so nothing changed: %w", err)
 	}
 	s.mu.Lock()
-	s.held[agent], s.pairs[agent] = h, pairs
+	s.held[agent] = h
+	s.setPairs(agent, pairs)
 	late := s.unsaved[agent]
 	if err == nil {
 		delete(s.unsaved, agent)
@@ -285,24 +289,33 @@ func (s *Server) holdAndKeep(agent string, change func(h *Held) (*keys.Hash, err
 		}
 		s.unsaved[agent] = true
 	}
+	var others []*agentConn // which have a key that is out now
+	for a, c := range s.conns {
+		if o := s.outOf(a, c.key); a != agent && o != nil && o.Of != "" {
+			others = append(others, c)
+		}
+	}
 	conn, why := s.conns[agent], ""
 	if h.Quarantined != nil {
 		why = "quarantined"
 	} else if conn != nil { // it may have connected meanwhile, and not begun its stream
 		if why = s.refuses(agent, conn.key); why == "" && s.outOf(agent, conn.key) != nil {
-			why = "a quarantine put its key out"
+			why = keyIsOut
 		}
 	}
 	s.mu.Unlock()
 	if why != "" && conn != nil {
 		conn.end(errors.New(why))
 	}
+	for _, c := range others {
+		c.end(errors.New(keyIsOut))
+	}
 	if late && err == nil { // written down with this change, before watch came to it
 		s.noteQuarantine(agent, was)
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %s is quarantined now, and the server refuses it, but that can't be written down: %w. A restart of the "+
-			"server would forget it. The server writes it down as soon as it can, and its log says when", errUnsaved, agent, err)
+		return fmt.Errorf("%w: %s is quarantined now, and the server refuses it, but that can't be written down: %w. Make "+
+			"room: the server then writes it down by itself, and its log says so. A restart before that forgets it. So until then take its line out of the list of machines too, and after a restart quarantine it again", errUnsaved, agent, err)
 	}
 	return nil
 }
@@ -323,7 +336,8 @@ func (s *Server) knowBefore(r *roster, now int64) {
 				h.Before = key.String()
 			}
 		}
-		s.held[a], s.pairs[a], s.unnoted[a] = h, putOut(is, nil, at), true
+		s.held[a], s.unnoted[a] = h, true
+		s.setPairs(a, putOut(is, nil, at))
 	}
 }
 
@@ -402,7 +416,11 @@ func (s *Server) apiHold(quarantine, begin bool) handler {
 			s.log.Warn(fmt.Sprintf("%s: %s %s, which isn't written down yet", a, who.name, done), "agent", a, "by", who.name, "reason", why,
 				"error", err)
 			s.lookAfterQuarantine(a)
-			fail(w, http.StatusInsufficientStorage, strings.TrimPrefix(err.Error(), errUnsaved.Error()+": "))
+			said := strings.TrimPrefix(err.Error(), errUnsaved.Error()+": ")
+			if also := s.cutOff(a, now.UnixMilli()); len(also) > 0 {
+				said += ". " + someOf(also) + " had the same key, so the server refuses that there too"
+			}
+			fail(w, http.StatusInsufficientStorage, said)
 			return
 		}
 		if err != nil {
@@ -415,13 +433,17 @@ func (s *Server) apiHold(quarantine, begin bool) handler {
 		}
 		s.log.Info(fmt.Sprintf("%s: %s %s", a, who.name, what), "agent", a, "by", who.name, "reason", why)
 		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a})
+		is := map[string]any{word: begin}
 		if quarantine {
 			s.lookAfterQuarantine(a)
+			if also := s.cutOff(a, now.UnixMilli()); len(also) > 0 {
+				is["also"] = also
+			}
 		}
 		if until != 0 {
 			s.sched.look()
 		}
-		reply(w, http.StatusOK, map[string]bool{word: begin})
+		reply(w, http.StatusOK, is)
 	}
 }
 
@@ -439,6 +461,7 @@ type EndedQuarantine struct {
 	Key         *keys.Hash `json:"key,omitempty"`    // the one that it lets in
 	Since       int64      `json:"since,omitempty"`  // since when the list of machines has it
 	NoKey       bool       `json:"no_key,omitempty"` // the list has none for the agent, so nobody can connect as it
+	Also        []string   `json:"also,omitempty"`   // the other agents that it lets in too: their keys were out only because of this quarantine, and it was a false alarm
 }
 
 // apiEndQuarantine ends a quarantine, by the list as it is at that moment. It lets in the key that is there now, and no other that the agent
@@ -470,20 +493,40 @@ func (s *Server) apiEndQuarantine(w http.ResponseWriter, r *http.Request, who ca
 		s.knowNow()
 	}
 	var is EndedQuarantine
-	err := s.holdAndKeep(a, func(h *Held) (*keys.Hash, error) {
+	err := s.holdAndKeep(a, func(h *Held) ([]keys.Hash, error) {
 		if h.Quarantined == nil {
 			return nil, fmt.Errorf("%w: it isn't quarantined", errConflict)
 		}
 		key := s.list.Load().agents[a].Key
 		s.mu.Lock()
 		pairs := s.pairs[a] // nobody writes into it
+		var others *setup.PutOut
+		var newer *setup.Newer
+		if key != nil {
+			if others = setup.AsAnothers(a, s.out(*key)); others != nil {
+				others.Goes = s.endsFirst(a, *key)
+			}
+			newer = s.newer(a, *key)
+		}
 		s.mu.Unlock()
-		why, since := s.mayEnd(a, key, pairs, *h, body.Key, body.SameKey)
+		why, since := s.mayEnd(a, key, pairs, others, newer, *h, body.Key, body.SameKey)
 		if why != "" {
 			return nil, fmt.Errorf("%w: %s", errConflict, why)
 		}
-		h.Quarantined, is = nil, EndedQuarantine{Key: key, Since: since, NoKey: key == nil}
-		return key, nil
+		is = EndedQuarantine{Key: key, Since: since, NoKey: key == nil}
+		var keep []keys.Hash
+		if key != nil {
+			keep = append(keep, *key)
+		}
+		if body.SameKey {
+			var others []keys.Hash
+			s.mu.Lock()
+			others, is.Also = s.falseAlarm(a, h.Quarantined.At)
+			s.mu.Unlock()
+			keep = append(keep, others...)
+		}
+		h.Quarantined = nil
+		return keep, nil
 	})
 	if err != nil {
 		schedFail(w, a, err)
@@ -495,6 +538,9 @@ func (s *Server) apiEndQuarantine(w http.ResponseWriter, r *http.Request, who ca
 		what += "the list of machines has no key for it, and those that it had stay out"
 	case body.SameKey:
 		what += "it keeps its key, " + is.Key.Short()
+		if len(is.Also) > 0 {
+			what += ", and " + someOf(is.Also) + " may connect again too"
+		}
 	default:
 		what += "its key is " + is.Key.Short() + ", and those that it had before stay out"
 	}
@@ -504,8 +550,9 @@ func (s *Server) apiEndQuarantine(w http.ResponseWriter, r *http.Request, who ca
 }
 
 // mayEnd is why the quarantine that h has can't end now, or nothing, and since when the list has key for the agent. shown is the key that the
-// person was shown, or none, and same that they say that nobody else can have the one from before.
-func (s *Server) mayEnd(agent string, key *keys.Hash, pairs []Pair, h Held, shown string, same bool) (why string, since int64) {
+// person was shown, or none, and same that they say that nobody else can have the one from before. others is what is known of key if another
+// agent's quarantine put it out, which Goes if ending that one first may help, and newer the one that belongs there in place of key.
+func (s *Server) mayEnd(agent string, key *keys.Hash, pairs []Pair, others *setup.PutOut, newer *setup.Newer, h Held, shown string, same bool) (why string, since int64) {
 	before := h.Before
 	var p Pair
 	is, has := noKey, "has no key for it"
@@ -514,10 +561,6 @@ func (s *Server) mayEnd(agent string, key *keys.Hash, pairs []Pair, h Held, show
 			p = pairs[i]
 		}
 		is, has = key.String(), fmt.Sprintf("%s, since %s", key.Short(), s.sched.when(p.Since))
-	}
-	var newer *setup.Newer
-	if p.Out != 0 {
-		newer = newerThan(p, pairs)
 	}
 	const next = "he machine needs another key%s, and its new line has to be in the list. The guide has the steps, under \"Somebody has broken into a machine\""
 	switch {
@@ -530,6 +573,12 @@ func (s *Server) mayEnd(agent string, key *keys.Hash, pairs []Pair, h Held, show
 	case newer != nil && !(same && is == before):
 		return fmt.Sprintf("the list of machines has an old key for %s again, %s. Until %s it had %s: put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one",
 			agent, has, s.sched.when(newer.Until), newer.Key.Short()), 0
+	case others != nil:
+		stays := "It stays out"
+		if others.Goes {
+			stays = "If that was a false alarm too, end that one first, with the same key. Else it stays out"
+		}
+		return fmt.Sprintf("the list of machines has a key for %s, %s, that a quarantine of %s put out on %s. "+stays+". Put in the line that sudo upkeep key prints on that machine. If that has the same key, t"+next, agent, has, others.Of, s.sched.when(others.At), ""), 0
 	case p.Out != 0 && is != before:
 		return fmt.Sprintf("the list of machines has an old key for %s, %s. It stays out. If the machine is gone for good, take its line out. Else t"+next, agent, has, ""), 0
 	case p.Out != 0 && !same && p.Since > h.Quarantined.At:
