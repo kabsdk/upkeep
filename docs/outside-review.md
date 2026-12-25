@@ -30,7 +30,7 @@ step that takes a machine down, its agent asks every other member for the **leas
 - **Work in a copy of your own.** Change nothing in the checkout that you were given. Don't push, and don't open issues or pull requests.
 - **Say what you didn't get to.** A part that you skipped and named does no harm.
 
-You need Linux with Go 1.26. `go test ./internal/jobs ./internal/lease ./internal/server ./internal/agentconfig` takes about a minute.
+You need Linux with Go 1.27. `go test ./internal/jobs ./internal/lease ./internal/server ./internal/agentconfig` takes about a minute.
 Tasks 6 and 7 also need Docker.
 
 ## The tasks

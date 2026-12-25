@@ -732,6 +732,8 @@ takes the same commands under both ([decision 80](decisions.md)):
 | `upkeep lease take`, `upkeep lease release` | Take it and give it back, to [work on the machine by hand](#working-on-a-member-by-hand) |
 | `upkeep lease forget <name>` | Forgets the lease of a member that is gone for good, which this machine said yes to: see [Changing a group](#changing-a-group). Without such a note it changes nothing, and says what it has noted |
 | `upkeep check-config [file]` | Checks the config, as the agent does when it starts, also of a file that isn't in place yet |
+| `upkeep key` | Prints this machine's line for the lists of the others, and makes its key if there is none. With `--new` it makes another: see [Keys and the list of machines](#keys-and-the-list-of-machines) |
+| `upkeep add [line]` | Puts the line of the Upkeep server or of a member of the group into this machine's list, or any number of them from standard input. With `--new` also one that takes the place of another |
 | `upkeep certificates` | Until when they are good. With `--requests` it prints what the CA has to sign, and with `--install` it puts in place what the CA signed: see [Certificates](#certificates-and-revocation) |
 
 - Ctrl+C, or a dropped connection, only stops the watching. But if that comes
@@ -1704,7 +1706,7 @@ owns ([decision 42](decisions.md)).
 
 **Backing it up** ([decision 53](decisions.md)). Without the database the
 schedules are gone, who is paused or quarantined, and all runs and their output.
-Everything else is files that the deployment writes. The agents, the leases and what is
+Everything else is files that the deployment writes, and the server's key, which has [a copy of its own](#keys-and-the-list-of-machines). The agents, the leases and what is
 safe don't depend on it.
 
 - `upkeep-server backup FILE` writes a copy, also while the server runs. It is of one
@@ -1886,6 +1888,49 @@ or can't be read.
 config. If not, the config can't be used, also one that isn't in place yet. It is a warning where there is no
 `server.yaml` yet, or if systemd doesn't say. A server that had the right from 0.1.0's unit, and has such a port in
 `server.yaml`, gets it from the package as a file beside the unit.
+
+## Keys and the list of machines
+
+Built, and not in use yet: the connection and the lease messages go by [certificates](#certificates-and-revocation) until the next increment
+([decision 81](decisions.md)).
+
+- **Each machine makes one key:** `sudo upkeep key` makes `/etc/upkeep/agent.key`, root's, and `sudo upkeep-server key` makes `/etc/upkeep/server.key`, the server's user's, both with mode 0600. Neither the
+  package nor a service makes one. The key is ML-DSA-87.
+- **An agent's key never leaves its machine.** Of the server's, keep a copy where your passwords are: if the server is rebuilt without it, every agent needs a new line. To put it back:
+  `sudo install -o upkeep-server -g upkeep-server -m 0600 server.key /etc/upkeep/server.key`.
+- **The file begins with whose key it is,** such as `agent app01.infra.example.com`. The name comes from the config, `agent_name` or the server's `name`, and
+  never from the host. If the config has another name, the machine was copied or renamed: the key isn't used, and the command says so.
+- **The command prints one line,** and nothing else on standard output: `agent`, the name, and the SHA-256 of the public key in base64. It isn't secret. What to do with it is on standard error.
+- **`--new` makes another key,** for a machine that was renamed, or whose key somebody else may have. On an agent's machine it is refused while the agent runs, while a run goes on,
+  while the machine has its group's lease or asks for it, and until it has heard that the last lease of another member is over: until the others have its new
+  line, they would believe nothing that it says about a lease. It is also refused if the agent's own files, which say so, can't be read.
+- **`/etc/upkeep/machines` says who belongs, and by which key.** The server's has each agent. An agent's has the server and the other members of its group. More lines change nothing, so all machines may have the same.
+
+  ```
+  server upkeep01.infra.example.com sha256//cPB4j3+jJibWX47j93iMoMqdI7PDLEVbZscegbwmAl0=
+  agent  app01.infra.example.com    sha256//ycXLu20u81LGFsaAnmUwkXeOBHLOEEEn+vBqfVvlRdU=
+  agent  app02.infra.example.com    none
+  ```
+
+  - With `none` the machine belongs there, and no key of it counts: it isn't set up yet, or was put out. A server can't have `none`.
+  - A name and a key count only as a pair.
+  - A line that can't be read counts for nobody. An agent with more than one line has none that counts, also if one of them can't be read or has the name in capitals: somebody may have wanted to put it out with that one. Nor does an
+    agent's line with the server's key count. All other lines do. A server may have two, as when its key is to change.
+  - A key that two agents have is a warning, as after a machine was copied.
+  - Only root may write the file, and it is no longer than 1 MB, which is about 12,000 machines.
+- **`sudo upkeep add` and `sudo upkeep-server add` put lines into it,** as arguments or from standard input, all of them or none. They change no other line, and no remark.
+  The same line again changes nothing. Refused without `--new`: another key for a name that is there, `none` for one that has a key and a key for one that has `none`, unless it is this machine's own and no server runs beside its agent, whatever takes the place of a line that can't be read, and a second server. Refused always: this
+  machine's own name with another key than it has, its own key under another name, the server's key for an agent, a name that has two lines, and a new line that can't be read. Whoever edits the file by hand may do all of that.
+- **A line that a program fetches from another machine goes to standard input,** as in `ssh app01 sudo upkeep key | sudo upkeep-server add`. As an argument without quotes, whatever that machine prints would count, also `--new`.
+- **On an agent's machine, `add` makes the key too,** if there is none and the config has the name. `key` and `add` say the same about what comes next, with the commands to copy: the one for the server, the one
+  for each member of the group, and the one that starts the agent. They ask nobody, write no config and start nothing.
+- **One command at a time** works on these files, and another waits for it, by a lock on `/run/upkeep-machines.lock`, which only root can open.
+- **`check-config` warns** about all that is wrong with the key and the list: a line that doesn't count, this machine's own with another key, `none`, a key that is there twice, no key, a member of the
+  group or the server without a line, and on the server's machine a file that its user can't read. None of that makes the exit code 1: a tool that checks before it deploys would otherwise hold back
+  the whole list for one line.
+- **The server has a second key in its file,** P-384, for programs that aren't Upkeep's and can't check ML-DSA yet, such as a proxy on AlmaLinux 9. It is never in a line, and no agent takes it.
+  `sudo upkeep-server key --pem` prints a certificate for each of the two keys, which such a program trusts the server by.
+- **The certificates around the keys** are made from them when they are needed, with the same bytes each time, so there is nothing to renew and no file to keep but the key.
 
 ## Certificates and revocation
 

@@ -129,6 +129,18 @@ func Has(ctx context.Context, service string, capability int) (bool, error) {
 	return ambient&most&(1<<capability) != 0, a.err
 }
 
+// Active says whether a unit runs.
+func Active(ctx context.Context, unit string) (bool, error) {
+	a, err := askSystemd(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer a.close()
+	var state string
+	a.get(unit, "Unit", "ActiveState", &state)
+	return slices.Contains([]string{"active", "activating", "reloading"}, state), a.err
+}
+
 // Where asks systemd about the units of a Source.
 func (s Source) Where(ctx context.Context) (Listening, error) {
 	a, err := askSystemd(ctx)

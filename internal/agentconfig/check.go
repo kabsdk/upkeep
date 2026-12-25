@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+
+	"github.com/kabsdk/upkeep/internal/keys"
 )
 
 // Problem is one thing wrong with a config, at a field such as jobs.patch.run.
@@ -199,7 +201,6 @@ var (
 	jobName   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 	stepName  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	groupName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
-	dnsLabel  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	window    = regexp.MustCompile(`^([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])$`)
 )
 
@@ -222,7 +223,7 @@ func check(c *Config, f Files, r *Report) {
 	}
 	if c.AgentName == "" {
 		r.problem("agent_name", "missing; it is the agent's full name, such as ldap01.infra.example.com")
-	} else if msg := fqdnProblem(c.AgentName); msg != "" {
+	} else if msg := NameProblem(c.AgentName); msg != "" {
 		r.problem("agent_name", "%s", msg)
 	}
 	checkServer(c, r)
@@ -251,37 +252,7 @@ func check(c *Config, f Files, r *Report) {
 }
 
 // NameProblem says what is wrong with name as a machine's full, lower-case DNS name, or "".
-func NameProblem(name string) string { return fqdnProblem(name) }
-
-// fqdnProblem says what is wrong with name as a full, lower-case DNS name, or "".
-func fqdnProblem(name string) string {
-	if len(name) > 253 {
-		return fmt.Sprintf("%q is longer than 253 characters", name)
-	}
-	if strings.ToLower(name) != name {
-		return fmt.Sprintf("%q has capital letters; write the name in lower case, as everywhere else in Upkeep", name)
-	}
-	if net.ParseIP(name) != nil {
-		return fmt.Sprintf("%q is an IP address; use the machine's full DNS name", name)
-	}
-	labels := strings.Split(strings.TrimSuffix(name, "."), ".")
-	if strings.HasSuffix(name, ".") {
-		return fmt.Sprintf("%q ends with a dot; leave it out", name)
-	}
-	if len(labels) < 2 {
-		return fmt.Sprintf("%q isn't a full name; use the full DNS name, such as %s.infra.example.com", name, name)
-	}
-	for _, l := range labels {
-		if !dnsLabel.MatchString(l) {
-			return fmt.Sprintf("%q isn't a valid DNS name: each part is 1 to 63 letters, digits and hyphens, "+
-				"and doesn't start or end with a hyphen", name)
-		}
-	}
-	if _, err := strconv.Atoi(labels[len(labels)-1]); err == nil {
-		return fmt.Sprintf("%q ends in a number; use the machine's full DNS name", name)
-	}
-	return ""
-}
+func NameProblem(name string) string { return keys.NameProblem(name) }
 
 func checkServer(c *Config, r *Report) {
 	s := c.UpkeepServer
@@ -289,7 +260,7 @@ func checkServer(c *Config, r *Report) {
 		r.problem("upkeep_server.name", "missing; it is the Upkeep server's full name, as in its certificate")
 		return
 	}
-	if msg := fqdnProblem(s.Name); msg != "" {
+	if msg := NameProblem(s.Name); msg != "" {
 		r.problem("upkeep_server.name", "%s", msg)
 	}
 	host, port, err := net.SplitHostPort(s.Address)
@@ -791,7 +762,7 @@ func checkGroup(c *Config, f Files, r *Report) {
 	}
 	seen := map[string]int{}
 	for i, m := range g.Members {
-		if msg := fqdnProblem(m); msg != "" {
+		if msg := NameProblem(m); msg != "" {
 			r.problem(fmt.Sprintf("group.members[%d]", i), "%s", msg)
 		}
 		seen[m]++

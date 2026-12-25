@@ -6,7 +6,7 @@ lands. [AGENTS.md](AGENTS.md) has the rules every change keeps, and
 
 ## Building and testing
 
-You need Linux (WSL2 works), Go 1.26, Docker and Python 3. `go.mod` names the exact Go version, which `make` builds with and
+You need Linux (WSL2 works), Go 1.27, Docker and Python 3. `go.mod` names the exact Go version, which `make` builds with and
 `go` fetches by itself.
 
 ```sh
@@ -24,8 +24,7 @@ make demo           # the UI demo in website/demo/, from the server's page: afte
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
 
-`make check` runs staticcheck if it is installed (`go install honnef.co/go/tools/cmd/staticcheck@2026.2.2`). Its last part,
-`make vulns`, needs the network. It fails when Go's list of known vulnerabilities has one that the code reaches: name a
+`make check` fetches staticcheck, whose version is in `tools.mod`, and govulncheck when it runs for the first time. Its last part, `make vulns`, needs the network each time. It fails when Go's list of known vulnerabilities has one that the code reaches: name a
 fixed Go version or library in `go.mod`. Run it before a release too, as the list grows while the code stands still.
 
 ## Branches

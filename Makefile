@@ -10,7 +10,6 @@ export GOTOOLCHAIN := go$(shell sed -n 's/^go //p' go.mod)+auto
 export GOWORK := off
 export GOFLAGS := -mod=readonly
 GO          ?= go
-STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || ls $(HOME)/go/bin/staticcheck 2>/dev/null)
 DOCS_PORT   ?= 8088
 # The version that the programs report: the commit, and -dirty when the tree has changes, so that whoever installs a
 # build can check which it is. A release sets it: make build VERSION=0.1.0, or make packages PACKAGE_VERSION=0.1.0.
@@ -35,9 +34,10 @@ test: vet
 fmt-check:
 	@out=$$(gofmt -l $(GO_FILES) </dev/null); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
-# staticcheck if it is installed: go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
+# staticcheck, built with the Go that go.mod names: one that an older Go built can't read this code. tools.mod names its version, so that
+# go.mod has only what the programs need.
 lint:
-	@if [ -n "$(STATICCHECK)" ]; then $(STATICCHECK) ./...; else echo "staticcheck is not installed: skipped"; fi
+	$(GO) tool -modfile=tools.mod staticcheck ./...
 
 # The Go code of the protocol, from proto/, with a pinned protoc. Only after a change to a .proto file.
 proto:

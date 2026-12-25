@@ -2731,3 +2731,30 @@ commands, and never types the others.
     then, the run is lost and the agent blocked.
   - One program for all three. The part that talks to the network would then contain what root's part can do, and the other way round.
   - Links in `/usr/bin` to the two that moved: a unit that somebody copied to `/etc/systemd/system` calls them there, and the package says at each upgrade that such a unit can't connect any more, and what to change.
+
+### 81. A machine is known by its key, and a list says whose keys count
+
+25 December 2026, the owner. Built in three increments: the key and the list, then the connection and the lease by them, then what is left of the certificates. Only with the second does it change decisions [15](#15-the-deployment-issues-the-agents-certificates-so-theres-no-join-token), 16, 19, 32, 38 and 53.
+
+A CA with a key to guard, a request, a signature and an installation for each machine, a renewal each year, and a list of what is revoked were most of what somebody had to do and to understand before the first job ran. Upkeep has one server and a list of its machines anyway, and a deployment that reaches all of them.
+What the CA said, "this key is app01's", that list can say itself.
+
+- **One key per machine, and one line per key** in `/etc/upkeep/machines`, as SSH has it in `known_hosts`. Whoever isn't in the file isn't let in or believed. Taking a line out is the revocation.
+- **The server never says a member's key to another.** Each member has its group's lines from whoever deploys, so the server can't speak for one, as before.
+- **ML-DSA-87, from Go 1.27.** The list is what is hard to change later: with another kind of key, every line everywhere is a new one. So it is one that a quantum computer doesn't break. P-256 is being retired, and P-384 would be for a time only.
+- **The server has a P-384 key too,** for the proxies and the `curl` of today's systems. It is only ever offered to people's programs, and is in no line.
+- **The name comes from the config, and the key's file has it.** A copied machine would otherwise be app01 a second time, without anybody noticing. Now its key isn't used once it has a config of its own.
+- **`none` is a line too.** A machine that is off, or not set up yet, holds up no deployment, and whoever puts a machine out sees that it is out.
+- **What is wrong with a line is a warning,** and stops no other line. A tool that refuses the whole file for one machine would keep a revocation from the others.
+- **`add` instead of a join code.** It is one command on each side, with one line to copy, and it makes the key and prints the next command. Nothing in it is secret, so nothing in it can leak.
+- **Another key for a name needs `--new`,** which is what a person sees who is about to let a stranger in under a known name. Each line is taken from the terminal of the machine that it is about.
+- **Only the server's key has a copy elsewhere,** where its owner keeps passwords. Without it, a server that is rebuilt has another key, and every agent needs a new line. An agent's key is never copied: a machine that is rebuilt makes another, and only the server and its
+  group need the new line.
+- **Neither the package nor a service makes a key.** An image with Upkeep in it would give all its machines one.
+- **Rejected:**
+  - A join code or token, once or for a while, by hand or in the environment. It is a secret that lets somebody in, and has to be made, sent, kept from logs, ended and explained. The server would have to write its own list, so whoever has the server could let in anybody, and would still not reach the members of the
+    group, who believe nobody that only the server names.
+  - Trusting the first key that comes, as SSH does by default. The first one may be somebody else's, and nobody looks at such a question at night.
+  - The key's hash as the machine's name. Everything that people read has names.
+  - Lines with an end date. That is the renewal again.
+  - `.pub` files, one for each machine: a list in one file is read, compared and copied at once.

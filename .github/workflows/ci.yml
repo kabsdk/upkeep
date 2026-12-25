@@ -20,10 +20,6 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Tools
-        run: |
-          go install honnef.co/go/tools/cmd/staticcheck@2026.2.2
-          echo "$HOME/go/bin" >> "$GITHUB_PATH"
       - run: make check
       - name: The checked-in Go code of the protocol is what proto/ makes
         run: |

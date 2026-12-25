@@ -16,6 +16,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agent"
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/machines"
 	"github.com/kabsdk/upkeep/internal/scrape"
 	"github.com/kabsdk/upkeep/internal/text"
 )
@@ -33,6 +34,11 @@ const usage = `Usage, as root:
   upkeep lease forget NAME   forget the lease that this machine said yes to, of a member that is gone for good
 
   upkeep check-config [FILE]   check the agent's config (default ` + agentconfig.DefaultPath + `; - for stdin)
+  upkeep key                   print this machine's line for the lists of the others, and make its key if there is none
+      --new                    make another key in its place: the others need the new line then
+  upkeep add [LINE]            put the line of the Upkeep server, or of a member of the group, into ` + machines.Path + `;
+                               without LINE, any number of them from stdin
+      --new                    also a line that takes the place of another
   upkeep certificates          show until when the CA and the agent's certificates are good, and what is revoked
   upkeep certificates --requests [--dry-run]
                                make the keys that aren't there yet, and print as JSON what the CA has to sign;

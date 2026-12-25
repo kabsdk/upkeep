@@ -81,6 +81,22 @@ func run(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if path == agentconfig.DefaultPath && code == 0 {
 			scrape.Agent.Report(context.Background(), stdout, stderr)
 		}
+		if path == agentconfig.DefaultPath && code != 2 {
+			for _, w := range thisMachine().Check() {
+				fmt.Fprintf(stderr, "warning: %s\n", w)
+			}
+		}
+		return code
+	case "key", "add":
+		if slices.Contains(args, "-h") || slices.Contains(args, "--help") {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		code, ok := thisMachine().Command(args, stdin, stdout, stderr)
+		if !ok {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
 		return code
 	case "certificates":
 		if len(args) == 2 && args[1] == "--install" {
