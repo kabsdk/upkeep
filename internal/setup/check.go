@@ -91,14 +91,21 @@ func (m Machine) check(n named, replaced bool, lines []machines.Machine) (all, p
 		if len(without) > 0 {
 			say("%s has no key (none) for %s: who has none can't connect", m.List, some(without))
 		}
-		more := 0
+		more, out := 0, map[keys.Hash][]PutOut{}
 		for _, o := range known.Out {
-			if a := list.Agents[o.Agent]; a.Key == nil || *a.Key != o.Key {
+			out[o.Key] = append(out[o.Key], o)
+		}
+		for _, name := range slices.Sorted(maps.Keys(list.Agents)) {
+			key := list.Agents[name].Key
+			if key == nil {
 				continue
-			} else if lines != nil && !slices.ContainsFunc(lines, func(l machines.Machine) bool { return l.Kind == keys.Agent && l.Name == a.Name }) {
+			}
+			if o := Refuses(name, out[*key]); o == nil {
+				continue
+			} else if lines != nil && !slices.ContainsFunc(lines, func(l machines.Machine) bool { return l.Kind == keys.Agent && l.Name == name }) {
 				more++
 			} else {
-				refused = append(refused, fmt.Sprintf("the server refuses %s: %s", a.Name, o.Why(onClock)))
+				refused = append(refused, fmt.Sprintf("the server refuses %s: %s", name, o.Why(onClock)))
 			}
 		}
 		if n := len(refused) - machines.Most; n > 0 {

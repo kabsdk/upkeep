@@ -98,6 +98,9 @@ const (
 // errNotExist is wrapped when the file, or a directory on the way to it, doesn't exist.
 var errNotExist = errors.New("doesn't exist")
 
+// ErrExposed is in the error of ReadKey when others than the owner can read or write the key.
+var ErrExposed = errors.New("a key must be readable by its owner only (0600)")
+
 // ErrNotExist is in the error of ReadFile and ReadKey when the file, or a directory on the way to it, isn't there.
 var ErrNotExist = errNotExist
 
@@ -418,8 +421,8 @@ func (f Files) checkFile(asGiven, real string, fi fs.FileInfo, k kind) error {
 	switch k {
 	case private:
 		if perm&0o077 != 0 {
-			return fmt.Errorf("%s can be read or written by %s (mode %s); a key must be readable by its owner only (0600)",
-				name, others(perm&0o077), octal(fi.Mode()))
+			return fmt.Errorf("%s can be read or written by %s (mode %s); %w",
+				name, others(perm&0o077), octal(fi.Mode()), ErrExposed)
 		}
 	default:
 		if perm&0o022 != 0 {

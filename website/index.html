@@ -1719,7 +1719,7 @@ app02$ sudo upkeep add server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB
         <code>/etc/upkeep</code> and <code>/var/lib/upkeep</code>.</li>
       <li>Take it out of Prometheus's targets, or <code>UpkeepNotScraped</code> rings after 20 minutes. </li>
       <li>Delete its line in <code>/etc/upkeep/machines</code> on the server, or whoever has its key can go on as this machine, and <code>UpkeepAgentMetricsMissing</code> rings a day later. The server goes by that within 30 seconds. Delete the line on the other
-        members of its group too. If it is the server's last agent, keep its line there, with <code>none</code> in place of the hash: the server doesn't go by an empty list, which may be a full disk's.</li>
+        members of its group too. If that leaves no line at all in the server's list, keep it there, with <code>none</code> in place of the hash: the server doesn't go by an empty list, which may be a full disk's.</li>
     </ol>
   </div>
 
@@ -1729,7 +1729,7 @@ app02$ sudo upkeep add server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB
       <li id="from-0-1-0"><b>After 0.1.0 there are no certificates:</b> each machine has <a href="#keys">a key</a>, and the server a list of them. An agent of 0.1.0 doesn't connect to the new server, nor a new one to that of 0.1.0. So do all machines in one go, when no job has to run:
         <ol>
           <li><a href="#backup">Back up the database</a>, pause the schedules, and wait until no job runs and <code>sudo upkeep lease</code> says on no machine that it has the lease.</li>
-          <li>Install the new packages everywhere, on the server <code>upkeepctl</code> with <code>upkeep-server</code>. Until step 4 the server doesn't start, and the agents aren't connected, though root can still run jobs that need no group's lease.</li>
+          <li>Install the new packages everywhere, on the server <code>upkeepctl</code> with <code>upkeep-server</code>. Until step 4 the server doesn't start, and the agents aren't connected. Root can still run jobs that need no group's lease: on a machine with <code>tls</code> in <code>agent.yaml</code>, once step 3 is done there.</li>
           <li>Take <code>agents</code> and <code>tls</code> out of <code>server.yaml</code>, and <code>tls</code> out of each <code>agent.yaml</code>, if they are there. <code>check-config</code> names them.</li>
           <li>Give every machine <a href="#three-steps">its key and the list</a>, and restart the server and the agents. If one is quarantined, the server can't tell whether its first key is from before. So to end that, once the server has started, give it another with <code>sudo upkeep key --new</code>, or say with <a href="#machine-broken-into"><code>--same-key</code></a> that nobody else can have this one.</li>
           <li>Give each <code>~/.config/upkeep/server</code> <a href="#upkeepctl">the new address</a>, and remove <code>ca.pem</code> beside it, and <code>UPKEEP_CA</code>. A program with the CA's <code>ca.pem</code>, such as a proxy or <code>curl</code>, now needs <a href="#pem">what <code>upkeep-server key --pem</code> prints</a>.</li>
@@ -1739,15 +1739,14 @@ app02$ sudo upkeep add server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB
       <li><b>Upgrading restarts what runs.</b> A job that is running carries on, so the job that patches a machine can
         upgrade its agent too, if the packages are in a repository that the machine uses. Whoever watches with <code>sudo upkeep run</code> is cut
         off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
-      <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent with an older server works, but the server may not show all of its state.
+      <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent works with an older server, though not with 0.1.0, but the server may not show all of its state.
         Its package requires <code>upkeepctl</code>: install the two together, and leave both there.</li>
       <li><b>After 0.1.0 <code>upkeep-connect</code> is in <code>/usr/libexec/upkeep-agent/</code>,</b> and no longer in <code>/usr/bin</code>. With the old path in a unit, a drop-in or a script of your own, the agent isn't connected afterwards.
         So before you upgrade it, delete your copy of the unit. If you need one of your own, change its path right after the upgrade: the package says which file it is.</li>
       <li><b>After 0.1.0 the people port is 9443,</b> where it was 443, unless <code>people.listen</code> says which. Before you upgrade the server, see that nothing else listens on 9443, or it doesn't start.
         Then open that port, close 443 if nothing else uses it, and change the page's address in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>. With a proxy in front, only the port that it leads to changes.
         <b>To keep 443,</b> write <code>listen: ":443"</code> below <code>people:</code> before you upgrade: the package then leaves the server <a href="#port-443">its right to that port</a>.</li>
-      <li><b>Going back to an older server:</b> put back <a href="#backup">a copy of its database</a> from before the upgrade. An older one doesn't start with what it can't read, such as
-        a pause that has an end, or a freeze. 0.1.0 starts with no database of a newer server at all. The changelog says which, and what can be done before going back.</li>
+      <li><b>Going back to an older server:</b> put back <a href="#backup">a copy of its database</a> from before the upgrade. 0.1.0 doesn't start with that of a newer one.</li>
       <li><b>The metrics' ports stay open</b> during an upgrade, so that nobody else can take them. So
         if an upgrade changes the unit of such a socket, that counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>. Only a new address counts at once.</li>
       <li id="older"><b>Going back to an older agent</b> works only while no job runs, the agent isn't blocked and nobody in its group has the lease:
@@ -1772,8 +1771,8 @@ app02$ sudo upkeep add server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB
 
   <div class="sub" id="keys">
     <h3 id="certificates">Keys</h3>
-    <p>Each machine makes itself a key, which never leaves it: an agent <code>/etc/upkeep/agent.key</code>, which only root can read, and the server <code>/etc/upkeep/server.key</code>, which only root and its own
-      user can. The first line in it says whose it is. Keys don't expire, and nobody signs them.</p>
+    <p>Each machine makes itself a key: an agent <code>/etc/upkeep/agent.key</code>, which only root can read, and the server <code>/etc/upkeep/server.key</code>, which only root and its own
+      user can. The first line in it says whose it is. Upkeep never sends a key anywhere, but a backup or a snapshot of the whole machine has it. Keys don't expire, so guard such a backup as you would the key, or leave an agent's out of it.</p>
     <div class="tw wrap"><table>
       <tr><th>When</th><th>What to do</th></tr>
       <tr><td>A machine is new</td><td><a href="#install">Add it</a>, or <a href="#three-steps">many at once</a>. A copy of another machine needs <a href="#copied">a key of its own</a> first</td></tr>
@@ -2311,13 +2310,13 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
       <li>As an admin, quarantine it on the page, or with <code>upkeepctl agent quarantine</code>. <a href="#root-on-the-server">Root on the server</a> can too, also when nobody can sign in: <code>sudo upkeepctl agent quarantine MACHINE --reason TEXT</code>. Nobody in its group gets the
         lease from then on, and what it last said of a group counts for nobody.
         <ul>
-          <li>A quarantine works on a full disk too. If the answer says that it can't be written down yet, don't restart the server before its log says that it is.</li>
+          <li>A quarantine works on a full disk too. If the answer says that it can't be written down, make room: the server then writes it down by itself, and its log says so. Until then don't restart it, as that forgets the quarantine, and take the machine's line out of the server's list too, once there is room for that. If the server has restarted, quarantine the machine again.</li>
           <li>In a group of three or more, take its name out of <code>members</code> on the others, so that they can go on.</li>
           <li>In a group of two, leave the group as it is: the one that is left shouldn't go down while this one is being rebuilt.</li>
         </ul></li>
       <li>Rebuild it. It gets a new key as <a href="#install">any new agent</a> does, never the old file. The server lets in none that it has had until now.</li>
       <li>Give its new line to the server and to every other member of its group, with <code>add --new</code>, and restart the agents of those members. From then on the old key is worth nothing. No other machine is touched.</li>
-      <li>Compare the beginning of its key, which the page shows and <code>upkeepctl agents</code> too, with what <code>sudo upkeep key</code> prints on the machine. If it is the same, end the quarantine, on the page or with <code>upkeepctl agent quarantine AGENT --end --reason TEXT</code>. While the server's list still has the old key, it doesn't end. Until
+      <li>Compare the beginning of its key, which the page shows and <code>upkeepctl agents</code> too, with what <code>sudo upkeep key</code> prints on the machine. If it is the same, end the quarantine, on the page or with <code>upkeepctl agent quarantine AGENT --end --reason TEXT</code>, which prints all of the key that it let in. While the server's list still has the old key, it doesn't end. Until
         then the server refuses the machine, and nobody in its group gets the lease while it is in
         <code>members</code>. Once it is online, put its name back there if you took it out, and take the lease and
         release it once by hand on each member, to see that they answer each other.</li>
@@ -2326,6 +2325,8 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
       quarantine has ended without it, the machine needs another key: stop its agent, run <code>sudo upkeep key --new</code> there, and go on with step 3.</p>
     <p><b>If an old copy of the server's list comes back later,</b> as from a tool that wasn't told, the server refuses the old key. The page, <code>upkeepctl agents</code> and <code>sudo upkeep-server check-config</code> say which key belongs there: put that line back, which <code>sudo upkeep key</code> prints on the machine, and see
       what wrote the old one. If the machine prints the old key too, it was put back as well: it needs another key, as after a false alarm. If it had left the list before, they name none: take the old line out.</p>
+    <p id="one-key-twice"><b>If two machines have had the same key in the server's list</b> by a mistake, a quarantine of one puts it out for both, and its answer names the other. The end of a false alarm lets in both, if you end it before you change the list. If a machine is still refused then, put in the line that <code>sudo upkeep key</code> prints on it or,
+      if that is refused too, <a href="#revoke">give it another</a>.</p>
     <p><b>If the machine has left the list already,</b> it can be quarantined all the same, so that no old copy of the list brings it back. That takes <code>upkeepctl agent quarantine</code>, and so does the end, as the page has only machines that are in the list. <code>upkeepctl agents</code> and <em>Upkeep server</em>, at the foot of the page, name it then.</p>
     <p>It may have had others blocked, by asking about leases that never were. <code>sudo upkeep unblock</code> on each ends that. If it
       says that the config has no such job, the name was made up too: give the blocked machine a job of that name with a closing check,

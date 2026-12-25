@@ -14,12 +14,36 @@ type Known struct {
 	Out    []PutOut `json:"out,omitempty"`
 }
 
-// PutOut is a key that a quarantine put out, which has ended since. The Upkeep server refuses it also when the list has it.
+// PutOut is a key that a quarantine put out. The Upkeep server refuses it also when the list has it, under this name or another one: whoever
+// may have it is the same.
 type PutOut struct {
 	Agent string    `json:"agent"`
 	Key   keys.Hash `json:"key"`
 	At    int64     `json:"at"` // Unix milliseconds
 	Newer *Newer    `json:"newer,omitempty"`
+	Goes  bool      `json:"goes,omitempty"` // the quarantine goes on, and is what refuses this name
+	Of    string    `json:"of,omitempty"`   // the name that it was put out with, if Agent is another one that the list has it for
+}
+
+// AsAnothers is what out, all entries of one key, says of an agent that isn't the one that it was put out with, or nil.
+func AsAnothers(agent string, out []PutOut) *PutOut {
+	var last *PutOut
+	for _, o := range out {
+		if o.Agent != agent && (last == nil || o.At > last.At) {
+			last = &PutOut{Agent: agent, Key: o.Key, At: o.At, Of: o.Agent}
+		}
+	}
+	return last
+}
+
+// Refuses is why the server refuses an agent with that key, whose entries out are, or nil. Its own quarantine isn't in it.
+func Refuses(agent string, out []PutOut) *PutOut {
+	for _, o := range out {
+		if o.Agent == agent && !o.Goes {
+			return &o
+		}
+	}
+	return AsAnothers(agent, out)
 }
 
 // Newer is the key that the list had in place of the old one until that came back. So the list is what is wrong, and not the machine. If the
@@ -38,6 +62,10 @@ func (o PutOut) Why(when func(int64) string) string {
 		}
 		return fmt.Sprintf("the list of machines has an old key for it again, %s, which a quarantine put out on %s. Its key is %s%s: put that line back, "+
 			"which sudo upkeep key prints on that machine, and see what wrote the old one", o.Key.Short(), when(o.At), n.Key.Short(), until)
+	}
+	if o.Of != "" {
+		return fmt.Sprintf("the list of machines has a key for it, %s, that a quarantine of %s put out on %s. Put in the line that sudo upkeep key prints on that machine. If that has the same key, it needs another one: sudo upkeep key --new there, once its agent is stopped",
+			o.Key.Short(), o.Of, when(o.At))
 	}
 	return fmt.Sprintf("a quarantine put its key, %s, out on %s. If the machine is gone for good, take its line out. Else it needs another key: sudo upkeep key --new on that machine, once its agent is stopped", o.Key.Short(), when(o.At))
 }

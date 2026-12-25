@@ -800,7 +800,7 @@ func TestListChangedWhileOff(t *testing.T) {
 	}
 	// Whom it knew is still known, for whoever is about to write a new list.
 	root := w.roots()
-	if status, body := root.ask("GET", KnowsPath, "ann", ""); status != 200 || strings.TrimSpace(body) != `{"agents":["a.example.com","b.example.com","d.example.com"],"now":false}` {
+	if status, body := root.ask("GET", KnowsPath, "ann", ""); status != 200 || !strings.HasPrefix(body, `{"agents":["a.example.com","b.example.com","d.example.com"],"now":false`) {
 		t.Errorf("without a list it says %d, %s", status, body)
 	}
 	w.lists("a.example.com", "b.example.com")
@@ -981,7 +981,7 @@ func TestKeyOnThePage(t *testing.T) {
 		return got.Agents
 	}
 	at := pp.clock().UnixMilli()
-	if got := agents(); *got[0].Key != (KeyInfo{Hash: pp.key("a.example.com").Hash(), Since: at}) || got[1].Key != nil || !got[1].NoKey {
+	if got := agents(); !reflect.DeepEqual(*got[0].Key, KeyInfo{Hash: pp.key("a.example.com").Hash(), Since: at}) || got[1].Key != nil || !got[1].NoKey {
 		t.Errorf("%+v, %+v", got[0].Key, got[1].Key)
 	}
 	pp.wait(3600e9)
@@ -1082,7 +1082,7 @@ func TestEndOfAQuarantineEndsTheOldConnection(t *testing.T) {
 	w.srv.mu.Lock()
 	w.srv.pairs["a.example.com"] = append(w.srv.pairs["a.example.com"], Pair{Key: keys.Hash{1}, Since: 1, Gone: 2})
 	w.srv.mu.Unlock()
-	if err := w.srv.holdAndKeep("a.example.com", func(h *Held) (*keys.Hash, error) { h.Quarantined = nil; return &keys.Hash{1}, nil }); err != nil {
+	if err := w.srv.holdAndKeep("a.example.com", func(h *Held) ([]keys.Hash, error) { h.Quarantined = nil; return []keys.Hash{{1}}, nil }); err != nil {
 		t.Fatal(err)
 	}
 	if err := context.Cause(c.ctx); err == nil || err.Error() != "a quarantine put its key out" {
@@ -1183,12 +1183,516 @@ func TestNewerKey(t *testing.T) {
 		{6, []Pair{k(1, 8, 0, 9), k(2, 2, 8, 0), k(6, 3, 8, 0), k(4, 1, 8, 0)}}, // a restore had several leave in one look
 	} {
 		for range 2 {
-			for _, o := range putOutOf("a", c.pairs) {
+			for _, o := range putOutOf("a", c.pairs, nil) {
 				if got := o.Newer; (got == nil) != (c.want == 0) || got != nil && got.Key != (keys.Hash{c.want}) {
 					t.Errorf("of %v: %v, not %d", c.pairs, got, c.want)
 				}
 			}
 			slices.Reverse(c.pairs)
 		}
+	}
+}
+
+// A key that a quarantine put out is out under each name: whoever may have it needs only a line that somebody wrote by mistake.
+func TestKeyUnderAnotherName(t *testing.T) {
+	const a, b, c = "a.example.com", "b.example.com", "c.example.com"
+	w := newWorld(t, a, b)
+	w.store = openStore(t)
+	w.start()
+	old := w.key(a)
+	as := func(name string) *keys.Key { return &keys.Key{Kind: keys.Agent, Name: name, Main: old.Main} }
+	try := func(name string) string {
+		t.Helper()
+		s, err := w.dial(as(name))
+		if err == nil {
+			err = s.Send(hello(name))
+		}
+		if err == nil {
+			if m, got := s.Recv(); got == nil && m.GetWelcome() != nil {
+				return "welcome"
+			} else if got != nil {
+				err = got
+			}
+		}
+		return ended(t, s, err).Message()
+	}
+	lists := func(lines ...string) {
+		t.Helper()
+		w.lists(lines...)
+		if err := w.looks(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info := func(name string) *AgentInfo {
+		t.Helper()
+		i := &AgentInfo{Name: name}
+		w.srv.status(i, "")
+		return i
+	}
+	both := []string{a, b, "agent " + c + " " + old.Hash().String()}
+
+	// One key for two names: a quarantine of one ends the other's connection too.
+	lists(both...)
+	stream := w.connect(c, as(c))
+	if code, body := w.quarantines(a); code != 200 {
+		t.Fatal(code, body)
+	}
+	if why := ended(t, stream, nil); why.Message() != "a quarantine put its key out" || !strings.Contains(w.logs.String(), c+": the quarantine of "+a+" put its key out, so the server refuses it") {
+		t.Errorf("c's stream: %v; the log: %s", why, w.logs.String())
+	}
+	const refused = "a quarantine on the Upkeep server put this machine's key out"
+	if got := try(c); !strings.Contains(got, refused) {
+		t.Errorf("while a is quarantined, c hears %q", got)
+	}
+	if k := info(c).Key; k.Of != a || k.Out != w.clock().UnixMilli() || k.Before {
+		t.Errorf("c's key: %+v", k)
+	}
+	if k := info(a).Key; k.Of != "" || !k.Before {
+		t.Errorf("a's key: %+v", k)
+	}
+	says := "the list of machines has a key for it, " + old.Hash().Short() + ", that a quarantine of " + a + " put out on "
+	if got := w.srv.putOutInList(); len(got) != 1 || !strings.HasPrefix(got[0], "the server refuses "+c+": "+says) {
+		t.Errorf("of the list it says %q", got)
+	}
+	// Nobody can say of it that nobody else has it, but of a's.
+	if code, body := w.quarantines(c); code != 200 {
+		t.Fatal(code, body)
+	}
+	if code, body := w.ends(c, `{"reason":"x","same_key":true}`); code != 409 || !strings.Contains(body, "that a quarantine of "+a+" put out on ") ||
+		!strings.Contains(body, ". It stays out. Put in the line that sudo upkeep key prints on that machine. If that has the same key, the machine needs another key, and its new line has to be in the list.") {
+		t.Errorf("c's quarantine: %d %s", code, body)
+	}
+	if k := info(c).Key; k.Of != a || k.Before {
+		t.Errorf("c's key while it is quarantined: %+v", k)
+	}
+
+	// If the same key is out for c itself too, once c isn't quarantined, that is what is said.
+	w.srv.mu.Lock()
+	w.srv.held[c], w.srv.outs = Held{}, nil
+	w.srv.mu.Unlock()
+	if k := info(c).Key; k.Of != "" || k.Out == 0 {
+		t.Errorf("c's key, which c's own quarantine put out: %+v", k)
+	}
+	w.srv.mu.Lock()
+	w.srv.held[c], w.srv.outs = Held{Quarantined: &Action{At: w.clock().UnixMilli(), By: "kabs", Reason: "x"}, Before: old.Hash().String()}, nil
+	w.srv.mu.Unlock()
+
+	// The same once a has another key, or no line any more, and after a restart.
+	w.keys[a] = nil
+	lists(a, b)
+	if code, body := w.ends(c, `{"reason":"gone"}`); code != 200 {
+		t.Fatal(code, body)
+	}
+	if code, body := w.ends(a, `{"reason":"rebuilt"}`); code != 200 {
+		t.Fatal(code, body)
+	}
+	w.connect(a)
+	from := len(w.inFeed())
+	lists(b, "agent d.example.com "+old.Hash().String())
+	if got := try("d.example.com"); !strings.Contains(got, refused) {
+		t.Errorf("under a new name it hears %q", got)
+	}
+	if got := strings.Join(w.inFeed()[from:], "\n"); !strings.Contains(got, "d.example.com: root on the server put the agent in the list of machines, with the key "+old.Hash().Short()+". A quarantine of ") ||
+		!strings.Contains(got, ", so the server refuses it") {
+		t.Errorf("Activity says %s", got)
+	}
+	w.start() // another server, on the same store
+	if got := try("d.example.com"); !strings.Contains(got, refused) {
+		t.Errorf("after a restart it hears %q", got)
+	}
+}
+
+// Another machine's line had this one's key by mistake. A quarantine of that machine cuts this one off too, and says so. The end of a false alarm
+// lets both in again, and any other end neither.
+func TestQuarantineOfAKeyOfTwo(t *testing.T) {
+	const a, b = "a.example.com", "b.example.com"
+	for _, c := range []struct {
+		name, key string // what the list has for b when it is quarantined
+		same      bool
+	}{{"the line was put right, and it is a false alarm", "", true}, {"the line was put right", "", false}, {"it still has the key, and it is a false alarm", "a", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t, a, b)
+			w.store = openStore(t)
+			lists := func(b string) {
+				t.Helper()
+				w.lists(a, "agent c.example.com none", b)
+				if w.srv == nil {
+					return
+				} else if err := w.looks(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			with := func(name string) string { return "agent " + b + " " + w.key(name).Hash().String() }
+			w.start()
+			lists(with(a))
+			if c.key == "" {
+				lists(with(b))
+			}
+			stream := w.connect(a)
+			if code, body := w.quarantines(b); code != 200 || body != `{"also":["a.example.com"],"quarantined":true}` {
+				t.Fatal(code, body)
+			}
+			ended(t, stream, nil)
+			if es := must(w.store.Entries(t.Context(), EntryQuery{Agent: a, Kinds: []string{actConnection}, Limit: 50})); !slices.ContainsFunc(es, func(e Entry) bool {
+				return e.Text == "the quarantine of b.example.com put its key out, so the server refuses it"
+			}) {
+				t.Errorf("Activity has of a %+v", es)
+			}
+			i := &AgentInfo{Name: a}
+			if w.srv.status(i, ""); i.Key.Of != b {
+				t.Errorf("a's key: %+v", i.Key)
+			}
+			if c.same {
+				code, body := w.ends(b, `{"reason":"a false alarm","same_key":true}`)
+				if code != 200 || !strings.Contains(body, `"also":["a.example.com"]`) || !strings.Contains(w.logs.String(), ", and a.example.com may connect again too") {
+					t.Fatal(code, body, w.logs.String())
+				}
+				w.connect(a)
+				w.start()
+				w.connect(a)
+				return
+			}
+			w.keys[b] = nil
+			lists(with(b))
+			if code, body := w.ends(b, `{"reason":"rebuilt"}`); code != 200 || strings.Contains(body, "also") {
+				t.Fatal(code, body)
+			}
+			s, err := w.dial(w.key(a))
+			if err == nil {
+				err = s.Send(hello(a))
+			}
+			if got := ended(t, s, err).Message(); !strings.Contains(got, "put this machine's key out") {
+				t.Errorf("a hears %q", got)
+			}
+		})
+	}
+}
+
+// Whoever is said to be cut off or let in again is, also when two quarantines put out the same key.
+func TestTwoQuarantinesOfOneKey(t *testing.T) {
+	const a, b, c, d = "a.example.com", "b.example.com", "c.example.com", "d.example.com"
+	w := newWorld(t, a, b, c, d)
+	w.store = openStore(t)
+	w.start()
+	for _, wrong := range []string{a, c} { // both have had b's key in their line
+		var lines []string
+		for _, name := range []string{a, b, c, d} {
+			lines = append(lines, "agent "+name+" "+w.key(name).Hash().String())
+			if name == wrong {
+				lines[len(lines)-1] = "agent " + name + " " + w.key(b).Hash().String()
+			}
+		}
+		w.lists(lines...)
+		if err := w.looks(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.lists(a, b, c, d)
+	if err := w.looks(); err != nil {
+		t.Fatal(err)
+	}
+	const falseAlarm, bToo, alone = `{"reason":"a false alarm","same_key":true}`, `"also":["b.example.com"]`, `{"quarantined":true}`
+	for _, x := range []struct {
+		what  func(string) (int, string)
+		agent string
+		also  bool
+	}{
+		{w.quarantines, a, true},
+		{w.quarantines, d, false}, // which never had it
+		{w.quarantines, c, true},
+		{func(agent string) (int, string) { return w.ends(agent, falseAlarm) }, a, false}, // c's still has it out
+		{func(agent string) (int, string) { return w.ends(agent, falseAlarm) }, c, true},
+	} {
+		w.wait(time.Second)
+		i := &AgentInfo{Name: x.agent}
+		if w.srv.status(i, ""); i.Quarantined != nil && slices.Equal(i.Key.Also, []string{b}) != x.also {
+			t.Errorf("before %s's end: %+v", x.agent, i.Key)
+		}
+		if code, body := x.what(x.agent); code != 200 || strings.Contains(body, bToo) != x.also || !x.also && strings.Contains(body, "also") {
+			t.Fatalf("%s: %d %s", x.agent, code, body)
+		}
+	}
+	w.connect(b)
+	w.connect(a)
+
+	// Nor is one named that is quarantined itself.
+	w.wait(time.Second)
+	for _, agent := range []string{a, b} {
+		if code, body := w.quarantines(agent); code != 200 {
+			t.Fatal(code, body)
+		}
+		w.wait(time.Second)
+	}
+	if code, body := w.ends(a, falseAlarm); code != 200 || strings.Contains(body, "also") {
+		t.Errorf("while b is quarantined: %d %s", code, body)
+	}
+	// Nor if it got its key only then, which so isn't one that its own quarantine put out.
+	w.keys[b] = nil
+	for _, line := range []string{"agent " + a + " " + w.key(b).Hash().String(), a} {
+		w.wait(time.Second)
+		w.lists(line, b, c, d)
+		if err := w.looks(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.wait(time.Second)
+	if code, body := w.quarantines(a); code != 200 || !strings.Contains(body, bToo) {
+		t.Fatal(code, body)
+	}
+	if code, body := w.ends(a, falseAlarm); code != 200 || strings.Contains(body, "also") {
+		t.Errorf("while b is quarantined, with another key: %d %s", code, body)
+	}
+}
+
+// The list may change just before a quarantine, or be one that can't be used then: a connection with a key that the next look puts out ends too.
+func TestQuarantineBeforeTheNextLook(t *testing.T) {
+	const a, b = "a.example.com", "b.example.com"
+	for _, way := range []string{"before", "after", "on a full disk"} {
+		t.Run(way, func(t *testing.T) {
+			w := newWorld(t, a, b)
+			w.store = &fullDisk{Store: NewMemoryStore(), full: way == "on a full disk"}
+			w.start()
+			stream := w.connect(b)
+			wrong := "agent " + a + " " + w.key(b).Hash().String()
+			if way == "after" {
+				w.write("machines", nil)
+			} else {
+				w.lists(wrong, b)
+			}
+			code, body := w.quarantines(a)
+			switch way {
+			case "before":
+				if code != 200 || !strings.Contains(body, `"also":["b.example.com"]`) {
+					t.Errorf("%d %s", code, body)
+				}
+			case "on a full disk":
+				if code != http.StatusInsufficientStorage || !strings.Contains(body, "quarantine it again. b.example.com had the same key, so the server refuses that there too") {
+					t.Errorf("%d %s", code, body)
+				}
+			default:
+				if code != 200 || strings.Contains(body, "also") {
+					t.Errorf("%d %s", code, body)
+				}
+				w.lists(wrong, b)
+				if err := w.looks(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if why := ended(t, stream, nil); why.Message() != b+": a quarantine put its key out" && why.Message() != "a quarantine put its key out" {
+				t.Errorf("b's stream: %v", why)
+			}
+			if l := w.logs.String(); !strings.Contains(l, b+": the list of machines has a key for it, ") || !strings.Contains(l, ", that a quarantine of a.example.com put out on ") {
+				t.Errorf("the log: %s", l)
+			}
+		})
+	}
+}
+
+// A false alarm over a machine whose line had another one's key: once its own line is there, nobody says to put the wrong one back.
+func TestWrongLineIsNotTheNewerOne(t *testing.T) {
+	const a, b = "a.example.com", "b.example.com"
+	w := newWorld(t, a, b)
+	w.store = openStore(t)
+	w.start()
+	lists := func(lines ...string) {
+		t.Helper()
+		w.wait(time.Second)
+		w.lists(lines...)
+		if err := w.looks(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lists(a, b)
+	lists(a, "agent "+b+" "+w.key(a).Hash().String())
+	w.wait(time.Second)
+	if code, body := w.quarantines(b); code != 200 {
+		t.Fatal(code, body)
+	}
+	if code, body := w.ends(b, `{"reason":"a false alarm","same_key":true}`); code != 200 {
+		t.Fatal(code, body)
+	}
+	lists(a, b)
+	i := &AgentInfo{Name: b}
+	if w.srv.status(i, ""); i.Key.Out == 0 || i.Key.Newer != nil {
+		t.Errorf("b's key: %+v", i.Key)
+	}
+	if got := w.srv.putOutInList(); len(got) != 1 || !strings.Contains(got[0], "Else it needs another key: sudo upkeep key --new") {
+		t.Errorf("of the list it says %q", got)
+	}
+	w.connect(a)
+	// While it is quarantined again, too.
+	if code, body := w.quarantines(b); code != 200 {
+		t.Fatal(code, body)
+	}
+	lists(a, "agent "+b+" none")
+	lists(a, b)
+	if code, body := w.ends(b, `{"reason":"x"}`); code != 409 || strings.Contains(body, w.key(a).Hash().Short()) {
+		t.Errorf("%d %s", code, body)
+	}
+}
+
+// The end of a false alarm lets in nobody who got such a key only during the quarantine, and says which quarantine to end first.
+func TestFalseAlarmOfWhom(t *testing.T) {
+	t.Run("lines that change meanwhile", func(t *testing.T) { // the other one's end is refused then, so nobody is sent there
+		const a, b = "a.example.com", "b.example.com"
+		w := newWorld(t, a, b)
+		w.store = openStore(t)
+		w.start()
+		both := []string{a, "agent " + b + " " + w.key(a).Hash().String()}
+		for _, lines := range [][]string{both, {a, b}} { // b's line is put right only once both are quarantined
+			w.wait(time.Second)
+			w.lists(lines...)
+			if err := w.looks(); err != nil {
+				t.Fatal(err)
+			}
+			for _, agent := range []string{a, b} {
+				w.quarantines(agent)
+				w.wait(time.Second)
+			}
+			code, body := w.ends(a, `{"reason":"a false alarm","same_key":true}`)
+			if code != 409 || !strings.Contains(body, "that a quarantine of b.example.com put out on ") || strings.Contains(body, "end that one first") {
+				t.Errorf("a's end: %d %s", code, body)
+			}
+		}
+	})
+
+	const a, b, c = "a.example.com", "b.example.com", "c.example.com"
+	const falseAlarm = `{"reason":"a false alarm","same_key":true}`
+	w := newWorld(t, a, b, c)
+	w.store = openStore(t)
+	w.start()
+	old := w.key(a).Hash().String()
+	w.keys[a] = nil
+	w.wait(time.Second)
+	w.lists(a, b, c)
+	if err := w.looks(); err != nil {
+		t.Fatal(err)
+	}
+	w.wait(time.Second)
+	if code, body := w.quarantines(a); code != 200 {
+		t.Fatal(code, body)
+	}
+	w.wait(time.Second)
+	w.lists(a, "agent "+b+" "+old, c)
+	if err := w.looks(); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := w.quarantines(b); code != 200 {
+		t.Fatal(code, body)
+	}
+	const first = "If that was a false alarm too, end that one first, with the same key. Else it stays out. Put in the line"
+	key := func(agent string) *KeyInfo {
+		i := &AgentInfo{Name: agent}
+		w.srv.status(i, "")
+		return i.Key
+	}
+	if code, body := w.ends(b, falseAlarm); code != 409 || !strings.Contains(body, "that a quarantine of a.example.com put out on ") || strings.Contains(body, first) || key(b).First {
+		t.Errorf("b's end, while a's goes on, which doesn't let that key in: %d %s", code, body)
+	}
+	if code, body := w.ends(a, falseAlarm); code != 200 || strings.Contains(body, "also") {
+		t.Errorf("a's end: %d %s", code, body)
+	}
+	if code, body := w.ends(b, falseAlarm); code != 409 || !strings.Contains(body, "that a quarantine of a.example.com put out on ") {
+		t.Errorf("b's end, after a's: %d %s", code, body)
+	}
+
+	// b's line had a's key and was put right. Then a's quarantine can only end after b's.
+	w = newWorld(t, a, b)
+	w.store = openStore(t)
+	w.start()
+	for _, line := range []string{"agent " + b + " " + w.key(a).Hash().String(), b} {
+		w.wait(time.Second)
+		w.lists(a, line)
+		if err := w.looks(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, agent := range []string{b, a} {
+		w.wait(time.Second)
+		if code, body := w.quarantines(agent); code != 200 {
+			t.Fatal(code, body)
+		}
+	}
+	if k := key(a); k.Of != b || !k.First || k.Before {
+		t.Errorf("a's key: %+v", k)
+	}
+	if code, body := w.ends(a, falseAlarm); code != 409 || !strings.Contains(body, first) {
+		t.Errorf("a's end, while b's goes on: %d %s", code, body)
+	}
+	for _, agent := range []string{b, a} {
+		if k := key(agent); !k.Before || k.Also != nil {
+			t.Errorf("%s's key: %+v", agent, k)
+		}
+		if code, body := w.ends(agent, falseAlarm); code != 200 || strings.Contains(body, "also") {
+			t.Errorf("%s's end: %d %s", agent, code, body)
+		}
+		w.connect(agent)
+	}
+}
+
+// Nobody is sent to another quarantine first if that leads nowhere.
+func TestEndsFirstLeadsOut(t *testing.T) {
+	const a, b, c = "a.example.com", "b.example.com", "c.example.com"
+	line := func(w *world, name, key string) string { return "agent " + name + " " + w.key(key).Hash().String() }
+	for _, x := range []struct {
+		name  string
+		wrong func(w *world) []string // the list before it was put right
+		first []string                // who is quarantined before a
+		ends  []string                // which of those end for good, before a is quarantined
+		says  bool
+	}{
+		{"b's line had a's key", func(w *world) []string { return []string{a, line(w, b, a), c} }, []string{b}, nil, true},
+		{"the two were swapped, so each waits for the other", func(w *world) []string { return []string{line(w, a, b), line(w, b, a), c} }, []string{b}, nil, false},
+		{"b waits for c itself", func(w *world) []string { return []string{a, line(w, b, a), line(w, c, b)} }, []string{b, c}, nil, false},
+		{"b's and c's lines had it", func(w *world) []string { return []string{a, line(w, b, a), line(w, c, a)} }, []string{b, c}, nil, true},
+		{"c's quarantine has put it out for good", func(w *world) []string { return []string{a, line(w, b, a), line(w, c, a)} }, []string{c, b}, []string{c}, false},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			w := newWorld(t, a, b, c)
+			w.store = openStore(t)
+			w.start()
+			lists := func(lines ...string) {
+				t.Helper()
+				w.wait(time.Second)
+				w.lists(lines...)
+				if err := w.looks(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lists(x.wrong(w)...)
+			lists(a, b, c)
+			for _, agent := range x.first {
+				w.wait(time.Second)
+				if code, body := w.quarantines(agent); code != 200 {
+					t.Fatal(code, body)
+				}
+				if slices.Contains(x.ends, agent) {
+					w.keys[agent] = nil
+					lists(a, b, c)
+					if code, body := w.ends(agent, `{"reason":"rebuilt"}`); code != 200 {
+						t.Fatal(code, body)
+					}
+				}
+			}
+			w.wait(time.Second)
+			if code, body := w.quarantines(a); code != 200 {
+				t.Fatal(code, body)
+			}
+			i := &AgentInfo{Name: a}
+			w.srv.status(i, "")
+			code, body := w.ends(a, `{"reason":"a false alarm","same_key":true}`)
+			if code != 409 || i.Key.First != x.says || strings.Contains(body, "end that one first") != x.says {
+				t.Fatalf("%+v; %d %s", i.Key, code, body)
+			}
+			if !x.says {
+				return
+			}
+			for _, agent := range append(slices.Clone(x.first), a) {
+				if code, body := w.ends(agent, `{"reason":"a false alarm","same_key":true}`); code != 200 {
+					t.Errorf("the end of %s: %d %s", agent, code, body)
+				}
+			}
+			w.connect(a)
+		})
 	}
 }

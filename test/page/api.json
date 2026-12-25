@@ -50,12 +50,17 @@
       "string"
      ],
      "key?": {
+      "also?": [
+       "string"
+      ],
       "before?": "bool",
+      "first?": "bool",
       "hash": "string",
       "newer?": {
        "key": "string",
        "until?": "int"
       },
+      "of?": "string",
       "out?": "int",
       "since": "int"
      },

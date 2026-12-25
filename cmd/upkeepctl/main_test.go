@@ -373,10 +373,16 @@ func TestSchedules(t *testing.T) {
 			}
 			io.WriteString(w, `{"what":["changed lb: days tue → tue,thu"],"warnings":[]}`)
 		case "POST /api/v1/schedules/lb/resume-anyway", "POST /api/v1/agents/a.example.com/pause", "POST /api/v1/agents/a.example.com/resume",
-			"POST /api/v1/agents/a.example.com/quarantine", "POST /api/v1/agents/old.example.com/quarantine/end":
+			"POST /api/v1/agents/old.example.com/quarantine/end":
 			io.WriteString(w, `{}`)
+		case "POST /api/v1/agents/a.example.com/quarantine":
+			io.WriteString(w, `{"also":["b.example.com","c.example.com"],"quarantined":true}`)
 		case "POST /api/v1/agents/a.example.com/quarantine/end":
-			io.WriteString(w, `{"quarantined":false,"key":"`+(keys.Hash{}).String()+`","since":946692000000}`)
+			also := ""
+			if strings.Contains(asked[len(asked)-1], "same_key") {
+				also = `,"also":["b.example.com","c.example.com"]`
+			}
+			io.WriteString(w, `{"quarantined":false,"key":"`+(keys.Hash{}).String()+`","since":946692000000`+also+`}`)
 		case "POST /api/v1/agents/b.example.com/quarantine/end":
 			io.WriteString(w, `{"quarantined":false,"no_key":true}`)
 		default:
@@ -520,11 +526,12 @@ func TestSchedules(t *testing.T) {
 	asked = nil
 	do(0, "agent", "pause", "a.example.com", "--reason", "a new disk")
 	do(0, "agent", "resume", "a.example.com", "--reason", "it is in")
-	if out := do(0, "agent", "quarantine", "a.example.com", "--reason", "its key"); !strings.Contains(out, "the server refuses a.example.com until an admin") {
+	if out := do(0, "agent", "quarantine", "a.example.com", "--reason", "its key"); !strings.Contains(out, "the server refuses a.example.com until an admin") ||
+		!strings.HasSuffix(out, "\nb.example.com, c.example.com had the same key in the list of machines, now or before, so the server refuses that key there too\n") {
 		t.Errorf("quarantine printed %q", out)
 	}
-	for _, x := range [][2]string{{"a", " may connect again, with the key " + (keys.Hash{}).Short() + ", which the list of machines has had since " + at + "; those that it had before stay out. sudo upkeep key prints on that machine the one that it really has\n"},
-		{"a --same-key", " may connect again, and keeps its key, " + (keys.Hash{}).Short() + "\n"}, {"old", " may connect again\n"},
+	for _, x := range [][2]string{{"a", " may connect again, with the key " + (keys.Hash{}).String() + ", which the list of machines has had since " + at + "; those that it had before stay out. sudo upkeep key prints on that machine the one that it really has\n"},
+		{"a --same-key", " may connect again, and keeps its key, " + (keys.Hash{}).Short() + "\nso may b.example.com, c.example.com\n"}, {"old", " may connect again\n"},
 		{"b", " has ended, and the list of machines has no key for it, so nobody can connect as it; the keys that it had stay out\n"}} {
 		agent, same, _ := strings.Cut(x[0], " ")
 		args := []string{"agent", "quarantine", agent + ".example.com", "--end", "--reason", "it was not"}
@@ -776,6 +783,8 @@ func TestAgentsOfJob(t *testing.T) {
 		{`"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"x"},"key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000}`, "quarantined by eve since " + at + ": x; the list of machines has an old key for it, " + (keys.Hash{}).Short() + " since " + at + ", which stays out; never ran; never succeeded; not scheduled"},
 		{`"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"x"},"key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000,"newer":{"key":"` + (keys.Hash{1}).String() + `","until":946692000000}}`, "quarantined by eve since " + at + ": x; the list of machines has an old key for it again, " + (keys.Hash{}).Short() + " since " + at + ": put the line with " + (keys.Hash{1}).Short() + " back, which sudo upkeep key prints on that machine; never ran; never succeeded; not scheduled"},
 		{`"status":"lost","key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000,"newer":{"key":"` + (keys.Hash{1}).String() + `","until":946692000000}}`, "lost; the list of machines has an old key for it again that a quarantine put out, " + (keys.Hash{}).Short() + " since " + at + ": put the line with " + (keys.Hash{1}).Short() + " back, which sudo upkeep key prints on that machine; never ran; never succeeded; not scheduled"},
+		{`"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"x"},"key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000,"of":"b.example.com"}`, "quarantined by eve since " + at + ": x; the list of machines has a key for it, " + (keys.Hash{}).Short() + " since " + at + ", that a quarantine of b.example.com put out, which stays out; never ran; never succeeded; not scheduled"},
+		{`"status":"lost","key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000,"of":"b.example.com"}`, "lost; the list of machines has a key for it, " + (keys.Hash{}).Short() + " since " + at + ", that a quarantine of b.example.com put out: put in the line that sudo upkeep key prints on that machine; if that has the same key, it needs another one; never ran; never succeeded; not scheduled"},
 		{`"status":"lost","key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000},"refused":{"name":"a.example.com","from":"192.0.2.7","why":"a quarantine put its key out","at":946692000000,"times":2}`, "lost; a quarantine put its key out, " + (keys.Hash{}).Short() + ". It needs another one, or its line has to go; somebody with its name was refused at " + at + ", from 192.0.2.7; never ran; never succeeded; not scheduled"},
 		{`"status":"online","key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000}`, "online; never ran; never succeeded; not scheduled"},
 	} {

@@ -213,6 +213,8 @@ func (m Machine) readKey(name string) (*keys.Key, []byte, error) {
 		return nil, data, fmt.Errorf("%s: %w. If its name is %s now, it needs a key of its own: %s", path, err, name, again)
 	case errors.Is(err, fs.ErrPermission):
 		return nil, nil, fmt.Errorf("only root can read %s", path)
+	case errors.Is(err, agentconfig.ErrExposed):
+		return nil, data, fmt.Errorf("%s %w: %w. Put that right. If somebody else may have read it, make another one: %s", path, errUnusable, err, again)
 	case err != nil:
 		return nil, data, fmt.Errorf("%s %w: %w. Put it right, or put a copy of it back. If there is none, %s makes another, and whoever "+
 			"has this machine's line needs the new one", path, errUnusable, err, again)

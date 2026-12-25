@@ -188,8 +188,33 @@ func Add(data []byte, add []Machine, here Here, replace bool) ([]byte, []Change,
 	if len(out) > MaxSize {
 		return nil, nil, &RefusedError{Why: []string{fmt.Sprintf("the list would be longer than %d MB", MaxSize>>20)}}
 	}
-	// Each line has to count, and none that counted may stop: an agent and a server can't have the same key.
+	// Each line has to count, and none that counted may stop: an agent and a server can't have the same key. Two agents with one would both be
+	// out once somebody quarantines one of them.
 	after := Read(out)
+	has := map[keys.Hash][]string{}
+	for name, o := range after.Agents {
+		if o.Key != nil {
+			has[*o.Key] = append(has[*o.Key], name)
+		}
+	}
+	var twice []string
+	for _, c := range done {
+		if c.Same || c.Kind != keys.Agent || c.Key == nil || len(has[*c.Key]) < 2 {
+			continue
+		}
+		names := slices.Sorted(slices.Values(has[*c.Key]))
+		last := names[len(names)-1]
+		if more := len(names) - Most; more > 0 {
+			names, last = names[:Most+1], fmt.Sprintf("%d more", more)
+		}
+		twice = append(twice, fmt.Sprintf("%s and %s would have the same key here, and each machine has one of its own. On each of them, sudo upkeep key prints the right one: give all their lines to a single add --new",
+			strings.Join(names[:len(names)-1], ", "), last))
+		delete(has, *c.Key)
+	}
+	if more := len(twice) - Most; more > 0 {
+		twice = append(twice[:Most], fmt.Sprintf("and %d more keys that several machines would have", more))
+	}
+	why = append(why, twice...)
 	for _, m := range add {
 		if o, ok := after.Agents[m.Name]; m.Kind == keys.Agent && (!ok || !o.same(m)) {
 			why = append(why, m.Name+"'s line has the key of the server in it")

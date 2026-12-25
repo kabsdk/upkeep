@@ -873,16 +873,16 @@ func TestRestoreKeepsKeys(t *testing.T) {
 	st := must(OpenStore(path))
 	k := func(n byte) keys.Hash { return keys.Hash{n} }
 	if err := st.SaveKeys(KeyNotes{Pairs: map[string][]Pair{
-		"a.example.com": {{Key: k(1), Since: 1}},                                         // put out after the copy
-		"b.example.com": {{Key: k(1), Since: 1, Gone: 2, Out: 3}},                        // let in again after it
-		"c.example.com": {{Key: k(1), Since: 1}},                                         // only in the copy
-		"d.example.com": {{Key: k(1), Since: 1}},                                         // its row in agent_held can't be understood
-		"e.example.com": {{Key: k(1), Since: 1}, {Key: k(2), Since: 1, Out: 4}},          // the newer database knows another one only
-		"h.example.com": {{Key: k(1), Since: 1}},                                         // that one began anew, and says that the key came later
-		"i.example.com": {{Key: k(1), Since: 1, Gone: 2, Out: 3}},                        // the list has had another one since
-		"j.example.com": {{Key: k(1), Since: 1, Out: 3}},                                 // quarantined when the copy was made
-		"k.example.com": {{Key: k(1), Since: 1, Gone: 2, Out: 3}, {Key: k(2), Since: 2}}, // the newer database began anew, with an old list
-		"l.example.com": {{Key: k(1), Since: 1}},                                         // the list has no key for it now
+		"a.example.com": {{Key: k(1), Since: 1}},                                           // put out after the copy
+		"b.example.com": {{Key: k(1), Since: 1, Gone: 2, Out: 3}},                          // let in again after it
+		"c.example.com": {{Key: k(1), Since: 1}},                                           // only in the copy
+		"d.example.com": {{Key: k(1), Since: 1}},                                           // its row in agent_held can't be understood
+		"e.example.com": {{Key: k(1), Since: 1}, {Key: k(2), Since: 1, Out: 4}},            // the newer database knows another one only
+		"h.example.com": {{Key: k(1), Since: 1}},                                           // that one began anew, and says that the key came later
+		"i.example.com": {{Key: k(1), Since: 1, Gone: 2, Out: 3}},                          // the list has had another one since
+		"j.example.com": {{Key: k(1), Since: 1, Out: 3}},                                   // quarantined when the copy was made
+		"k.example.com": {{Key: k(11), Since: 1, Gone: 2, Out: 3}, {Key: k(12), Since: 2}}, // the newer database began anew, with an old list, and nobody else had its keys
+		"l.example.com": {{Key: k(1), Since: 1}},                                           // the list has no key for it now
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -900,13 +900,13 @@ func TestRestoreKeepsKeys(t *testing.T) {
 		"h.example.com": {{Key: k(1), Since: 7}},
 		"i.example.com": {{Key: k(1), Since: 7, Gone: 8}, {Key: k(2), Since: 8}},
 		"j.example.com": {{Key: k(1), Since: 7}},
-		"k.example.com": {{Key: k(1), Since: 7}},
+		"k.example.com": {{Key: k(11), Since: 7}},
 		"l.example.com": {{Key: k(2), Since: 3, Gone: 4}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, q := range []string{`DELETE FROM agent_keys WHERE agent IN ('c.example.com', 'e.example.com')`, `INSERT INTO agent_keys VALUES ('e.example.com', '` + k(3).String() + `', 9, 0, 0)`,
-		`DELETE FROM agent_keys WHERE agent = 'k.example.com' AND key = '` + k(2).String() + `' OR agent = 'l.example.com' AND key = '` + k(1).String() + `'`,
+		`DELETE FROM agent_keys WHERE agent = 'k.example.com' AND key = '` + k(12).String() + `' OR agent = 'l.example.com' AND key = '` + k(1).String() + `'`,
 		`INSERT INTO agent_keys VALUES ('g.example.com', 'sha256//cut', 1, 0, 9)`, `INSERT INTO agent_held (agent, held) VALUES ('d.example.com', '{"quarantine":{"at":1}}')`} {
 		if _, err := st.db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -919,8 +919,8 @@ func TestRestoreKeepsKeys(t *testing.T) {
 	}
 	said := strings.Join(did.Said, "\n")
 	for _, says := range []string{"By the copy, a key of b.example.com is out, and the database that was here didn't say so. The server refuses it now: a quarantine put its key, " + k(1).Short() + ", out on ",
-		"By the copy, a key of k.example.com is out, and the database that was here didn't say so. The server refuses it now: the list of machines has an old key for it again, " + k(1).Short() + ", which a quarantine put out on ",
-		". Its key is " + k(2).Short() + ", which the list had until ",
+		"By the copy, a key of k.example.com is out, and the database that was here didn't say so. The server refuses it now: the list of machines has an old key for it again, " + k(11).Short() + ", which a quarantine put out on ",
+		". Its key is " + k(12).Short() + ", which the list had until ",
 		"In the database that was here, a key that g.example.com has had can't be read: the key's hash has ", "If a quarantine had put it out, that isn't known any more: see that no old line is in /etc/upkeep/machines."} {
 		if !strings.Contains(said, says) {
 			t.Errorf("it doesn't say %q:\n%s", says, said)
@@ -950,7 +950,7 @@ func TestRestoreKeepsKeys(t *testing.T) {
 		"h.example.com": {{Key: k(1), Since: 1}},
 		"i.example.com": {{Key: k(1), Since: 7, Gone: 8, Out: 3}, {Key: k(2), Since: 8}},
 		"j.example.com": {{Key: k(1), Since: 1, Out: 3}},
-		"k.example.com": {{Key: k(2), Since: 2, Gone: 7}, {Key: k(1), Since: 7, Out: 3}},
+		"k.example.com": {{Key: k(12), Since: 2, Gone: 7}, {Key: k(11), Since: 7, Out: 3}},
 		"l.example.com": {{Key: k(1), Since: 1, Gone: -1}, {Key: k(2), Since: 3, Gone: 4}},
 	}; !reflect.DeepEqual(got, want) {
 		t.Errorf("got\n%+v\nwant\n%+v", got, want)
@@ -1049,7 +1049,7 @@ func TestRestoreOverAnOldDisk(t *testing.T) {
 	st = must(OpenStore(filepath.Join(dir, DBFile)))
 	defer st.Close()
 	pairs := must(st.Pairs())[a]
-	if out := putOutOf(a, pairs); len(out) != 1 || out[0].Key != k1 || out[0].Newer == nil || out[0].Newer.Key != k3 {
+	if out := putOutOf(a, pairs, nil); len(out) != 1 || out[0].Key != k1 || out[0].Newer == nil || out[0].Newer.Key != k3 {
 		t.Errorf("of %+v: %+v", pairs, out)
 	}
 }
@@ -1185,5 +1185,38 @@ func TestRestoreReadsEachTable(t *testing.T) {
 		if q := held["b.example.com"].Quarantined != nil; q != (table != "agent_held") || theirs != (table == "people") || !strings.Contains(strings.Join(did.Said, " "), "can't be read") {
 			t.Errorf("without %s: quarantined %v, anna is anybody's %v, and it says %q", table, q, theirs, did.Said)
 		}
+	}
+}
+
+// The copy may be from a time when an agent's line had a key by mistake that it got again during a quarantine. The end of that one, as a false
+// alarm, still goes by when it came this time.
+func TestRestoreKeepsWhatCameInAQuarantine(t *testing.T) {
+	dir := t.TempDir()
+	st := must(OpenStore(filepath.Join(dir, DBFile)))
+	k := func(n byte) keys.Hash { return keys.Hash{n} }
+	was := []Pair{{Key: k(1), Since: 1}}
+	if err := st.SaveKeys(KeyNotes{Pairs: map[string][]Pair{"a.example.com": was, "b.example.com": was, "c.example.com": {{Key: k(3), Since: 1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	copied := copyMade(t, dir)
+	a := []Pair{{Key: k(1), Since: 1, Gone: 3, Out: 5}, {Key: k(2), Since: 3, Out: 5}}
+	if err := st.SaveHeld("a.example.com", Held{Quarantined: &Action{At: 5, By: "kabs", Reason: "x"}, Before: k(2).String()}, a...); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveKeys(KeyNotes{Pairs: map[string][]Pair{"b.example.com": {{Key: k(1), Since: 7}}, "c.example.com": {{Key: k(3), Since: 4}}}}); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if _, err := Restore(dir, bytes.NewReader(copied)); err != nil {
+		t.Fatal(err)
+	}
+	st = must(OpenStore(filepath.Join(dir, DBFile)))
+	defer st.Close()
+	got := must(st.Pairs())
+	if b := got["b.example.com"]; len(b) != 1 || b[0].Since != 7 {
+		t.Errorf("b's key came during a's quarantine: %+v", b)
+	}
+	if c := got["c.example.com"]; len(c) != 1 || c[0].Since != 1 {
+		t.Errorf("c's key was there all along: %+v", c)
 	}
 }

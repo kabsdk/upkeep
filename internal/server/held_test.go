@@ -136,7 +136,7 @@ func TestQuarantineBeforeHello(t *testing.T) {
 func (w *world) lets(agent string) {
 	w.t.Helper()
 	k := w.key(agent).Hash()
-	if err := w.srv.holdAndKeep(agent, func(h *Held) (*keys.Hash, error) { h.Quarantined = nil; return &k, nil }); err != nil {
+	if err := w.srv.holdAndKeep(agent, func(h *Held) ([]keys.Hash, error) { h.Quarantined = nil; return []keys.Hash{k}, nil }); err != nil {
 		w.t.Fatal(err)
 	}
 }

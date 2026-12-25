@@ -26,6 +26,8 @@ func TestAdd(t *testing.T) {
 	server := []Own{{Kind: keys.Server, Name: upkeep01, Key: hash("s1")}}
 	short := func(key string) string { return hash(key).Short() }
 	const rightOne = ". On that machine, sudo upkeep key prints the right one"
+	const eachOwn = " would have the same key here, and each machine has one of its own. On each of them, sudo upkeep key prints the right one: give all their lines to a single add --new"
+	a3 := line("agent", app03, "a3")
 	for name, c := range map[string]struct {
 		file    string
 		add     []string
@@ -80,6 +82,14 @@ func TestAdd(t *testing.T) {
 		"the server's machine as an agent":           {file: "", add: []string{line("agent", upkeep01, "a1")}, own: server, want: header + line("agent", upkeep01, "a1") + "\n"},
 		"a server's key as an agent":                 {file: s1 + "\n", add: []string{line("agent", app01, "s1")}, replace: true, want: app01 + "'s line has the key of the server in it"},
 		"an agent's key as a server":                 {file: a1 + "\n", add: []string{line("server", upkeep01, "a1")}, replace: true, want: "that is the key of " + app01 + ", which is an agent here"},
+		"another agent's key":                        {file: a1 + "\n", add: []string{line("agent", app02, "a1")}, replace: true, want: app01 + " and " + app02 + eachOwn},
+		"two agents with one key at once":            {file: "", add: []string{a1, line("agent", app02, "a1")}, want: app01 + " and " + app02 + eachOwn},
+		"the key of one whose line is put right too": {file: line("agent", app02, "a1") + "\n", add: []string{a1, a2}, replace: true, want: a2 + "\n" + a1 + "\n"},
+		"one of two lines that are swapped":          {file: line("agent", app01, "a2") + "\n" + line("agent", app02, "a1") + "\n", add: []string{a1}, replace: true, want: app01 + " and " + app02 + eachOwn},
+		"both of them":                               {file: line("agent", app01, "a2") + "\n" + line("agent", app02, "a1") + "\n", add: []string{a1, a2}, replace: true, want: a1 + "\n" + a2 + "\n"},
+		"one of two that have one key":               {file: a1 + "\n" + line("agent", app02, "a1") + "\n", add: []string{a2}, replace: true, want: a1 + "\n" + a2 + "\n"},
+		"the same again, of two that have one key":   {file: a1 + "\n" + line("agent", app02, "a1") + "\n", add: []string{a1, a3}, want: a1 + "\n" + line("agent", app02, "a1") + "\n" + a3 + "\n"},
+		"a third, beside two that have one key":      {file: a1 + "\n" + line("agent", app02, "a1") + "\n", add: []string{a3}, want: a1 + "\n" + line("agent", app02, "a1") + "\n" + a3 + "\n"},
 		"a server and an agent with one key":         {file: "", add: []string{s1, line("agent", app01, "s1")}, replace: true, want: app01 + "'s line has the key of the server in it"},
 	} {
 		var add []Machine

@@ -56,7 +56,7 @@ func WriteFile(path string, data []byte) error { return WriteFileFor(path, data,
 // WriteFileFor is WriteFile for the user uid, who owns the file from the start. With -1 it is the caller's.
 func WriteFileFor(path string, data []byte, uid int) error { return write(path, data, uid, -1, 0o600) }
 
-// WriteReadable is WriteFile for a file that everybody may read, such as a certificate.
+// WriteReadable is WriteFile for a file that everybody may read, such as the list of machines.
 func WriteReadable(path string, data []byte) error { return write(path, data, -1, -1, 0o644) }
 
 // WriteForGroup is WriteFile for a file that the group gid may read too.

@@ -566,9 +566,10 @@ func (c *client) credentials(s *link.Settings, note func(error) error) (credenti
 		return sig, note(err)
 	}}
 	return credentials.NewTLS(&tls.Config{
-		MinVersion:   tls.VersionTLS13,
-		Certificates: []tls.Certificate{{Certificate: [][]byte{s.Certificate}, PrivateKey: key.Signer(), Leaf: mine}},
-		ServerName:   s.Server,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: keys.Exchanges,
+		Certificates:     []tls.Certificate{{Certificate: [][]byte{s.Certificate}, PrivateKey: key.Signer(), Leaf: mine}},
+		ServerName:       s.Server,
 		// Which certificate it is says nothing, as each machine makes its own: its key counts.
 		InsecureSkipVerify: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {

@@ -141,9 +141,8 @@ func TestLinkStatus(t *testing.T) {
 // Random bytes never make the reader give a message that isn't whole, or panic.
 func FuzzReader(f *testing.F) {
 	f.Add([]byte(`{"state":{"up":true}}` + "\n"))
-	f.Add([]byte(`{"lease":{"to":"b","body":"e30=","cert":"AQI=","sig":"Aw=="}}` + "\n"))
-	f.Add([]byte(`{"status":{"blocked":[{"run":"patch-2","why":"x","since":1}],"lease":{"run":"patch-2","held":true,"since":1},` +
-		`"certificates":[{"use":"ca","until":2}]}}` + "\n"))
+	f.Add([]byte(`{"lease":{"to":"b","body":"e30=","key":"AQI=","sig":"Aw=="}}` + "\n"))
+	f.Add([]byte(`{"status":{"blocked":[{"run":"patch-2","why":"x","since":1}],"lease":{"run":"patch-2","held":true,"since":1}}}` + "\n"))
 	f.Add([]byte(`{"request":{"seq":1,"job":"patch","boot_id":"b","by":"kabs","reason":"x"}}` + "\n"))
 	f.Add([]byte(`{"abort":{"run":"patch-1","by":"kabs","reason":"x"}}` + "\n"))
 	f.Add([]byte(`{"ack":{"run":"patch-1","upto":3,"unended":true}}` + "\n"))

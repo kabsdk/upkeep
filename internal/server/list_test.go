@@ -488,6 +488,13 @@ func TestAllCameWithoutTheKeyless(t *testing.T) {
 	if e, ok := w.srv.allCame(); !ok || !strings.HasPrefix(e.Text, "all 1 agents connected within ") {
 		t.Errorf("%v, %+v", ok, e)
 	}
+	w.lists("agent a.example.com none", "agent b.example.com none")
+	if err := w.looks(); err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := w.srv.allCame(); ok {
+		t.Errorf("nobody can connect any more, and it says %q", e.Text)
+	}
 }
 
 // The members of a group know each other by keys. If they don't all have the same one of a member, the group differs, and the page says of whom.

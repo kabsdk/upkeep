@@ -26,6 +26,7 @@ const (
 	one    = "sha256//cPB4j3+jJibWX47j93iMoMqdI7PDLEVbZscegbwmAl0="
 	two    = "sha256//ycXLu20u81LGFsaAnmUwkXeOBHLOEEEn+vBqfVvlRdU="
 	four   = "sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE="
+	five   = "sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAU="
 	three  = "sha256//J7V6h0kI3mQ8x2dYqC0wT9bN5rLzXfA1sGuEoPiKv4M="
 
 	single  = "version: 1\nagent_name: " + app01 + "\nupkeep_server:\n  name: " + server + "\n"
@@ -260,7 +261,7 @@ func TestKeyRefused(t *testing.T) {
 			m.write(m.Config, strings.Replace(single, app01, app02, 1), 0o644)
 		}, "key", 1, "the key in it was made for " + app01 + ", and this is " + app02 + ". Somebody copied the machine or its files, or renamed it. If its name is " +
 			app02 + " now, it needs a key of its own: sudo upkeep key --new"},
-		{"a key that others can read", func(m *machine) { m.do("", "key"); os.Chmod(m.AgentKey, 0o644) }, "key", 1, "can be read or written by its group and others"},
+		{"a key that others can read", func(m *machine) { m.do("", "key"); os.Chmod(m.AgentKey, 0o644) }, "key", 1, "can be read or written by its group and others (mode 0644); a key must be readable by its owner only (0600). Put that right. If somebody else may have read it, make another one: sudo upkeep key --new\n"},
 		{"no key in the file", func(m *machine) { m.write(m.AgentKey, "agent "+app01+"\n", 0o600) }, "key", 1, "/agent.key can't be used: "},
 		{"no key in the file, during a run", func(m *machine) {
 			m.write(m.AgentKey, "", 0o600)
@@ -371,6 +372,12 @@ func TestAddOnServer(t *testing.T) {
 	m.want(0, "agent "+app02+" is there already.\nThe Upkeep server goes by the list now.\nwarning: the server refuses "+app02+": a quarantine put its key, "+hashOf(three).Short()+
 		", out on 2026-12-24 13:05. If the machine is gone for good, take its line out. Else it needs another key: sudo upkeep key --new on that machine, once its agent is stopped\n"+
 		"warning: the server refuses 1 more of the list's agents, whose keys a quarantine put out. sudo upkeep-server check-config names them\n", "", "agent "+app02+" "+three, "add")
+	m.out = []PutOut{{Agent: app03, Key: hashOf(two), At: 1}, {Agent: "before.example.com", Key: hashOf(three), At: at - 1}, {Agent: "gone.example.com", Key: hashOf(three), At: at, Goes: true}, {Agent: "older.example.com", Key: hashOf(three), At: at - 2}, {Agent: app02, Key: hashOf(three), Goes: true}}
+	m.want(0, "agent "+app02+" is there already.\nThe Upkeep server goes by the list now.\nwarning: the server refuses "+app02+": the list of machines has a key for it, "+hashOf(three).Short()+
+		", that a quarantine of gone.example.com put out on 2026-12-24 13:05. Put in the line that sudo upkeep key prints on that machine. If that has the same key, it needs another one: sudo upkeep key --new there, once its agent is stopped\n",
+		"", "agent "+app02+" "+three, "add")
+	m.out = []PutOut{{Agent: app02, Key: hashOf(three), Goes: true}} // its own quarantine, which refuses it anyway
+	m.want(0, "agent "+app02+" is there already.\nThe Upkeep server goes by the list now.\n", "", "agent "+app02+" "+three, "add")
 	m.out = nil
 	m.deaf = errors.New("connection refused")
 	m.want(0, "agent "+app02+" is there already.\nThe Upkeep server hasn't taken the list yet, and looks at it every 30 seconds: connection refused\n"+
@@ -488,7 +495,7 @@ func TestAddForOthers(t *testing.T) {
 	if out := m.read(m.List); !strings.Contains(out, "web02") {
 		t.Errorf("the list is\n%s", out)
 	}
-	if _, out, _ := m.do("", "add", "--new", "agent", app02, four); !strings.HasSuffix(out, restart) {
+	if _, out, _ := m.do("", "add", "--new", "agent", app02, five); !strings.HasSuffix(out, restart) {
 		t.Errorf("a member's other key: %s", out)
 	}
 }

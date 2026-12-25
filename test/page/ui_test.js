@@ -276,6 +276,11 @@ test("the end of a quarantine shows the key that it lets in, and the one from be
   assert.equal(await pg.locator("#m-tick").count(), 0);
   assert.match(await again("m.before = m.key; m.key.since = m.quarantined.at + 1"), /^The list of machines got this key after the quarantine had begun, and it counts as the one from before: sha256\S+, which .+ If somebody may have taken it, /);
   assert.equal(await pg.locator("#m-tick").count(), 1);
+  // The key is out because another agent had it too.
+  await pg.evaluate((of) => { const was = (globalThis.apiWas = api); api = async (path, ...more) => { const x = await was(path, ...more); return path === "/agents" ? { ...x, agents: x.agents.map((a) => (a.name.startsWith("ldap02") ? { ...a, key: { ...a.key, before: undefined, of } } : a)) } : x; }; }, "ci01" + M);
+  assert.match(await again(""), /^The list of machines has a key for it that a quarantine of ci01\S+ put out: sha256\S+ Put in the line that sudo upkeep key prints on that machine\. If that has the same key, it needs another one\./);
+  assert.equal(await pg.locator("#m-tick").count(), 0);
+  await pg.evaluate(() => { api = globalThis.apiWas; });
   await again("m.before = undefined; m.key.since = m.keys.at(-1).gone");
   await pg.fill("#m-reason", "x");
 

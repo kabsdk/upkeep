@@ -32,8 +32,8 @@ import (
 )
 
 // The people port (decision 19): HTTPS with the server's certificate, never a client certificate, an API token for
-// each program that uses it, and the page, which people sign in to with OIDC (signin.go). A session of the page can
-// only look: every change refuses it (decision 46). The API is JSON:
+// each program that uses it, and the page, which people sign in to with OIDC (signin.go). A session of the page changes
+// something only after a second factor (decision 51). The API is JSON:
 //
 //	GET  /api/v1/me                                       who asks, with which role, and whether they may change anything
 //	GET  /api/v1/agents                                   the agents: connected or not, group, what runs now, the last run
@@ -236,6 +236,12 @@ type KeyInfo struct {
 	Before bool `json:"before,omitempty"`
 	// If it is out: the agent's key after it, which counts. Then an old list has been put back.
 	Newer *setup.Newer `json:"newer,omitempty"`
+	// If it is out because of another agent, which had it too: that one. This one can't have it back.
+	Of string `json:"of,omitempty"`
+	// And that one's quarantine goes on, can end as a false alarm, and lets this key in again then.
+	First bool `json:"first,omitempty"`
+	// With Before: the other agents that the end lets in too, with same_key, as their keys are out only because of this quarantine.
+	Also []string `json:"also,omitempty"`
 }
 
 // GroupInfo is a group, as its members say in their configs.

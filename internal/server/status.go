@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	"github.com/kabsdk/upkeep/internal/setup"
 )
 
 // What an agent says of its own state (decision 47): the runs that blocked it, the reboot that its machine needs, its lease,
@@ -212,7 +213,13 @@ func (s *Server) status(info *AgentInfo, differs string) {
 		p, _ := s.pairOf(info.Name, *key)
 		info.Key = &KeyInfo{Hash: *key, Since: p.Since, Out: p.Out, Before: s.held[info.Name].Before == key.String()}
 		if p.Out != 0 {
-			info.Key.Newer = newerThan(p, s.pairs[info.Name])
+			info.Key.Newer = s.newer(info.Name, *key)
+		}
+		if o := setup.AsAnothers(info.Name, s.out(*key)); o != nil && (p.Out == 0 || s.held[info.Name].Quarantined != nil) {
+			info.Key.Out, info.Key.Before, info.Key.Of, info.Key.First = o.At, false, o.Of, s.endsFirst(info.Name, *key)
+		}
+		if info.Key.Before {
+			_, info.Key.Also = s.falseAlarm(info.Name, s.held[info.Name].Quarantined.At)
 		}
 	}
 	info.Refused = s.refusalOf(info.Name)

@@ -526,7 +526,7 @@ func TestQuarantineOnAFullDisk(t *testing.T) {
 	if err := w.srv.hold("a.example.com", pause); err == nil || w.srv.heldOf("a.example.com").Paused != nil {
 		t.Errorf("a pause that can't be written down: %v", err)
 	}
-	if err := w.srv.hold("a.example.com", quarantine); !errors.Is(err, errUnsaved) || !strings.Contains(err.Error(), "A restart of the server would forget it") {
+	if err := w.srv.hold("a.example.com", quarantine); !errors.Is(err, errUnsaved) || !strings.Contains(err.Error(), "A restart before that forgets it. So until then take its line out of the list of machines too, and after a restart quarantine it again") {
 		t.Errorf("whoever asked is told: %v", err)
 	}
 	if w.srv.admits(sess.conn) == nil {

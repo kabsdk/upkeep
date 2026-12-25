@@ -17,7 +17,7 @@ import (
 
 // The server notes each key that an agent's name has had in its list of machines (decision 83). A quarantine puts all of them out, and
 // what ends it lets in one of them at most. So an old list that somebody puts back, or a quarantine that ends too soon, lets no key in
-// again that somebody else may have.
+// again that somebody else may have. Nor does another name: a key that is out is out for each.
 
 // Pair is a key that an agent's name has had in the list of machines.
 type Pair struct {
@@ -116,24 +116,25 @@ func readPairs(db *sql.DB, one func(agent string, p Pair, err error) error) erro
 	return rows.Err()
 }
 
-// putOutOf are the keys that are out among an agent's pairs.
-func putOutOf(agent string, pairs []Pair) (all []setup.PutOut) {
+// putOutOf are the keys that are out among an agent's pairs. had is how many agents have had each key.
+func putOutOf(agent string, pairs []Pair, had map[keys.Hash]int) (all []setup.PutOut) {
 	for _, p := range pairs {
 		if p.Out == 0 {
 			continue
 		}
-		all = append(all, setup.PutOut{Agent: agent, Key: p.Key, At: p.Out, Newer: newerThan(p, pairs)})
+		all = append(all, setup.PutOut{Agent: agent, Key: p.Key, At: p.Out, Newer: newerThan(p, pairs, had)})
 	}
 	return all
 }
 
 // newerThan is the key that belongs in the list in place of p, which is out: the one that the list lost in the same look that brought p back,
 // or, if p isn't in the list that the server knows, the one that it has. If there is none, the agent had left the list meanwhile, or never had
-// another. After a restore several may have left in one look: then it is the one that came last.
-func newerThan(p Pair, pairs []Pair) *setup.Newer {
+// another. After a restore several may have left in one look: then it is the one that came last. One that another agent has had too may have been
+// the mistake, so it is never named: with another key the machine gets in, whatever happened.
+func newerThan(p Pair, pairs []Pair, had map[keys.Hash]int) *setup.Newer {
 	var newer *Pair
 	for _, n := range pairs {
-		fits := n.Out == 0 && (p.Gone == 0 && n.Gone == p.Since || p.Gone != 0 && n.Gone == 0)
+		fits := n.Out == 0 && had[n.Key] < 2 && (p.Gone == 0 && n.Gone == p.Since || p.Gone != 0 && n.Gone == 0)
 		if fits && (newer == nil || n.Since > newer.Since) {
 			newer = &n
 		}
@@ -144,17 +145,30 @@ func newerThan(p Pair, pairs []Pair) *setup.Newer {
 	return &setup.Newer{Key: newer.Key, Until: newer.Gone}
 }
 
-// knownOf is what root's commands hear of the keys. Of an agent that is quarantined they hear nothing, as the server refuses each of its keys.
-// roster is the list that the server goes by, or nil if it doesn't run or never could use one.
-func knownOf(r *roster, pairs map[string][]Pair, held map[string]Held) setup.Known {
-	is := setup.Known{Agents: inLast(pairs)}
-	if r != nil {
-		is.Agents, is.Now = r.expected(), true
+// outOfAll are the keys that are out, by agent.
+func outOfAll(pairs map[string][]Pair, held map[string]Held) (all []setup.PutOut) {
+	had := map[keys.Hash]int{}
+	for _, ps := range pairs {
+		for _, p := range ps {
+			had[p.Key]++
+		}
 	}
 	for _, a := range slices.Sorted(maps.Keys(pairs)) {
-		if held[a].Quarantined == nil {
-			is.Out = append(is.Out, putOutOf(a, pairs[a])...)
+		out := putOutOf(a, pairs[a], had)
+		for i := range out {
+			out[i].Goes = held[a].Quarantined != nil
 		}
+		all = append(all, out...)
+	}
+	return all
+}
+
+// knownOf is what root's commands hear of the keys.
+// roster is the list that the server goes by, or nil if it doesn't run or never could use one.
+func knownOf(r *roster, pairs map[string][]Pair, held map[string]Held) setup.Known {
+	is := setup.Known{Agents: inLast(pairs), Out: outOfAll(pairs, held)}
+	if r != nil {
+		is.Agents, is.Now = r.expected(), true
 	}
 	return is
 }
@@ -250,11 +264,11 @@ func withKey(pairs []Pair, key *keys.Hash, now int64) ([]Pair, bool) {
 	return is, !slices.Equal(is, pairs)
 }
 
-// putOut are pairs with each of them put out but keep, which is let in. nil keeps none.
-func putOut(pairs []Pair, keep *keys.Hash, now int64) []Pair {
+// putOut are pairs with each of them put out but keep, which are let in.
+func putOut(pairs []Pair, keep []keys.Hash, now int64) []Pair {
 	is := slices.Clone(pairs)
 	for i := range is {
-		if p := &is[i]; keep != nil && p.Key == *keep {
+		if p := &is[i]; slices.Contains(keep, p.Key) {
 			p.Out = 0
 		} else if p.Out == 0 {
 			p.Out = now
@@ -272,17 +286,104 @@ func (s *Server) pairOf(agent string, key keys.Hash) (Pair, bool) {
 	return Pair{}, false
 }
 
+// setPairs is how an agent's pairs change, after what holds it back, if that does too. s.mu is held.
+func (s *Server) setPairs(agent string, pairs []Pair) {
+	s.pairs[agent], s.outs = pairs, nil
+}
+
+// out is each name that a quarantine has put this key out with. s.mu is held.
+func (s *Server) out(key keys.Hash) []setup.PutOut {
+	if s.outs == nil {
+		s.outs = map[keys.Hash][]setup.PutOut{}
+		for _, o := range outOfAll(s.pairs, s.held) {
+			s.outs[o.Key] = append(s.outs[o.Key], o)
+		}
+	}
+	return s.outs[key]
+}
+
+// newer is the key that belongs in the agent's line in place of this one, which is out, or nil. s.mu is held.
+func (s *Server) newer(agent string, key keys.Hash) *setup.Newer {
+	for _, o := range s.out(key) {
+		if o.Agent == agent {
+			return o.Newer
+		}
+	}
+	return nil
+}
+
 // outOf is what the server knows of an agent's key that is put out, or nil if it isn't, or if the agent is quarantined: that comes first, and
 // ends some day. s.mu is held.
 func (s *Server) outOf(agent string, key keys.Hash) *setup.PutOut {
 	if s.held[agent].Quarantined != nil {
 		return nil
 	}
-	all := putOutOf(agent, s.pairs[agent])
-	if i := slices.IndexFunc(all, func(o setup.PutOut) bool { return o.Key == key }); i >= 0 {
-		return &all[i]
+	return setup.Refuses(agent, s.out(key))
+}
+
+// outWith are the other agents in the list whose keys went out with this one's, by the quarantine that began at that time: this one had had
+// them too. s.mu is held.
+func (s *Server) outWith(agent string, at int64) (names []string) {
+	r := s.list.Load()
+	for _, a := range r.names {
+		if k := r.agents[a].Key; k != nil && a != agent && slices.ContainsFunc(s.out(*k), func(o setup.PutOut) bool { return o.Agent == agent && o.At == at }) {
+			names = append(names, a)
+		}
 	}
-	return nil
+	return names
+}
+
+// falseAlarm is what the end of an agent's quarantine that began at that time lets in, if it was a false alarm, besides the agent itself with its
+// key: keep are the keys that the list had for another agent when it began, as one that came since is another mistake, or worse. also are
+// the agents that can connect then: nothing else keeps them out. s.mu is held.
+func (s *Server) falseAlarm(agent string, at int64) (keep []keys.Hash, also []string) {
+	r, with := s.list.Load(), s.outWith(agent, at)
+	for _, a := range with {
+		if p, _ := s.pairOf(a, *r.agents[a].Key); p.Since <= at {
+			keep = append(keep, p.Key)
+		}
+	}
+	own := r.agents[agent].Key
+	for _, a := range with {
+		k := *r.agents[a].Key
+		if (own != nil && *own == k || slices.Contains(keep, k)) && s.held[a].Quarantined == nil &&
+			!slices.ContainsFunc(s.out(k), func(o setup.PutOut) bool { return o.Agent != agent }) {
+			also = append(also, a)
+		}
+	}
+	return keep, also
+}
+
+// endsFirst is whether each quarantine of another agent that put this key out can end as a false alarm now, and lets it in again then. s.mu is held.
+func (s *Server) endsFirst(agent string, key keys.Hash) bool {
+	r := s.list.Load()
+	return !slices.ContainsFunc(s.out(key), func(o setup.PutOut) bool {
+		if o.Agent == agent {
+			return false
+		}
+		h, is := s.held[o.Agent], r.agents[o.Agent].Key
+		if h.Quarantined == nil || is == nil || *is == key || h.Before != is.String() || setup.AsAnothers(o.Agent, s.out(*is)) != nil {
+			return true
+		}
+		keep, _ := s.falseAlarm(o.Agent, h.Quarantined.At)
+		return !slices.Contains(keep, key)
+	})
+}
+
+// cutOff is outWith for a quarantine that has just begun, and says it of each of them.
+func (s *Server) cutOff(agent string, at int64) []string {
+	s.mu.Lock()
+	also := s.outWith(agent, at)
+	s.mu.Unlock()
+	for _, a := range also {
+		what := "the quarantine of " + agent + " put its key out, so the server refuses it"
+		s.log.Warn(a+": "+what, "agent", a)
+		s.toSay(Entry{Kind: actConnection, Text: what, Agent: a})
+	}
+	if len(also) > 0 {
+		s.saveKeys()
+	}
+	return also
 }
 
 // putOutInList are the lines of the list that have a key which is put out, for people.
@@ -314,7 +415,8 @@ func (s *Server) takePairs(r *roster) map[string][]Pair {
 	was := maps.Clone(s.pairs)
 	for _, a := range slices.Concat(slices.Collect(maps.Keys(was)), r.names) {
 		if is, changed := withKey(s.pairs[a], r.agents[a].Key, now); changed {
-			s.pairs[a], s.unnoted[a] = is, true
+			s.setPairs(a, is)
+			s.unnoted[a] = true
 		}
 	}
 	s.knowBefore(r, now)

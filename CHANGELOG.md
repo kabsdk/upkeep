@@ -7,6 +7,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 **Upgrade all machines in one go:** there are no certificates any more. Each machine has one key, and the file `/etc/upkeep/machines` says whose keys count. An agent of 0.1.0 doesn't connect to the new server, nor a new one to that of 0.1.0. The guide has
 [the steps](https://kabsdk.github.io/upkeep/#from-0-1-0), from the pause of the schedules to what can be deleted. The new programs and packages name each old setting that they find, and what to do.
 
+**Back up the server's database before the upgrade:** 0.1.0 doesn't start with that of the new server. To go back, put the copy back.
+
 **Before you upgrade,** if you have the agents' metrics:
 
 1. Take `metrics:` out of each `agent.yaml` and restart the agent, which removes its file. The new agent doesn't start with a config that has it, and says so. If you upgrade
@@ -36,7 +38,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **`upkeepctl` sends the token in `~/.config/upkeep/token` only to the server in `~/.config/upkeep/server`.** A script that sets `UPKEEP_SERVER` to another one, or has no such file, has to set `UPKEEP_TOKEN_FILE` too, or it stops and says so. It also stops if one of the two is set and empty.
 - **Without `HOME`, as in a systemd unit, `upkeepctl` uses the account's own directory.** Until now it found no address and no token there.
 - **No certificates, no CA and no CRL.** `sudo upkeep key` and `sudo upkeep-server key` make a machine's key and print one line, which isn't secret. `add` puts it into `/etc/upkeep/machines` of those who have to know it: the server knows its agents, and an agent the server and its group. Whoever isn't
-  in the file isn't let in or believed. Taking a line out puts a machine out within 30 seconds, without a restart of the server. The last agent's line stays, with `none` in place of the hash. No key expires.
+  in the file isn't let in or believed. Taking a line out puts a machine out within 30 seconds, without a restart of the server. An agent whose line is the only one in the file stays there, with `none` in place of the hash. No key expires.
   - **Gone:** the program and package `upkeep-ca`; `certificates` of `upkeep-agent` and `upkeep-server`; `tls` in `agent.yaml`, and `tls` and `agents` in `server.yaml`; `UPKEEP_CA` and `ca.pem` of `upkeepctl`.
   - **`upkeepctl` elsewhere than on the server** knows the server by its hash, on the same line as the address in `~/.config/upkeep/server` or `UPKEEP_SERVER`. Without a hash, the system's CAs decide, as with `people.tls`. It stops, and sends nothing, where `UPKEEP_CA` or `ca.pem` is left and there is no hash.
   - **A proxy and `curl`** trust the one file that `upkeep-server key --pem` prints. It has two certificates, as not every system can check the first.
@@ -51,10 +53,10 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **`check-config` doesn't repeat what looks like no config,** of a file that it was given by mistake, such as a private key. Until now that ended up in the log of whatever ran it.
 - **A key that was put out stays out.** A quarantine puts out every key that the agent has had, and its end lets in only the one that the list of machines has at that moment, which the page and `upkeepctl` show. If that is still the one from before, the end is refused, unless you say that nobody else can have it: a box to tick on the page, or
   `upkeepctl agent quarantine AGENT --end --same-key --reason TEXT`. A machine that has left the list can be quarantined too, and `upkeepctl agents` and the page's *Upkeep server* name it.
+  - **Such a key is refused under each name,** should the list have it for another machine by mistake. The answer to the quarantine names that one, and the end of a false alarm lets it in again too. `add` refuses one machine's key for another.
   - **If an old list is put back,** the log, the page, `upkeepctl agents`, `upkeep-server add` and `check-config` name the line that is wrong, and the key that belongs there, if the machine is still to have one.
   - **Each line that comes into the list of machines, changes or goes** is in Activity and in the server's log. An agent's *Connection* has its key, and since when.
-  - **An older server doesn't start with the database any more:** it would let those keys in. To go back, put back a copy from before the upgrade.
-  - **In the API:** agents have `key`, with `hash`, `since`, `out`, `before` and `newer`. New is `also_quarantined`, who isn't in the list of machines and is quarantined. The end of a quarantine takes `key` and `same_key`, and answers with the key that it let in.
+  - **In the API:** agents have `key`, with `hash`, `since`, `out`, `before`, `newer`, `of`, `first` and `also`. New is `also_quarantined`, who isn't in the list of machines and is quarantined. The end of a quarantine takes `key` and `same_key`, and answers with the key that it let in. Its start and its end have in `also` the other agents that it cuts off or lets in.
 - **`upkeep` has every command on an agent's machine,** `sudo upkeep check-config` too. `upkeep-agent` takes the same ones, so scripts go on working.
 - **Prometheus scrapes each agent and the server,** and node_exporter isn't needed any more. The agent's metrics are on port 9138, and the server's on
   9139. Both are off until you enable `upkeep-metrics.socket` and `upkeep-server-metrics.socket`, and then for the machine itself alone, until you give
@@ -124,11 +126,10 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **One start of a schedule can be skipped,** which can be undone until its time.
 - **A schedule can run once at a time that you choose,** as *Run now* would then. That is asked for with a reason and can be undone. It isn't made if somebody pauses the schedule over that time or its job fails after that, and a change of its job drops it.
 - All three are on a schedule's page, in *Coming up*, in `upkeepctl` as `schedule pause NAME --until TIME`, `schedule skip NAME` and `schedule run NAME --at TIME`, and in the API: `until` in `/pause`, `at` in `/run`,
-  `/skip`, `/skip/undo`, `/run/undo`, `/schedules/{name}/first` and `/time`. In `/schedules` and `/agents`, `next` is after such an end now, and past a skipped start. In `/agents` it can also be the run that somebody asked for, which `/schedules` has as `once`. The server of 0.1.0 refuses all of it, and doesn't start with a
-  database that has one of these: to go back to it, put a copy from before the upgrade back.
+  `/skip`, `/skip/undo`, `/run/undo`, `/schedules/{name}/first` and `/time`. In `/schedules` and `/agents`, `next` is after such an end now, and past a skipped start. In `/agents` it can also be the run that somebody asked for, which `/schedules` has as `once`.
 - **Days can be frozen,** such as over Christmas, each time with a reason: no schedule starts anything then, and each goes on after it. *Freeze…* is on *Schedules*, and the document of the schedules has `freezes` beside
   `schedules`. What a person starts runs all the same, and the dialog says that there is a freeze. **Update `upkeepctl` with the server:** while there is a freeze, a change from the one of 0.1.0 is refused, as it would end it without a word.
-  **Before you go back to the server of 0.1.0,** remove every freeze, or change something in the schedules if the last one is over: it doesn't start with a database that has one. `UpkeepNoSuccess` counts on in a freeze:
+  `UpkeepNoSuccess` counts on in a freeze:
   of 8 days and more it can fire for a weekly job, so silence it.
 - **Which config a run had:** its page has a tab *Config* with the config that the run began with, what has changed in it since, and for a run that didn't pass, what had changed since the last
   one that did. `upkeepctl config AGENT RUN` prints the file. **Update the agents too:** the server knows it only of runs that an agent with this version began, and says so of the others. The server keeps
@@ -137,8 +138,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
   person asked for stay. A choice of the result finds all, as does an agent's own tab. In the API, `/activity` leaves them out too, but for one `?agent=` or `?result=`, and `/runs` has each. `/agents/A/runs/R` says in
   `schedule_run` of which schedule's run a run was a turn.
 - **Activity goes back a year for all of it,** with at most 5,000 connections, and as many of each other kind, of one agent. It had the last 10,000 of each kind of all agents, so one whose connection came and went pushed out the others'.
-  The first start of the new server reorders the old runs, which can take some seconds. The server of 0.1.0 still starts with this database, and deletes all but the last 10,000 of each kind again: before you go back to it,
-  keep a copy.
+  The first start of the new server reorders the old runs, which can take some seconds.
 - **`upkeepctl facts` lists the facts that jobs reported,** of all agents or one, and with `--job` those of one job.
 - **A fact can be looked for in one job:** `find-updates:updates.pending=0`, as two jobs may report the same one.
 - **A schedule can be duplicated:** the editor for a new one opens with all but the name.

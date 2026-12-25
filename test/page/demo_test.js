@@ -1011,6 +1011,7 @@ const NEVER = [
   /\/config\.now\.why$/, // every agent says which config it has
   /\/config\.member_keys$|\.keys_differ\b/, // its lists of machines are the same everywhere
   /^\/(server|agents)\.list_/, // and right
+  /^\/agents\.agents\[\]\.key\.(also|first|of)$/, // and no two agents have one key
   /^\/(server|agents)\.also_quarantined\b/, // and nobody takes an agent's line out of it
   /^\/find\.(cut|back_to)$/, // the server hasn't too much output to look through all of it
 ];
