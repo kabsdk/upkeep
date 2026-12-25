@@ -1,4 +1,4 @@
-# /etc/upkeep/agent.yaml: the complete agent config, shown for ldap01.
+# /etc/upkeep/agent.yaml: the complete agent config, shown for app01.
 #
 # The machine's deployment writes this file, configuration management or an
 # editor, and its next run overwrites any change made by hand. The agent sends its contents to the
@@ -54,7 +54,7 @@ version: 1
 # Who this agent is: always the full name. It must match the name in the
 # agent's certificate, or the agent refuses to connect. The deployment takes it
 # from its list of machines, never from `hostname -f`.
-agent_name: ldap01.infra.example.com
+agent_name: app01.infra.example.com
 
 # The Upkeep server to dial. The agent keeps one gRPC stream open to it, and
 # accepts it only if its certificate carries the name given here.
@@ -96,9 +96,7 @@ check_timeout: 2m
 # Checks used by more than one step below. The agent ignores this key itself;
 # it is only a place for YAML anchors.
 checks: &checks
-  - [/usr/libexec/upkeep/checks/unit-active, slapd.service]
-  - [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:636"]
-  - [/usr/libexec/upkeep/checks/ldap-search]
+  - [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
 
 # The jobs the Upkeep server may ask for, by name. A request for any other
 # job is refused, and the refusal is logged here and on the Upkeep server. The
@@ -171,12 +169,6 @@ checks: &checks
 #                 jobs with the lease together, and of each other job. Root on
 #                 the machine can start the job at any time all the same.
 jobs:
-  find-updates:                       # never takes the lease; reports facts
-    steps:
-      - name: list-updates
-        run: [/usr/libexec/upkeep/jobs/dnf-check]
-        timeout: 5m
-
   patch:
     remote_limit: {window: "22:00-06:00", min_interval: 16h}
     steps:
@@ -185,8 +177,8 @@ jobs:
         timeout: 2m
       - name: patch
         lease: true
-        run: [/usr/libexec/upkeep/jobs/dnf-patch]   # restarts what it updated;
-        timeout: 1h                                 # exits 10 as long as a reboot is needed
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]   # exits 10 as long as a reboot is needed
+        timeout: 1h
       - name: reboot
         lease: true
         reboot: if_requested
@@ -194,21 +186,7 @@ jobs:
         lease: true
         run: *checks
         timeout: 2m
-        retry: {every: 30s, for: 1h}
-
-  reboot:
-    steps:
-      - name: pre-check
-        run: *checks
-        timeout: 2m
-      - name: reboot
-        lease: true
-        reboot: always
-      - name: post-check
-        lease: true
-        run: *checks
-        timeout: 2m
-        retry: {every: 30s, for: 1h}
+        retry: {every: 30s, for: 10m}
 
 # How soon this machine may reboot again, and how long it may take. Root can
 # ignore the limit for one run, with `upkeep run <job> --ignore-reboot-limit`.
@@ -242,112 +220,26 @@ runs:
 # each other, and no member goes down until they agree.
 #
 # Put machines in one group that mustn't be down together, whatever runs on
-# them. A member goes down only when every other one has said yes to it. So one
+# them. A check that looks whether another machine is down isn't enough: two
+# can look at the same moment, and both go down. A member goes down only when every other one has said yes to it. So one
 # that is gone for good has to be taken out here, on the others. In a group of
 # two, leave the whole block out of the one that is left. If it had the lease,
 # first run sudo upkeep lease forget NAME on every member that is left: until
 # then, check-config refuses a config without it, as it may be down mid-run.
 group:
-  name: ldap
+  name: app
   members:                            # of two that ask at once, the first gets it
-    - ldap01.infra.example.com
-    - ldap02.infra.example.com
+    - app01.infra.example.com
+    - app02.infra.example.com
   # Run against every other member, directly and never through the Upkeep
   # server: with the lease and before anything changes, and again before a
   # reboot. {peer} is replaced by the other member's name.
   peer_check:
-    - [/usr/libexec/upkeep/checks/tcp, "{peer}:636"]
-    - [/usr/libexec/upkeep/checks/ldap-replication, "{peer}"]
+    - [/usr/libexec/upkeep/checks/web-answers, "http://{peer}/"]
   # The group's service as clients see it: with the lease and before anything
   # changes, and again before the lease is over.
   shared_check:
-    - [/usr/libexec/upkeep/checks/tcp, "ldap.infra.example.com:636"]
-
-# Other machines differ only in their checks and jobs. For example:
-#
-# k3s01-03: the node is drained around the patch. If the drain says not now
-# (12), uncordon runs and the lease is over. The nodes keep their disks in Ceph,
-# so they are in one group with ceph01-03. A pre-check that looks whether a Ceph
-# node is in maintenance isn't enough: a Ceph node's own job could look at the
-# same moment, and then both go down. The block is the same on all six, so every
-# node runs each of its checks: node-ok only looks at ports, and needs no access to
-# the other cluster.
-#   patch:
-#     steps:
-#       - name: drain
-#         lease: true
-#         undo: uncordon
-#         run: [/usr/libexec/upkeep/jobs/k8s-drain, --timeout=15m]    # 12 if blocked
-#         timeout: 20m
-#       - name: patch
-#         lease: true
-#         run: [/usr/libexec/upkeep/jobs/dnf-patch]
-#       - name: reboot
-#         lease: true
-#         reboot: if_requested
-#       - name: uncordon
-#         lease: true
-#         run: [/usr/libexec/upkeep/jobs/k8s-uncordon]
-#         timeout: 2m
-#         retry: {every: 30s, for: 15m}
-#       - name: post-check
-#         lease: true
-#         run: [/usr/libexec/upkeep/checks/k8s-node-ready]
-#         timeout: 2m
-#         retry: {every: 30s, for: 1h}
-#
-# db01 and db02 (group postgres): the primary moves away first, and back again.
-#   patch:
-#     steps:
-#       - name: pre-check
-#         run: [/usr/local/libexec/pg-ready]
-#       - name: failover
-#         lease: true
-#         undo: failback
-#         run: [/usr/local/libexec/pg-failover]
-#       - name: post-failover-check
-#         lease: true
-#         undo: none                                # it only looks
-#         run: [/usr/local/libexec/pg-cluster-ok]   # 12 = not now: failback runs
-#         timeout: 2m
-#         retry: {every: 30s, for: 15m}
-#       - name: patch
-#         lease: true
-#         run: [/usr/libexec/upkeep/jobs/dnf-patch]
-#       - name: reboot
-#         lease: true
-#         reboot: if_requested
-#       - name: failback
-#         lease: true
-#         run: [/usr/local/libexec/pg-failback]
-#         timeout: 5m
-#         retry: {every: 30s, for: 15m}
-#       - name: post-check
-#         lease: true
-#         run: [/usr/local/libexec/pg-cluster-ok]
-#         timeout: 2m
-#         retry: {every: 30s, for: 1h}
-#
-# A single machine whose patch also updates containers. Upkeep has nothing for
-# that, so the step runs a script of your own: it calls dnf-patch, then does
-# the rest, and ends with the exit code that is true for both. That is 10 if a
-# reboot is needed, also if neither changed anything, and 11 only if there is
-# nothing at all to do, because 11 skips the reboot.
-#   patch:
-#     steps:
-#       - name: pre-check
-#         run: *checks
-#       - name: patch
-#         lease: true
-#         run: [/usr/local/libexec/patch-with-containers]
-#       - name: reboot
-#         lease: true
-#         reboot: if_requested
-#       - name: post-check
-#         lease: true
-#         run: *checks
-#         timeout: 2m
-#         retry: {every: 30s, for: 1h}
+    - [/usr/libexec/upkeep/checks/web-answers, "http://app.infra.example.com/"]
 
 # The metrics have no setting here. The agent opens no port of its own: it writes
 # them to /run/upkeep-metrics/metrics, and upkeep-metrics, a program with a user

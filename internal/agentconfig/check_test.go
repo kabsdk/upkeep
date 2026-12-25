@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -27,7 +26,7 @@ func machineFS() fakeFS {
 		"/etc/upkeep/tls/crl.pem":   0o644,
 	}
 	for _, p := range []string{
-		"checks/unit-active", "checks/tcp", "checks/ldap-search", "checks/ldap-replication",
+		"checks/unit-active", "checks/tcp", "checks/ldap-search", "checks/ldap-replication", "checks/web-answers",
 		"jobs/dnf-check", "jobs/dnf-patch", "jobs/k8s-drain", "jobs/k8s-uncordon",
 	} {
 		m["/usr/libexec/upkeep/"+p] = 0o755
@@ -79,34 +78,31 @@ func TestReference(t *testing.T) {
 	if !r.OK() || len(r.Warnings) > 0 {
 		t.Fatalf("problems %v, warnings %v", r.Problems, r.Warnings)
 	}
-	if c.AgentName != "ldap01.infra.example.com" || !slices.Contains(c.Group.Members, c.AgentName) {
+	if c.AgentName != "app01.infra.example.com" || !slices.Contains(c.Group.Members, c.AgentName) {
 		t.Errorf("agent %q, group %v", c.AgentName, c.Group.Members)
 	}
 	if c.UpkeepServer.Address != "upkeep01.infra.example.com:8443" {
 		t.Errorf("address %q", c.UpkeepServer.Address)
 	}
 	steps := c.Jobs["patch"].Steps
-	if len(steps) != 4 || len(steps[0].Run) != 3 || steps[0].Run[1][1] != "127.0.0.1:636" || len(steps[1].Run) != 1 ||
+	if len(steps) != 4 || len(steps[0].Run) != 1 || steps[0].Run[0][1] != "http://localhost/" || len(steps[1].Run) != 1 ||
 		steps[2].Reboot != RebootIfRequested {
 		t.Fatalf("patch: %+v", steps)
 	}
 	if from, to := c.Jobs["patch"].LeaseSteps(); from != 1 || to != 4 {
 		t.Errorf("the lease is held for steps %d to %d", from, to)
 	}
-	if from, to := c.Jobs["find-updates"].LeaseSteps(); from != 0 || to != 0 {
-		t.Errorf("find-updates holds the lease for steps %d to %d", from, to)
+	if steps[0].Timeout.Duration != 2*time.Minute || steps[1].Timeout.Duration != time.Hour {
+		t.Errorf("timeouts %v, %v", steps[0].Timeout, steps[1].Timeout)
 	}
-	if steps[1].Timeout.Duration != time.Hour || c.Jobs["find-updates"].Steps[0].Timeout.Duration != 5*time.Minute {
-		t.Errorf("timeouts %v, %v", steps[1].Timeout, c.Jobs["find-updates"].Steps[0].Timeout)
-	}
-	if rt := steps[3].Retry; rt == nil || rt.Every.Duration != 30*time.Second || rt.For.Duration != time.Hour || steps[0].Retry != nil {
+	if rt := steps[3].Retry; rt == nil || rt.Every.Duration != 30*time.Second || rt.For.Duration != 10*time.Minute || steps[0].Retry != nil {
 		t.Errorf("retry %+v", rt)
 	}
 	if c.Runs.Keep.Duration != 30*24*time.Hour || c.Runs.MaxOutput.Bytes != 5<<20 {
 		t.Errorf("runs %+v", c.Runs)
 	}
-	if !c.Jobs["find-updates"].RemoteAllowed() {
-		t.Error("find-updates isn't remote")
+	if !c.Jobs["patch"].RemoteAllowed() {
+		t.Error("patch isn't remote")
 	}
 }
 
@@ -593,33 +589,6 @@ func TestWhyNotClosing(t *testing.T) {
 		}
 		if why := c.Jobs["job"].WhyNotClosing("check"); why != tc.why {
 			t.Errorf("%s: %q", tc.steps, why)
-		}
-	}
-}
-
-// TestExamples checks the jobs that docs/agent.yaml shows in comments, for other machines.
-func TestExamples(t *testing.T) {
-	data, err := os.ReadFile("../../docs/agent.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	head, _, _ := strings.Cut(string(data), "\njobs:\n") // with the list of checks that some of them use
-	examples := regexp.MustCompile(`(?m)^#   patch:\n(#    .*\n)+`).FindAllString(string(data), -1)
-	if len(examples) != 3 {
-		t.Errorf("found %d examples", len(examples))
-	}
-	for _, e := range examples {
-		e = strings.ReplaceAll("\n"+e, "\n#", "\n")
-		machine := machineFS()
-		for _, p := range regexp.MustCompile(`/usr/local/[a-z/-]+|/usr/libexec/upkeep/[a-z0-9/-]+`).FindAllString(e, -1) {
-			machine.script(p, "\x7fELF")
-		}
-		c, err := Parse([]byte(head + "\njobs:" + e + group))
-		if err != nil {
-			t.Fatalf("%v in%s", err, e)
-		}
-		if r := checkOn(c, machine); len(r.Problems) != 1 || len(r.Warnings) > 0 { // the one is that this machine isn't in that group
-			t.Errorf("problems %v, warnings %v, in%s", r.Problems, r.Warnings, e)
 		}
 	}
 }

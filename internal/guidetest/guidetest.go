@@ -67,7 +67,7 @@ var drawn = regexp.MustCompile(`<rect class="(l|x)[^"]*" x="(\d+)" y="(\d+)" wid
 	`|<circle class="h" cx="(\d+)" cy="(\d+)"` +
 	`|<text(?: class="b")? x="([\d.]+)" y="([\d.]+)"[^>]*>(.*?)</text>`)
 
-// Picture is what the picture of a section says, from top to bottom: "ldap01: patch" for a box, and "ldap01 > ldap02: yes" for a line, with
+// Picture is what the picture of a section says, from top to bottom: "app01: patch" for a box, and "app01 > app02: yes" for a line, with
 // "directly" if it is dashed. One that isn't, and is between two machines, has its dot at the server. What the yellow is behind begins with "* ".
 func Picture(t testing.TB, id string) []string {
 	t.Helper()
