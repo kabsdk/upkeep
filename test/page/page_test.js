@@ -525,7 +525,7 @@ test("the page's words have the server's limits", () => {
 test("each way to the guide leads to a place that is there, by the name that it has", () => {
   const root = __dirname + "/../../", src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), guide = fs.readFileSync(root + "website/index.html", "utf8");
   const ways = [...new Set([...src.matchAll(/guideA\("([^"]+)", "([^"]+)"\)/g)].map((m) => m[1] + "|" + m[2]))].map((x) => x.split("|"));
-  assert.deepEqual(ways.map(([id]) => id).sort(), ["failures", "keys", "lease-rules", "reboots"]);
+  assert.deepEqual(ways.map(([id]) => id).sort(), ["failures", "keys", "lease-rules", "machine-broken-into", "reboots"]);
   assert.equal(new Set(ways.map(([id]) => id)).size, ways.length); // one name each
   assert.equal([...src.matchAll(/guideA\("[^"]+", "[^"]+"\)/g)].length, [...src.matchAll(/guideA\("/g)].length); // and none with words of its own
   for (const [id, name] of ways) {
@@ -617,6 +617,12 @@ test("a status says what somebody needs to know next, and its note what to do", 
   assert.equal(P.notesOf(b({ refused }))[0].className, "note warn");
   assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true })), /The server's list of machines has no key for it, so it can't connect\. Guide: Keys$/);
   assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true, refused })), /so it can't connect\. Somebody with its name was last refused .* ago, from 192\.0\.2\.7\. Guide: Keys$/);
+
+  // Its key is out. If the list had a newer one, that isn't the machine's fault.
+  const out = { hash: "sha256//" + "a".repeat(43) + "=", since: t, out: t };
+  assert.match(says(b({ status: "online", key: out })), /^The server refuses its key, which a quarantine put out .* ago\. If the machine is gone for good, take its line out\. Else it needs another key\. Once the agent there is stopped: sudo upkeep key --new/);
+  assert.match(says(b({ status: "online", key: { ...out, newer: { key: "sha256//" + "b".repeat(43) + "=", until: t } } })), /^The server refuses its key, .* ago\. An old list has been put back: until .* it had sha256\/\/bbbbbbbb…\. Put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one\. /);
+  assert.doesNotMatch(says(b({ status: "quarantined", quarantined: { at: t, by: "x", reason: "y" }, key: out })), /refuses its key/);
 
   // Whether a group's configs differ, or its members' keys for each other.
   const says2 = (g) => { P.setD({ ...known, agents: [b({ differs_in: "lb" })], groups: [{ name: "lb", members: ["a.example.com", "b.example.com"], ...g }] }); return says(b({ differs_in: "lb" })); };

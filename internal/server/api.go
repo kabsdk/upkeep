@@ -24,7 +24,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/link"
+	"github.com/kabsdk/upkeep/internal/setup"
 	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
 )
@@ -189,6 +191,8 @@ type AgentInfo struct {
 	LostSince int64 `json:"lost_since,omitempty"`
 	// While it is lost, that it never was connected, as far as the server knows; then there is no LostSince.
 	NeverConnected bool `json:"never_connected,omitempty"`
+	// Its key in the list of machines.
+	Key *KeyInfo `json:"key,omitempty"`
 	// The list of machines has no key for it (none), so it can't connect.
 	NoKey bool `json:"no_key,omitempty"`
 	// The last time, within the last hour or so, that somebody said that they are this agent and weren't let in.
@@ -220,6 +224,18 @@ type AgentInfo struct {
 	Next      []NextRun `json:"next,omitempty"`
 	Jobs      []string  `json:"jobs,omitempty"`       // the names of its jobs, as its config last said
 	LeaseJobs []string  `json:"lease_jobs,omitempty"` // of those that need the lease: only their runs count as a change
+}
+
+// KeyInfo is an agent's key.
+type KeyInfo struct {
+	Hash  keys.Hash `json:"hash"`
+	Since int64     `json:"since"` // since when the list of machines has it, in Unix milliseconds
+	// When a quarantine put it out, if one did. The server refuses it from then on, also once the quarantine has ended.
+	Out int64 `json:"out,omitempty"`
+	// The agent is quarantined, and had this one when that began. Only this one can be let in again, with same_key.
+	Before bool `json:"before,omitempty"`
+	// If it is out: the agent's key after it, which counts. Then an old list has been put back.
+	Newer *setup.Newer `json:"newer,omitempty"`
 }
 
 // GroupInfo is a group, as its members say in their configs.
@@ -586,7 +602,11 @@ func reply(w http.ResponseWriter, code int, v any) {
 func (s *Server) agent(w http.ResponseWriter, r *http.Request) (string, bool) {
 	a := r.PathValue("agent")
 	if !s.list.Load().has(a) {
-		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't in the Upkeep server's list of machines", short(a)))
+		why := fmt.Sprintf("%s isn't in the Upkeep server's list of machines", short(a))
+		if q := s.heldOf(a).Quarantined; q != nil {
+			why += fmt.Sprintf(". It is quarantined, by %s on %s: %s", q.By, s.sched.when(q.At), q.Reason)
+		}
+		fail(w, http.StatusNotFound, why)
 		return "", false
 	}
 	return a, true

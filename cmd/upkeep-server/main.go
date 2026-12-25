@@ -99,6 +99,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		log := journal.Logger(stderr, os.Getenv, "upkeep-server")
 		m := setup.Server(server.DefaultPath, uint32(os.Geteuid()))
 		m.Files = agentconfig.Files{FS: agentconfig.OS, Owner: owner, Top: top, KeyOwner: &m.ServerUser}
+		m.Knows = func() (setup.Known, error) { return server.LastKnown(dataDir) } // it isn't up yet when it asks
 		if err := daemon(ctx, m, log); err != nil {
 			log.Error("the Upkeep server can't run", "error", err)
 			return 1
@@ -139,6 +140,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		return code
+	case lastKeys:
+		as, err := dataOwner()
+		if err == nil {
+			_, err = as.do(lastKeys, "-", nil, stdout, stderr)
+		}
+		return done("the agents' keys can't be read", err, stderr)
 	case "backup", "restore":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 			fmt.Fprint(stdout, usage)

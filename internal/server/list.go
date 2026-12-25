@@ -44,12 +44,16 @@ func (r *roster) expected() []string {
 
 // wrong are the lines that aren't right, for people, or as many as are told one by one.
 func (r *roster) wrong() (all []string) {
-	odd := slices.Concat(r.bad, r.odd)
-	for i, p := range odd {
-		if i == machines.Most {
-			return append(all, fmt.Sprintf("and %s", count(len(odd)-i, "more line")))
-		}
+	for _, p := range slices.Concat(r.bad, r.odd) {
 		all = append(all, p.String())
+	}
+	return few(all)
+}
+
+// few are as many lines as people are told one by one, and how many more there are.
+func few(all []string) []string {
+	if n := len(all) - machines.Most; n > 0 {
+		return append(all[:machines.Most:machines.Most], "and "+count(n, "more line"))
 	}
 	return all
 }
@@ -74,7 +78,8 @@ func (r *roster) refuses(name string, key keys.Hash) string {
 	return ""
 }
 
-// refuses is that by the list that the server has, if it has one. s.mu is held.
+// refuses is why the server doesn't let in whoever has that name and key, or nothing if it does. Who has shown a key that is in the list, and is
+// quarantined or has a key that is out, hears that on its stream: see admits. s.mu is held.
 func (s *Server) refuses(name string, key keys.Hash) string {
 	r := s.list.Load()
 	if r.empty && s.listed.why != "" {
@@ -114,6 +119,11 @@ func (s *Server) readList() (*roster, listState) {
 func (s *Server) lookAtList() error {
 	s.listing.Lock()
 	defer s.listing.Unlock()
+	return s.look()
+}
+
+// look is lookAtList for who holds listing.
+func (s *Server) look() error {
 	r, st := s.readList()
 	if st == s.listed && (r == nil || bytes.Equal(r.data, s.list.Load().data)) {
 		if st.why != "" {
@@ -150,12 +160,13 @@ func (s *Server) takeList(r *roster) {
 			s.log.Warn("can't read what the new agents in the list said of their configs before", "error", err)
 		}
 	}
+	was := s.takePairs(r)
 	s.mu.Lock()
 	s.list.Store(r)
 	s.fresh = false
 	out := map[*agentConn]string{}
-	for name, c := range s.conns {
-		if why := r.refuses(name, c.key); why != "" {
+	for name, c := range s.conns { // also one whose key is out: the list has another one now, or had
+		if why := s.refuses(name, c.key); why != "" {
 			out[c] = why
 		}
 	}
@@ -175,11 +186,9 @@ func (s *Server) takeList(r *roster) {
 		c.end(fmt.Errorf("%w%s: %s", errPutOut, c.name, why))
 	}
 	s.sayOdd(r, old)
-	for _, a := range slices.Sorted(maps.Keys(union(old.agents, r.agents))) {
-		if what := change(old, r, a); what != "" {
-			s.log.Info(fmt.Sprintf("%s: %s %s", a, rootHere, what), "agent", a)
-			s.note(Entry{Kind: actPerson, Text: what, By: rootHere, Agent: a})
-		}
+	if was != nil { // else the server starts, and firstList says it
+		s.sayChanges(old, r, was, "")
+		s.saveKeys()
 	}
 	if places != nil {
 		places.resize(placesFor(r))
@@ -193,10 +202,47 @@ const nobody = "no agent can connect"
 // rootHere is who changed the list, as nobody else can.
 const rootHere = "root" + onServer
 
-func union(a, b map[string]machines.Machine) map[string]machines.Machine {
-	all := maps.Clone(a)
+func union[V any](a, b map[string]V) map[string]V {
+	all := map[string]V{}
+	maps.Copy(all, a)
 	maps.Copy(all, b)
 	return all
+}
+
+// sayChanges says in the log and in the feed what became of each agent. was are the keys that the agents had had until then: the server may
+// have been off since, or without a list. It notes no agent without a key, so those are from old, the list before, and seen, which the server
+// says at its start, can't tell whether one that has a key now was there without.
+func (s *Server) sayChanges(old, now *roster, was map[string][]Pair, seen string) {
+	before := &roster{agents: map[string]machines.Machine{}}
+	for a, m := range old.agents {
+		if m.Key == nil {
+			before.agents[a] = m
+		}
+	}
+	for a, pairs := range was {
+		if i := slices.IndexFunc(pairs, func(p Pair) bool { return p.Gone == 0 }); i >= 0 {
+			before.agents[a] = machines.Machine{Name: a, Key: &pairs[i].Key}
+		}
+	}
+	for _, a := range slices.Sorted(maps.Keys(union(before.agents, now.agents))) {
+		what := change(before, now, a)
+		if what == "" {
+			continue
+		}
+		if key := now.agents[a].Key; key != nil {
+			if _, had := before.agents[a]; !had && seen != "" {
+				what = "gave the agent the key " + key.Short() + " in the list of machines"
+			}
+			if i := find(was[a], *key); i >= 0 && was[a][i].Out != 0 {
+				what += ". A quarantine put that key out on " + s.sched.when(was[a][i].Out) + ", so the server refuses it"
+			} else if i >= 0 {
+				what += ". It had that key before, until " + s.sched.when(was[a][i].Gone)
+			}
+		}
+		what += seen
+		s.log.Info(fmt.Sprintf("%s: %s %s", a, rootHere, what), "agent", a)
+		s.toSay(Entry{Kind: actPerson, Text: what, By: rootHere, Agent: a})
+	}
 }
 
 // change says what became of an agent from one roster to the next, or nothing.
@@ -240,8 +286,23 @@ func (s *Server) sayOdd(r, old *roster) {
 }
 
 // firstList says how it is with the list when the server starts. knows is whether agents were there before: else it is a new server, and
-// that it has no list yet is no mistake.
-func (s *Server) firstList(knows bool) {
+// that it has no list yet is no mistake. held and had are from the database, and count from the same moment on: a look at the list before that
+// says nothing, a quarantine is refused, and after it both know what was there.
+func (s *Server) firstList(held map[string]Held, had map[string][]Pair, knows bool) {
+	s.listing.Lock()
+	defer s.listing.Unlock()
+	s.mu.Lock()
+	s.held, s.pairs = held, had
+	s.mu.Unlock()
+	r := s.list.Load()
+	if was := s.takePairs(r); !r.empty && len(was) > 0 {
+		s.sayChanges(r, r, was, ". The server saw that as it started")
+	} else if n := len(r.expected()); n > 0 { // a database that knows of none: nobody can say when they came
+		what := fmt.Sprintf("the Upkeep server notes from now on which keys its agents have had, and begins with %s", count(n, "key"))
+		s.log.Info(what)
+		s.toSay(Entry{Kind: actConnection, Text: what})
+	}
+	s.saveKeys()
 	s.mu.Lock()
 	st := s.listed
 	s.fresh = st.no && !knows
@@ -266,7 +327,26 @@ func (s *Server) listProblem() string {
 }
 
 func (s *Server) aboutList() AboutList {
-	return AboutList{ListProblem: s.listProblem(), ListLines: s.list.Load().wrong(), Refused: s.strangersNow()}
+	return AboutList{ListProblem: s.listProblem(), ListLines: append(s.list.Load().wrong(), s.putOutInList()...), Refused: s.strangersNow(),
+		AlsoQuarantined: s.quarantinedToo()}
+}
+
+// QuarantinedToo is the quarantine of an agent that isn't in the list, which goes on: an old list would bring the agent back.
+type QuarantinedToo struct {
+	Name string `json:"name"`
+	Action
+}
+
+func (s *Server) quarantinedToo() (all []QuarantinedToo) {
+	list := s.list.Load()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range slices.Sorted(maps.Keys(s.held)) {
+		if q := s.held[a].Quarantined; q != nil && !list.has(a) {
+			all = append(all, QuarantinedToo{a, *q})
+		}
+	}
+	return all
 }
 
 // Refusal is somebody whom the server didn't let in, by the name that they gave. That isn't sure to be theirs.
@@ -446,22 +526,24 @@ func (s *Server) strangersNow() []Refusal {
 // Agents is how many the list has now.
 func (s *Server) Agents() int { return len(s.list.Load().names) }
 
-// GoesByPath is where root asks whose keys the server goes by now, which may be more than the file has: see ListGoes.
-const GoesByPath = "/api/v1/machines"
+// KnowsPath is where root asks what the server knows, which is a setup.Known.
+const KnowsPath = "/api/v1/machines"
 
-// ListGoes are the agents that can connect.
-type ListGoes struct {
-	Agents []string `json:"agents"`
-}
-
-func (s *Server) apiGoesBy(w http.ResponseWriter, _ *http.Request, _ caller) {
-	reply(w, http.StatusOK, ListGoes{Agents: s.list.Load().expected()})
+func (s *Server) apiKnows(w http.ResponseWriter, _ *http.Request, _ caller) {
+	r := s.list.Load()
+	if r.empty {
+		r = nil
+	}
+	s.mu.Lock()
+	is := knownOf(r, s.pairs, s.held)
+	s.mu.Unlock()
+	reply(w, http.StatusOK, is)
 }
 
 // ListPath is where root has the server read its list at once.
 const ListPath = "/api/v1/machines/read"
 
-// apiReadList does that.
+// apiReadList does that, and says how many agents the list has.
 func (s *Server) apiReadList(w http.ResponseWriter, _ *http.Request, _ caller) {
 	if err := s.lookAtList(); err != nil {
 		fail(w, http.StatusConflict, err.Error())

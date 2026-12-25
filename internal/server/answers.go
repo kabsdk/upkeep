@@ -31,6 +31,8 @@ type (
 		ListLines   []string `json:"list_lines,omitempty"`
 		// Who wasn't let in within the last hour or so, by names that aren't in the list or without one, the last first.
 		Refused []Refusal `json:"refused,omitempty"`
+		// Who is quarantined and isn't in the list, by name.
+		AlsoQuarantined []QuarantinedToo `json:"also_quarantined,omitempty"`
 	}
 	AgentsAnswer struct {
 		Agents []AgentInfo `json:"agents"`

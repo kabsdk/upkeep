@@ -25,6 +25,7 @@ Anything that lets someone:
   but the handshake of a connection to the server;
 - connect as an agent or as the server without the key that the other side's list of machines has for that name, or as a person without signing in;
 - stay connected once they are put out: after the line is gone from the server's list or, for the last agent, has `none` in place of the hash, or in a quarantine;
+- connect with a key that a quarantine put out, unless an admin has let that key in again;
 - read a key, token or password from logs, output, metrics or the UI;
 - make the agent trust a command file that isn't root-owned and writable only by root.
 

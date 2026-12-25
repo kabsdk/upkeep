@@ -74,7 +74,7 @@ func (s *Server) handleSchedules(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/agents/{agent}/pause", s.allow("operator", s.apiHold(false, true)))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/resume", s.allow("operator", s.apiHold(false, false)))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine", s.allow("admin", s.apiHold(true, true)))
-	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine/end", s.allow("admin", s.apiHold(true, false)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine/end", s.allow("admin", s.apiEndQuarantine))
 }
 
 func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) {

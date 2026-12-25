@@ -502,11 +502,11 @@ type fullDisk struct {
 	full bool
 }
 
-func (f *fullDisk) SaveHeld(agent string, h Held) error {
+func (f *fullDisk) SaveHeld(agent string, h Held, pairs ...Pair) error {
 	if f.full {
 		return errors.New("database or disk is full")
 	}
-	return f.Store.SaveHeld(agent, h)
+	return f.Store.SaveHeld(agent, h, pairs...)
 }
 
 // A quarantine cuts an agent off also when it can't be written down: whoever asks for one has a reason to hurry. It is written
@@ -529,13 +529,13 @@ func TestQuarantineOnAFullDisk(t *testing.T) {
 	if err := w.srv.hold("a.example.com", quarantine); !errors.Is(err, errUnsaved) || !strings.Contains(err.Error(), "A restart of the server would forget it") {
 		t.Errorf("whoever asked is told: %v", err)
 	}
-	if w.srv.admits("a.example.com") == nil {
+	if w.srv.admits(sess.conn) == nil {
 		t.Error("the server still takes the agent")
 	}
 	if sess.ctx.Err() == nil {
 		t.Error("the agent still has its stream")
 	}
-	if err := w.srv.hold("a.example.com", func(h *Held) error { h.Quarantined = nil; return nil }); err == nil || w.srv.admits("a.example.com") == nil {
+	if err := w.srv.hold("a.example.com", func(h *Held) error { h.Quarantined = nil; return nil }); err == nil || w.srv.admits(sess.conn) == nil {
 		t.Errorf("the end of a quarantine that can't be written down: %v", err)
 	}
 	w.srv.saveHeld()
@@ -551,6 +551,9 @@ func TestQuarantineOnAFullDisk(t *testing.T) {
 	if held, _ := disk.Held(); held["a.example.com"].Quarantined == nil || held["a.example.com"].Paused != nil {
 		t.Errorf("once the disk has room, the server has written down %+v", held)
 	}
+	if pairs, _ := disk.Pairs(); len(pairs["a.example.com"]) != 1 || pairs["a.example.com"][0].Out != 7 {
+		t.Errorf("without its keys, which a restart would let in again: %+v", pairs)
+	}
 	w.expectLog("quarantine is written down now")
 	if all, _ := disk.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 10}); len(all) != 1 || all[0].At != 7 || all[0].By != "kabs" || all[0].Reason != "somebody broke into it" {
 		t.Errorf("the feed: %+v", all)
@@ -561,7 +564,7 @@ func TestQuarantineOnAFullDisk(t *testing.T) {
 func TestQuarantineOnAFullDiskAnswers(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	pp.srv.UseStore(&fullDisk{Store: NewMemoryStore(), full: true})
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "root", Role: "admin", SHA256: hexSum("admin-token-of-at-least-32-characters"), Expires: "2999-01-01"})
 	for _, x := range []struct {
 		code int

@@ -148,6 +148,14 @@ for (const [hosts, kind, group, more] of [
   }
 }
 const agent = (host) => AGENTS.get(host + DOMAIN);
+// The key that the list of machines has for an agent, and those that it had: hash, since when, and when a quarantine put it out.
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+let made = 0; // not by chance(), which decides what happens in the demo
+const newKey = (since) => { let x = ++made * 7919; return { hash: "sha256//" + Array.from({ length: 42 }, () => B64[(x = (x * 1664525 + 1013904223) % 2 ** 32) >>> 26]).join("") + "A=", since }; };
+// newerOf is the key that the list had for an agent until the one that it has now came back, which a quarantine had put out.
+const newerOf = (a) => { const n = a.key?.out && a.keys.find((k) => !k.out && k.gone === a.key.since); return n ? { key: n.hash, until: n.gone } : undefined; };
+const brief = (k) => k.hash.slice(0, 16) + "…";
+for (const a of AGENTS.values()) a.keys = [(a.key = newKey(START - 104 * DAY + 9 * HOUR))];
 for (const [name, g] of Object.entries(GROUPS)) Object.assign(g, { name, members: [...AGENTS.values()].filter((a) => a.group === name).map((a) => a.name) });
 const groupOf = (a) => (a.edited ? { ...GROUPS[a.group], ...a.edited } : GROUPS[a.group]); // as its own config has it
 let primary = agent("db01"); // of the databases
@@ -1500,7 +1508,7 @@ function agentInfo(a) {
     name: a.name, connected: a.connected, connected_since: a.connected ? a.came : undefined, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), lease_jobs: leased.length ? leased : undefined, next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
     running: running ? { ...full(running), agent: undefined } : undefined, last: last && short(last), last_change: change && short(change), nothing_to_do: idle && idle !== change ? short(idle) : undefined, last_out: a.lastOut, down_since: down ? said.rebooting : undefined, lost_since: away && !down ? a.went : undefined,
     said_at: !a.connected ? said?.at : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot ? { ...said.reboot, window: a.window } : undefined, lease: said?.lease ? (({ run, held, since, waits }) => ({ run, held, since, waits }))(said.lease) : undefined, paused, quarantined,
-    no_key: a.keyless || undefined, refused: a.keyless && !a.down && !a.cut && !a.quarantined && !server.away ? { name: a.name, from: "192.0.2.22", why: NO_KEY, at: now() - ((now() - a.went) % 30_000), times: Math.min(120, 1 + Math.floor((now() - a.went) / 30_000)) } : undefined,
+    key: a.key && { hash: a.key.hash, since: a.key.since, out: a.key.out, before: !!a.quarantined && a.key === a.before || undefined, newer: newerOf(a) }, no_key: a.keyless || undefined, refused: a.keyless && !a.down && !a.cut && !a.quarantined && !server.away ? { name: a.name, from: "192.0.2.22", why: NO_KEY, at: now() - ((now() - a.went) % 30_000), times: Math.min(120, 1 + Math.floor((now() - a.went) / 30_000)) } : undefined,
   };
 }
 // What the members of a group say of it, if they don't agree. One that is quarantined counts for nothing.
@@ -1706,8 +1714,29 @@ const hold = (word, begin, text) => (body, name) => {
   a[word] = begin ? { at: now(), by: YOU, reason, until } : undefined;
   note({ kind: "person", text: text + untilT(until), by: YOU, reason, agent: name });
   wait();
-  if (word === "quarantined") begin ? drops(a, "disconnected: quarantined") : tries(a);
+  if (word === "quarantined") {
+    a.before = a.key?.out ? undefined : a.key;
+    for (const k of a.keys) k.out ||= now();
+    drops(a, "disconnected: quarantined");
+  }
   return { [word]: begin };
+};
+// endQuarantine lets in the key that the list has now, and none that the agent had before, unless the person says that nobody else can have it.
+const endQuarantine = (body, name) => {
+  const a = known(name), reason = reasonOf(body), k = a.key, since = k && `${brief(k)}, since ${when(k.since)}`;
+  if (!a.quarantined) throw conflict("it isn't quarantined");
+  if (body.key && body.key !== (k?.hash || "none")) throw conflict(`the list of machines has ${!k ? "no key for it any more" : (body.key === "none" ? "a key for it now: " : "another key for it now than the one that you were shown: ") + since}. Look again`);
+  const newer = newerOf(a);
+  if (newer && !(body.same_key && k === a.before)) throw conflict(`the list of machines has an old key for ${name} again, ${since}. Until ${when(newer.until)} it had ${brief({ hash: newer.key })}: put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one`);
+  if (k?.out && k !== a.before) throw conflict(`the list of machines has an old key for ${name}, ${since}. It stays out. If the machine is gone for good, take its line out. Else the machine needs another key, and its new line has to be in the list. The guide has the steps, under "Somebody has broken into a machine"`);
+  if (body.same_key && !k?.out) throw conflict(`the list of machines ${k ? "has another key for it than before the quarantine: " + since : "has no key for it"}. So it can't be ended with the same key`);
+  if (k?.out && !body.same_key) throw conflict(`the list of machines still has the key that ${name} had before the quarantine: ${since}. Whoever may have taken it would be let in again. The machine needs another key first, and its new line has to be in the list. The guide has the steps, under "Somebody has broken into a machine"`);
+  a.quarantined = a.before = undefined;
+  if (k) k.out = undefined;
+  note({ kind: "person", text: "ended the agent's quarantine: " + (!k ? "the list of machines has no key for it, and those that it had stay out" : body.same_key ? "it keeps its key, " + brief(k) : `its key is ${brief(k)}, and those that it had before stay out`), by: YOU, reason, agent: name });
+  wait();
+  tries(a);
+  return { quarantined: false, key: k?.hash, since: k?.since, no_key: !k || undefined };
 };
 // withStart is a change to one start of a schedule, which the request names. what does it, and gives the entry's text.
 const withStart = (what) => (body, name) => {
@@ -1739,7 +1768,7 @@ const DOES = {
   "POST /agents/{agent}/pause": ["operator", hold("paused", true, "paused the agent")],
   "POST /agents/{agent}/resume": ["operator", hold("paused", false, "resumed the agent")],
   "POST /agents/{agent}/quarantine": ["admin", hold("quarantined", true, "quarantined the agent")],
-  "POST /agents/{agent}/quarantine/end": ["admin", hold("quarantined", false, "ended the agent's quarantine")],
+  "POST /agents/{agent}/quarantine/end": ["admin", endQuarantine],
   "POST /schedules/{name}/pause": ["operator", (body, name) => {
     const reason = reasonOf(body), until = untilOf(body), st = stateOf(schedule(name).name);
     if (st.paused) throw already("paused", st.paused);
@@ -2011,7 +2040,11 @@ const CONTROLS = {
       act() {
         const a = agent("ldap02");
         a.keyless = !a.keyless;
-        note({ kind: "person", by: "root on the server", agent: a.name, text: a.keyless ? "took the agent's key, sha256//Vw0mXe3h…, out of the list of machines" : "gave the agent its key in the list of machines, sha256//q7RkUz5b…" });
+        const was = a.key;
+        if (was) was.gone = now();
+        a.key = a.keyless ? undefined : newKey(now());
+        if (a.key) a.keys.push(a.key);
+        note({ kind: "person", by: "root on the server", agent: a.name, text: a.keyless ? `took the agent's key, ${brief(was)}, out of the list of machines` : `gave the agent its key in the list of machines, ${brief(a.key)}` });
         if (a.keyless) drops(a, `disconnected: ${a.name}: ${NO_KEY}`);
         else tries(a);
         return pageOf("ldap02") + "?tab=connection";

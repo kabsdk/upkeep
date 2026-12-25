@@ -2603,7 +2603,7 @@ What the CA said, "this key is app01's", that list can say itself.
 - **No time with both ways.** Whoever comes from 0.1.0 changes all machines in one go. The new programs name each old setting and say what takes its place. With both, an attacker would choose the older one, and nobody would know when the last machine has changed.
 - **What is worse than with the CA:**
   - A stolen key that nobody notices works until somebody replaces it, and not for a year at most.
-  - An old list that is put back lets an old key in again. A CRL had a number.
+  - An old list that is put back lets an old key in again, unless a quarantine put that one out ([decision 83](#83-the-server-remembers-which-keys-were-put-out)). A CRL had a number.
   - Another key of the server's needs a new line on every agent. A second `server` line, of a key that is kept elsewhere, is the way out.
   - A member that was rebuilt needs its new line on the others.
   - Whoever deploys has to check what a machine prints, or a line could have another machine's name.
@@ -2619,3 +2619,22 @@ What the CA said, "this key is app01's", that list can say itself.
   - The machines' SSH host keys. A hole in Upkeep would then cost the machine's SSH identity too, and copied machines often share theirs.
   - SSH or WireGuard below gRPC. It is the same list of keys and one more thing to run, and the lease messages would need their signature all the same.
   - Keys in a TPM. A copied disk would be worth nothing, but many virtual machines have none. It can come later, and no line would change.
+
+### 83. The server remembers which keys were put out
+
+25 December 2026, the owner, as part of the design without certificates.
+
+With the list alone, a key was out only for as long as its line was. A quarantine that ended before the line had changed, or an old copy of the file, let it in again, and nobody was told. So the order of the steps after a break-in mattered most when people have the least time to think of it.
+
+- **A quarantine puts out every key that the agent's name has had,** and its end lets in one at most: the one that the list has at that moment. The server reads the list for that and shows the beginning of the key and since when it is there. If the list has changed since the page showed it, the end is refused.
+- **Of the keys from before, only the one that the list had when the quarantine began can come back,** and only if a person says that nobody else can have it. That is for a false alarm. Once the quarantine has ended without that key, the machine needs another one, as nobody can say any more what the key went through. The refusal doesn't name that way, only the right one: another key. Whoever is in a hurry does what the message says.
+- **All other keys of that name are refused for good,** also in an old list. The server says so in its log, on the page, and to root at `add` and `check-config`. If the old line took the place of one that counts, they say to put that one back: another key would be the third, and the old list would come again. If the agent had left the list before, they say to take the line out.
+- **A machine that has left the list can be quarantined,** if the server has had a key for it. Somebody may notice later that it was broken into, and its line may come back with an old file.
+- **Each line that comes, goes or changes is in the log and in Activity,** by root on the server, as nobody else can write the file. Whoever adds a machine unseen is seen. The server compares with what it noted, so what changed while it was off is there too, but for lines without a key.
+- **It is all in the server's database,** in a table that an older version doesn't know: it would let the old keys in. So the database has format 2, and an older server doesn't start with it. A restore keeps the keys of both databases, and one that is out in either stays out.
+- **Only the server knows it.** An agent goes by its own list, read when it starts. Lease messages come only through the server, which passes on nothing of whom it refuses.
+- **Not known:** which keys a name had before the server first noted them, or in a database that was lost.
+- **Rejected:**
+  - A number in the list that may only go up, as a CRL has. Whoever writes the file by hand or by a tool would have to keep it, and one mistake puts out everybody.
+  - Refusing every key that ever left the list. A line that was taken out by mistake, or a file that was put back after a slip, would need a new key on the machine.
+  - Keeping it on the agents too. They would need it from the server, which they don't believe about each other's keys.

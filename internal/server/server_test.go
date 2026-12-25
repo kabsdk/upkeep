@@ -126,6 +126,12 @@ func listed(s *Server, agents ...string) *Server {
 	return s
 }
 
+// begins has a server that isn't started know what nobody has decided yet, and note the keys in its list.
+func (w *world) begins() {
+	w.srv.held, w.srv.pairs = map[string]Held{}, map[string][]Pair{}
+	w.srv.takePairs(w.srv.list.Load())
+}
+
 func (w *world) path(name string) string { return filepath.Join(w.dir, name) }
 
 // files checks the world's files as the server checks its own: they are the test's user's, and so is the key.
@@ -186,6 +192,17 @@ func (w *world) start() {
 			w.t.Errorf("Serve: %v", err)
 		}
 	})
+	deadline := time.Now().Add(10 * time.Second)
+	for up := false; !up; time.Sleep(time.Millisecond) { // it has noted who is in its first list
+		if time.Now().After(deadline) {
+			w.t.Fatal("the server doesn't start")
+		}
+		srv.listing.Lock()
+		srv.mu.Lock()
+		up = srv.pairs != nil
+		srv.mu.Unlock()
+		srv.listing.Unlock()
+	}
 }
 
 // dial opens a stream with a key, or none if it is nil, on a connection of its own.

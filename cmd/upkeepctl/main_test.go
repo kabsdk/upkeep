@@ -373,8 +373,12 @@ func TestSchedules(t *testing.T) {
 			}
 			io.WriteString(w, `{"what":["changed lb: days tue → tue,thu"],"warnings":[]}`)
 		case "POST /api/v1/schedules/lb/resume-anyway", "POST /api/v1/agents/a.example.com/pause", "POST /api/v1/agents/a.example.com/resume",
-			"POST /api/v1/agents/a.example.com/quarantine", "POST /api/v1/agents/a.example.com/quarantine/end":
+			"POST /api/v1/agents/a.example.com/quarantine", "POST /api/v1/agents/old.example.com/quarantine/end":
 			io.WriteString(w, `{}`)
+		case "POST /api/v1/agents/a.example.com/quarantine/end":
+			io.WriteString(w, `{"quarantined":false,"key":"`+(keys.Hash{}).String()+`","since":946692000000}`)
+		case "POST /api/v1/agents/b.example.com/quarantine/end":
+			io.WriteString(w, `{"quarantined":false,"no_key":true}`)
 		default:
 			w.WriteHeader(404)
 			io.WriteString(w, `{"error":"no such thing"}`)
@@ -519,9 +523,22 @@ func TestSchedules(t *testing.T) {
 	if out := do(0, "agent", "quarantine", "a.example.com", "--reason", "its key"); !strings.Contains(out, "the server refuses a.example.com until an admin") {
 		t.Errorf("quarantine printed %q", out)
 	}
-	do(0, "agent", "quarantine", "a.example.com", "--end", "--reason", "it was not")
+	for _, x := range [][2]string{{"a", " may connect again, with the key " + (keys.Hash{}).Short() + ", which the list of machines has had since " + at + "; those that it had before stay out. sudo upkeep key prints on that machine the one that it really has\n"},
+		{"a --same-key", " may connect again, and keeps its key, " + (keys.Hash{}).Short() + "\n"}, {"old", " may connect again\n"},
+		{"b", " has ended, and the list of machines has no key for it, so nobody can connect as it; the keys that it had stay out\n"}} {
+		agent, same, _ := strings.Cut(x[0], " ")
+		args := []string{"agent", "quarantine", agent + ".example.com", "--end", "--reason", "it was not"}
+		if same != "" {
+			args = append(args, same)
+		}
+		if out := do(0, args...); !strings.HasSuffix(out, agent+".example.com"+x[1]) {
+			t.Errorf("%v printed %q", args, out)
+		}
+	}
 	want = []string{`POST /api/v1/agents/a.example.com/pause {"reason":"a new disk"}`, `POST /api/v1/agents/a.example.com/resume {"reason":"it is in"}`,
-		`POST /api/v1/agents/a.example.com/quarantine {"reason":"its key"}`, `POST /api/v1/agents/a.example.com/quarantine/end {"reason":"it was not"}`}
+		`POST /api/v1/agents/a.example.com/quarantine {"reason":"its key"}`, `POST /api/v1/agents/a.example.com/quarantine/end {"reason":"it was not"}`,
+		`POST /api/v1/agents/a.example.com/quarantine/end {"reason":"it was not","same_key":true}`, `POST /api/v1/agents/old.example.com/quarantine/end {"reason":"it was not"}`,
+		`POST /api/v1/agents/b.example.com/quarantine/end {"reason":"it was not"}`}
 	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
 		t.Errorf("asked\n%s\nnot\n%s", strings.Join(asked, "\n"), strings.Join(want, "\n"))
 	}
@@ -753,6 +770,14 @@ func TestAgentsOfJob(t *testing.T) {
 		{`"status":"online","next":[{"schedule":"p","job":"patch","off":"paused"}]`, "online; never ran; never succeeded; next: none while schedule p is paused"},
 		{`"status":"online","next":[{"schedule":"p","job":"patch","off":"agent quarantined"}]`, "online; never ran; never succeeded; next: none while the agent is quarantined"},
 		{`"status":"runs unknown","runs_unknown":"the disk"`, "runs unknown (the disk); not scheduled"},
+		{`"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"x"},"key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000,"before":true}`, "quarantined by eve since " + at + ": x; the list of machines still has the key from before that, " + (keys.Hash{}).Short() + " since " + at + "; never ran; never succeeded; not scheduled"},
+		{`"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"x"},"key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000001,"out":946692000001,"before":true}`, "quarantined by eve since " + at + ": x; the list of machines has " + (keys.Hash{}).Short() + " since " + at + ", which counts as the key from before that; never ran; never succeeded; not scheduled"},
+		{`"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"x"},"key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000}`, "quarantined by eve since " + at + ": x; the list of machines has another key for it, " + (keys.Hash{}).Short() + " since " + at + "; never ran; never succeeded; not scheduled"},
+		{`"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"x"},"key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000}`, "quarantined by eve since " + at + ": x; the list of machines has an old key for it, " + (keys.Hash{}).Short() + " since " + at + ", which stays out; never ran; never succeeded; not scheduled"},
+		{`"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"x"},"key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000,"newer":{"key":"` + (keys.Hash{1}).String() + `","until":946692000000}}`, "quarantined by eve since " + at + ": x; the list of machines has an old key for it again, " + (keys.Hash{}).Short() + " since " + at + ": put the line with " + (keys.Hash{1}).Short() + " back, which sudo upkeep key prints on that machine; never ran; never succeeded; not scheduled"},
+		{`"status":"lost","key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000,"newer":{"key":"` + (keys.Hash{1}).String() + `","until":946692000000}}`, "lost; the list of machines has an old key for it again that a quarantine put out, " + (keys.Hash{}).Short() + " since " + at + ": put the line with " + (keys.Hash{1}).Short() + " back, which sudo upkeep key prints on that machine; never ran; never succeeded; not scheduled"},
+		{`"status":"lost","key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000},"refused":{"name":"a.example.com","from":"192.0.2.7","why":"a quarantine put its key out","at":946692000000,"times":2}`, "lost; a quarantine put its key out, " + (keys.Hash{}).Short() + ". It needs another one, or its line has to go; somebody with its name was refused at " + at + ", from 192.0.2.7; never ran; never succeeded; not scheduled"},
+		{`"status":"online","key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000}`, "online; never ran; never succeeded; not scheduled"},
 	} {
 		answer = `{"job":"patch","agents":[{"name":"a.example.com",` + c.agent + `}]}`
 		if code, out, more := do("agents", "--job", "patch"); code != 0 || asked != "/api/v1/agents?job=patch" || out != fmt.Sprintf("%-40s %s\n", "a.example.com", c.want) || more != "" {
@@ -770,8 +795,10 @@ func TestAgentsOfJob(t *testing.T) {
 			`"refused":[{"name":"b.example.com","from":"192.0.2.7","why":"it isn't in the list of machines","at":946692000000,"times":3},{"from":"192.0.2.8","why":"it doesn't take this server's key","at":946692000000,"times":1}]}`,
 			fmt.Sprintf("%-40s %s\n", "a.example.com", "online"),
 			"the Upkeep server can't use its list of machines, so it goes on with the one that it had, until it restarts: it is empty\n" +
-				"in the server's list of machines, line 3: a line has 3 parts\nin the server's list of machines, line 4: x\n" +
+				"the server's list of machines: line 3: a line has 3 parts\nthe server's list of machines: line 4: x\n" +
 				"the server refused b.example.com at " + at + ", from 192.0.2.7: it isn't in the list of machines\nsomebody at 192.0.2.8 refused the server at " + at + ": it doesn't take this server's key\n"},
+		{`{"agents":[],"also_quarantined":[{"name":"gone.example.com","at":946692000000,"by":"eve","reason":"it is sold"}]}`, "",
+			"gone.example.com is quarantined too, and isn't in the server's list of machines: by eve since " + at + ": it is sold\n"},
 		{`{"agents":[],"list_problem":"it isn't there"}`, "", "the Upkeep server can't use its list of machines, so no agent can connect: it isn't there\n"},
 		{`{"agents":[{"name":"a.example.com","status":"lost","no_key":true,"refused":{"name":"a.example.com","from":"192.0.2.7","why":"it has no key (none) in the list","at":946692000000,"times":2}}]}`,
 			fmt.Sprintf("%-40s %s\n", "a.example.com", "lost; the server's list of machines has no key for it; somebody with its name was refused at "+at+", from 192.0.2.7"), ""},

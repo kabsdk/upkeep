@@ -77,6 +77,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 41 | One command on an agent's machine | `upkeep` has every command, `check-config` and `certificates` too. `upkeep-agent` goes on working. `upkeep-connect` and `upkeep-metrics`, which nobody types, aren't among the commands any more (decision 80) |
 | 42 | The key and the list | Each machine makes one key, and `/etc/upkeep/machines` says whose keys count: `key` and `add` on both sides, and what `check-config` says about them (decision 81) |
 | 43 | No certificates | The connection and the lease messages go by those keys, `upkeep-connect` has none, and whoever is put out is out on the spot. `upkeep-ca`, the CA and its CRL are gone (decision 82) |
+| 44 | Old keys stay out | The server remembers which keys its agents have had. A quarantine puts them out, and its end shows the one that it lets in. Each change of the list of machines is in Activity (decision 83) |
 
 ## Found on 21 December 2026
 

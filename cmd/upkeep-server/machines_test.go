@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/server"
 	"github.com/kabsdk/upkeep/internal/setup"
 )
@@ -87,7 +89,7 @@ func TestKeyAndAdd(t *testing.T) {
 	}
 	os.Remove(m.ServerKey)
 	if code, out, errs := do("check-config", installed); code != 1 || !strings.HasPrefix(out, installed+": ok\n") ||
-		!strings.HasPrefix(errs, "the server couldn't start again, or would let nobody in:\n  there is no "+m.ServerKey+", and the agents in ") {
+		!strings.HasPrefix(errs, "the server couldn't start again, or would let nobody in:\n  there is no "+m.ServerKey+", and agents may know ") {
 		t.Errorf("check-config without the key: %d, %s%s", code, out, errs)
 	}
 	// The key has one line, whatever is wrong with it: here it is another user's, who alone can read it.
@@ -122,7 +124,14 @@ func TestReread(t *testing.T) {
 	go s.Serve(l)
 	defer s.Close()
 	me := uint32(os.Geteuid())
-	if err := reread(me); err != nil {
+	account0, dir0 := serverAccount, dataDir
+	t.Cleanup(func() { serverAccount, dataDir = account0, dir0 })
+	serverAccount, dataDir = func() (account, bool) { return account{uid: me}, true }, filepath.Join(t.TempDir(), "data")
+	m, err := thisMachine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Reread(); err != nil {
 		t.Error(err)
 	}
 	for _, c := range []struct {
@@ -133,30 +142,106 @@ func TestReread(t *testing.T) {
 		{503, "busy", "503 Service Unavailable"},
 	} {
 		code, body = c.code, c.body
-		if err := reread(me); err == nil || err.Error() != c.says {
+		if err := m.Reread(); err == nil || err.Error() != c.says {
 			t.Errorf("%d: %v", c.code, err)
 		}
 	}
 	asked = 0
-	if err := reread(me + 1); err == nil || err.Error() != "at "+socket+" another program answers" || asked != 0 {
+	if err := askServer(me+1, "POST", server.ListPath, nil); err == nil || err.Error() != "at "+socket+" another program answers" || asked != 0 {
 		t.Errorf("another user's: %v, asked %d times", err, asked)
 	}
 
-	wants, code, body = "GET "+server.GoesByPath, 200, `{"agents":["a.example.com","b\u001b[2J"]}`
-	if names, err := goesBy(me); err != nil || !slices.Equal(names, []string{"a.example.com", "b?[2J"}) {
-		t.Errorf("whose keys it goes by: %q, %v", names, err)
+	wants, code, body = "GET "+server.KnowsPath, 200, `{"agents":["a.example.com","b\u001b[2J"],"now":true,"out":[{"agent":"a.example.com","key":"`+(keys.Hash{}).String()+`","at":5}]}`
+	if is, err := m.Knows(); err != nil || !is.Now || !slices.Equal(is.Agents, []string{"a.example.com", "b?[2J"}) || len(is.Out) != 1 || is.Out[0] != (setup.PutOut{Agent: "a.example.com", At: 5}) {
+		t.Errorf("what it knows: %+v, %v", is, err)
+	}
+	// If it doesn't say, its database does: also while systemd has it as running, as it begins again and again without its key.
+	os.Mkdir(dataDir, 0o700)
+	st, err := server.OpenStore(filepath.Join(dataDir, server.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.SaveKeys(server.KeyNotes{Pairs: map[string][]server.Pair{"c.example.com": {{Since: 1}}}}); err != nil {
+		t.Fatal(err)
+	}
+	database := func(what string) {
+		if is, err := m.Knows(); err != nil || is.Now || !slices.Equal(is.Agents, []string{"c.example.com"}) {
+			t.Errorf("%s: %+v, %v", what, is, err)
+		}
 	}
 	code, body = 404, "404 page not found"
-	if names, err := goesBy(me); err == nil || names != nil {
-		t.Errorf("an older server: %q, %v", names, err)
-	}
+	database("an older server")
 	l.(*net.UnixListener).SetUnlinkOnClose(false)
 	s.Close()
-	if err := reread(me); err != errSilent {
+	if err := m.Reread(); err != errSilent {
 		t.Errorf("a server that has stopped: %v", err)
 	}
+	database("a server that has stopped")
 	os.Remove(socket)
-	if err := reread(me); err != errSilent {
+	if err := m.Reread(); err != errSilent {
 		t.Errorf("no socket: %v", err)
+	}
+	database("no socket")
+	os.Remove(filepath.Join(dataDir, server.DBFile))
+	os.Mkdir(filepath.Join(dataDir, server.DBFile), 0o700)
+	if is, err := m.Knows(); err == nil || len(is.Agents) > 0 || !strings.Contains(err.Error(), "The Upkeep server can't be asked either: it doesn't answer") {
+		t.Errorf("when nobody can tell: %+v, %v", is, err)
+	}
+}
+
+// While the server doesn't run, its database says who was in the last list that it could use.
+func TestLastKnown(t *testing.T) {
+	old := dataDir
+	t.Cleanup(func() { dataDir = old })
+	dataDir = filepath.Join(t.TempDir(), "data")
+	names := func() ([]string, error) { is, err := lastKnown(); return is.Agents, err }
+	if names, err := names(); len(names) != 0 || err != nil {
+		t.Errorf("a server that never ran: %q, %v", names, err)
+	}
+	os.Mkdir(dataDir, 0o700)
+	if names, err := names(); len(names) != 0 || err != nil {
+		t.Errorf("without a database: %q, %v", names, err)
+	}
+	db := filepath.Join(dataDir, server.DBFile)
+	st, err := server.OpenStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveKeys(server.KeyNotes{Pairs: map[string][]server.Pair{"b.example.com": {{Since: 1, Gone: 2}, {Key: [32]byte{1}, Since: 2}}, "a\x1b[2J": {{Since: 1}}, "c.example.com": {{Since: 1, Gone: 2}}}}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a\x1b[2J", "b.example.com"}
+	if names, err := names(); err != nil || !slices.Equal(names, want) { // a server may be starting
+		t.Errorf("while something has the database open: %q, %v", names, err)
+	}
+	// Keys that are out are for whoever looks at the file, but those of an agent that is quarantined: the server refuses it anyway.
+	q := server.Held{Quarantined: &server.Action{At: 5, By: "x", Reason: "y"}}
+	if err := errors.Join(st.SaveHeld("b.example.com", server.Held{Paused: &server.Pause{Action: *q.Quarantined}}, server.Pair{Key: [32]byte{2}, Since: 1, Gone: 2, Out: 5}),
+		st.SaveHeld("c.example.com", q, server.Pair{Key: [32]byte{2}, Since: 1, Out: 5})); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	want = append(want, "c.example.com")
+	if names, err := names(); err != nil || !slices.Equal(names, want) {
+		t.Errorf("it gives %q, %v", names, err)
+	}
+	if is, _ := lastKnown(); is.Now || len(is.Out) != 1 || is.Out[0].Agent != "b.example.com" || is.Out[0].Key != [32]byte{2} || is.Out[0].At != 5 || *is.Out[0].Newer != (setup.Newer{Key: [32]byte{1}}) {
+		t.Errorf("the keys that are out: %+v", is)
+	}
+	if files, _ := os.ReadDir(dataDir); len(files) != 1 {
+		t.Errorf("it left %v", files)
+	}
+	os.WriteFile(db, []byte("no database at all, but long enough to be read as the header of one, which it has to have to be one........................"), 0o600)
+	if names, err := names(); names != nil || err == nil {
+		t.Errorf("a broken database: %q, %v", names, err)
+	}
+	os.Remove(db)
+	os.Mkdir(db, 0o700)
+	if names, err := names(); names != nil || err == nil {
+		t.Errorf("something else in its place: %q, %v", names, err)
+	}
+	if _, err := io.WriteString(new(short), strings.Repeat("x", 16<<20+1)); err == nil {
+		t.Error("it takes whatever that user says, however much")
 	}
 }

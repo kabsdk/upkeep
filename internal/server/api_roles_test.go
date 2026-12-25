@@ -66,7 +66,7 @@ func rolesPeople(t *testing.T) *people {
 		Token{Name: "chief", Role: "admin", SHA256: hexSum("admin-token-of-at-least-32-characters"), Expires: "2999-01-01"},
 		Token{Name: "eye", Role: "viewer", SHA256: hexSum("viewer-token-of-at-least-32-characters"), Expires: "2999-01-01"},
 		Token{Name: "old", Role: "admin", SHA256: hexSum("old-token-of-at-least-32-characters"), Expires: "2001-01-01"})
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	return pp
 }
 

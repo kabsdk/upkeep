@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,8 +20,17 @@ import (
 	"unicode"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/machines"
 	"github.com/kabsdk/upkeep/internal/server"
 )
+
+// lastKeys is what root runs as the server's user to hear of the agents' keys, as the database has them. It is for nobody else.
+const lastKeys = "last-keys"
+
+// lastKeysWithin is a variable for its test.
+var lastKeysWithin = 30 * time.Second
+
+const notInIt = "/etc/upkeep/server.key and " + machines.Path + " aren't in it, and without them no agent can connect: keep copies of them too."
 
 // backup writes a copy of the server's database to file, or to stdout for -.
 func backup(file string, stdout, stderr io.Writer) int {
@@ -30,7 +40,7 @@ func backup(file string, stdout, stderr io.Writer) int {
 	case err != nil:
 	case file == "-":
 		if what, err = as.do("backup", "-", nil, stdout, stderr); err == nil && what != "" {
-			fmt.Fprintln(stderr, "It has", what+".")
+			fmt.Fprintln(stderr, "It has", what+". "+notInIt)
 		}
 	default:
 		instead := "(umask 077; sudo upkeep-server backup - > " + file + ")"
@@ -39,7 +49,7 @@ func backup(file string, stdout, stderr io.Writer) int {
 		}
 		if err == nil {
 			if what != "" {
-				fmt.Fprintln(stdout, "It has", what+".")
+				fmt.Fprintln(stdout, "It has", what+". "+notInIt)
 			}
 			fmt.Fprintln(stdout, "The copy is", file+".")
 		}
@@ -175,6 +185,13 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 	if as.drop {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
+		wait := time.Minute   // for what is still in the pipes, and not for whoever holds one open
+		if what == lastKeys { // another process of that user could hold up check-config, key and add for ever
+			var end context.CancelFunc
+			ctx, end = context.WithTimeout(ctx, lastKeysWithin)
+			defer end()
+			wait = time.Second
+		}
 		c := exec.CommandContext(ctx, "/proc/self/exe", what, file)
 		c.Args[0], c.Dir, c.Env = "upkeep-server", "/", []string{}
 		if tz, ok := os.LookupEnv("TZ"); ok {
@@ -186,17 +203,28 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 		says := &lines{w: stderr} // what that user says may have come from a database that somebody changed
 		defer says.end()
 		c.Stdout, c.Stderr = out, says
-		if what == "restore" { // else it is the copy itself
+		if what != "backup" { // that is the copy itself
 			does := &lines{w: out}
 			defer does.end()
 			c.Stdout = does
 		}
 		c.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: as.uid, Gid: as.gid}, Setsid: true}
-		c.WaitDelay = time.Minute // for what is still in the pipes, and not for whoever holds one open
-		return "", c.Run()
+		c.WaitDelay = wait
+		err := c.Run()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("the database's user doesn't answer within %v", lastKeysWithin)
+		}
+		return "", err
 	}
-	if what == "backup" {
+	switch what {
+	case "backup":
 		return server.Backup(dataDir, out)
+	case lastKeys:
+		is, err := server.LastKnown(dataDir)
+		if err != nil {
+			return "", err
+		}
+		return "", json.NewEncoder(out).Encode(is)
 	}
 	did, err := server.Restore(dataDir, in)
 	if err != nil {

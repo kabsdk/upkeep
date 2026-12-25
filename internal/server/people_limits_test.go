@@ -134,7 +134,7 @@ func TestPlacesOfOneCaller(t *testing.T) {
 // so many of everybody. What is over that isn't done, and nobody else has less for it.
 func TestChangesOfOneCaller(t *testing.T) {
 	pp := newPeople(t, "a.example.com", "b.example.com")
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "other", Role: "operator", SHA256: hexSum("another-token-of-at-least-32-characters"), Expires: "2999-01-01"})
 	const one, other = "op-token-of-at-least-32-characters", "another-token-of-at-least-32-characters"
 	post := func(token, path string) int {

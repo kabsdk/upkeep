@@ -457,7 +457,7 @@ func TestTimeThatAPersonGives(t *testing.T) {
 // The same on the API, for a schedule and for an agent: what it answers, what the answers of others say then, and what comes under Coming up.
 func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 	pp := aheadOf(t, time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), 60, "a.example.com", "b.example.com") // a Friday
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	pp.scheduled(Schedule{Name: "n", Job: "patch", Targets: []string{"a.example.com", "b.example.com"}, At: "02:00"}, Schedule{Name: "m", Job: "patch", Targets: []string{"a.example.com"}, At: "02:30"})
 	pp.srv.sched.mu.Lock()
 	pp.srv.sched.zone = "UTC"
@@ -615,7 +615,7 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 func TestQuarantineHasNoEnd(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "root", Role: "admin", SHA256: hexSum("admin-token-of-at-least-32-characters"), Expires: "2999-01-01"})
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	req, _ := http.NewRequest("POST", pp.base+"/api/v1/agents/a.example.com/quarantine", strings.NewReader(`{"reason":"x","until":"2998-01-01 00:00"}`))
 	req.Header.Set("Authorization", "Bearer admin-token-of-at-least-32-characters")
 	resp, err := pp.c.Do(req)
@@ -946,7 +946,7 @@ func TestSkipAfterAPause(t *testing.T) {
 // chosen runs of its days alone.
 func TestComingChosenRuns(t *testing.T) {
 	pp := aheadOf(t, time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), 60, "a.example.com")
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	pp.scheduled(Schedule{Name: "n", Job: "patch", Targets: []string{"a.example.com"}, At: "02:00"}, Schedule{Name: "m", Job: "patch", Targets: []string{"a.example.com"}, At: "12:00"})
 	pp.srv.sched.mu.Lock()
 	for _, sc := range pp.srv.sched.doc.Schedules {
@@ -1286,7 +1286,7 @@ func TestSkipInAnotherZone(t *testing.T) {
 // request left unread.
 func TestEmptyTimesAreRefused(t *testing.T) {
 	pp := aheadOf(t, time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), 60, "a.example.com")
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	pp.scheduled(Schedule{Name: "n", Job: "patch", Targets: []string{"a.example.com"}, At: "02:00"})
 	for path, field := range map[string]string{"/schedules/n/run": "at", "/schedules/n/pause": "until", "/agents/a.example.com/pause": "until"} {
 		for body, says := range map[string]string{

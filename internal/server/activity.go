@@ -97,15 +97,22 @@ CREATE INDEX IF NOT EXISTS msgs_events ON msgs (agent, run, n) WHERE command = 0
 
 // SaveEntry keeps an entry of the feed, and drops the oldest of its kind and agent if those are too many.
 func (st *SQLStore) SaveEntry(e Entry) error {
-	data, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
 	tx, err := st.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := saveEntry(tx, e); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func saveEntry(tx *sql.Tx, e Entry) error {
+	data, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
 	res, err := tx.Exec(`INSERT INTO activity (at, kind, agent, entry) VALUES (?, ?, ?, ?)`, e.At, e.Kind, e.Agent, string(data))
 	if err != nil {
 		return err
@@ -123,7 +130,7 @@ func (st *SQLStore) SaveEntry(e Entry) error {
 	var at, id int64
 	switch err := tx.QueryRow(`SELECT at, id FROM activity WHERE agent = ? AND kind = ? ORDER BY at DESC, id DESC LIMIT 1 OFFSET ?`, e.Agent, e.Kind, most).Scan(&at, &id); err {
 	case sql.ErrNoRows:
-		return tx.Commit()
+		return nil
 	case nil:
 	default:
 		return err
@@ -134,7 +141,7 @@ func (st *SQLStore) SaveEntry(e Entry) error {
 	if _, err := tx.Exec(`INSERT INTO activity_dropped (kind, agent, at) VALUES (?, ?, ?) ON CONFLICT (kind, agent) DO UPDATE SET at = max(at, excluded.at)`, e.Kind, e.Agent, at); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ForgetEntries deletes those from before a time, but not by a clock that is years ahead, as Old.

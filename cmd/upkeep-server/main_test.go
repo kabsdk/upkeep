@@ -331,7 +331,7 @@ func TestDaemonRefuses(t *testing.T) {
 	_, m := newServer(t, "")
 	log := slog.New(slog.DiscardHandler)
 	os.Remove(m.ServerKey)
-	if err := daemon(context.Background(), m, log); err == nil || !strings.HasPrefix(err.Error(), "there is no "+m.ServerKey+", and the agents in "+m.List+" may know this server by the key that it had. Put the copy of that key back: ") {
+	if err := daemon(context.Background(), m, log); err == nil || !strings.HasPrefix(err.Error(), "there is no "+m.ServerKey+", and agents may know this server by the key that it had. Put the copy of that key back: ") {
 		t.Fatal(err)
 	}
 	os.Remove(m.List)
@@ -383,11 +383,12 @@ func TestDaemonRootsSocket(t *testing.T) {
 		}
 		if there {
 			// Only root is heard there, and the test's user usually isn't: then the server ends the connection.
-			err := reread(m.ServerUser)
-			if os.Getuid() == 0 && err != nil || os.Getuid() != 0 && !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.EPIPE) {
+			err := askServer(m.ServerUser, "POST", server.ListPath, &struct{}{})
+			if os.Getuid() == 0 && err != nil || os.Getuid() != 0 && !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.EPIPE) &&
+				!strings.Contains(err.Error(), "server closed idle connection") {
 				t.Errorf("the server was told to read its list: %v", err)
 			}
-		} else if err := reread(m.ServerUser); err != errSilent {
+		} else if err := askServer(m.ServerUser, "POST", server.ListPath, &struct{}{}); err != errSilent {
 			t.Errorf("without a socket: %v", err)
 		}
 		stop()
@@ -505,15 +506,15 @@ func TestBackupCommand(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "upkeep.db")
 	os.WriteFile(file, []byte("yesterday's"), 0o644)
-	if out, _ := do(0, "", "backup", file); !strings.Contains(out, "0 runs of 0 agents, and revision 0 of the schedules.\nThe copy is "+file+".\n") {
+	if out, _ := do(0, "", "backup", file); !strings.Contains(out, "0 runs of 0 agents, and revision 0 of the schedules. /etc/upkeep/server.key and /etc/upkeep/machines aren't in it, and without them no agent can connect: keep copies of them too.\nThe copy is "+file+".\n") {
 		t.Errorf("backup says %q", out)
 	}
 	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("the copy: %v, %v", fi, err)
 	}
 	good, _ := os.ReadFile(file)
-	if out, _ := do(0, "", "backup", "-"); len(out) != len(good) || !strings.HasPrefix(out, "SQLite format 3\x00") {
-		t.Errorf("backup to stdout: %d bytes, want %d", len(out), len(good))
+	if out, says := do(0, "", "backup", "-"); len(out) != len(good) || !strings.HasPrefix(out, "SQLite format 3\x00") || !strings.Contains(says, "aren't in it") {
+		t.Errorf("backup to stdout: %d bytes, want %d, and it says %q", len(out), len(good), says)
 	}
 	if _, says := do(1, "", "restore", file); !strings.Contains(says, "nothing was restored: the Upkeep server runs") {
 		t.Errorf("while it runs: %q", says)

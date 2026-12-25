@@ -142,7 +142,7 @@ func TestCopyHasNoSignIns(t *testing.T) {
 	}
 	slices.Sort(all)
 	// asked has whom the server asked for a run, and people whose each name is, with the provider's ID of them, which opens nothing.
-	want := []string{"activity", "activity_dropped", "agent_configs", "agent_held", "asked", "born", "configs", "facts", "job_facts", "job_passed", "leases", "meta", "msgs", "people", "runs", "schedule_changes", "schedule_runs", "schedule_states"}
+	want := []string{"activity", "activity_dropped", "agent_configs", "agent_held", "agent_keys", "asked", "born", "configs", "facts", "job_facts", "job_passed", "leases", "meta", "msgs", "people", "runs", "schedule_changes", "schedule_runs", "schedule_states"}
 	if !slices.Equal(all, want) {
 		got, _ := json.Marshal(all)
 		t.Errorf("the database has %s: is any of them for signing in?", got)

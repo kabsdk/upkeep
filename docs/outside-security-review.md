@@ -83,7 +83,7 @@ the page shows them as text and never as markup, the audit log says who really d
 that the others go without: many connections, very large or endless runs, a machine that says over and over that it was rebuilt.
 Start at `internal/server/server.go`, `runs.go`, `aside.go`, `facts.go`, `find.go`, `sqlstore.go` and `page/page.js`.
 
-**4b. Nobody connects, or stays connected, whose name and key aren't together in the server's list,** or who is quarantined. A key that was only shown counts for nothing.
+**4b. Nobody connects, or stays connected, whose name and key aren't together in the server's list,** or who is quarantined. A key that was only shown counts for nothing. Nor does one that a quarantine put out, also when an old list is put back, unless an admin said that this one is to count again.
 Start at `internal/server/connection.go`, `internal/server/list.go` and `internal/machines/`.
 
 **5. Nobody changes anything without the right role.** Every endpoint checks it. The server checks the second factor, not the
@@ -120,7 +120,7 @@ You needn't report these. If you think that one of them is a mistake, say so onc
 - There is one server and no high availability. While it is down, nothing new starts.
 - Whoever takes over the server can start the configured jobs at a bad moment, reads all output, and can let nothing run.
 - Root on one member of a group can keep the whole group from getting the lease, until it is out of the group.
-- A stolen key works until somebody replaces it: no key ends by itself. And a copy of an old list lets an old key in again.
+- A stolen key works until somebody replaces it: no key ends by itself. And a copy of an old list lets an old key in again, if no quarantine put that one out.
 - Whoever has the server's key, and can answer at its address, is the server for the agents.
 - Whoever has the same address as some agents, as behind NAT, can keep those from connecting with many handshakes that they don't finish: one address has a quarter of the places for such.
 - A script that prints a password has put it on the server for a year.

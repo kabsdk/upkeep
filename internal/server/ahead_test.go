@@ -149,7 +149,7 @@ func TestNow(t *testing.T) {
 	pp := newPeople(t, listed...)
 	pp.wait(time.UnixMilli(at).Sub(pp.clock()))
 	pp.scheduled(Schedule{Name: "now", Job: "patch", Targets: targets, At: "02:00"}, Schedule{Name: "none", Job: "patch", Targets: []string{"group:gone"}, At: "02:00"})
-	pp.srv.zone, pp.srv.held = "UTC", map[string]Held{}
+	pp.srv.zone, pp.srv.held, pp.srv.pairs = "UTC", map[string]Held{}, map[string][]Pair{}
 	for _, c := range cases {
 		a := c.name + ".example.com"
 		cfg := &AgentConfig{TimeZone: "UTC", BootTimeout: Duration(10 * time.Minute), Jobs: []JobInfo{{Name: "patch", Remote: true, Lease: true}}}

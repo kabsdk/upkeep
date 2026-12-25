@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/machines"
 	"modernc.org/sqlite"
@@ -242,6 +243,8 @@ type decided struct {
 	noFreezes bool // whether it may have had others
 	states    map[string]*schedState
 	people    map[string]string // name → the provider's ID of the person
+	pairs     map[string][]Pair // the keys that each agent had had
+	noPairs   bool              // whether they may have had others
 	guessed   map[string]bool   // agents whose row says nothing that this version understands: held has them as quarantined
 	unknown   string            // why it doesn't say who is quarantined or paused, or not of everybody; or ""
 	odd       []string          // what else it doesn't say: a sentence each
@@ -273,7 +276,7 @@ func freezesIn(db *sql.DB, revision int64) (freezes []Freeze, err error) {
 // readDecided reads it after unused, and before the file is moved: each table by itself, and each row, so that one that can't be read
 // costs no other. An older server's database may have none of it.
 func readDecided(path string, now time.Time) decided {
-	d := decided{held: map[string]Held{}, states: map[string]*schedState{}, people: map[string]string{}, guessed: map[string]bool{}}
+	d := decided{held: map[string]Held{}, states: map[string]*schedState{}, people: map[string]string{}, guessed: map[string]bool{}, pairs: map[string][]Pair{}}
 	why := func(err error) string { return " (" + asText(err.Error()) + ")" }
 	db, err := open(path, url.Values{"_pragma": {"busy_timeout(2000)"}, "mode": {"rw"}})
 	if err == nil {
@@ -293,7 +296,7 @@ func readDecided(path string, now time.Time) decided {
 			if err != nil { // it held the agent back somehow
 				h.Quarantined = &Action{At: now.UnixMilli(), By: RestoredBy, Reason: cut("what the database that was replaced has of it can't be "+
 					"understood"+why(err)+", and it may have been quarantined there", link.MaxReason)}
-				d.guessed[agent] = true
+				d.guessed[agent], h.Before = true, ""
 				d.odd = append(d.odd, fmt.Sprintf("What the database that was here has of %s can't be understood%s. It may have been quarantined, so it is now: "+
 					"see why, and end that if it can be.", asText(agent), why(err)))
 			}
@@ -301,6 +304,29 @@ func readDecided(path string, now time.Time) decided {
 		})
 		if err != nil {
 			d.unknown = "the database that was here can't be read to its end" + why(err)
+		}
+	}
+	var format string
+	if tables["meta"] {
+		db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format) // what it can't say is said below
+	}
+	d.noPairs = !tables["agent_keys"]
+	if d.noPairs && format != olderFormat {
+		d.odd = append(d.odd, "Which keys a quarantine had put out isn't in the database that was here: see that no old line is in "+machines.Path+".")
+	}
+	if tables["agent_keys"] {
+		err := readPairs(db, func(agent string, p Pair, err error) error {
+			if err == nil {
+				d.pairs[agent] = append(d.pairs[agent], p)
+			} else {
+				d.noPairs = true
+				d.odd = append(d.odd, "In the database that was here, "+asText(err.Error())+". If a quarantine had put it out, that isn't known any more: see that no old line is in "+machines.Path+".")
+			}
+			return nil
+		})
+		if err != nil {
+			d.noPairs = true
+			d.odd = append(d.odd, "Which keys a quarantine had put out in the database that was here can't be read to its end"+why(err)+": see that no old line is in "+machines.Path+".")
 		}
 	}
 	if tables["schedule_changes"] {
@@ -374,6 +400,57 @@ func (st *SQLStore) keepPeople(people map[string]string) error {
 	return tx.Commit()
 }
 
+// keyIn is whether an agent's pairs have a key that counts, or that is out. key is as Held.Before has it.
+func keyIn(pairs []Pair, key string) (in, out bool) {
+	i := slices.IndexFunc(pairs, func(p Pair) bool { return p.Key.String() == key })
+	return i >= 0 && pairs[i].Out == 0, i >= 0 && pairs[i].Out != 0
+}
+
+// keepPairs has the copy know the keys too that the agents had had by the database that is replaced, whose word counts, as it is the newer
+// one. But a key that either has put out stays out: again are those of the copy alone, unless the
+// agent is quarantined, which says more. A key that both have in the list has been there since the earlier time: the newer one may have begun anew.
+func (st *SQLStore) keepPairs(held map[string]Held, has map[string][]Pair, was decided, now int64) (again []string, err error) {
+	all := map[string][]Pair{}
+	for _, a := range slices.Sorted(maps.Keys(was.pairs)) {
+		is, gone := slices.Clone(has[a]), now
+		if i := slices.IndexFunc(was.pairs[a], func(p Pair) bool { return p.Gone == 0 }); i >= 0 {
+			gone = was.pairs[a][i].Since // that one took the place of what the copy has
+		}
+		for i := range is {
+			if is[i].Gone == 0 && find(was.pairs[a], is[i].Key) < 0 {
+				is[i].Gone = max(gone, is[i].Since)
+			}
+		}
+		var late []keys.Hash // which the server refuses now, and that one did not
+		for _, p := range was.pairs[a] {
+			i := find(is, p.Key)
+			if i < 0 {
+				is = append(is, p)
+				continue
+			}
+			if out := is[i].Out; p.Out == 0 && out != 0 {
+				p.Out = out
+				if p.Gone == 0 && held[a].Quarantined == nil && was.held[a].Quarantined == nil {
+					late = append(late, p.Key)
+				}
+			} else if q := was.held[a].Quarantined; out != 0 && q != nil && p.Out == q.At {
+				p.Out = out // another quarantine than the one that goes on put it out, so it isn't the key from before: see knowBefore
+			}
+			if p.Gone == 0 && is[i].Gone == 0 {
+				p.Since = min(p.Since, is[i].Since)
+			}
+			is[i] = p
+		}
+		all[a] = is
+		for _, o := range putOutOf(a, is) {
+			if slices.Contains(late, o.Key) {
+				again = append(again, fmt.Sprintf("By the copy, a key of %s is out, and the database that was here didn't say so. The server refuses it now: %s.", a, o.Why(onClock)))
+			}
+		}
+	}
+	return again, st.SaveKeys(KeyNotes{Pairs: all})
+}
+
 // wasBlocked is how the reason of a restore's pause ends if the database that it replaced had the schedule blocked. The block itself
 // isn't carried over: it names a run of the schedule that the copy doesn't have.
 const wasBlocked = " In the database that this one replaced, it was blocked by the failure on "
@@ -414,6 +491,14 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 	}
 
 	if err := st.keepPeople(was.people); err != nil {
+		return err
+	}
+	copied, err := st.Pairs()
+	if err != nil {
+		return err
+	}
+	again, err := st.keepPairs(has, copied, was, now.UnixMilli())
+	if err != nil {
 		return err
 	}
 
@@ -501,12 +586,33 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 	}
 
 	var still []string
-	for _, a := range slices.Sorted(maps.Keys(was.held)) {
+	for _, a := range slices.Sorted(maps.Keys(union(was.held, has))) {
 		h, o := has[a], was.held[a]
-		if o.Quarantined != nil && h.Quarantined == nil {
-			h.Quarantined = o.Quarantined
-			if !was.guessed[a] {
+		if o.Quarantined != nil && (h.Quarantined == nil || !was.guessed[a]) { // the newer one's word counts
+			if h.Quarantined == nil && !was.guessed[a] {
 				still = append(still, a+" is still quarantined")
+			}
+			// The copy knows better if it is the newer one, or if the other began anew: then a quarantine that has ended put that key out.
+			over := (h.Quarantined == nil || h.Quarantined.At != o.Quarantined.At) && slices.ContainsFunc(copied[a], func(p Pair) bool { return p.Out == o.Quarantined.At })
+			knows := h.Before != "" && h.Quarantined != nil && h.Quarantined.At == o.Quarantined.At // the copy saw it begin, or has it from one that did
+			if knows && o.Before == "" {
+				if o.Before = h.Before; slices.ContainsFunc(was.pairs[a], func(p Pair) bool {
+					return p.Key.String() == o.Before && p.Out != 0 && p.Out != o.Quarantined.At // an earlier one put it out for good
+				}) {
+					o.Before = noKey
+				}
+			}
+			h.Quarantined, h.Before = o.Quarantined, o.Before
+			switch _, out := keyIn(copied[a], h.Before); {
+			case over || out && h.Before != has[a].Before:
+				h.Before = noKey
+			case was.noPairs && !knows:
+				h.Before = "" // the server then puts out the key that it finds, too, as it starts
+			}
+		} else if h.Quarantined != nil {
+			// That quarantine has ended since, unless nobody can say so. Its key may be the one from before only if that end let it in.
+			if in, out := keyIn(was.pairs[a], h.Before); out || !in && was.unknown == "" {
+				h.Before = noKey
 			}
 		}
 		if p := o.Paused.at(now); p.outlasts(h.Paused.at(now)) {
@@ -556,7 +662,7 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 			did.Said = append(did.Said, fmt.Sprintf("The copy has a freeze %s (%s), and the database that was here hadn't: remove it if it isn't meant any more, as no schedule starts anything then.", f, f.Reason))
 		}
 	}
-	did.Said = append(did.Said, was.odd...)
+	did.Said = append(append(did.Said, was.odd...), again...)
 	did.Said = append(did.Said, "Agents that are quarantined now: "+cmpOr(strings.Join(out, ", "), "none")+". Paused: "+
 		cmpOr(strings.Join(paused, ", "), "none")+".")
 	did.Said = append(append(did.Said, blocks...), ends...)
@@ -652,7 +758,7 @@ func look(path, check string) (string, error) {
 	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format); err != nil {
 		return "", fmt.Errorf("it isn't a copy of the Upkeep server's database: %w", err)
 	}
-	if format != dbFormat {
+	if format != dbFormat && format != olderFormat {
 		return "", fmt.Errorf("it is from another version of the Upkeep server: its format is %s, and this one knows only %s. Install the version that made it, or a newer one, and restore it then", short(format), dbFormat)
 	}
 	var runs, agents, revision int64

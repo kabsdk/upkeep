@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -29,8 +30,19 @@ var thisMachine = func() (setup.Machine, error) {
 	}
 	m := setup.Server(installed, a.uid)
 	m.Files = checking()
-	m.Reread = func() error { return reread(a.uid) }
-	m.Goes = func() ([]string, error) { return goesBy(a.uid) }
+	m.Reread = func() error { return askServer(a.uid, http.MethodPost, server.ListPath, &struct{}{}) }
+	m.Knows = func() (is setup.Known, err error) {
+		if err = askServer(a.uid, http.MethodGet, server.KnowsPath, &is); err != nil { // it doesn't run, or is starting, or can't
+			why := err
+			if is, err = lastKnown(); err != nil {
+				err = fmt.Errorf("%w. The Upkeep server can't be asked either: %w", err, why)
+			}
+		}
+		for i := range is.Agents {
+			is.Agents[i] = printable(is.Agents[i])
+		}
+		return is, err
+	}
 	return m, nil
 }
 
@@ -38,22 +50,35 @@ const rereadWithin = 30 * time.Second
 
 var errSilent = errors.New("it doesn't answer. See systemctl status upkeep-server: it may be starting, or can't")
 
-// reread has the server that runs on this machine, as the user uid, read its list of machines now, and waits until it goes by it.
-func reread(uid uint32) error { return askServer(uid, http.MethodPost, server.ListPath, nil) }
-
-// goesBy are the agents whose keys that server goes by now.
-func goesBy(uid uint32) ([]string, error) {
-	var is server.ListGoes
-	if err := askServer(uid, http.MethodGet, server.GoesByPath, &is); err != nil {
-		return nil, err
+// lastKnown is what the server's database has of the keys.
+func lastKnown() (is setup.Known, err error) {
+	as, err := dataOwner()
+	if errors.Is(err, fs.ErrNotExist) {
+		return is, nil
+	} else if err != nil {
+		return is, err
 	}
-	for i, name := range is.Agents { // that user's program says it, and root's terminal gets it
-		is.Agents[i] = printable(name)
+	var out, errs short
+	if _, err := as.do(lastKeys, "-", nil, &out, &errs); err != nil {
+		return is, errors.New(cmp.Or(strings.TrimSpace(errs.said.String()), err.Error()))
 	}
-	return is.Agents, nil
+	return is, json.Unmarshal(out.said.Bytes(), &is)
 }
 
-// askServer asks that server something on the socket that it has for root. The answer goes to is, unless that is nil.
+// mostSaid is more than the server knows of the keys of 10,000 agents.
+const mostSaid = 16 << 20
+
+// short keeps what that user's process says.
+type short struct{ said bytes.Buffer }
+
+func (s *short) Write(p []byte) (int, error) {
+	if s.said.Len()+len(p) > mostSaid {
+		return 0, errors.New("it says too much")
+	}
+	return s.said.Write(p)
+}
+
+// askServer asks the server that runs on this machine, as the user uid, something on the socket that it has for root. The answer goes to is.
 func askServer(uid uint32, method, path string, is any) error {
 	login, err := local.Login("self")
 	if err != nil {
@@ -85,11 +110,9 @@ func askServer(uid uint32, method, path string, is any) error {
 		return errors.Unwrap(err) // without the address that isn't one
 	}
 	defer resp.Body.Close()
-	body := io.LimitReader(resp.Body, 4<<20) // the names of a list of 1 MB
-	if resp.StatusCode == http.StatusOK && is != nil {
+	body := io.LimitReader(resp.Body, mostSaid)
+	if resp.StatusCode == http.StatusOK {
 		return json.NewDecoder(body).Decode(is)
-	} else if resp.StatusCode == http.StatusOK {
-		return nil
 	}
 	var said struct {
 		Error string `json:"error"`
@@ -98,6 +121,7 @@ func askServer(uid uint32, method, path string, is any) error {
 	return errors.New(printable(cmp.Or(said.Error, resp.Status)))
 }
 
+// printable is what that user's program says, as root's terminal may have it.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {

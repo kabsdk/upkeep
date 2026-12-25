@@ -220,6 +220,100 @@ test("what keeps an agent from its work leads to its connection, and a reboot to
   await pg.done();
 });
 
+test("the end of a quarantine shows the key that it lets in, and the one from before needs the person's word", async () => {
+  const pg = await open("#/agents/ci01" + M + "?tab=connection"), row = async () => pg.evaluate(() => [...document.querySelectorAll("dt")].find((x) => x.textContent === "Key")?.nextSibling.textContent);
+  assert.match(await row(), /^sha256\/\/\S{8}… in the server's list of machines since .* 11:00$/);
+  await pg.evaluate(`demo.be("admin"), api("/me").then((me) => { ME = me; return send("POST", "/agents/ci01${M}/quarantine", { reason: "a break-in" }); })`);
+  await pg.clock.runFor(30_000);
+  const ends = async () => { await pg.locator("button", { hasText: "End quarantine" }).first().click(); return pg.locator("#m-body").innerText(); }, no = () => pg.locator("#m-err").innerText();
+  assert.match(await ends(), /^It still has the key from before the quarantine: sha256\S+, which the list of machines has had since .+\. If somebody may have taken it, the machine needs another one before this ends\./);
+  await pg.fill("#m-reason", "a false alarm");
+  await pg.click("#m-ok");
+  await pg.waitForFunction(() => document.querySelector("#m-err").textContent);
+  assert.match(await no(), /^The list of machines still has the key that ci01\S+ had before the quarantine: sha256\S+, since .+\. Whoever may have taken it would be let in again\. The machine needs another key first, /);
+  assert.equal(await pg.inputValue("#m-reason"), "a false alarm");
+  assert.deepEqual(await pg.evaluate(tooWide), []);
+  await pg.click("text=Nobody else can have this key");
+  await pg.click("#m-ok");
+  await pg.clock.runFor(60_000);
+  assert.equal(await pg.locator("button", { hasText: "End quarantine" }).count(), 0);
+  assert.match(await pg.evaluate(`api("/activity").then((x) => x.entries.find((e) => /ended/.test(e.text)).text)`), /^ended the agent's quarantine: it keeps its key, sha256/);
+
+  // Another key, as after the machine was rebuilt, and none.
+  const at = "#/agents/ldap02" + M + "?tab=connection", list = () => pg.evaluate(`demo.press(demo.controls["What people do outside this page"].key)`);
+  await pg.evaluate(`send("POST", "/agents/ldap02${M}/quarantine", { reason: "a break-in" })`);
+  await list();
+  await go(pg, at);
+  await pg.clock.runFor(30_000);
+  assert.equal(await row(), "none in the server's list of machines");
+  assert.equal(await ends(), "The list of machines has no key for it, so it can't connect until there is one. The keys that it had stay refused.");
+  await list(); // while the dialog is open
+  await pg.fill("#m-reason", "rebuilt");
+  await pg.click("#m-ok");
+  await pg.waitForFunction(() => document.querySelector("#m-err").textContent);
+  assert.match(await no(), /^The list of machines has a key for it now: sha256\S+, since .+\. Look again$/);
+  assert.match(await pg.locator("#m-body").innerText(), /^It may connect again, with the key sha256\S+, which the list of machines has had since .+\. Those that it had before stay refused\.\s+On the machine, sudo upkeep key prints the one that it really has\.$/);
+  assert.equal(await pg.locator("#m-tick").count(), 0);
+  assert.deepEqual(await pg.evaluate(tooWide), []);
+  await pg.click("#m-ok"); // the reason is still there
+  await pg.clock.runFor(60_000);
+  assert.equal(await pg.locator("button", { hasText: "End quarantine" }).count(), 0);
+
+  // An old list is put back: the key that was there before is wanted, and no third one. It can't end, whatever the person says.
+  await pg.evaluate(`send("POST", "/agents/ldap02${M}/quarantine", { reason: "a break-in" }), (() => { const m = demo.agents.get("ldap02${M}"), k = { ...m.key, hash: "sha256//" + "b".repeat(43) + "=", out: undefined, gone: demo.now() }; m.key.since = k.gone; m.keys.push(k); m.before = undefined; })()`);
+  await pg.clock.runFor(30_000);
+  assert.match(await ends(), /^The list of machines has an old key for it: sha256\S+ An old list has been put back: until .+ it had sha256\/\/bbbbbbbb…\. Put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one\.$/);
+  assert.equal(await pg.locator("#m-tick").count(), 0);
+  await pg.fill("#m-reason", "x");
+  await pg.click("#m-ok");
+  await pg.waitForFunction(() => document.querySelector("#m-err").textContent);
+  assert.match(await no(), /^The list of machines has an old key for ldap02\S+ again, sha256\S+, since .+\. Until .+ it had sha256\/\/bbbbbbbb…: put that line back/);
+  assert.deepEqual(await pg.evaluate(tooWide), []);
+
+  // The machine had left the list before its old line came: there is no other one to put back. And a key that came after the quarantine had begun.
+  const again = async (set) => { await pg.click("#m-cancel"); await pg.evaluate(`(() => { const m = demo.agents.get("ldap02${M}"); ${set}; })()`); await pg.clock.runFor(30_000); return ends(); };
+  assert.match(await again("m.key.since++"), /^The list of machines has an old key for it: sha256\S+ It stays out, so this can't end before the list has another one, or none\. ?Guide/);
+  assert.equal(await pg.locator("#m-tick").count(), 0);
+  assert.match(await again("m.before = m.key; m.key.since = m.quarantined.at + 1"), /^The list of machines got this key after the quarantine had begun, and it counts as the one from before: sha256\S+, which .+ If somebody may have taken it, /);
+  assert.equal(await pg.locator("#m-tick").count(), 1);
+  await again("m.before = undefined; m.key.since = m.keys.at(-1).gone");
+  await pg.fill("#m-reason", "x");
+
+  // It has left the list while the dialog is open: that stays, with what the server says.
+  await pg.evaluate(() => { const was = api; api = async (path, ...more) => { const x = await was(path, ...more); return path === "/agents" ? { ...x, agents: x.agents.filter((a) => !a.name.startsWith("ldap02")) } : x; }; });
+  await pg.click("#m-ok");
+  await pg.waitForFunction(() => !document.querySelector("#m-ok").disabled && document.querySelector("#m-err").textContent);
+  assert.match(await no(), /^The list of machines has an old key for ldap02/);
+  await pg.done();
+});
+
+test("the word that nobody else can have the key is still there after the second factor, but not for another key", async () => {
+  const pg = await open("#/agents/ci01" + M), script = fs.readFileSync(path.join(site, "demo/page.js"), "utf8");
+  let hash = "";
+  await pg.route("**/demo/page.js", (r) => r.fulfill({ contentType: "text/javascript", body: `demo.be("admin"); ${hash} fetch("/api/v1/agents/ci01${M}/quarantine", { method: "POST", body: '{"reason":"a try"}' });\n${script}` }));
+  const ticked = () => pg.locator("#m-tick").isChecked(), away = async () => {
+    await pg.evaluate("ME.second_factor = true");
+    await pg.fill("#m-reason", "a false alarm");
+    await Promise.all([pg.waitForRequest(/sign-in/), pg.click("#m-ok")]);
+    await pg.waitForURL(/sign-in/);
+    await pg.goto(at + "#/agents/ci01" + M);
+    await pg.locator("#dlg[open]").waitFor();
+    assert.equal(await pg.inputValue("#m-reason"), "a false alarm");
+  };
+  await pg.reload();
+  await pg.locator("button", { hasText: "End quarantine" }).first().click();
+  await away();
+  assert.equal(await ticked(), false);
+  await pg.click("text=Nobody else can have this key");
+  await away();
+  assert.equal(await ticked(), true);
+  hash = `demo.agents.get("ci01${M}").key.hash = "sha256//" + "b".repeat(43) + "=";`;
+  await away();
+  assert.match(await pg.innerText("#m-body"), /^It still has the key from before the quarantine: sha256\/\/bbbbbbbb/);
+  assert.equal(await ticked(), false);
+  await pg.context().close();
+});
+
 test("an agent's job shows each schedule that runs it, also one with the longest name", async () => {
   const pg = await open(app), name = "patch-".repeat(11).slice(0, 63).replace(/-$/, "x");
   await pg.evaluate(`api("/schedules").then((now) => send("PUT", "/schedules", { revision: now.revision, freezes: now.freezes, reason: "another day", schedules: [...now.schedules, { name: "${name}", job: "patch", targets: ["app01${M}"], at: "04:00" }] }))`);
@@ -1203,12 +1297,13 @@ test("what is wrong with the list of machines, who was refused, and keys that di
     api = async (path, ...more) => {
       const x = await was(path, ...more);
       if (path === "/server") return { ...x, list_problem: "/etc/upkeep/machines has no line that counts", list_lines: ["line 3: a line has 3 parts", "line 7: " + evil],
+        also_quarantined: [{ name: "gone01.x", at, by: "ann", reason: "it is sold " + evil }, { name: "gone02.x", at, by: "ann", reason: "lost" }],
         refused: [{ name: "app09.x", from: "192.0.2.44", why: "it isn't in the list of machines", at, times: 3 }, { name: evil, from: "2001:db8::7", why: "another", at, times: 1 }, { from: "192.0.2.45", why: "it doesn't take this server's key", at, times: 1 }] };
       return path === "/groups" ? { ...x, groups: x.groups.map((g) => (g.name === "ldap" ? { ...g, keys_differ: [g.members[1]], differ: g.members.map((agent) => ({ agent, group: g.name, members: g.members, peer_check: ["x"] })) } : g)) } : x;
     };
     return look(cur);
   });
-  assert.match(await rows(), /List of machines Can't be used \/etc\/upkeep\/machines has no line that counts\. The server goes on with the one that it had\. List of machines 2 lines to look at line 3: a line has 3 parts line 7: <img src="x"> Refused app09\.x 1h ago, from 192\.0\.2\.44: it isn't in the list of machines <img src="x"> 1h ago, from 2001:db8::7: another Somebody at 192\.0\.2\.45, who refused the server, 1h ago: it doesn't take this server's key$/);
+  assert.match(await rows(), /List of machines Can't be used \/etc\/upkeep\/machines has no line that counts\. The server goes on with the one that it had\. List of machines 2 lines to look at line 3: a line has 3 parts line 7: <img src="x"> Quarantined too gone01\.x not in the list of machines, quarantined by ann since \S+ \S+: it is sold <img src="x"> gone02\.x not in the list of machines, quarantined by ann since \S+ \S+: lost Refused app09\.x 1h ago, from 192\.0\.2\.44: it isn't in the list of machines <img src="x"> 1h ago, from 2001:db8::7: another Somebody at 192\.0\.2\.45, who refused the server, 1h ago: it doesn't take this server's key$/);
   assert.equal(await pg.locator("#x-sv img").count(), 0);
   // At the foot of every page is the worst of it.
   const lists = async (about) => {
