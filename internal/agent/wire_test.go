@@ -334,7 +334,7 @@ func TestWireRefuses(t *testing.T) {
 		t.Fatal("another user got the settings")
 	}
 	eventually(t, "refused", func() bool {
-		return strings.Contains(other.logs.String(), fmt.Sprintf(`msg="refused on the socket for upkeep-connect: PID %d is user ID %d, and only user upkeep-connect may connect here"`,
+		return strings.Contains(other.logs.String(), fmt.Sprintf(`msg="refused on the socket for upkeep-connect" error="PID %d is user ID %d, and only user upkeep-connect may connect here"`,
 			os.Getpid(), os.Getuid()))
 	})
 
@@ -630,7 +630,7 @@ func TestWireUser(t *testing.T) {
 		t.Fatal("upkeep-connect got the settings, though its user changed")
 	}
 	eventually(t, "refused", func() bool {
-		return strings.Contains(w.logs.String(), fmt.Sprintf(`msg="refused on the socket for upkeep-connect: PID %d is refused, as the user or group `+
+		return strings.Contains(w.logs.String(), fmt.Sprintf(`msg="refused on the socket for upkeep-connect" error="PID %d is refused, as the user or group `+
 			`upkeep-connect isn't what it was when the agent started. To use the new one, restart the agent: sudo systemctl restart upkeep-agent"`, os.Getpid()))
 	})
 	w.user.Store(&me)

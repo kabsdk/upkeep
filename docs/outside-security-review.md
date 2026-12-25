@@ -25,6 +25,7 @@ this sound" is no evidence. `docs/decisions.md` tells you what was intended. You
 - One **server** (`upkeep-server`) knows the list of agents, runs the schedules, and keeps the output in SQLite. It asks an
   agent to start a job **by name**. It can't send a command, an argument, a file or a variable.
 - People use a **web page** (OIDC, with a second factor before a change), **`upkeepctl`**, or the **HTTP API** with a token.
+  Root on the server's machine needs none of them: there `upkeepctl` asks over a local socket, as an admin.
 - **`upkeep-ca`** signs the certificates, on a machine of whoever deploys. The server never has the CA's key.
 - **Groups and the lease.** Machines that mustn't be down together form a group. Before a step that takes a machine down, its
   agent needs a signed yes from every other member: the *lease*. The server passes these messages on and can't make
@@ -96,7 +97,8 @@ What `upkeepctl` keeps goes to no other server. Start at `internal/server/cli.go
 writes or runs: the config and the command files that it names, `/run/upkeep`, `/var/lib/upkeep`, the metrics file, and
 `upkeep-server backup` and `restore`, which root runs and which work on files of the server's own user.
 Start at `internal/agentconfig/files.go`, `internal/agent/socket.go`, `internal/agent/metrics.go`, `internal/durable/`,
-`cmd/upkeep-server/backup.go` and `cmd/upkeep-server/certificates.go`.
+`cmd/upkeep-server/backup.go` and `cmd/upkeep-server/certificates.go`. The server's socket for root lets in root alone, and root's
+`upkeepctl` believes no other program there: `internal/local/`, `internal/server/root.go` and `cmd/upkeepctl/root.go`.
 
 **9. Secrets stay where they belong.** No key, token, code, cookie or password reaches a log, an argument, an error text, a
 metric, the API, the page or a file that others can read.

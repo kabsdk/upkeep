@@ -340,7 +340,7 @@ func (s *Server) forget(ctx context.Context) {
 		}
 	}()
 	if err != nil {
-		s.log.Warn("can't delete old runs; it tries again tomorrow: "+err.Error(), "error", err)
+		s.log.Warn("can't delete old runs; it tries again tomorrow", "error", err)
 	}
 	if n > 0 {
 		s.log.Info(fmt.Sprintf("deleted %d runs that began more than a year ago", n), "runs", n)

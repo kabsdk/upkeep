@@ -311,7 +311,7 @@ Decided 14 December 2026.
 | People port, 9443 | `upkeepctl`, scripts | an API token with a role and an expiry | the token's SHA-256 in `server.yaml` |
 | Local socket on each machine | root | the caller's user ID | uid 0 |
 | Socket for `upkeep-connect` on each machine | that service | the caller's user ID | its own user (decision 32) |
-| Local socket on the server | root | the caller's user ID | uid 0, the break-glass way in |
+| Local socket on the server | root | the caller's user ID | uid 0, the break-glass way in ([decision 79](#79-root-on-the-servers-machine-needs-no-token)) |
 | Metrics, 9138 and 9139, each off until it is enabled | Prometheus | none: they can only be read | a firewall (decision 62) |
 
 - The agent port serves only the agents' stream. The people port never asks
@@ -2690,3 +2690,29 @@ wasn't there.
   - 443 by a socket of systemd's, `upkeep-server-people.socket`: the server would need no right, but the address would stand in the unit and in `server.yaml`, and the two would drift apart.
   - Keeping the capability in the unit, and using 9443: it would be there for those who don't need it.
   - Taking 443 when it is there, and 9443 otherwise: an address that depends on what else runs on the machine is none.
+
+### 79. Root on the server's machine needs no token
+
+25 December 2026, the owner. [Decision 19](#19-each-way-in-takes-one-kind-of-credential) had this socket from the start, and it wasn't built. So whoever set up a server first needed a token, a restart and a second machine to use it from; and with the sign-in provider down
+and no admin's token at hand, nobody could quarantine a machine.
+
+- **`/run/upkeep-server-root/server.sock` is root's alone.** The kernel says who connects. The file's mode keeps other users out, and the server looks at the user ID of each connection too, so that its own user, whose file it is, isn't heard either.
+  It has a directory of its own: the one with the metrics is given to whatever collects them, and a collector that runs as root in a container would be an admin through it.
+- **It has the API and not the page,** without a token, and also without `people` in `server.yaml`. Root has the role admin. That gives away nothing: root there can read the server's key and change its database. Every action needs its reason there too.
+- **The record says "ann as root on the server",** or "root on the server" if nobody logged in. An agent says "ann as root" of its own machine, so the one isn't taken for the other, and no person and no token can have such a name.
+- **`upkeepctl` says who logged in, and not the server.** The unit hides other users' processes from the server (`ProtectProc=invisible`), so it can't look. Only root is heard there, who could log in as anybody. A request that doesn't say it is refused, so that
+  "root on the server" always means that nobody logged in. Somebody from a central directory has their name from `sudo`; without that, it is "uid 4711".
+- **`upkeepctl` uses it when root names no server.** An address in `UPKEEP_SERVER` or in `~/.config/upkeep/server` counts first, and at a terminal it then says so. Before it sends anything, it sees that
+  the server's own user answers: the directory is that user's, who could put a link to another program's socket there.
+- **It never stands in for something that was named.** With `UPKEEP_TOKEN_FILE` and no server it is refused: a script with a viewer's token, whose address is missing, would be an admin otherwise. Without `HOME`, as in a service of systemd's, `upkeepctl` takes the account's directory, or
+  root's address file would count in a terminal and not in a timer. A service with `ProtectHome=` doesn't see that file, and has to name the server.
+- **The usual token is for the usual server.** If `UPKEEP_SERVER` names another than `~/.config/upkeep/server`, the token beside that file isn't sent, or production's would go to a test server. An `UPKEEP_SERVER` or `UPKEEP_TOKEN_FILE` that is set and empty is refused: a script whose
+  variable is empty would ask another server than it means, or as somebody else.
+- **The package `upkeep-server` requires `upkeepctl`,** of its own version or a newer one. This is the way in when nothing else works, and it is worth nothing without the command. So whoever removes `upkeepctl` there removes the server.
+- **Without the socket the server still runs,** and says so in its log. No agent and nobody else waits for it.
+- **Rejected:**
+  - Letting the server see all processes, to look up who logged in: every process of the machine would be open to it, for one name.
+  - A group whose members may use the socket, as Docker has. Each of them would be an admin without a sign-in or a second factor. For people there are both, and tokens.
+  - The same commands in `upkeep-server`: a second client of the same API.
+  - A socket that systemd opens: one more unit, and while the server is down a command would hang where it now says so.
+  - A port on the loopback address: every user of the machine reaches it.

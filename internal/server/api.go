@@ -107,11 +107,14 @@ func guard(next http.Handler) http.Handler {
 
 // httpSays passes on to the log what Go's HTTP server says, which is mostly of connections that failed. Anybody who reaches the
 // port can cause those.
-type httpSays struct{ s *Server }
+type httpSays struct {
+	s  *Server
+	at string
+}
 
 func (h httpSays) Write(p []byte) (int, error) {
 	if h.s.strangerSays() {
-		h.s.log.Warn("the people port: " + brief(strings.TrimSpace(string(p))))
+		h.s.log.Warn(h.at + ": " + brief(strings.TrimSpace(string(p))))
 	}
 	return len(p), nil
 }
@@ -245,10 +248,35 @@ type MemberSays struct {
 func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux := http.NewServeMux()
 	s.handlePage(mux)
-	mux.HandleFunc("GET /api/v1/me", s.allow("viewer", s.apiMe))
 	mux.HandleFunc("POST /api/v1/sign-in", s.apiSignIn)
 	mux.HandleFunc("POST /api/v1/sign-in/code", s.allow("viewer", s.apiCode))
 	mux.HandleFunc("POST /api/v1/sign-out", s.allow("viewer", s.apiSignOut))
+	s.handleAPI(mux)
+	hs := s.httpServer(ctx, mux, peoplesPort)
+	hs.ConnContext = func(ctx context.Context, c net.Conn) context.Context { // so that allow finds the connection's place
+		if t, ok := c.(*tls.Conn); ok {
+			if p, ok := t.NetConn().(*placed); ok {
+				return context.WithValue(ctx, placeKey{}, p)
+			}
+		}
+		return ctx
+	}
+	hs.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: s.peopleCertificate}
+	places := newPlaces(l, s.peopleMost, func(from string) {
+		if s.strangerSays() {
+			s.log.Warn(peoplesPort+" closed a connection from "+from+": "+errPlace.Error(), "from", from)
+		}
+	}, func() { s.waits(peoplePort) })
+	places.each, l = peopleEach, places
+	if s.in != nil {
+		go s.in.look(ctx)
+	}
+	return unlessClosed(hs.ServeTLS(l, "", ""))
+}
+
+// handleAPI adds what the people port and root's socket both answer.
+func (s *Server) handleAPI(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/me", s.allow("viewer", s.apiMe))
 	mux.HandleFunc("GET /api/v1/groups", s.allow("viewer", s.apiGroups))
 	mux.HandleFunc("GET /api/v1/agents", s.allow("viewer", s.apiAgents))
 	mux.HandleFunc("GET /api/v1/runs", s.allow("viewer", s.apiAllRuns))
@@ -267,32 +295,22 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	mux.HandleFunc("POST /api/v1/agents/{agent}/runs/{run}/abort", s.allow("operator", s.apiAbort))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/runs/{run}/messages", s.allow("viewer", s.apiMessages))
 	s.handleSchedules(mux)
+}
+
+// peoplesPort is what the log calls the people port.
+const peoplesPort = "the people port"
+
+// httpServer answers with mux until ctx ends. at is what the log calls the place.
+func (s *Server) httpServer(ctx context.Context, mux *http.ServeMux, at string) *http.Server {
 	hs := &http.Server{Handler: guard(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: apiHeaders,
 		BaseContext: func(net.Listener) context.Context { return ctx },
-		ConnContext: func(ctx context.Context, c net.Conn) context.Context { // so that allow finds the connection's place
-			if t, ok := c.(*tls.Conn); ok {
-				if p, ok := t.NetConn().(*placed); ok {
-					return context.WithValue(ctx, placeKey{}, p)
-				}
-			}
-			return ctx
-		},
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: s.peopleCertificate},
-		ErrorLog:  log.New(httpSays{s}, "", 0)}
-	places := newPlaces(l, s.peopleMost, func(from string) {
-		if s.strangerSays() {
-			s.log.Warn("the people port closed a connection from "+from+": "+errPlace.Error(), "from", from)
-		}
-	}, func() { s.waits(peoplePort) })
-	places.each, l = peopleEach, places
-	go func() {
-		<-ctx.Done()
-		hs.Close()
-	}()
-	if s.in != nil {
-		go s.in.look(ctx)
-	}
-	err := hs.ServeTLS(l, "", "")
+		ErrorLog:    log.New(httpSays{s, at}, "", 0)}
+	context.AfterFunc(ctx, func() { hs.Close() })
+	return hs
+}
+
+// unlessClosed is the error of an HTTP server, or nil if it was closed.
+func unlessClosed(err error) error {
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -302,20 +320,32 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 type caller struct {
 	name    string
 	role    string
+	root    bool      // on the server's machine
 	person  bool      // signed in, to the page or to upkeepctl, and not with an API token
 	cli     bool      // signed in to upkeepctl
 	sub     string    // who at the provider, if signed in
 	session [32]byte  // the session's key, if signed in
 	strong  bool      // that session has had a second factor
-	until   time.Time // when the token or the session ends
+	until   time.Time // when the token or the session ends, and not set for root
 }
 
 // kind is what the log calls the caller.
 func (c caller) kind() string {
-	if c.person {
+	switch {
+	case c.root:
+		return "root"
+	case c.person:
 		return "person"
 	}
 	return "token"
+}
+
+// at is where the caller asks.
+func (c caller) at() string {
+	if c.root {
+		return rootsSocket
+	}
+	return peoplesPort
 }
 
 // log says who asks for a change, before it is done or refused.
@@ -335,11 +365,14 @@ func (c caller) key() string {
 	if c.person {
 		return "page:" + c.sub
 	}
-	return "token:" + c.name
+	return c.kind() + ":" + c.name
 }
 
 // stillGood says whether the caller's token or session still is: a session ends when its person signs out.
 func (s *Server) stillGood(c caller) bool {
+	if c.root {
+		return true
+	}
 	if !s.now().Before(c.until) {
 		return false
 	}
@@ -357,19 +390,12 @@ func (p person) caller(key [32]byte) caller {
 
 type handler func(w http.ResponseWriter, r *http.Request, who caller)
 
-// allow takes a request only with a token that the config has, hasn't expired, and has the role or a higher one; or with a
-// session of the page of somebody with the role. To change something with a session, its person has to have used a second
+// allow takes a request only with a token that the config has, hasn't expired, and has the role or a higher one; from root's socket;
+// or with a session of the page of somebody with the role. To change something with a session, its person has to have used a second
 // factor in it, and the request has to come from the page itself (decision 51).
 func (s *Server) allow(role string, h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		who, why := s.token(r)
-		if s.in != nil && r.Header.Get("Authorization") == "" {
-			if p, key, ok := s.in.session(r); ok {
-				who, why = p.caller(key), ""
-			} else {
-				why = "not signed in: sign in to the page, or send Authorization: Bearer and an API token"
-			}
-		}
+		who, why := s.who(r)
 		if why != "" {
 			// A browser that hasn't signed in to the page isn't news.
 			if _, err := r.Cookie(sessionCookie); (err == nil || r.Header.Get("Authorization") != "" || s.in == nil) && s.strangerSays() {
@@ -437,6 +463,20 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		}
 		h(w, r, who)
 	}
+}
+
+// who is who sent the request, or why nobody is.
+func (s *Server) who(r *http.Request) (caller, string) {
+	if fromRoot(r) {
+		return rootsCaller(r), ""
+	}
+	if s.in != nil && r.Header.Get("Authorization") == "" {
+		if p, key, ok := s.in.session(r); ok {
+			return p.caller(key), ""
+		}
+		return caller{}, "not signed in: sign in to the page, or send Authorization: Bearer and an API token"
+	}
+	return s.token(r)
 }
 
 // tooOften answers somebody who asks for more than they may.
@@ -628,15 +668,18 @@ func noReason(why string) string {
 }
 
 func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
-	via := "token"
+	me := MeAnswer{Name: who.name, Role: who.role, Via: who.kind()}
 	if who.cli {
-		via = "upkeepctl"
+		me.Via = "upkeepctl"
 	} else if who.person {
-		via = "sign-in"
+		me.Via = "sign-in"
+	}
+	if !who.until.IsZero() {
+		me.Until = who.until.UnixMilli()
 	}
 	may := roles[who.role] >= roles["operator"]
-	reply(w, http.StatusOK, MeAnswer{Name: who.name, Role: who.role, Via: via, Until: who.until.UnixMilli(),
-		Changes: may && (!who.person || who.strong), SecondFactor: may && who.person && !who.strong && s.in.cfg.SecondFactor != nil})
+	me.Changes, me.SecondFactor = may && (!who.person || who.strong), may && who.person && !who.strong && s.in.cfg.SecondFactor != nil
+	reply(w, http.StatusOK, me)
 }
 
 // stays are the results that stay an agent's last run until its job passes, so that a later run of another job doesn't

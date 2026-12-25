@@ -8,11 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
-	"os"
-	"os/user"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/local"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -264,37 +262,16 @@ func readRequest(conn net.Conn) (Request, error) {
 
 // caller says who is at the other end. The kernel says so, and not whoever asks.
 func (s *server) caller(conn *net.UnixConn) (string, error) {
-	raw, err := conn.SyscallConn()
+	cred, err := local.Peer(conn)
 	if err != nil {
 		return "", err
-	}
-	var cred *syscall.Ucred
-	var asked error
-	if err := raw.Control(func(fd uintptr) {
-		cred, asked = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	}); err != nil || asked != nil {
-		return "", errors.Join(err, asked)
 	}
 	if cred.Uid != s.root {
 		return fmt.Sprintf("uid %d", cred.Uid), fmt.Errorf("only root may ask, and this is user ID %d", cred.Uid)
 	}
-	login, err := os.ReadFile(fmt.Sprintf("/proc/%d/loginuid", cred.Pid))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) { // not a kernel without it, or a program that has ended
-		s.log.Warn("can't tell who logged in and asks as root, so the record only says root: "+err.Error(), "error", err)
+	login, err := local.Login(strconv.Itoa(int(cred.Pid)))
+	if err != nil {
+		s.log.Warn("can't tell who logged in and asks as root, so the record only says root", "error", err)
 	}
-	return asRoot(strings.TrimSpace(string(login))), nil
-}
-
-// asRoot names the person behind a root process: the one who logged in, also after sudo. The kernel keeps that user ID
-// with the process. Without a login, as for a service, it is the highest number.
-func asRoot(login string) string {
-	id, err := strconv.ParseUint(login, 10, 32)
-	if err != nil || id == 0 || id == 1<<32-1 {
-		return "root"
-	}
-	name := "uid " + login // such as somebody who isn't in /etc/passwd
-	if u, err := user.LookupId(login); err == nil {
-		name = u.Username
-	}
-	return name + " as root"
+	return local.AsRoot(login), nil
 }

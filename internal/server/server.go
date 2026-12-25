@@ -115,6 +115,7 @@ type Server struct {
 	waited     [2]int                  // connections that waited for a place, on each port
 	agentsMost int                     // the places on the agents' port
 	peopleMost int                     // the places on the people port
+	root       uint32                  // the user ID that root's socket takes: 0, but in tests
 }
 
 // The ports, as waited has them.
@@ -1073,7 +1074,7 @@ func (s *Server) report() {
 	}
 	for key, c := range s.callers {
 		if u := c.Unsaid(); u > 0 {
-			more = append(more, line{fmt.Sprintf("the people port refused %s %s, which aren't in the log one by one", c.who.name, count(u, "more request")),
+			more = append(more, line{fmt.Sprintf("%s refused %s %s, which aren't in the log one by one", c.who.at(), c.who.name, count(u, "more request")),
 				c.who.kind(), c.who.name})
 		} else if s.now().Sub(c.Since()) >= time.Hour {
 			delete(s.callers, key)

@@ -489,17 +489,6 @@ func TestOtherUser(t *testing.T) {
 	}
 }
 
-func TestAsRoot(t *testing.T) {
-	for login, want := range map[string]string{
-		"": "root", "0": "root", "4294967295": "root", "nonsense": "root",
-		"4000000000": "uid 4000000000 as root",
-	} {
-		if got := asRoot(login); got != want {
-			t.Errorf("%q: %q, want %q", login, got, want)
-		}
-	}
-}
-
 func TestListen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.sock")
 	if err := os.WriteFile(path, []byte("mine"), 0o600); err != nil {

@@ -121,6 +121,9 @@ func alike(name string) string { return norm.NFKC.String(strings.ToLower(norm.NF
 // notAPerson says whether the record uses a name for something other than a person who signed in, or could be read so.
 func notAPerson(name string) bool {
 	n := alike(name)
+	for strings.HasSuffix(n, onServer) {
+		n = strings.TrimSuffix(n, onServer)
+	}
 	return n == "root" || strings.HasSuffix(n, rootsWord) || strings.HasPrefix(n, "schedule ") || strings.HasPrefix(n, "upkeep-server ") ||
 		strings.HasPrefix(n, "the upkeep server") || strings.HasPrefix(n, "the agent") || strings.HasSuffix(n, ")") // as nameFor adds
 }
@@ -138,7 +141,7 @@ func (in *signIn) nameFor(name, sub string, take bool) string {
 	for n := 8; ; n *= 2 {
 		theirs, err := in.names.Person(called, sub, take)
 		if err != nil {
-			in.log.Warn("can't read whose name "+called+" is, so the log says it with the person's ID: "+err.Error(), "error", err)
+			in.log.Warn("can't read whose name "+called+" is, so the log says it with the person's ID", "error", err)
 			return name + " (" + sub + ")"
 		}
 		if theirs || whole {

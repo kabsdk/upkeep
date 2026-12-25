@@ -70,6 +70,10 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, upkeepUsage)
 		return 0
 	default:
+		if hint := forUpkeepctl(args); hint != "" {
+			fmt.Fprintf(stderr, "upkeep: %s\n", hint)
+			return 2
+		}
 		if len(args) > 0 && !slices.Contains([]string{agent.DoRun, agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus, leaseCommand, "version", "help"}, args[0]) {
 			fmt.Fprintf(stderr, "upkeep: there is no command %q\n", args[0])
 		}
@@ -83,6 +87,30 @@ func upkeep(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return ask(ctx, agentconfig.Socket, req, show, stdout, stderr)
+}
+
+// forUpkeepctl says how to ask the Upkeep server, to somebody who gives upkeep the arguments of upkeepctl.
+func forUpkeepctl(args []string) string {
+	var words []string // without flags and their values
+	for i := 0; i < len(args); i++ {
+		if a := args[i]; !strings.HasPrefix(a, "-") {
+			words = append(words, a)
+		} else if a != ignoreLimit && !strings.HasSuffix(a, "-detach") && !strings.Contains(a, "=") {
+			i++
+		}
+	}
+	switch {
+	case len(words) == 0:
+	case slices.Contains([]string{"agent", "agents", "config", "facts", "runs", "schedule", "schedules", "sign-in", "sign-out", "token"}, words[0]):
+		return "this is about the machine that you are on. For all of them there is upkeepctl, which asks the Upkeep server: upkeepctl " + words[0]
+	case words[0] == agent.DoRun && len(words) == 3:
+		return fmt.Sprintf("this starts a job on the machine that you are on, and takes only the job: sudo upkeep run %s. Through the Upkeep server, on another one: "+
+			"upkeepctl run %s %s --reason TEXT", words[2], words[1], words[2])
+	case (words[0] == agent.DoWatch || words[0] == agent.DoAbort) && len(words) > 1:
+		return fmt.Sprintf("this is about the job that runs on the machine that you are on: sudo upkeep %s. Through the Upkeep server, for another one: "+
+			"upkeepctl %s AGENT RUN", words[0], words[0])
+	}
+	return ""
 }
 
 // ask asks the agent, and shows its answer until the run has ended. show is for its status.

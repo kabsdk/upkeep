@@ -54,7 +54,7 @@ func TestSignIn(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("UPKEEP_SERVER", srv.URL+"/")
-	t.Setenv("UPKEEP_TOKEN_FILE", "")
+	unset(t, "UPKEEP_TOKEN_FILE")
 	t.Setenv("UPKEEP_CA", filepath.Join(dir, "ca.pem"))
 	os.WriteFile(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
 	do := func(want int, stdin string, args ...string) string {
@@ -101,6 +101,7 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("the sign-in's file: %v, %v", fi, err)
 	}
 	os.WriteFile(filepath.Join(dir, ".config", "upkeep", "token"), []byte("a-token\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, ".config", "upkeep", "server"), []byte(srv.URL+"/\n"), 0o600)
 	if out := do(0, "", "agents"); !strings.Contains(out, "mine") {
 		t.Errorf("signed in: %s", out)
 	}
@@ -111,12 +112,12 @@ func TestSignIn(t *testing.T) {
 	if out := do(0, "7k2m-0qxr-v9td\n", "sign-in"); !strings.Contains(out, "But UPKEEP_TOKEN_FILE is set here") {
 		t.Errorf("sign-in with UPKEEP_TOKEN_FILE: %s", out)
 	}
-	t.Setenv("UPKEEP_TOKEN_FILE", "")
+	unset(t, "UPKEEP_TOKEN_FILE")
 	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, ".config", "upkeep", "token"))
 	if out := do(0, "", "agents"); !strings.Contains(out, "a-token") {
 		t.Errorf("with UPKEEP_TOKEN_FILE: %s", out)
 	}
-	t.Setenv("UPKEEP_TOKEN_FILE", "")
+	unset(t, "UPKEEP_TOKEN_FILE")
 	// It is never sent to another server.
 	t.Setenv("UPKEEP_SERVER", "https://127.0.0.1:1")
 	if out := do(2, "", "agents"); !strings.Contains(out, "you are signed in to "+srv.URL+", and this is for https://127.0.0.1:1: sign in there") {

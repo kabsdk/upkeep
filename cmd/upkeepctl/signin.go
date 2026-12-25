@@ -24,7 +24,16 @@ func signIn(stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "upkeepctl sign-in:", err)
 		return 1
 	}
-	c, err := connect("")
+	base, _, err := address()
+	if err == nil && base == "" {
+		if err = noServer(isSocket(socket)); isRoot() && isSocket(socket) {
+			err = errors.New("root needs no sign-in for the server on this machine: sudo upkeepctl agents. To sign in to another one, " + nameServer)
+		}
+	}
+	var c *client
+	if err == nil {
+		c, err = connect(base)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "upkeepctl:", err)
 		return 2
@@ -67,7 +76,7 @@ func signIn(stdin io.Reader, stdout, stderr io.Writer) int {
 	// Whose name the log then has must be no surprise.
 	if t := os.Getenv("UPKEEP_TOKEN_FILE"); t != "" {
 		fmt.Fprintf(stdout, "But UPKEEP_TOKEN_FILE is set here, so upkeepctl uses the API token in %s until you unset it.\n", t)
-	} else if _, err := os.Lstat(home("token")); err == nil {
+	} else if usual, _ := usualServer(); usual == c.base && isThere(home("token")) {
 		fmt.Fprintf(stdout, "Until upkeepctl sign-out it uses this, and not the API token in %s. A script that needs that one sets UPKEEP_TOKEN_FILE.\n", home("token"))
 	}
 	return 0
@@ -92,6 +101,11 @@ func (c *client) page() (string, error) {
 		return "https://" + to.Host, nil
 	}
 	return c.base, nil
+}
+
+func isThere(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 var hostName = regexp.MustCompile(`^[A-Za-z0-9.:\[\]-]+$`)

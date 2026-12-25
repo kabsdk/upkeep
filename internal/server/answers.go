@@ -5,8 +5,8 @@ type (
 	MeAnswer struct {
 		Name    string `json:"name"`
 		Role    string `json:"role"`
-		Via     string `json:"via"`   // token, upkeepctl or sign-in
-		Until   int64  `json:"until"` // Unix milliseconds
+		Via     string `json:"via"`             // token, upkeepctl, sign-in or root
+		Until   int64  `json:"until,omitempty"` // Unix milliseconds, and none for root
 		Changes bool   `json:"changes"`
 		// Its sign-in could change something once a second factor is confirmed.
 		SecondFactor bool `json:"second_factor"`
