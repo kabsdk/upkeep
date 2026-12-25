@@ -391,6 +391,8 @@ on rm -r $right
 out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "a port that it may not open fails the package: $out"
 says "upkeep-server: the server doesn't run" "$out" "with port 443 and no right to it"
 says "people.listen: upkeep-server.service has no right to open :443" "$out" "with port 443 and no right to it"
+if out=$(on upkeep-server check-config 2>&1); then fail "check-config takes a port that the server may not open: $out"; fi
+says "people.listen: upkeep-server.service has no right to open :443" "$out" "check-config"
 if out=$(ctl agents 2>&1); then fail "it runs on port 443 without a right to it"; fi
 says "https://$host has no port, which means 443: the Upkeep server is on 9443 unless people.listen" "$out" "upkeepctl without a port"
 give

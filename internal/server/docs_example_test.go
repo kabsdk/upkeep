@@ -126,6 +126,42 @@ func TestGuideHasOneExample(t *testing.T) {
 	}
 }
 
+// The documents name the two ports that the server takes when server.yaml says nothing.
+func TestDocsNameThePorts(t *testing.T) {
+	c, err := ParseConfig([]byte("version: 1\nname: upkeep01.infra.example.com\npeople: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents, people := strings.TrimPrefix(c.Listen, ":"), strings.TrimPrefix(c.People.Listen, ":")
+	for file, says := range map[string][]string{
+		"README.md":            {"listens, on " + agents + " for the agents and on " + people + " for people"},
+		"docs/architecture.md": {"listens, on " + agents + " and " + people, `  listen: ":` + people + `"`},
+		"docs/decisions.md":    {"| Agent port, " + agents + " |", "| People port, " + people + " |"},
+		"website/index.html": {"listens, on " + agents + " for the agents and on " + people + " for people", "the agent port, " + agents + ", for agents alone, and the people port, " + people + ",",
+			"  server  upkeep01.infra.example.com, on :" + agents + "\n", "  people  on :" + people + ", 1 tokens\n", "$ echo https://upkeep01.infra.example.com:" + people + " &gt;",
+			"<code>listen</code></td><td>:" + agents + "</td>", "<code>people.listen</code></td><td>:" + people + "</td>", "    url: https://upkeep.example.com:" + people + "\n"},
+	} {
+		text, err := os.ReadFile("../../" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range says {
+			if !strings.Contains(string(text), s) {
+				t.Errorf("%s doesn't say %q", file, s)
+			}
+		}
+		if file == "website/index.html" {
+			before, section, _ := strings.Cut(string(text), `<div class="sub" id="port-443">`)
+			_, after, _ := strings.Cut(section, "\n  </div>\n")
+			for _, l := range regexp.MustCompile(`<(?:p|li|tr|pre)[ >]`).Split(before+after, -1) {
+				if regexp.MustCompile(`\b443\b`).MatchString(l) && !strings.Contains(l, "#port-443") {
+					t.Errorf("%s has port 443 outside of the section on it: %s", file, l)
+				}
+			}
+		}
+	}
+}
+
 func TestGuideContents(t *testing.T) {
 	guide, err := os.ReadFile("../../website/index.html")
 	if err != nil {
