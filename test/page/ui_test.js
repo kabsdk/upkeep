@@ -2953,6 +2953,7 @@ test("the guide's pictures can be read at any width, in light and dark, and by a
     for (const [name, says] of [["The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its closing check", /blocked[^]*sudo upkeep unblock/]]) {
       const svg = pg.getByRole("img", { name, exact: true });
       assert.match(await svg.locator("desc").textContent(), says);
+      if (name === "The parts of Upkeep") assert.match((await svg.locator("text").allTextContents()).join(" "), /each agent opens a connection, and keeps it open/);
       const seen = await svg.evaluate((svg) => {
         const box = svg.parentElement, R = [...svg.querySelectorAll("rect")], T = [...svg.querySelectorAll("text")].map((e) => [e.textContent, e.getBBox(), e]);
         const inside = (b, r, by) => b.x >= r.x + by && b.y >= r.y && b.x + b.width <= r.x + r.width - by && b.y + b.height <= r.y + r.height;

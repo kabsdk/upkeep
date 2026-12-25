@@ -211,15 +211,14 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <path class="h" d="M558 36l9 -5v10z"/>
 <path class="m" d="M428 174V73"/>
 <path class="h" d="M428 64l-5 9h10z"/>
-<text x="222" y="100" text-anchor="middle">opens the connection,</text>
-<text x="222" y="119" text-anchor="middle">and keeps it open</text>
+<text x="256" y="100" text-anchor="middle">each agent opens a connection,</text>
+<text x="256" y="119" text-anchor="middle">and keeps it open</text>
 </svg>
 </div>
     <ul>
       <li><b>Upkeep server.</b> Asks an agent to run one of its jobs, and keeps every run with its output.</li>
-      <li><b>Agent.</b> Its connection is one gRPC stream, through <code>upkeep-connect</code>, its
-        part that talks to the network and isn't root. Runs each command in its own transient
-        systemd unit, never through a shell, streams its output, and owns the lease and the reboot.</li>
+      <li><b>Agent.</b> Its part <code>upkeep-connect</code>, which isn't root, talks to the network and opens the connection, one gRPC stream. The agent runs each command in a transient
+        systemd unit of its own, never through a shell, streams the output, and owns the lease and the reboot.</li>
       <li><b>Scripts.</b> The actual work, installed with the machine's other files: patch with dnf, drain a Kubernetes node, put a Ceph
         node in maintenance, check a service. The only place that knows any of these tools.</li>
     </ul>
