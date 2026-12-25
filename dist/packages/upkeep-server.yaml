@@ -50,8 +50,8 @@ scripts:
   postremove: dist/packages/postremove
 overrides:
   rpm:
-    depends: [systemd >= 240, ca-certificates, tzdata]
+    depends: [systemd >= 240, ca-certificates, tzdata, "upkeepctl >= ${PACKAGE_VERSION}"]
   deb:
-    depends: [systemd (>= 240), ca-certificates, tzdata]
+    depends: [systemd (>= 240), ca-certificates, tzdata, "upkeepctl (>= ${PACKAGE_VERSION})"]
 rpm:
   buildhost: upkeep

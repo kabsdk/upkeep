@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -66,7 +67,7 @@ func TestRun(t *testing.T) {
 	}{
 		{nil, "", 2, "", "Usage:"},
 		{[]string{"version"}, "", 0, "upkeep-server " + version.Version + "\n", ""},
-		{[]string{"check-config", good}, "", 0, "good.yaml: ok\n  server  upkeep.example.com, on :8443\n  agents  2\n  people  none: no page, no API and no upkeepctl\n", missing},
+		{[]string{"check-config", good}, "", 0, "good.yaml: ok\n  server  upkeep.example.com, on :8443\n  agents  2\n  people  none: no page and no API, and upkeepctl only for root on the server's machine\n", missing},
 		{[]string{"check-config", bad}, "", 1, "", "bad.yaml: 2 problems; the server can't use it\n  version: 2 isn't known; this server reads version 1\n  name: "},
 		{[]string{"check-config", open}, "", 1, "", "open.yaml: 1 problem; the server can't use it\n  " + open + " is writable by its group and others (mode 0666)"},
 		{[]string{"check-config", filepath.Join(dir, "none.yaml")}, "", 2, "", "none.yaml doesn't exist; the server can't start without its config\n"},
@@ -310,6 +311,102 @@ func TestDaemonRefuses(t *testing.T) {
 	if err := daemon(context.Background(), cfg, files, log); err == nil || !strings.Contains(err.Error(), "tls.ca: "+dir+"/ca.pem doesn't exist") {
 		t.Fatal(err)
 	}
+}
+
+// The server has root's socket also without people in its config, takes it away when it stops, and runs without one that can't be made.
+func TestDaemonRootsSocket(t *testing.T) {
+	dir := t.TempDir()
+	files := mine(t, dir)
+	ca, key := identitytest.New("Upkeep CA"), identitytest.Key()
+	for name, data := range map[string][]byte{"ca.pem": identitytest.PEM(ca.Cert), "crl.pem": ca.Revoke(), "server.key": identitytest.KeyPEM(key),
+		"server.pem": identitytest.PEM(ca.Issue("upkeep.example.com", &key.PublicKey, identitytest.ForServer))} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files.Now = func() time.Time { return identitytest.Now }
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := free.Addr().String()
+	free.Close()
+	cfg := filepath.Join(dir, "server.yaml")
+	os.WriteFile(cfg, fmt.Appendf(nil, "version: 1\nname: upkeep.example.com\nlisten: %s\ntls:\n  ca: %[2]s/ca.pem\n  crl: %[2]s/crl.pem\n  cert: %[2]s/server.pem\n  key: %[2]s/server.key\n",
+		at, dir), 0o600)
+	oldData, oldSocket := dataDir, socket
+	t.Cleanup(func() { dataDir, socket = oldData, oldSocket })
+	dataDir = filepath.Join(dir, "data")
+	os.Mkdir(dataDir, 0o700)
+	for path, there := range map[string]bool{filepath.Join(dir, "server.sock"): true, filepath.Join(dir, "none", "server.sock"): false} {
+		socket = path
+		var says safe
+		ctx, stop := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- daemon(ctx, cfg, files, slog.New(slog.NewTextHandler(&says, nil))) }()
+		up := func(network, addr string) bool {
+			for range 200 {
+				if c, err := net.Dial(network, addr); err == nil {
+					c.Close()
+					return true
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			return false
+		}
+		if !up("tcp", at) {
+			t.Errorf("no server: %s", says.String())
+		}
+		if there && !up("unix", path) {
+			t.Errorf("no socket: %s", says.String())
+		}
+		stop()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		if _, err := os.Lstat(path); err == nil {
+			t.Error("the socket is still there after the server has stopped")
+		}
+		if without := strings.Contains(says.String(), "sudo upkeepctl can't ask the server on this machine without an address"); without == there {
+			t.Errorf("%s: %s", path, says.String())
+		}
+	}
+}
+
+// The socket has to be gone while the lock is still this server's: it could be the next server's afterwards.
+func TestRootsSocketGoesFirst(t *testing.T) {
+	old := socket
+	t.Cleanup(func() { socket = old })
+	socket = filepath.Join(t.TempDir(), "server.sock")
+	for range 50 {
+		ctx, stop := context.WithCancel(context.Background())
+		end := forRoot(ctx, stop, &server.Server{}, slog.New(slog.DiscardHandler))
+		if _, err := os.Lstat(socket); err != nil {
+			t.Fatal(err)
+		}
+		end()
+		if _, err := os.Lstat(socket); err == nil {
+			t.Fatal("the socket is still there")
+		}
+	}
+}
+
+// safe is a buffer that a log is written to while the test reads it.
+type safe struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *safe) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *safe) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 // The database's directory is there, a directory, and only the server's own user can use it.

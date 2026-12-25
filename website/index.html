@@ -263,6 +263,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
       <tr><td>Schedules</td><td><b>The page,</b> <code>upkeepctl</code> or the API, whichever suits</td><td></td></tr>
       <tr><td>Day to day</td><td><b>The page first:</b> status, run now, abort, pause, quarantine, output, schedules. Also the API and <code>upkeepctl</code></td><td></td></tr>
       <tr><td>Break glass</td><td><b>Root on the machine:</b> <code>upkeep unblock</code>, <code>upkeep lease take</code> and <code>release</code>, <code>upkeep run</code> with <code>--ignore-reboot-limit</code></td><td>The Upkeep server never can</td></tr>
+      <tr><td></td><td><b>Root on the server's machine:</b> <code>sudo upkeepctl</code>, as an admin and <a href="#root-on-the-server">without a token</a></td><td></td></tr>
     </table></div>
   </div>
 </section>
@@ -312,9 +313,9 @@ upkeep-server-0.1.0-1.x86_64.rpm: OK
 upkeepctl-0.1.0-1.x86_64.rpm: OK</code></pre>
     <p>The package manager asks before it installs: answer <code>y</code>.</p>
 <pre><code>$ sudo dnf install ./upkeep-ca-*.rpm ./upkeepctl-*.rpm
-$ scp upkeep-server-*.rpm upkeep01.infra.example.com:
+$ scp upkeep-server-*.rpm upkeepctl-*.rpm upkeep01.infra.example.com:
 $ scp upkeep-agent-*.rpm app01.infra.example.com:
-upkeep01$ sudo dnf install ./upkeep-server-*.rpm
+upkeep01$ sudo dnf install ./upkeep-server-*.rpm ./upkeepctl-*.rpm
 app01$ sudo dnf install ./upkeep-agent-*.rpm</code></pre>
     <p><b>Check</b> that each has its program, of the release that you downloaded, which is 0.1.0 here. Nothing runs yet: the config and the certificates come first.</p>
 <pre><code>$ upkeepctl version
@@ -1649,6 +1650,9 @@ $ upkeepctl runs app01.infra.example.com --job patch --result failed,blocked \
       output as it comes, and <code>upkeepctl watch</code>, <code>runs</code>, <code>agents</code>, <code>abort</code> and the
       <a href="#schedules">schedule commands</a> do the rest. Every action needs a reason, on one line. A script's output is shown without
       its colours.</p>
+    <p id="root-on-the-server"><b>On the server's own machine, root needs no sign-in and no token:</b> <code>sudo upkeepctl agents</code> asks the server there, as an admin, also when nobody can sign in or <code>server.yaml</code> has no
+      <code>people</code>. The log then has "ann as root on the server". An address in root's own <code>~/.config/upkeep/server</code> or in <code>UPKEEP_SERVER</code> counts first. <code>sudo</code> drops yours,
+      and asks as root: for another server, leave out <code>sudo</code>.</p>
   </div>
 
   <div class="sub" id="machine">
@@ -1751,7 +1755,7 @@ patch  #4        2026-12-24 09:11:10  succeeded</code></pre>
       <tr><th>Package</th><th>Where</th><th>What</th></tr>
       <tr><td><code>upkeep-agent</code></td><td>Every machine, also the server's if it runs jobs</td><td>The agent, the command <code>upkeep</code> and <code>upkeep-connect</code>, with their services</td></tr>
       <tr><td><code>upkeep-server</code></td><td>The one Upkeep server</td><td>The server, with its service</td></tr>
-      <tr><td><code>upkeepctl</code></td><td>Where you work</td><td>The command for people, which asks the server</td></tr>
+      <tr><td><code>upkeepctl</code></td><td>Where you work, and on the server, whose package requires it</td><td>The command for people, which asks the server</td></tr>
       <tr><td><code>upkeep-ca</code></td><td>Where the CA's key is kept, never on the Upkeep server</td><td>The CA</td></tr>
     </table></div>
   </div>
@@ -1768,7 +1772,7 @@ name: upkeep01.infra.example.com
 agents:
   - app01.infra.example.com
   - app02.infra.example.com</code></pre>
-    <p>Without <code>people</code> in it there is no page, no API and no <code>upkeepctl</code>: see <a href="#sign-in">Sign-in and roles</a> and <a href="#token">API tokens</a>. The other keys are under
+    <p>Without <code>people</code> in it there is no page and no API, and only <a href="#root-on-the-server">root on this machine</a> can use <code>upkeepctl</code>: see <a href="#sign-in">Sign-in and roles</a> and <a href="#token">API tokens</a>. The other keys are under
       <a href="#server-config">The server's config</a>.</p>
     <p>The server takes no agent that isn't in that list, also not one with a good certificate.</p>
     <p id="apply-server"><b>Restart it after a change</b> of its config, such as of that list, of its certificate or of its key:
@@ -1845,7 +1849,8 @@ app01$ sudo systemctl enable --now upkeep-agent</code></pre>
       <li><b>Upgrading restarts what runs.</b> A job that is running carries on, so the job that patches a machine can
         upgrade its agent too, if the packages are in a repository that the machine uses. Whoever watches with <code>sudo upkeep run</code> is cut
         off then, with exit 2: <code>sudo upkeep watch</code> shows the rest.</li>
-      <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent with an older server works, but the server may not show all of its state.</li>
+      <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent with an older server works, but the server may not show all of its state.
+        Its package requires <code>upkeepctl</code>: install the two together, and leave both there.</li>
       <li><b>After 0.1.0 the people port is 9443,</b> where it was 443, unless <code>people.listen</code> says which. Before you upgrade the server, see that nothing else listens on 9443, or it doesn't start.
         Then open that port, close 443 if nothing else uses it, and change the page's address in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>. With a proxy in front, only the port that it leads to changes.
         <b>To keep 443,</b> write <code>listen: ":443"</code> below <code>people:</code> before you upgrade: the package then leaves the server <a href="#port-443">its right to that port</a>.</li>
@@ -2172,7 +2177,8 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
       <tr><td>People port, 9443</td><td>people in a browser</td><td>OIDC, with the role that their groups give; to change anything, the provider's word that there was a <a href="#second-factor">second factor</a></td></tr>
       <tr><td>People port, 9443</td><td>people with <code>upkeepctl</code></td><td>A sign-in made with a code from the page, which ends with the page's</td></tr>
       <tr><td>People port, 9443</td><td>scripts</td><td>An API token with a role and an expiry, listed by its SHA-256 in <code>server.yaml</code></td></tr>
-      <tr><td>Local socket</td><td>root</td><td>The caller's user ID</td></tr>
+      <tr><td>Local socket on each machine</td><td>root, with <code>upkeep</code></td><td>The caller's user ID</td></tr>
+      <tr><td>Local socket on the server's machine</td><td>root, with <code>upkeepctl</code></td><td>The caller's user ID. Root is an admin there</td></tr>
       <tr><td>Local socket for <code>upkeep-connect</code></td><td><code>upkeep-connect</code></td><td>The caller's user ID, <code>upkeep-connect</code>'s</td></tr>
       <tr><td>Metrics, 9138 on an agent and 9139 on the server, each off until you enable it</td><td>Prometheus</td><td>None: they can only be read, by whoever reaches the port</td></tr>
     </table></div>
@@ -2316,8 +2322,9 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
       <code>tokens:</code> under it, there is an API for <code>upkeepctl</code> without any provider; without <code>people:</code>, nothing listens on
       port 9443.</p>
     <p><b>A script should set <code>UPKEEP_TOKEN_FILE</code></b> to its token's file: it then never runs as whoever signed in on the same
-      account. <a href="#upkeepctl"><code>upkeepctl</code></a> goes by that first, then by a sign-in, and then by <code>~/.config/upkeep/token</code>.
-      <code>UPKEEP_SERVER</code> takes the place of the file <code>server</code> in <code>~/.config/upkeep</code>, and <code>UPKEEP_CA</code> names a
+      account. As root on the server's machine, it should set <code>UPKEEP_SERVER</code> too if it asks another server. <a href="#upkeepctl"><code>upkeepctl</code></a> goes by that first, then by a sign-in, and then by <code>~/.config/upkeep/token</code>.
+      <code>UPKEEP_SERVER</code> takes the place of the file <code>server</code> in <code>~/.config/upkeep</code>. The usual token is sent only to the server in that file: for another one, name a token in <code>UPKEEP_TOKEN_FILE</code>.
+      And <code>UPKEEP_CA</code> names a
       CA's certificate to use in place of the <code>ca.pem</code>. Put the <code>crl.pem</code> beside that certificate too: without one there, <code>upkeepctl</code>
       doesn't notice that the server's certificate was revoked.</p>
   </div>
@@ -2328,7 +2335,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
       one.</p>
     <p>A name there, and in Activity, is always the same person's:
       somebody whose name at your provider is another person's too is "ann (2222aaaa)", with the beginning of their ID there, and one called
-      <code>root</code> is "root (signed in)". When Activity says "the agent, which says: …", the server didn't ask for that run as far as it
+      <code>root</code> is "root (signed in)". "ann as root on the server" is <a href="#root-on-the-server">root on the server's machine</a>, and "ann as root" on an agent's. When Activity says "the agent, which says: …", the server didn't ask for that run as far as it
       knows, such as one from after <a href="#restore">the copy that you put back</a>: look in its journal.</p>
     <p>The journal keeps only so much, and the oldest lines go first: see how far back yours goes with
       <code>journalctl --list-boots</code>, and give it more room with <code>SystemMaxUse=</code> in <code>journald.conf</code>.</p>
@@ -2413,8 +2420,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     <h3>Somebody has broken into a machine</h3>
     <p>Whoever has its keys can say yes for it to the others in its group. If it is the Upkeep server's machine, see <a href="#server-broken-into">the next section</a>.</p>
     <ol>
-      <li>As an admin, quarantine it on the page, or with <code>upkeepctl agent quarantine</code>. Have an admin before you need one: a group
-        under <code>roles</code>, or a token made with <code>--role admin</code>. Nobody in its group gets the
+      <li>As an admin, quarantine it on the page, or with <code>upkeepctl agent quarantine</code>. <a href="#root-on-the-server">Root on the server</a> can too, also when nobody can sign in: <code>sudo upkeepctl agent quarantine MACHINE --reason TEXT</code>. Nobody in its group gets the
         lease from then on, and what it last said of a group counts for nobody.
         <ul>
           <li>A quarantine works on a full disk too. If the answer says that it can't be written down yet, don't restart the server before its log says that it is.</li>
@@ -2466,7 +2472,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     <h3>Commands, exit codes and defaults</h3>
     <div class="tw wrap"><table>
       <tr><th>Command</th><th>For</th><th>Exit codes</th></tr>
-      <tr><td><a href="#upkeepctl"><code>upkeepctl</code></a>, also for <a href="#schedules">schedules</a> and <a href="#token">tokens</a></td><td>People and scripts, from anywhere</td><td><code>run</code> and <code>watch</code>: 0 when the run succeeded, had nothing to do or waits for a
+      <tr><td><a href="#upkeepctl"><code>upkeepctl</code></a>, also for <a href="#schedules">schedules</a> and <a href="#token">tokens</a></td><td>People and scripts, from anywhere, and <a href="#root-on-the-server">root on the server</a></td><td><code>run</code> and <code>watch</code>: 0 when the run succeeded, had nothing to do or waits for a
         reboot, and 1 otherwise, also when the server stops answering while the run goes on. <code>run --detach</code> and <code>abort</code>: 0 once the agent was asked, and <code>watch</code> says what became of it.
         The others: 1 when they fail. All: 2 when called wrongly, or without a server, a token or a CA that they can use</td></tr>
       <tr><td><a href="#machine"><code>upkeep</code></a></td><td>Root on the machine</td><td>See <a href="#machine">On the machine</a></td></tr>
@@ -2579,7 +2585,7 @@ app01$ sudo upkeep-agent check-config
       <tr><td><code>agents</code></td><td></td><td>Who may connect, each by its <code>agent_name</code></td></tr>
       <tr><td><code>listen</code></td><td>:8443</td><td>Where agents connect: an IP address, or none for all, and a port</td></tr>
       <tr><td><code>tls</code></td><td>these files</td><td><code>cert</code>, <code>key</code>, <code>ca</code> and <code>crl</code>: <code>server.pem</code>, <code>server.key</code>, <code>ca.pem</code> and <code>crl.pem</code> in <code>/etc/upkeep/tls</code></td></tr>
-      <tr><td><code>people</code></td><td>none</td><td>Without it there is no page, no API and no <code>upkeepctl</code>. With it, give at least one of the next two, or nobody gets in</td></tr>
+      <tr><td><code>people</code></td><td>none</td><td>Without it there is no page and no API, and <code>upkeepctl</code> only for <a href="#root-on-the-server">root on the server's machine</a>. With it, give at least one of the next two, or nobody gets in</td></tr>
       <tr><td><code>people.tokens</code></td><td>none</td><td>API tokens: <code>name</code>, <code>role</code>, <code>sha256</code> and <code>expires</code>. <code>upkeepctl token</code> <a href="#token">prints the lines</a></td></tr>
       <tr><td><code>people.sign_in</code></td><td>none</td><td>The page's sign-in: see <a href="#sign-in">Sign-in and roles</a></td></tr>
       <tr><td><code>people.listen</code></td><td>:9443</td><td>Where people connect. For 443 the service needs <a href="#port-443">a right of its own</a></td></tr>

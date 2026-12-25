@@ -79,7 +79,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		first-token first-upkeepctl freezes getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
 		journal keep-journal kept last-change lease-rules machine machine-broken-into meanwhile metrics need new-schedule normal-night older
 		one-at-a-time other-system packages page parts patching pause-until port-443 reboots rebuilt recover reference remote-limit replace-ca restore restored
-		results retire retry revoke roles running safe schedules second-factor security server server-agent server-broken-into
+		results retire retry revoke roles root-on-the-server running safe schedules second-factor security server server-agent server-broken-into
 		server-config server-crl server-zone setup sign-in stable states status steps three-steps token top units upgrades upkeepctl using
 		waysin what who wont words`)
 	for _, id := range ids {

@@ -1065,7 +1065,7 @@ never a tool.
 
 **Upkeep comes as four packages,** `.rpm` and `.deb`, each named after its program
 ([decision 48](decisions.md)): `upkeep-agent`, with `upkeep`,
-`upkeep-connect` and `upkeep-metrics`; `upkeep-server`; `upkeepctl`; and `upkeep-ca`. The first two have
+`upkeep-connect` and `upkeep-metrics`; `upkeep-server`, which requires `upkeepctl`; `upkeepctl`; and `upkeep-ca`. The first two have
 their services, and make their users.
 
 - Installing starts and enables nothing, also in an image whose first boot sets every
@@ -1771,11 +1771,18 @@ person has 64 requests open at most. It asks for at most 300 changes at once, an
 runs and aborts at once, and then 10 a minute. What is over that isn't done, and the answer is a 429 that says so. The
 schedules' own runs don't count. An API token shorter than 32 characters is never taken.
 
+**Root's socket on the server** is `/run/upkeep-server-root/server.sock` ([decision 79](decisions.md)), for root on the server's
+machine alone: the server asks the kernel for the caller's user ID on every connection, and closes one of anybody else's, also
+its own user's. It answers with the same API, without a token and also without `people` in `server.yaml`, but has no page and no
+sign-in. Root has the role admin, needs a reason as everybody does, and has the same limits on changes. `upkeepctl` says who logged in, in the header `Upkeep-Login`, as the unit
+hides other users' processes from the server. Without that header the answer is a 400. The record has "ann as root on the server", or "root on the server" without a
+login. If the server can't make the socket, it says so in its log and runs without it.
+
 The API is JSON:
 
 | Request | What it does | Role |
 |---|---|---|
-| `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in` or `upkeepctl`), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
+| `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in`, `upkeepctl` or `root`), until when (`until`, which root has none of), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
 | `GET /api/v1/agents` | the agents: connected or not, and since when (`connected_since`), a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, certificate expires, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, the `certificate` it connects with that expires first, what runs now, when the schedules next start its jobs, by themselves or because somebody asked for a run at a time, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that didn't pass, or else the newest run; `last_change`, the newest run that may have changed the machine, as its agent said, of the jobs that need the lease (`lease_jobs`), and `nothing_to_do`, the newest since that passed and doesn't count as a change, but in neither a run that was only to unblock the agent; and what it says of itself: the runs that block it, each with the `step` that failed, the reboot that waits, with the `window` in which it may come, its lease, a certificate that expires within 30 days; for one that isn't connected as it said last, at `said_at`; `state_unknown`, with why, when the server doesn't know what a connected agent says of itself; `runs_unknown`, with why, when the server can't read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it. With `?job=NAME` only the agents whose config has that job, which the answer names as `job`: `last` is that job's newest run, `last_success` its newest that succeeded or had nothing to do, neither a run that was only to unblock the agent, `last_reboot` what became of the reboot that `last` left to do (`waits`, or `done` once the machine has rebooted; missing while the server doesn't know), `next` has only that job, and `last_change` and `nothing_to_do` aren't there; `without` are the agents that don't have it, and `unknown` those whose config the server doesn't know | viewer |
 | `GET /api/v1/runs` | the runs of all the agents together, 300 at once, the latest first by when they began, without their steps, at most 150 of one agent in 24 hours; with `?number=55` those that are a job's 55th, also `patch-55.1` | viewer |
 | `GET /api/v1/activity` | what happened, 200 things at once, the latest first: runs by when they ended, or began if they go on, connections, alerts and what people did, also what an agent refused or didn't answer, at most 50 runs and 50 connections of one agent in 24 hours. A run that passed in a schedule's run is under that one once that has ended, and left out, but with `?agent=` or `?result=`. `/runs` has each. `dropped` says of which kind and agent the server had more than it keeps, with the time since when it has all, for at most 20. Of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
@@ -1850,7 +1857,10 @@ the document to change; `schedules check FILE`, which says what sending it back 
 the list said. If there is more, or nothing of what was asked for, they say so on stderr. It
 finds the server in `UPKEEP_SERVER`, the CA in `UPKEEP_CA`
 and the token in `UPKEEP_TOKEN_FILE`, never on its command line, or else in
-`~/.config/upkeep/`: `server`, `ca.pem` and `token`. If there is a `crl.pem` beside that CA's certificate, it sends
+`~/.config/upkeep/`: `server`, `ca.pem` and `token`. That `token` is for that `server`, and is sent to no other that `UPKEEP_SERVER`
+names; and an `UPKEEP_SERVER` or `UPKEEP_TOKEN_FILE` that is set and empty is refused. Root who names no server asks the one on its machine, over root's
+socket, once the kernel says that the server's own user answers there; but not with `UPKEEP_TOKEN_FILE`, which says that somebody else asks. Root who names one is told so at a terminal, if there is one on this machine too.
+Without `HOME` the account's own directory counts. An answer of more than 64 MB, or with more than 100,000 entries in a list, isn't read: whoever has the server's process mustn't be able to take the memory of root's machine. A run that is followed may be longer. If there is a `crl.pem` beside that CA's certificate, it sends
 nothing to a server whose certificate the CRL revokes, or when the CRL can't be used. Whatever the server answers is shown as text, as `upkeep` does with what
 scripts write: without colours, control characters and those that turn the direction of the text, and each on its line. `sign-in` asks for a code from the page and keeps
 what it gets in `session` there, which is used before `token`; `sign-out` ends it.
@@ -2030,7 +2040,8 @@ config. If not, the config can't be used, also one that isn't in place yet. It i
   | People port, 9443 | people in a browser | OIDC as viewer, operator or admin; for changes, the provider's word in the ID token that there was a second factor |
   | People port, 9443 | `upkeepctl` and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
   | People port, 9443 | `upkeepctl`, for a person | a session of its own, for a code that the page showed that person; it has their name and role, and ends with the page's: when they sign out there, sign in again, or get another role |
-  | Local socket | root | the caller's user ID; on the server, the break-glass way in |
+  | Local socket on each machine | root | the caller's user ID |
+  | Local socket on the server | root | the caller's user ID; an admin there, also without `people` ([decision 79](decisions.md)) |
   | The agent's socket for `upkeep-connect` | that service | the caller's user ID |
   | Metrics, 9138 and 9139, each off until it is enabled | Prometheus | none: they can only be read, and a firewall says by whom |
 

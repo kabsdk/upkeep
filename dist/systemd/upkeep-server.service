@@ -19,7 +19,7 @@ StateDirectory=upkeep-server
 StateDirectoryMode=0700
 # Its metrics, /run/upkeep-server/upkeep-server.prom, which upkeep-server-metrics.service has bound in place: another
 # directory at the next start of the server would be one that it doesn't see.
-RuntimeDirectory=upkeep-server
+RuntimeDirectory=upkeep-server upkeep-server-root
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
 CapabilityBoundingSet=

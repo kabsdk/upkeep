@@ -77,8 +77,10 @@ on chown -R root:root /packages-0.0.1 /packages-0.0.2
 file() { on sh -c "ls /packages-$2/$1[-_]*.$kind"; } # file PACKAGE VERSION
 install() { on "${add[@]}" "$@" 2>&1 || fail "installing $* failed"; }
 
-# 1. Installed, and nothing started.
+# 1. Installed, and nothing started. The server's package asks for upkeepctl, root's way in when nothing else works.
 other_needrestart
+if out=$(on "${add[@]}" "$(file upkeep-server 0.0.1)" 2>&1); then fail "the server was installed without upkeepctl"; fi
+says upkeepctl "$out" "the server's package alone"
 out=$(install "$(file upkeep-agent 0.0.1)" "$(file upkeep-server 0.0.1)" "$(file upkeep-ca 0.0.1)" "$(file upkeepctl 0.0.1)")
 for u in upkeep-agent upkeep-connect upkeep-server upkeep-metrics.socket upkeep-server-metrics.socket; do
 	[ "$(on systemctl is-enabled $u 2>&1 || true)" = disabled ] || fail "$u is enabled after the install"
@@ -158,6 +160,32 @@ certify upkeep-agent
 certify upkeep-server --server
 on systemctl enable -q --now upkeep-server upkeep-agent || fail "the services don't start"
 until_ok "the agent isn't connected" 30 status_says '^Server:   connected since '
+# Root asks the server without an address, a token or a people port, and nobody else does.
+out=$(on upkeepctl agents 2>&1) || fail "root can't ask the server on its machine: $out"
+says "^$host +online" "$out" "root's upkeepctl"
+[ "$(on stat -c '%U %a' /run/upkeep-server-root/server.sock)" = "upkeep-server 600" ] || fail "root's socket: $(on stat -c '%U %a' /run/upkeep-server-root/server.sock)"
+out=$(on upkeepctl agent pause $host --reason "to try it" 2>&1) || fail "root can't pause an agent: $out"
+out=$(on sh -c "echo \$(id -u nobody) >/proc/self/loginuid && exec upkeepctl agent resume $host --reason 'tried it'" 2>&1) || fail "root who logged in can't resume an agent: $out"
+out=$(on journalctl -u upkeep-server -o cat --no-pager)
+says "^$host: root on the server paused the agent$" "$out" "the server's log"
+says "^$host: nobody as root on the server resumed the agent$" "$out" "the server's log"
+if out=$(docker exec -u nobody "$name" upkeepctl agents 2>&1); then fail "somebody who isn't root asks the server: $out"; fi
+says "Root needs neither for the one on this machine: sudo upkeepctl$" "$out" "upkeepctl for somebody who isn't root"
+if on sh -c 'command -v curl' >/dev/null; then
+	for who in nobody upkeep-connect upkeep-server upkeep-server-metrics; do # the server's own user gets through the file's mode, and no further
+		if out=$(docker exec -u $who "$name" curl -s --unix-socket /run/upkeep-server-root/server.sock http://x/api/v1/me 2>&1); then fail "$who asks on root's socket: $out"; fi
+	done
+	says "root's socket refused a connection: only root may ask there" "$(on journalctl -u upkeep-server -o cat --no-pager)" "the server's log"
+fi
+on kill -9 "$(pid upkeep-server)" # its socket is left behind
+until_ok "root can't ask the server after it was killed" 30 on upkeepctl agents
+on systemctl stop upkeep-server
+if out=$(on upkeepctl agents 2>&1); then fail "a server that doesn't run answers: $out"; fi
+says "the Upkeep server on this machine has no socket for root, /run/upkeep-server-root/server.sock" "$out" "upkeepctl without the server"
+if out=$(on env -u HOME UPKEEP_TOKEN_FILE=/none upkeepctl agents 2>&1); then fail "root's socket stands in for a token: $out"; fi
+on systemctl start upkeep-server
+until_ok "the agent isn't connected again" 30 status_says '^Server:   connected since '
+ok "root on the server's machine asks it without an address or a token, and nobody else does"
 ! status_says '^Changed:' || fail "upkeep status says that something changed right after the install: $(on upkeep status)"
 out=$(on upkeep-agent check-config 2>&1) || fail "check-config: $out"
 says '^  metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-metrics.socket$' "$out" "check-config"
@@ -194,7 +222,9 @@ until_ok "the new agent isn't connected" 30 status_says '^Server:   connected si
 ! status_says '^Changed:' || fail "the agent runs with something older than what is installed: $(on upkeep status)"
 ok "the agent's own job upgraded it, and went on to its end"
 
-# 4. The server's upgrade restarts it, and the agent connects again.
+# 4. The server's upgrade restarts it, and the agent connects again. It needs an upkeepctl that is no older.
+if out=$(on "${add[@]}" "$(file upkeep-server 0.0.2)" 2>&1); then fail "the server was upgraded without upkeepctl"; fi
+says upkeepctl "$out" "the server's upgrade alone"
 install "$(file upkeep-server 0.0.2)" "$(file upkeepctl 0.0.2)" "$(file upkeep-ca 0.0.2)" >/dev/null
 [ "$(pid upkeep-server)" != "$server" ] || fail "the server wasn't restarted"
 runs_installed upkeep-server || fail "the server still runs the old program"
@@ -219,6 +249,8 @@ port=:9443
 ctl() { docker exec -e UPKEEP_SERVER="https://$host$port" -e UPKEEP_CA=/etc/upkeep/tls/ca.pem -e UPKEEP_TOKEN_FILE=/root/token "$name" upkeepctl "$@"; }
 until_ok "the people port doesn't answer" 30 ctl agents
 until_ok "the agent didn't connect to the server with a people port" 30 status_says '^Server:   connected since '
+on systemctl restart upkeep-server
+out=$(on upkeepctl agents 2>&1) || fail "root can't ask a server with a people port that was just restarted: $out"
 
 # The server's database, as root: a copy while it runs, and back in its place. SQLite never runs as root.
 out=$(on upkeep-server backup /root/upkeep.db 2>&1) || fail "no backup while the server runs: $out"

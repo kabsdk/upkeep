@@ -27,6 +27,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/journal"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
+	"github.com/kabsdk/upkeep/internal/local"
 	"github.com/kabsdk/upkeep/internal/sealed"
 )
 
@@ -459,31 +460,7 @@ func listenFor(path string, mode fs.FileMode, gid int) (*net.UnixListener, error
 	if err := os.Chmod(dir, 0o711); err != nil { // as an older agent made it
 		return nil, err
 	}
-	switch fi, err := os.Lstat(path); {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, err
-	case fi.Mode().Type() != fs.ModeSocket:
-		return nil, fmt.Errorf("%s is there already, and isn't a socket", path)
-	default:
-		if err := os.Remove(path); err != nil {
-			return nil, err
-		}
-	}
-	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		return nil, err
-	}
-	// The umask is 077, so nobody else could connect in between.
-	if err := os.Chown(path, -1, gid); err != nil {
-		l.Close()
-		return nil, err
-	}
-	if err := os.Chmod(path, mode); err != nil {
-		l.Close()
-		return nil, err
-	}
-	return l, nil
+	return local.Listen(path, mode, gid)
 }
 
 // serve takes upkeep-connect's connections until the listener is closed. A newer one takes the place of the older.
@@ -495,11 +472,11 @@ func (w *wire) serve(l *net.UnixListener) {
 			return
 		}
 		if err != nil {
-			w.log.Error("can't take a connection on the socket for upkeep-connect: "+err.Error(), "error", err)
+			w.log.Error("can't take a connection on the socket for upkeep-connect", "error", err)
 			time.Sleep(time.Second)
 			continue
 		}
-		cred, err := peerCred(conn)
+		cred, err := local.Peer(conn)
 		if err == nil {
 			err = w.admit(cred)
 		}
@@ -544,23 +521,8 @@ func (w *wire) refuse(err error) {
 	logged := w.refused.Take(w.now(), wireRefusals)
 	w.mu.Unlock()
 	if logged {
-		w.log.Warn("refused on the socket for upkeep-connect: "+err.Error(), "error", err)
+		w.log.Warn("refused on the socket for upkeep-connect", "error", err)
 	}
-}
-
-func peerCred(conn *net.UnixConn) (*syscall.Ucred, error) {
-	raw, err := conn.SyscallConn()
-	if err != nil {
-		return nil, err
-	}
-	var cred *syscall.Ucred
-	var asked error
-	if err := raw.Control(func(fd uintptr) {
-		cred, asked = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	}); err != nil || asked != nil {
-		return nil, errors.Join(err, asked)
-	}
-	return cred, nil
 }
 
 // handle is one connection of upkeep-connect, until it ends.

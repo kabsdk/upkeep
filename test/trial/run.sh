@@ -28,11 +28,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 repo=$PWD
-packages=(bin/packages/upkeep-agent-*.x86_64.rpm bin/packages/upkeep-server-*.x86_64.rpm)
+packages=(bin/packages/upkeep-agent-*.x86_64.rpm bin/packages/upkeep-server-*.x86_64.rpm bin/packages/upkeepctl-*.x86_64.rpm)
 for p in "${packages[@]}" bin/upkeep-ca; do
 	[ -f "$p" ] || { echo "$p is missing: make packages first" >&2; exit 1; }
 done
-[ ${#packages[@]} = 2 ] || { echo "bin/packages has more than one version: make packages again" >&2; exit 1; }
+[ ${#packages[@]} = 3 ] || { echo "bin/packages has more than one version: make packages again" >&2; exit 1; }
 [ $# = 0 ] || { echo "usage: $0" >&2; exit 2; }
 
 minutes=${TRIAL_MINUTES:-15}

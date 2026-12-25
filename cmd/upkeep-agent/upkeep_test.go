@@ -402,6 +402,33 @@ func TestUpkeepArguments(t *testing.T) {
 	}
 }
 
+// Whoever gives upkeep what upkeepctl takes is told so, with the command to use.
+func TestForUpkeepctl(t *testing.T) {
+	for args, want := range map[string]string{
+		"agents":                                           "which asks the Upkeep server: upkeepctl agents\n",
+		"schedule pause nightly --reason x":                "upkeepctl schedule\n",
+		"run app01 patch --reason x":                       "sudo upkeep run patch. Through the Upkeep server, on another one: upkeepctl run app01 patch --reason TEXT\n",
+		"run app01 patch":                                  "upkeepctl run app01 patch --reason TEXT\n",
+		"run --reason x app01 patch":                       "upkeepctl run app01 patch --reason TEXT\n",
+		"run --reason=x --detach app01 patch":              "upkeepctl run app01 patch --reason TEXT\n",
+		"run app01 patch --reason x --ignore-reboot-limit": "upkeepctl run app01 patch --reason TEXT\n",
+		"abort app01 patch-5":                              "sudo upkeep abort. Through the Upkeep server, for another one: upkeepctl abort AGENT RUN\n",
+		"watch app01":                                      "upkeepctl watch AGENT RUN\n",
+		"abort --reason x patch-5":                         "upkeepctl abort AGENT RUN\n",
+		"run patch --reason x":                             "",
+		"run app01":                                        "",
+		"unblock app01":                                    "",
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := upkeep(strings.Fields(args), &stdout, &stderr); want != "" && (code != 2 || stdout.Len() > 0 || !strings.HasSuffix(stderr.String(), want)) {
+			t.Errorf("upkeep %s: %d, %q", args, code, stderr.String())
+		}
+		if strings.Contains(stderr.String(), "upkeepctl") != (want != "") {
+			t.Errorf("upkeep %s: %q", args, stderr.String())
+		}
+	}
+}
+
 // upkeep lease forget says what the machine forgot, and then what it knows of the lease now.
 func TestForget(t *testing.T) {
 	socket := answering(t, false, agent.Message{Kind: agent.Notice, Text: "this machine has forgotten that app02.example.com has the lease"},

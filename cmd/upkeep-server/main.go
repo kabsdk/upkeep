@@ -192,8 +192,11 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	if err != nil {
 		return cantOpen("listen", cfg.Listen, err)
 	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	if cfg.People == nil {
 		sayUp(log, cfg, "listen", l.Addr().String(), "agents", len(cfg.Agents), "version", version.Version)
+		defer forRoot(ctx, stop, s, log)()
 		return s.Serve(ctx, l)
 	}
 	pl, err := net.Listen("tcp", cfg.People.Listen)
@@ -207,8 +210,7 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 	}
 	sayUp(log, cfg, "listen", l.Addr().String(), "people", pl.Addr().String(),
 		"agents", len(cfg.Agents), "tokens", len(cfg.People.Tokens), "sign_in", signIn, "version", version.Version)
-	ctx, stop := context.WithCancel(ctx)
-	defer stop()
+	defer forRoot(ctx, stop, s, log)()
 	people := make(chan error, 1)
 	go func() {
 		people <- s.ServePeople(ctx, pl)
@@ -220,6 +222,28 @@ func daemon(ctx context.Context, path string, files agentconfig.Files, log *slog
 		err = fmt.Errorf("the people port: %w", perr)
 	}
 	return err
+}
+
+// forRoot opens root's socket, and gives what closes it: while the lock is still this server's, or it could take away the next one's.
+// The agents and people don't wait for it: without it, the server goes on.
+func forRoot(ctx context.Context, stop context.CancelFunc, s *server.Server, log *slog.Logger) func() {
+	const without = "sudo upkeepctl can't ask the server on this machine without an address"
+	l, err := server.ListenRoot(socket)
+	if err != nil {
+		log.Error(without, "error", err)
+		return func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := s.ServeRoot(ctx, l); err != nil {
+			log.Error(without, "error", err)
+		}
+	}()
+	return func() {
+		stop()
+		<-done
+	}
 }
 
 // sayUp logs that the ports are open. The text names them, as an upgrade can move one that server.yaml doesn't have.
@@ -337,12 +361,13 @@ func checkDataDir(dir string) error {
 }
 
 // owner is who the server's files belong to, top the highest directory that is checked, installed the config that the
-// server uses, and dataDir where it keeps its database. Tests change them.
+// server uses, dataDir where it keeps its database, and socket where root asks. Tests change them.
 var (
 	owner     uint32 = 0
 	top              = "/"
 	dataDir          = server.DataDir
 	installed        = server.DefaultPath
+	socket           = server.Socket
 )
 
 // checking is how check-config looks at files: as the server does, with its key owned by the user the server runs as,
@@ -456,7 +481,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 			fmt.Fprintf(stdout, "  page    nobody can sign in: no people.sign_in\n")
 		}
 	} else {
-		fmt.Fprintf(stdout, "  people  none: no page, no API and no upkeepctl\n")
+		fmt.Fprintf(stdout, "  people  none: no page and no API, and upkeepctl only for root on the server's machine\n")
 	}
 	if abs, _ := filepath.Abs(path); abs == server.DefaultPath {
 		scrape.Server.Report(context.Background(), stdout, stderr)

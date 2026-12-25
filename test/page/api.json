@@ -467,7 +467,7 @@
    "name": "string",
    "role": "string",
    "second_factor": "bool",
-   "until": "int",
+   "until?": "int",
    "via": "string"
   },
   "/runs": {
