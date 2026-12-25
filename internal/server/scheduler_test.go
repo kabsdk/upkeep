@@ -657,7 +657,7 @@ func TestLate(t *testing.T) {
 		}
 		time.Sleep(24 * time.Hour)
 		synctest.Wait()
-		if !strings.Contains(w.logs.String(), "schedule window didn't start at 2000-01-02 02:00: its run #1 still goes on") {
+		if !strings.Contains(w.logs.String(), "schedule window didn't start at 2000-01-02 02:00: schedule window #1 still goes on") {
 			t.Errorf("a start while the run goes on:\n%s", w.logs.String())
 		}
 		// The next start is timed by the clock as it is now, so it is on time.

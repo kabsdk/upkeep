@@ -42,8 +42,14 @@ type (
 	RunAnswer struct {
 		Run RunInfo `json:"run"`
 		// The runs of its job right before it and right after it, if there are any.
-		Older string `json:"older,omitempty"`
-		Newer string `json:"newer,omitempty"`
+		Older       string  `json:"older,omitempty"`
+		Newer       string  `json:"newer,omitempty"`
+		ScheduleRun *TurnOf `json:"schedule_run,omitempty"` // that it is a turn of
+	}
+	// TurnOf is a schedule's run, by its number.
+	TurnOf struct {
+		Schedule string `json:"schedule"`
+		N        int64  `json:"n"`
 	}
 	FactsAnswer struct {
 		Agents map[string]map[string]map[string]string   `json:"agents"` // agent → job → key → value
@@ -70,8 +76,8 @@ type (
 		Entries  []Entry        `json:"entries"`
 		More     string         `json:"more,omitempty"`     // as RunsAnswer's
 		LeftOut  map[string]int `json:"left_out,omitempty"` // as RunsAnswer's, of runs and connections
-		// Since when, in Unix milliseconds, the server has all entries of a kind, for the kinds of which it dropped older ones.
-		KeptFrom map[string]int64 `json:"kept_from,omitempty"`
+		// What the server had more of than it keeps, the latest first.
+		Dropped []Dropped `json:"dropped,omitempty"`
 	}
 	FirstAnswer struct {
 		TimeZone string `json:"time_zone"`

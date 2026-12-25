@@ -141,6 +141,7 @@ func TestRunFollows(t *testing.T) {
 // line; each action goes to its own path; a wrong command or count of arguments is refused before anything is sent.
 func TestSchedules(t *testing.T) {
 	var asked []string
+	older := false
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		asked = append(asked, r.Method+" "+r.URL.Path+" "+string(b))
@@ -188,6 +189,15 @@ func TestSchedules(t *testing.T) {
 			io.WriteString(w, `{"sha256":"ab","why":"it is too long","now":{"file":"jobs: now"}}`)
 		case "GET /api/v1/agents/lb1.example.com/runs/patch-9/config":
 			http.NotFound(w, r)
+		case "GET /api/v1/agents/lb1.example.com/facts":
+			io.WriteString(w, `{"facts":[{"job":"patch","key":"kernel.running","value":"5.14.0 \u001b[31mx","run":"patch-4","step":"check","at":1000,"old":true},{"job":"find-updates","key":"updates.pending","value":"3","run":"find-updates-92","step":"list","at":2000}]}`)
+		case "GET /api/v1/facts":
+			if older {
+				io.WriteString(w, `{"agents":{"b.example.com":{"patch":{"a":"1"}}}}`)
+				break
+			}
+			io.WriteString(w, `{"agents":{"lb2.example.com":{"patch":{"os":"AlmaLinux 10"}},"b.example.com":{"patch":{"os":"Debian 13","a":"1"}}},`+
+				`"from":{"lb2.example.com":{"patch":{"os":{"run":"patch-1","at":1000}}},"b.example.com":{"patch":{"os":{"run":"patch-15","at":2000,"old":true},"a":{"run":"patch-15","at":2000}}}}}`)
 		case "GET /api/v1/schedules/lb/runs":
 			io.WriteString(w, `{"time_zone":"Europe/Copenhagen","runs":[{"schedule":"lb","n":2,"started":1,"ended":2,"result":"failed","notes":["stopped: lb1 failed"],`+
 				`"agents":[{"agent":"lb1.example.com","state":"failed","run":"patch-4"},{"agent":"lb2.example.com","state":"skipped",`+
@@ -255,10 +265,10 @@ func TestSchedules(t *testing.T) {
 		t.Errorf("agents:\n%s", out)
 	}
 	if out := do(0, "schedules"); !strings.Contains(out, "times in Europe/Copenhagen") ||
-		!strings.Contains(out, "blocked since run #2 (lb1.example.com: patch-4 failed), until patch succeeds on lb1.example.com, "+
+		!strings.Contains(out, "blocked since schedule lb #2 (lb1.example.com: patch-4 failed), until patch succeeds on lb1.example.com, "+
 			"or resume --anyway") || !strings.Contains(out, "on group:lb") ||
 		!strings.Contains(out, "didn't start at Sun 2000-01-02 03:00: it is blocked") ||
-		!strings.Contains(out, "old                  removed; its run #7 goes on") ||
+		!strings.Contains(out, "old                  removed; schedule old #7 goes on") ||
 		!strings.Contains(out, "warnings:\n  schedule lb: lb2.example.com has no job patch") {
 		t.Errorf("schedules printed:\n%s", out)
 	}
@@ -300,6 +310,24 @@ func TestSchedules(t *testing.T) {
 	}
 	if out := do(1, "config", "lb1.example.com", "patch-1"); out != "upkeepctl: the config that patch-1 on lb1.example.com began with can't be shown: it is too long; its SHA-256 is ab\n" {
 		t.Errorf("a run whose config isn't known: %s", out)
+	}
+	for _, x := range []struct{ args, want string }{
+		{"facts lb1.example.com", "find-updates  updates.pending  find-updates-92 at " + stamp(2000) + "              3\npatch         kernel.running   patch-4 at " + stamp(1000) + ", not reported since  5.14.0 x\n"},
+		{"facts lb1.example.com --job find-updates", "find-updates  updates.pending  find-updates-92 at " + stamp(2000) + "  3\n"},
+		{"facts", "b.example.com    patch  a   patch-15 at " + stamp(2000) + "                      1\nb.example.com    patch  os  patch-15 at " + stamp(2000) + ", not reported since  Debian 13\nlb2.example.com  patch  os  patch-1 at " + stamp(1000) + "                       AlmaLinux 10\n"},
+		{"facts --job wipe", "no fact was reported by the job wipe\n"},
+	} {
+		if out := do(0, strings.Fields(x.args)...); out != x.want {
+			t.Errorf("%s:\n%s\nand not\n%s", x.args, out, x.want)
+		}
+	}
+	older = true
+	if out := do(1, "facts"); out != "upkeepctl: the Upkeep server is older than this upkeepctl and can't say which run reported a fact: update the server\n" {
+		t.Errorf("facts of an older server: %s", out)
+	}
+	older = false
+	if out := do(2, "facts", "a.example.com", "b.example.com"); !strings.HasPrefix(out, "upkeepctl facts: takes one AGENT, or none for all\n") {
+		t.Errorf("facts of two: %s", out)
 	}
 	if out := do(1, "config", "lb1.example.com", "patch-9"); out != "upkeepctl: the Upkeep server is older than this upkeepctl and can't say which config a run began with: update the server\n" {
 		t.Errorf("a server that doesn't know it: %s", out)
@@ -555,7 +583,7 @@ func TestAhead(t *testing.T) {
 		{"schedule now apps", "/api/v1/schedules/apps/now", `{"time_zone":"UTC","at":1,"job":"patch","at_once":1,"runs":1,"outside":"days","days":["mon","tue"],"window":"02:00-05:00","agents":[{"agent":"a.example.com","turn":"runs"}]}`,
 			"as it is now, schedule apps runs patch on 1 of 1 agents, 1 at a time; each decides at its turn\nnow is outside its days, mon,tue 02:00-05:00: a run that a person starts runs all the same\n" + fmt.Sprintf("%-40s runs\n", "a.example.com")},
 		{"schedule now apps", "/api/v1/schedules/apps/now", `{"time_zone":"UTC","at":1,"job":"patch","at_once":2,"runs":1,"going":7,"outside":"window","window":"02:00-05:00","agents":[{"agent":"a.example.com","turn":"runs"}]}`,
-			"schedule apps runs now, as #7: a start is refused until that has ended\n"},
+			"schedule apps #7 goes on: a start is refused until that has ended\n"},
 		{"schedules coming", "/api/v1/schedules/coming", `{"time_zone":"Europe/Copenhagen","days":7,"starts":[{"schedule":"db","job":"patch","at":946692000000,"agents":2,"off":"paused"},` +
 			`{"schedule":"apps","job":"patch","at":946692000000,"until":946695600000,"agents":5,"usually":61400,"late":true,"most":125000,"overlaps":[{"schedule":"db","at":946692000000,"agents":["a","b"],"groups":["db"]},` +
 			`{"schedule":"lb","at":946690000000,"groups":["x","y"],"more_groups":3},{"schedule":"apps","at":946690000000,"run":7},{"schedule":"web","at":946690000000,"run":3,"agents":["c"],"more_agents":9}],"more_overlaps":2}]}`,
@@ -564,7 +592,7 @@ func TestAhead(t *testing.T) {
 				"Sat 2000-01-01 03:00  apps                 patch          on 5 agents, usually takes 1m1s\n" +
 				"  it has taken up to 2m5s, so the last agents may not get their turn before its window closes, Sat 2000-01-01 04:00\n" +
 				"  schedule db starts at the same time, also on a, b, which refuses it while that runs there; and on others of group db: deferred while one of them has the lease\n  schedule lb usually still goes on then, on others of group x, y, 3 more: deferred while one of them has the lease\n" +
-				"  its run #7 usually still goes on then, and this start is missed as long as it does\n  schedule web #3 goes on now, and usually still does then, also on c, 9 more, which refuses it while that runs there\n  and 2 more overlaps\n"},
+				"  schedule apps #7 usually still goes on then, and this start is missed as long as it does\n  schedule web #3 goes on now, and usually still does then, also on c, 9 more, which refuses it while that runs there\n  and 2 more overlaps\n"},
 		{"schedules coming", "/api/v1/schedules/coming", `{"time_zone":"UTC","days":7,"starts":[]}`, "the next 7 days, times in UTC\nno schedule starts anything\n"},
 	} {
 		answer = c.answer
@@ -617,7 +645,7 @@ func TestAgentsOfJob(t *testing.T) {
 		{`"status":"online",` + last + `,"last_success":{"run":"patch-3","ended":946692000000,"result":"nothing to do"},"next":[{"schedule":"p","job":"patch","at":946692000000}]`,
 			"online; last run patch-4 failed at " + at + "; last success patch-3 at " + at + "; next at " + at},
 		{`"status":"online"`, "online; never ran; never succeeded; not scheduled"},
-		{`"status":"online",` + last + `,"next":[{"schedule":"p","job":"patch","waits":7}]`, "online; last run patch-4 failed at " + at + "; never succeeded; next now: waiting in schedule p, run 7"},
+		{`"status":"online",` + last + `,"next":[{"schedule":"p","job":"patch","waits":7}]`, "online; last run patch-4 failed at " + at + "; never succeeded; next now: waiting in schedule p #7"},
 		{`"status":"blocked","blocked":[{"run":"patch-4","why":"x"}],` + last + `,"next":[{"schedule":"p","job":"patch","lease":true,"at":946692000000}]`,
 			"blocked by patch-4: x; last run patch-4 failed at " + at + "; never succeeded; next: none while the agent is blocked"},
 		{`"status":"blocked","blocked":[{"run":"patch-4","why":"x"}],"next":[{"schedule":"p","job":"patch","at":946692000000}]`, "blocked by patch-4: x; never ran; never succeeded; next at " + at},

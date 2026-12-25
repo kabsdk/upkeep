@@ -123,9 +123,13 @@ func followed(t Turn, all []asideOf) (Turn, string) {
 }
 
 // Follow finds a turn's run, whatever it is called by now.
-func (st *SQLStore) Follow(t Turn) (Turn, string, error) {
+func (st *SQLStore) Follow(t Turn) (Turn, string, error) { return follow(st.db, t) }
+
+func follow(db interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}, t Turn) (Turn, string, error) {
 	// One that the server knows of and has no message of yet, or none any more, goes on too.
-	rows, err := st.db.Query(`SELECT r.run, r.result, coalesce(b.at, 0), coalesce(b.seen, 0) FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run
+	rows, err := db.Query(`SELECT r.run, r.result, coalesce(b.at, 0), coalesce(b.seen, 0) FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run
 		WHERE r.agent = ?1 AND (r.run = ?2 OR r.run > ?2 || '.' AND r.run < ?2 || '/')
 		UNION ALL SELECT run, '', at, seen FROM born WHERE agent = ?1 AND run = ?2 AND NOT EXISTS (SELECT 1 FROM runs WHERE agent = ?1 AND run = ?2)`, t.Agent, t.Run)
 	if err != nil {
@@ -331,7 +335,7 @@ func (s *Server) forget(ctx context.Context) {
 				n += len(some)
 			}
 			if len(old) < oldAtOnce {
-				return s.store.ForgetVersions(before)
+				return errors.Join(s.store.ForgetVersions(before), s.store.ForgetEntries(before))
 			}
 		}
 	}()
@@ -370,6 +374,10 @@ func (m *memoryStore) Born(agent, run string, at, now int64, sure, may bool) (ol
 		delete(m.asked, k)
 		m.ranWith[[2]string{agent, old}] = m.ranWith[k]
 		delete(m.ranWith, k)
+		m.turns[[2]string{agent, old}] = m.turns[k]
+		delete(m.turns, k)
+		m.under[[2]string{agent, old}] = m.under[k]
+		delete(m.under, k)
 		m.when[[2]string{agent, old}] = was
 	}
 	if was != at || len(msgs) == 0 {

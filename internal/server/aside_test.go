@@ -386,7 +386,15 @@ func TestForget(t *testing.T) {
 			t.Fatal(err, serr)
 		}
 	}
+	for _, at := range []int64{400, 402} {
+		if err := st.SaveEntry(Entry{At: at, Kind: actPerson, Text: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pp.srv.forget(context.Background())
+	if all, err := st.Entries(t.Context(), EntryQuery{Limit: 10}); err != nil || len(all) != 1 || all[0].At != 402 {
+		t.Errorf("the entries that are left: %v, %v", all, err)
+	}
 	var configs string
 	if err := st.db.QueryRow(`SELECT group_concat(hash ORDER BY hash) FROM configs`).Scan(&configs); err != nil || configs != "1,2" {
 		t.Errorf("the configs that are left: %s, %v", configs, err)

@@ -912,6 +912,22 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	s.gives(w, RunsAnswer{Runs: runs}, err)
 }
 
+// lateTurn is the schedule's run of which a run was a turn, if its agent told of it only after that one had ended, or nil.
+func (s *Server) lateTurn(r RunInfo) (*TurnOf, error) {
+	name, ok := strings.CutPrefix(r.By, throughServer+"schedule ")
+	if !ok {
+		return nil, nil
+	}
+	name, _, _ = strings.Cut(name, ",") // , run now by ann
+	runs, err := s.store.SchedRuns(name, 0, schedRuns)
+	for _, x := range runs {
+		if slices.ContainsFunc(x.Agents, func(t Turn) bool { return t.Agent == r.Agent && t.Run == r.Run }) {
+			return &TurnOf{name, x.N}, err
+		}
+	}
+	return nil, err
+}
+
 // apiOneRun gives a run, and the ones beside it, so that one can go from run to run however old they are.
 func (s *Server) apiOneRun(w http.ResponseWriter, r *http.Request, _ caller) {
 	a, ok := s.agent(w, r)
@@ -938,11 +954,22 @@ func (s *Server) apiOneRun(w http.ResponseWriter, r *http.Request, _ caller) {
 			}
 		}
 	}
+	var born int64
+	if err == nil {
+		born, err = s.store.BornAt(a, name)
+	}
+	in := s.sched.turnOf(a, name, born)
+	if in == nil && err == nil {
+		in, err = s.store.TurnOf(a, name)
+	}
+	if in == nil && err == nil {
+		in, err = s.lateTurn(is[0])
+	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the run can't be read: "+err.Error())
 		return
 	}
-	reply(w, http.StatusOK, RunAnswer{is[0], beside[0], beside[1]})
+	reply(w, http.StatusOK, RunAnswer{is[0], beside[0], beside[1], in})
 }
 
 // apiAllRuns gives the runs of every agent, to find one: without their steps, which one agent's runs have.

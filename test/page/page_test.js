@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -279,6 +279,16 @@ test("facts are found by a comparison, a wildcard, and what isn't reported", () 
   assert.deepEqual(of("pending=0").slice(1), ["b pending=0 (lost #1, 2 days ago, not in its config any more; check #8 reported 2, 1h ago)"]);
   P.D().agents.forEach((x) => { x.jobs = ["find-updates"]; });
   assert.deepEqual(of("!pending"), ["b pending not reported since check #8, 1h ago"]); // none of the jobs that did is left
+
+  // A job's name before the key: only what that one reported counts.
+  P.D().agents.forEach((x) => { x.jobs = x.name === "a" ? ["find-updates", "patch"] : ["patch", "check"]; });
+  for (const [typed, ...want] of [["find-updates:pending>0", "a pending=14 (find-updates #91, 22h ago)"], ["patch:pending = 0", "a pending=0 (patch #12, 2h ago)"], ["patch:pending!=0", "b pending=3 (patch #7, 30h ago)"],
+    ["patch:pend", "a pending=0 (patch #12, 2h ago)", "b pending=3 (patch #7, 30h ago)"], ["check:pending=1*"], ["check:pending=*", "b pending=2 (check #8, 1h ago)"],
+    ["!patch:old", "b old not reported"], ["!find-updates:old", "a old not reported since find-updates #5, 4 days ago"], ["! wipe:old"], ["!check:nothing"]]) assert.deepEqual(of(typed), want, typed);
+  assert.deepEqual(of("patch:pending>0", "patch"), ["b pending=3 (patch #7, 30h ago)"]);
+  assert.deepEqual(of("patch:pending>0", "check"), []);
+  for (const [typed, want, job] of [["wipe:pending=0", "None. No agent has a job wipe."], ["!wipe:pending", "None. No agent has a job wipe."], ["patch:pending>9", "None. No pending is more than 9."], ["check:old>0", "None. No agent reports a fact old from check."],
+    ["check:pending=7", "None. check:pending=7 is looked for exactly. Without its key, 7 is looked for anywhere."], ["!patch:pending", "None. Patch reports pending on each."], ["patch:pending>0", "None. Only the facts of check count, which is chosen above.", "check"], ["10:30", "None."]]) assert.equal(why(typed, job), want, typed);
 });
 
 test("a wildcard is looked for at once, however many there are", () => {
@@ -384,7 +394,7 @@ test("a blocked schedule leads to the run that blocked it, and to itself if ther
 
 test("Run now says what the server says: on whom it runs, on whom not and why, and that each decides at its turn", () => {
   const P = page(), name = (i) => `m${i}.example.com`, turn = (turn, text, from) => (_, i) => ({ agent: name(i), turn, text, from }), of = (...turns) => turns.map((f, i) => f(0, i));
-  const says = (x) => { withGroup(P, {}); return text(P.nowH({ at: t, job: "patch", at_once: 1, runs: 0, agents: [], ...x })).replace(/\n(?=[ ,:.])/g, ""); }, runs = turn("runs"), away = turn("skipped", "not connected"), last = /\nEach agent decides at its turn, by what is so then\.$/;
+  const says = (x) => { withGroup(P, {}); return text(P.nowH("nightly", { at: t, job: "patch", at_once: 1, runs: 0, agents: [], ...x })).replace(/\n(?=[ ,:.])/g, ""); }, runs = turn("runs"), away = turn("skipped", "not connected"), last = /\nEach agent decides at its turn, by what is so then\.$/;
   for (const x of [{}, { agents: of(runs) }, { agents: of(away) }]) assert.match(says(x), last);
   assert.match(says({ agents: of(runs) }), /^As it is now, it runs patch on 1 agent:\nm0\n/);
   assert.match(says({ agents: of(runs, runs, runs) }), /^As it is now, it runs patch on all 3 agents, 1 at a time:\nm0, m1 and m2\n/);
@@ -397,7 +407,7 @@ test("Run now says what the server says: on whom it runs, on whom not and why, a
   assert.match(says({ agents: of(runs, away, turn("no lease", "no lease while m9 isn't connected")) }), /on 1 of 3 agents:\nm0\nOnly its first steps, up to the one that needs the lease, on:\nm2.*no lease while m9 isn't connected\nIt goes on there if the lease comes within a minute\.\nNot on:\nm1.*not connected\n/s);
   assert.match(says({ off: "paused" }), /\nThe schedule is paused, and stays so\.\n/);
   assert.match(says({ notes: ["group lb: nobody is in it"] }), /no agent\.\nIt leaves out a group: group lb: nobody is in it\./);
-  assert.match(says({ going: 7, agents: of(runs), outside: "window", window: "02:00-05:00" }), /^It is running now, as #7\.\n? ?Run now is refused until that has ended\.$/);
+  assert.match(says({ going: 7, agents: of(runs), outside: "window", window: "02:00-05:00" }), /^Schedule nightly #7 is running now\.\n? ?Run now is refused until that has ended\.$/);
   assert.match(says({ outside: "window", window: "02:00-05:00" }), /Now is outside its window, 02:00–05:00\. The run starts all the same\./);
   assert.match(says({ outside: "days", days: ["mon"] }), /Now is outside its days, Mon\. The run starts all the same\./);
 });
@@ -436,6 +446,12 @@ test("a line of a change leads to a schedule, and one about a freeze to none", (
   P.setD(known);
   assert.deepEqual(["changed lb: at 02:00 → 03:00", "changed 2026-12-24 to 2027-01-03: Christmas → the move", "froze 2026-12-24: x"].map(links), [["lb"], [], []]);
   assert.deepEqual(P.changesOf([{ what: ["froze 2026-12-24 to 2027-01-03: lb: x", "changed lb: doesn't run on 2026-12-24 21:00"] }], "lb").map((c) => c.what), [["changed lb: doesn't run on 2026-12-24 21:00"]]);
+});
+
+test("a freeze's reason stands once in its change, and every other reason has a line of its own", () => {
+  const P = page(), f = "froze 2026-12-24 to 2027-01-03: Christmas", again = (text, reason) => !!P.reasonIn(text, reason);
+  assert.deepEqual([again(f, "Christmas"), again(f + "; changed lb: doesn't run on 2026-12-24 21:00", "Christmas"), again("changed lb: at 02:00; " + f, "Christmas"), again(f, "")], [true, true, true, true]);
+  assert.deepEqual([again(f, "mas"), again(f, "we are away"), again("unfroze 2026-12-24: Christmas", "Christmas"), again("changed lb: patch", "patch")], [false, false, false, false]);
 });
 
 test("what a stop kept from starting is in the log when it was stopped, and after that", () => {
@@ -505,8 +521,8 @@ test("the icons of a schedule's grid are the page's own", () => {
 });
 
 test("the page's words have the server's limits", () => {
-  const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8"), { feedOfOne, keptEntries } = require("./api.json").limits;
-  assert.ok(src.includes(`more than ${feedOfOne} runs or connections in a day`) && src.includes(`keeps the last ${keptEntries.toLocaleString("en")} of them`));
+  const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8"), { feedOfOne, keptOfAgent } = require("./api.json").limits;
+  assert.ok(src.includes(`more than ${feedOfOne} runs or connections in a day`) && src.includes(`keeps the last ${keptOfAgent.toLocaleString("en")} of each agent`));
 });
 
 test("each way to the guide leads to a place that is there, by the name that it has", () => {

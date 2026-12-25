@@ -260,10 +260,19 @@ test("the demo's lists go on to the end, as the server's do", async () => {
   };
   const run = (r) => r.agent + "/" + r.run, { agents } = await d.get("/agents"), own = new Map();
   for (const { name } of agents) for (const [k, r] of (await walk(`/agents/${name}/runs`, (x) => x.runs, run)).seen) own.set(k, r);
-  const feed = await walk("/activity", (x) => x.entries, (e) => (e.kind === "run" && e.agent ? run(e) : JSON.stringify(e))), all = await walk("/runs", (x) => x.runs, run);
-  assert.ok(feed.parts > 10 && all.parts > 5 && own.size > 2000);
+  const entry = (e) => (e.kind === "run" && e.agent ? run(e) : JSON.stringify(e)), feed = await walk("/activity", (x) => x.entries, entry), all = await walk("/runs", (x) => x.runs, run);
+  assert.ok(feed.parts > 1 && all.parts > 5 && own.size > 2000);
+  // Those that passed in a schedule's run which has ended aren't in the activity, and that one is.
+  const under = new Set();
+  for (const { name } of (await d.get("/schedules")).schedules) for (const { seen } of [await walk(`/schedules/${name}/runs`, (x) => x.runs.map((r) => ({ ...r, at: r.started })), (r) => r.n)]) for (const r of seen.values()) {
+    if (!r.ended) continue;
+    assert.ok([...feed.seen.values()].some((e) => e.kind === "run" && e.schedule === name && e.n === r.n), `${name} #${r.n} isn't in the activity`);
+    for (const t of r.agents) if (["succeeded", "nothing to do", "reboot pending"].includes(t.state)) under.add(run(t));
+  }
+  assert.ok(under.size > 1500);
+  assert.ok(![...feed.seen.keys()].some((k) => under.has(k)));
   assert.deepEqual([...all.seen.keys()].sort(), [...own.keys()].sort());
-  const missing = [...own.keys()].filter((k) => !feed.seen.has(k)), left = Object.values(feed.left).reduce((a, b) => a + b, 0);
+  const missing = [...own.keys()].filter((k) => !feed.seen.has(k) && !under.has(k)), left = Object.values(feed.left).reduce((a, b) => a + b, 0);
   assert.ok(missing.every((k) => k.startsWith(long("game01"))) && left >= missing.length, `${missing.length} missing, ${left} left out`);
   assert.deepEqual(Object.keys(feed.left), [long("game01")]);
   const L = [...(await walk(`/agents/${long("app01")}/runs?job=find-updates`, (x) => x.runs, (r) => r.run)).seen.keys()];
@@ -342,7 +351,7 @@ test("an agent is paused, quarantined, and refuses", async () => {
   assert.equal((await d.agent("wrk01")).next[0].off, "agent paused");
   const [, { run: n }] = await d.asks("/schedules/worker/run");
   assert.equal((await d.turn("worker", n, "wrk01")).note, "it is paused, by visitor");
-  assert.deepEqual(await d.asks("/schedules/worker/run"), [409, { error: `its run #${n} still goes on` }]);
+  assert.deepEqual(await d.asks("/schedules/worker/run"), [409, { error: `schedule worker #${n} still goes on` }]);
   await d.until(async () => (await d.sched("worker", n)).ended, 3 * HOUR);
   assert.match((await d.sched("worker", n)).summary, /^4 of 5 agents passed; wrk01\S* skipped$/);
   assert.deepEqual(await d.asks(a + "/resume"), [200, { paused: false }]);
@@ -486,7 +495,7 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
   assert.deepEqual([(await f.schedule("tools")).once_off, (await f.schedule("lb-ldap")).once_off, (await f.agent("lb01")).next.find((x) => x.schedule === "lb-ldap").at], [undefined, "paused", undefined]);
   assert.equal((await f.get("/schedules/coming")).starts.find((x) => x.schedule === "k3s").overlaps[0].schedule, "k3s");
   f.on(12 * MIN);
-  assert.deepEqual([(await f.schedule("tools")).last_start >= sinceThen, (await f.schedule("lb-ldap")).missed.why, (await f.schedule("k3s")).missed.why], [true, "the schedule was paused after visitor had asked for it", `its run #${n} still went on`]);
+  assert.deepEqual([(await f.schedule("tools")).last_start >= sinceThen, (await f.schedule("lb-ldap")).missed.why, (await f.schedule("k3s")).missed.why], [true, "the schedule was paused after visitor had asked for it", `schedule k3s #${n} still went on`]);
   assert.ok((await f.get("/activity?kind=alert")).entries.some((x) => x.text === "didn't make the run that visitor had asked for: the schedule was paused after visitor had asked for it"));
 
   // At the time of its own start that one is made, and Coming up says so of the other.
@@ -578,7 +587,7 @@ test("no schedule starts anything in a freeze, and each goes on after it", async
   const { revision, schedules } = await e.get("/schedules"), waits = (await e.sched("apps", own.apps)).agents.filter((t) => t.state === "waiting").map((t) => t.agent);
   const [, cuts] = await e.does("/schedules", { revision, schedules, freezes: [days(0, 0)], reason: "a try" }, "PUT");
   assert.ok(waits.length > 1);
-  assert.deepEqual(cuts.what.filter((x) => /apps|k3s/.test(x)), [`changed apps: its run #${own.apps} skips ${waits.slice(0, -1).join(", ")} and ${waits.at(-1)}, because of the freeze`]);
+  assert.deepEqual(cuts.what.filter((x) => /apps|k3s/.test(x)), [`changed apps: schedule apps #${own.apps} skips ${waits.slice(0, -1).join(", ")} and ${waits.at(-1)}, because of the freeze`]);
   assert.deepEqual([(await e.get("/schedules")).frozen, (await e.asks(`/agents/${long("wrk04")}/jobs/find-updates/run`))[1].frozen], [days(0, 0), days(0, 0)]);
   assert.deepEqual([...new Set((await e.sched("apps", own.apps)).agents.filter((t) => t.state === "skipped").map((t) => t.note))], [`a freeze began, on ${day(0)}: a try`]);
   assert.ok((await e.sched("k3s", (await e.schedule("k3s")).runs)).agents.some((t) => t.state === "waiting"));
@@ -973,7 +982,7 @@ const NEVER = [
   /^\/(agents|groups)\..*\.outside\b/, // no agent says that it is in a group whose members don't name it
   /\/coming\..*\.more_groups$/, // it has five groups, and an overlap names that many
   /\/now\.notes\b/, // somebody is in every group that a schedule has
-  /^\/activity\.kept_from\b/, // the server hasn't dropped any
+  /^\/activity\.dropped\b/, // the server has dropped nothing
   /^\/(runs|agents\/\{agent\}\/runs)\.left_out\b/, // no agent has that many more runs than the others
   /\/config\.now\.why$/, // every agent says which config it has
   /^\/find\.(cut|back_to)$/, // the server hasn't too much output to look through all of it

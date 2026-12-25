@@ -720,7 +720,7 @@ func TestGuideAfterABoot(t *testing.T) {
 			asked(one, id, -time.Hour)
 			return id
 		}},
-		{"In a group of three or more, one of them knows of a third one's lease that may still be on: The run waits for that one, for as long as boot_timeout. If that lease isn't over " +
+		{"In a group of three or more, a member said yes to a third one, and hasn't heard that its lease is over: The run waits for that one, for as long as boot_timeout. If that lease isn't over " +
 			"by then, the agent is blocked", "blocked after 16m0s", 3, time.Minute, func(n *network, one *member) runner.RunID {
 			id := one.rebooting("reboot")
 			one.down()

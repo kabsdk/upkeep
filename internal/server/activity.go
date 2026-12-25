@@ -55,14 +55,18 @@ type Entry struct {
 
 func (e Entry) place() place { return place{at: e.At, of: inEntries, id: e.id} }
 
-// How many entries the feed gives at once, and how many of each kind the store keeps: an agent whose connection comes and
-// goes doesn't push out what people did.
-// Of all the agents together, the feed has at most feedOfOne runs and feedOfOne connections of one agent a day, so that one doesn't hide
-// the others'.
+// How many entries the feed gives at once. Of all the agents together, it has at most feedOfOne runs and feedOfOne connections of one agent a day,
+// so that one doesn't hide the others'.
 const (
-	feedLimit   = 200
-	feedOfOne   = 50
-	keptEntries = 10000
+	feedLimit = 200
+	feedOfOne = 50
+)
+
+// The store keeps the entries for as long as the runs, but of each kind at most so many of one agent, and of those that are of none, such as the
+// schedules' runs: an agent whose connection comes and goes pushes out only its own.
+const (
+	keptOfAgent = 5000
+	keptOfNone  = 100_000
 )
 
 const activitySchema = `
@@ -73,31 +77,70 @@ CREATE TABLE IF NOT EXISTS activity (
 	agent TEXT NOT NULL,
 	entry TEXT NOT NULL -- JSON
 );
-CREATE INDEX IF NOT EXISTS activity_kind ON activity (kind, id);
+CREATE TABLE IF NOT EXISTS activity_dropped (
+	kind  TEXT NOT NULL,
+	agent TEXT NOT NULL,
+	at    INTEGER NOT NULL, -- of the latest that the store dropped, as it had more than it keeps
+	PRIMARY KEY (kind, agent)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS activity_kinds ON activity (kind, at, id);
+CREATE INDEX IF NOT EXISTS activity_of ON activity (agent, kind, at, id);
 CREATE INDEX IF NOT EXISTS activity_at ON activity (at, id, kind, agent);
 CREATE INDEX IF NOT EXISTS runs_over ON runs (coalesce(nullif(ended, 0), started) DESC, agent, run);
 CREATE INDEX IF NOT EXISTS runs_started ON runs (started);
+CREATE INDEX IF NOT EXISTS runs_bad_over ON runs (` + runEnd + ` DESC, agent, run) WHERE ` + notPassed + `;
+CREATE INDEX IF NOT EXISTS runs_bad_started ON runs (started DESC, agent, run) WHERE ` + notPassed + `;
 CREATE INDEX IF NOT EXISTS runs_latest ON runs (agent, started DESC, run);
 CREATE INDEX IF NOT EXISTS runs_of_job ON runs (agent, rtrim(run, '0123456789.'), started DESC, run);
 CREATE INDEX IF NOT EXISTS msgs_events ON msgs (agent, run, n) WHERE command = 0;
 `
 
-// SaveEntry keeps an entry of the feed, and now and then drops the oldest of each kind past keptEntries.
+// SaveEntry keeps an entry of the feed, and drops the oldest of its kind and agent if those are too many.
 func (st *SQLStore) SaveEntry(e Entry) error {
 	data, err := json.Marshal(e)
 	if err != nil {
 		return err
 	}
-	res, err := st.db.Exec(`INSERT INTO activity (at, kind, agent, entry) VALUES (?, ?, ?, ?)`, e.At, e.Kind, e.Agent, string(data))
+	tx, err := st.db.Begin()
 	if err != nil {
 		return err
 	}
-	if id, _ := res.LastInsertId(); id%100 != 0 {
-		return nil
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO activity (at, kind, agent, entry) VALUES (?, ?, ?, ?)`, e.At, e.Kind, e.Agent, string(data))
+	if err != nil {
+		return err
 	}
-	for _, kind := range append([]string{actStart}, actKinds...) {
-		if _, err := st.db.Exec(`DELETE FROM activity WHERE kind = ?1 AND id <= (SELECT id FROM activity WHERE kind = ?1 ORDER BY id DESC
-			LIMIT 1 OFFSET ?2)`, kind, keptEntries); err != nil {
+	if e.Kind == actRun { // of a schedule: without its entry, nothing would say of these runs that they passed
+		n, _ := res.LastInsertId()
+		if _, err := tx.Exec(runsUnder(` AND e.id = ?`), n); err != nil {
+			return err
+		}
+	}
+	most := keptOfAgent
+	if e.Agent == "" {
+		most = keptOfNone
+	}
+	var at, id int64
+	switch err := tx.QueryRow(`SELECT at, id FROM activity WHERE agent = ? AND kind = ? ORDER BY at DESC, id DESC LIMIT 1 OFFSET ?`, e.Agent, e.Kind, most).Scan(&at, &id); err {
+	case sql.ErrNoRows:
+		return tx.Commit()
+	case nil:
+	default:
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM activity WHERE agent = ? AND kind = ? AND (at, id) <= (?, ?)`, e.Agent, e.Kind, at, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO activity_dropped (kind, agent, at) VALUES (?, ?, ?) ON CONFLICT (kind, agent) DO UPDATE SET at = max(at, excluded.at)`, e.Kind, e.Agent, at); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ForgetEntries deletes those from before a time, but not by a clock that is years ahead, as Old.
+func (st *SQLStore) ForgetEntries(before int64) error {
+	for _, table := range []string{"activity", "activity_dropped"} { // of what is newer, all is there again
+		if _, err := st.db.Exec(`DELETE FROM `+table+` WHERE at < ? AND at < (SELECT max(started) FROM runs) - ?`, before, keepRuns.Milliseconds()); err != nil {
 			return err
 		}
 	}
@@ -138,6 +181,27 @@ func (st *SQLStore) Entries(ctx context.Context, q EntryQuery) ([]Entry, error) 
 	return all, rows.Err()
 }
 
+// droppedNoted notes what the server of 0.1.0 dropped from this database: it kept the last 10,000 of each kind, and has an index of its own.
+func droppedNoted(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var was bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'activity_kind')`).Scan(&was); err != nil || !was {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO activity_dropped (kind, agent, at) SELECT kind, '', min(at) FROM activity GROUP BY kind HAVING count(*) >= 10000
+		ON CONFLICT (kind, agent) DO UPDATE SET at = max(at, excluded.at)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DROP INDEX activity_kind`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // refusalsHaveResult gives the entries about what an agent refused their result, which 0.1.0 didn't note.
 func refusalsHaveResult(db *sql.DB) error {
 	_, err := db.Exec(`UPDATE activity SET entry = json_set(entry, '$.result', 'refused') WHERE kind = 'person' AND json_extract(entry, '$.result') IS NULL
@@ -157,19 +221,24 @@ func (st *SQLStore) LastEntry() (e Entry, err error) {
 	}
 }
 
-func (st *SQLStore) EntriesFrom(kinds ...string) (map[string]int64, error) {
-	from := map[string]int64{}
-	for _, kind := range kinds {
-		var at int64
-		switch err := st.look.QueryRow(`SELECT at FROM activity WHERE kind = ? ORDER BY id DESC LIMIT 1 OFFSET ?`, kind, keptEntries-1).Scan(&at); err {
-		case nil:
-			from[kind] = at
-		case sql.ErrNoRows:
-		default:
+func (st *SQLStore) Dropped(agent string, kinds []string) (all []Dropped, err error) {
+	if len(kinds) == 0 {
+		return nil, nil
+	}
+	rows, err := st.look.Query(`SELECT iif(kind = '`+actStart+`', '`+actConnection+`', kind) AS of, agent, max(at) FROM activity_dropped WHERE kind IN (`+marks(len(kinds))+`) AND agent IN (?, iif(? = '', agent, ''))
+		GROUP BY of, agent ORDER BY max(at) DESC, of, agent LIMIT ?`, append(anys(kinds), agent, agent, droppedSaid)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d Dropped
+		if err := rows.Scan(&d.Kind, &d.Agent, &d.At); err != nil {
 			return nil, err
 		}
+		all = append(all, d)
 	}
-	return from, nil
+	return all, rows.Err()
 }
 
 func (m *memorySchedules) SaveEntry(e Entry) error {
@@ -203,7 +272,9 @@ func (m *memorySchedules) LastEntry() (e Entry, err error) {
 	return e, nil
 }
 
-func (m *memorySchedules) EntriesFrom(...string) (map[string]int64, error) { return nil, nil } // it drops none
+func (m *memorySchedules) Dropped(string, []string) ([]Dropped, error) { return nil, nil } // it drops none
+
+func (m *memorySchedules) ForgetEntries(int64) error { return nil }
 
 // note keeps an entry for the feed. The journal has it already, so when the disk doesn't take it, the server says that and
 // goes on.
@@ -382,7 +453,19 @@ func (s *Server) changesFrom(ctx context.Context) source {
 	}}
 }
 
-// apiActivity gives the feed, the latest first: all of it, or one ?kind=, what ended with one ?result=, and of one ?agent=.
+// Dropped says that the store has no entry of a kind any more that is as old as At or older: of an agent, or of none.
+type Dropped struct {
+	Kind  string `json:"kind"`
+	Agent string `json:"agent,omitempty"`
+	At    int64  `json:"at"` // Unix milliseconds
+}
+
+// droppedSaid is of how many the feed says that, the latest first.
+const droppedSaid = 20
+
+// apiActivity gives the feed, the latest first: all of it, or one ?kind=, what ended with one ?result=, and of one ?agent=. The runs that passed in a
+// schedule's run stand for themselves only until that has ended, or it would hide all else each night: its own entry says how many passed.
+// With an agent or a result they are all there, as the schedule's run may not be then.
 func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 	kind, agent := r.URL.Query().Get("kind"), r.URL.Query().Get("agent")
 	switch {
@@ -404,9 +487,15 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 	if agent != "" && slices.Contains(kinds, actConnection) {
 		kinds = append(slices.Clone(kinds), actStart)
 	}
-	from := []source{s.entriesFrom(r.Context(), EntryQuery{Kinds: kinds, Agent: agent, Results: only})}
+	if len(only) > 0 { // these have none
+		kinds = slices.DeleteFunc(slices.Clone(kinds), func(k string) bool { return k == actConnection || k == actStart || k == actAlert })
+	}
+	var from []source
+	if len(kinds) > 0 {
+		from = append(from, s.entriesFrom(r.Context(), EntryQuery{Kinds: kinds, Agent: agent, Results: only}))
+	}
 	if kind == "" || kind == actRun {
-		from = append(from, s.runsFrom(r.Context(), RunQuery{Agent: agent, Results: only, ByEnd: true}))
+		from = append(from, s.runsFrom(r.Context(), RunQuery{Agent: agent, Results: only, ByEnd: true, Apart: agent == "" && len(only) == 0}))
 	}
 	if agent == "" && len(only) == 0 && (kind == "" || kind == actPerson) {
 		from = append(from, s.changesFrom(r.Context()))
@@ -425,20 +514,13 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 	if err == nil {
 		err = s.store.Detail(runs)
 	}
-	if len(only) > 0 { // these have none
-		kinds = slices.DeleteFunc(slices.Clone(kinds), func(k string) bool { return k == actConnection || k == actStart || k == actAlert })
-	}
-	var kept map[string]int64
+	var dropped []Dropped
 	if err == nil {
-		kept, err = s.store.EntriesFrom(kinds...)
+		dropped, err = s.store.Dropped(agent, kinds)
 	}
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "the activity can't be read: "+err.Error())
 		return
-	}
-	if at := kept[actStart]; at > 0 {
-		kept[actConnection] = max(kept[actConnection], at)
-		delete(kept, actStart)
 	}
 	all := []Entry{}
 	for _, it := range l.Items {
@@ -449,5 +531,5 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 		}
 		all = append(all, it.Entry)
 	}
-	reply(w, http.StatusOK, ActivityAnswer{s.zone, all, l.More, l.LeftOut, kept})
+	reply(w, http.StatusOK, ActivityAnswer{s.zone, all, l.More, l.LeftOut, dropped})
 }

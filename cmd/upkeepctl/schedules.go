@@ -52,7 +52,7 @@ func (c *client) schedules(stdout io.Writer) error {
 		if i < len(r.Status) {
 			st := r.Status[i]
 			if st.Going != 0 {
-				now = append(now, fmt.Sprintf("run #%d goes on", st.Going))
+				now = append(now, fmt.Sprintf("schedule %s #%d goes on", sc.Name, st.Going))
 			}
 			if p := st.Paused; p != nil {
 				until := ""
@@ -67,7 +67,7 @@ func (c *client) schedules(stdout io.Writer) error {
 					agents = append(agents, f.Agent)
 					why = append(why, f.Agent+": "+f.Why)
 				}
-				now = append(now, fmt.Sprintf("blocked since run #%d (%s), until %s succeeds on %s, or resume --anyway", b.Run,
+				now = append(now, fmt.Sprintf("blocked since schedule %s #%d (%s), until %s succeeds on %s, or resume --anyway", sc.Name, b.Run,
 					strings.Join(why, "; "), sc.Job, strings.Join(agents, ", ")))
 			}
 			if m := st.Missed; m != nil && m.Start > st.LastStart {
@@ -104,7 +104,7 @@ func (c *client) schedules(stdout io.Writer) error {
 	}
 	for _, st := range r.Status[min(len(r.Schedules), len(r.Status)):] {
 		if st.Removed {
-			fmt.Fprintf(stdout, "%-20s removed; its run #%d goes on, as upkeepctl schedule runs %s shows\n", st.Name, st.Going, st.Name)
+			fmt.Fprintf(stdout, "%-20[1]s removed; schedule %[1]s #%[2]d goes on, as upkeepctl schedule runs %[1]s shows\n", st.Name, st.Going)
 		}
 	}
 	warn(stdout, r.Warnings)
@@ -348,7 +348,7 @@ func (c *client) schedNow(name string, stdout io.Writer) error {
 		return err
 	}
 	if r.Going != 0 {
-		fmt.Fprintf(stdout, "schedule %s runs now, as #%d: a start is refused until that has ended\n", name, r.Going)
+		fmt.Fprintf(stdout, "schedule %s #%d goes on: a start is refused until that has ended\n", name, r.Going)
 		return nil
 	}
 	loc := zoneOf(r.TimeZone, stdout)
@@ -433,7 +433,7 @@ func (c *client) coming(stdout io.Writer) error {
 				fmt.Fprintf(stdout, "  its run of %s usually still goes on then, and this start is missed as long as it does\n", at(o.At))
 				continue
 			case o.Schedule == s.Schedule:
-				fmt.Fprintf(stdout, "  its run #%d usually still goes on then, and this start is missed as long as it does\n", o.Run)
+				fmt.Fprintf(stdout, "  schedule %s #%d usually still goes on then, and this start is missed as long as it does\n", o.Schedule, o.Run)
 				continue
 			}
 			when := "usually still goes on then"

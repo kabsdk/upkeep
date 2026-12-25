@@ -316,7 +316,7 @@ func TestRunAtAChosenTime(t *testing.T) {
 		"paused after, until before it": {after: func(w *schedWorld) error { return w.s.pause("n", true, clockOn(w.t, "2000-01-01 22:00"), "bob", "x") }},
 		"paused after":                  {after: func(w *schedWorld) error { return w.s.pause("n", true, 0, "bob", "x") }, why: "the schedule was paused after ann had asked for it"},
 		"blocked after":                 {after: func(w *schedWorld) error { w.fails("n", "backup-7"); return nil }, why: "the schedule was blocked after ann had asked for it"},
-		"a run goes on":                 {after: func(w *schedWorld) error { time.Sleep(time.Hour); _, err := w.s.runNow("n", "bob", "x"); return err }, why: "its run #1 still went on"},
+		"a run goes on":                 {after: func(w *schedWorld) error { time.Sleep(time.Hour); _, err := w.s.runNow("n", "bob", "x"); return err }, why: "schedule n #1 still went on"},
 		"the server was down": {after: func(w *schedWorld) error {
 			w.stop()
 			time.Sleep(late)

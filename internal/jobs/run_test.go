@@ -404,6 +404,8 @@ func TestChanged(t *testing.T) {
 		{"it moved the primary and put it back", "move", nil, false, false, Succeeded, false},
 		{"it couldn't put the primary back", "move", exits{"back": {1, 1, 1, 1}}, false, false, Blocked, true},
 		{"drained, and the patch says not now", "k3s", exits{"patch": {12}}, false, false, Deferred, false},
+		{"drained, nothing to do, and the uncordon fails", "k3s", exits{"patch": {11}, "uncordon": {1, 1, 1, 1}}, false, false, Blocked, true},
+		{"drained, the patch says not now, and the uncordon fails", "k3s", exits{"patch": {12}, "uncordon": {1, 1, 1, 1}}, false, false, Blocked, true},
 		{"the drain failed, and the uncordon too", "k3s", exits{"drain": {1, 1, 1, 1, 1, 1, 1, 1}, "uncordon": {1, 1, 1, 1}}, false, false, Blocked, true},
 		{"drained, and the reboot skipped", "drained", nil, true, false, RebootPending, false},
 		{"it never needs the lease", "backup", nil, false, false, Succeeded, false},

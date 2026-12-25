@@ -51,7 +51,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 15 | Prometheus scrapes | The metrics of each agent and of the server on a port of its own, which is off until it is enabled, answered by a program that can read them and nothing else; node_exporter isn't needed any more, and `metrics.textfile` is gone; alerts for a machine that isn't scraped, and for an agent that nobody scrapes (decision 62) |
 | 16 | One page | The UI demo runs the server's own page, on a made-up API and in UTC, so that the two can't drift apart (decision 64) |
 | 17 | The demo acts | The page's buttons do in the UI demo what they do in Upkeep, the visitor chooses to be a viewer, an operator or an admin, and the demo's own controls break its machines. Each answer to a GET, and to the check of a schedule, has a type: `test/page/api.json` is made from them, and a test compares the demo with it |
-| 18 | Browser tests | Tests of the page in a browser, run on the demo, with `make ui-test`: what is cut off, pages that fail, where the main links lead, Back, and fields that no answer has. GitHub can run the tests for each pull request (decision 60) |
+| 18 | Browser tests | Tests of the page in a browser, run on the demo, with `make ui-test`: what is cut off, pages that fail, where the main links lead, Back, and fields that no answer has. GitHub runs the tests for each pull request (decision 60) |
 | 19 | The guide's words | The page says Succeeded, Nothing to do and Blocked, as the guide does, and the words it had before still find them (decision 65) |
 | 20 | The guide's order | The guide goes from what Upkeep is, by writing jobs, groups, using and running it, to a reference. What the text says of where something else is was put right, a server that somebody broke into and the exit codes have sections of their own, and every old address still leads to its subject |
 | 21 | Getting started | A chapter of the guide that goes from three machines to a first run, one command after the other, each with what it prints. Followed word for word in clean containers on AlmaLinux 9 and 10, Debian 13 and Ubuntu 24.04 |
@@ -71,6 +71,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 35 | Pauses with an end | A pause of a schedule or an agent can end by itself, one start can be skipped, and a schedule can run once at a time that somebody chooses: on the page, with `upkeepctl` and by the API |
 | 36 | Freezes | Whole days on which no schedule starts anything, each with a reason: in the schedules document, on the page, with `upkeepctl` and by the API |
 | 37 | The config of each run | The file that a run began with, what had changed in it since the last run that passed, and what has since then, on the run's page. `upkeepctl` prints the file, and the API gives the texts to compare |
+| 38 | The last check | All that the work since 0.1.0 was to do, gone through again by others than who did it. Activity has a schedule's run as one line and goes back a year, a fact is found by its job, and `upkeepctl` lists the facts |
 
 ## Found on 21 December 2026
 

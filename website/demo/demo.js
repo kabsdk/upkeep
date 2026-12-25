@@ -10,6 +10,7 @@
 // ---------- chance, and the demo's clock ----------
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const srunT = (s, n) => `schedule ${s} #${n}`;
 const two = (n) => String(n).padStart(2, "0");
 
 // A seeded generator, so that everybody sees the same history.
@@ -1036,7 +1037,7 @@ const changedNow = (old, list, freezes) => [...changes(old, list), ...freezeChan
 // A run of a schedule that goes on ends with a freeze of today.
 function cutShort(name, freezes) {
   const run = GOING[name]?.run, left = run && !run.by && freezeAt(now(), freezes) ? run.agents.filter((t) => t.state === "waiting").map((t) => t.agent) : [];
-  return left.length ? [`changed ${name}: its run #${run.n} skips ${left.length > 5 ? `${left.slice(0, 4).join(", ")} and ${left.length - 4} more` : left.join(", ").replace(/, ([^,]+)$/, " and $1")}, because of the freeze`] : [];
+  return left.length ? [`changed ${name}: ${srunT(name, run.n)} skips ${left.length > 5 ? `${left.slice(0, 4).join(", ")} and ${left.length - 4} more` : left.join(", ").replace(/, ([^,]+)$/, " and $1")}, because of the freeze`] : [];
 }
 function save(by, reason, given, ofFreezes = doc.freezes) {
   const { problems, list } = checked(given), old = doc.schedules, f = frozenBy(ofFreezes), what = problems.push(...f.problems) ? [] : changed(old, list, f.freezes);
@@ -1153,7 +1154,7 @@ function due() {
   for (const sc of doc.schedules) {
     const st = stateOf(sc.name), start = st.next, going = GOING[sc.name]?.run.n;
     if (start <= now()) {
-      const late = now() - start >= (sc.window ? open(sc) : MIN + 1), off = st.blocked ? "it is blocked" : late ? LATE : going ? `its run #${going} still goes on` : "";
+      const late = now() - start >= (sc.window ? open(sc) : MIN + 1), off = st.blocked ? "it is blocked" : late ? LATE : going ? `${srunT(sc.name, going)} still goes on` : "";
       st.next = nextStart(sc, now());
       if (covers(st.paused, start) || skips(st, start) || freezeAt(start)) ; // as a person said
       else if (!off) begin(sc, start);
@@ -1165,7 +1166,7 @@ function due() {
     ends(st, "had paused the schedule until now", { schedule: sc.name });
     if (!(st.once?.start <= now())) continue;
     const { once } = st, why = stopsOnce(st), on = GOING[sc.name]?.run.n;
-    const off = why ? `${why === "frozen" ? "that day" : "the schedule"} was ${why} after ${once.by} had asked for it` : now() - once.start > MIN ? LATE : on ? `its run #${on} still went on` : "";
+    const off = why ? `${why === "frozen" ? "that day" : "the schedule"} was ${why} after ${once.by} had asked for it` : now() - once.start > MIN ? LATE : on ? `${srunT(sc.name, on)} still went on` : "";
     st.once = undefined;
     if (!off) begin(sc, undefined, once.by, once.reason, once.at);
     else {
@@ -1537,6 +1538,7 @@ function config(a) {
 function activity(q) {
   const kind = q.get("kind"), a = q.get("agent") && known(q.get("agent")), ended = endedAs(q);
   if (kind && !["person", "run", "connection", "alert"].includes(kind)) throw no(400, "kind is one of person, run, connection, alert, or left out for all");
+  const apart = !a && !q.get("result") && new Set(Object.values(SCHED_RUNS).flat().filter((r) => r.ended).flatMap((r) => r.agents.filter((t) => PASSED.includes(t.state)).map((t) => t.agent + "/" + t.run)));
   const back = {}, all = latest(ENTRIES.map((e, id) => [[e.at, 0, id], e])).filter(([, e]) => {
     if ((a && e.agent !== a.name) || (e.kind === "start" && !a) || (kind && kind !== (e.kind === "start" ? "connection" : e.kind)) || !ended(e)) return false;
     if (a || !e.agent || e.kind !== "connection") return true;
@@ -1544,7 +1546,7 @@ function activity(q) {
     back[e.agent] = e.away < MIN;
     return !drop;
   }).map(([p, e]) => [p, e.kind === "start" ? { ...e, kind: "connection" } : e, e.agent && e.kind === "connection" && e.agent + " connection"]);
-  if (!kind || kind === "run") for (const r of (a ? a.runs : RUNS).filter(ended)) all.push([runPlace(r), { at: r.ended || r.started, kind: "run", text: r.text, by: r.by, agent: r.agent, run: r.run, result: r.result, summary: summary(r) }, r.agent + " run"]);
+  if (!kind || kind === "run") for (const r of (a ? a.runs : RUNS).filter((r) => ended(r) && !(apart && PASSED.includes(r.result) && apart.has(r.agent + "/" + r.run)))) all.push([runPlace(r), { at: r.ended || r.started, kind: "run", text: r.text, by: r.by, agent: r.agent, run: r.run, result: r.result, summary: summary(r) }, r.agent + " run"]);
   if (!a && !q.get("result") && (!kind || kind === "person")) all.push(...CHANGES.map((c) => [[c.at, 2, c.revision], { at: c.at, kind: "person", by: c.by, reason: c.reason, text: c.what.join("; ") }]));
   const { list, ...more } = part(all, q, 200, a ? Infinity : 50);
   return { time_zone: zone, entries: list, ...more };
@@ -1636,7 +1638,7 @@ const ANSWERS = {
   },
   "/agents/{agent}/runs/{run}": (q, name, run) => {
     const r = knownRun(name, run), L = known(name).runs.filter((x) => x.job === r.job).sort((x, y) => orderOf(runPlace(x, x.started), runPlace(y, y.started))), i = L.indexOf(r);
-    return { run: full(r), older: L[i + 1]?.run, newer: L[i - 1]?.run };
+    return { run: full(r), older: L[i + 1]?.run, newer: L[i - 1]?.run, schedule_run: ((x) => x && { schedule: x.schedule, n: x.n })(Object.values(SCHED_RUNS).flat().find((x) => x.agents.some((t) => t.agent === name && t.run === run))) };
   },
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
   "/agents/{agent}/runs/{run}/config": (q, name, run) => {
@@ -1663,7 +1665,7 @@ const ANSWERS = {
   "/schedules/{name}/runs/{n}": (q, name, n) => {
     if (!NAME.test(name) || !/^\d{1,18}$/.test(n) || n < 1) throw no(404, "a schedule's run is a schedule's name and a number, from 1");
     const run = SCHED_RUNS[name]?.find((r) => r.n === Number(n));
-    if (!run) throw no(404, `schedule ${name} has no run #${n}`);
+    if (!run) throw no(404, `there is no schedule ${name} #${n}`);
     return { time_zone: zone, run, runs: run.agents.filter((t) => t.run).map((t) => full(knownRun(t.agent, t.run))) };
   },
 };
@@ -1764,7 +1766,7 @@ const DOES = {
       wait();
       return [202, { start, frozen: freezeAt(start) }];
     }
-    if (GOING[name]) throw conflict(`its run #${GOING[name].run.n} still goes on`);
+    if (GOING[name]) throw conflict(`${srunT(name, GOING[name].run.n)} still goes on`);
     return [201, { run: begin(sc, undefined, YOU, reason).n, frozen: freezeAt(now()) }];
   }],
   "POST /schedules/{name}/run/undo": ["operator", withStart((sc, st, start) => {
@@ -1799,7 +1801,7 @@ const DOES = {
   }],
   "POST /schedules/{name}/runs/{n}/stop-waiting": ["operator", (body, name, n) => {
     const reason = reasonOf(body), g = going(name, n), of = [...g.active.keys()], names = of.map((t) => t.agent).sort().join(", ");
-    if (!g.run.stopped) throw conflict(`schedule ${name} #${n} isn't stopped, so more of its agents may still start; stop it first`);
+    if (!g.run.stopped) throw conflict(`${srunT(name, n)} isn't stopped, so more of its agents may still start; stop it first`);
     note({ kind: "person", text: `stopped waiting for ${names || "its agents"}`, by: YOU, reason, schedule: name, n: g.run.n });
     for (const turn of of) ends(g, turn, "lost", `${YOU} stopped waiting for it: its run goes on on the machine, and when it succeeds there, the schedule goes on`);
     return [202, { stopped: `the server no longer waits for ${names || "the agents that it asks"}: each is lost, which counts as a failure, and its run goes on on the machine` }];
@@ -1822,7 +1824,7 @@ const DOES = {
 function going(name, n) {
   const g = GOING[name];
   if (!g) schedule(name);
-  if (!g || g.run.n !== Number(n)) throw conflict(`schedule ${name} #${n} doesn't go on`);
+  if (!g || g.run.n !== Number(n)) throw conflict(`${srunT(name, n)} doesn't go on`);
   return g;
 }
 const pattern = (path) => new RegExp(`^${path.replace(/\{\w+\}/g, "([^/]+)")}$`);
@@ -1939,7 +1941,7 @@ const CONTROLS = {
       if (a.trouble.packages) return ["Repair chat01's packages", "chat01's next patch goes well" + (a.blocked.length ? ", once root has run upkeep unblock on it." : ".")];
       const all = "chat01's patch fails and blocks it" + (sc?.stop_on_failure ? ", the agents after it are skipped, and the schedule is blocked." : ".");
       return ["Break chat01's packages", run ? `In schedule ${run.schedule} #${run.n} ${all}` : !schedule ? how + "The patch fails and blocks chat01."
-        : `${then("schedule apps")}${GOING.apps ? `, when its run #${GOING.apps.run.n} has ended` : ""}: ${all}`];
+        : `${then("schedule apps")}${GOING.apps ? `, when ${srunT("apps", GOING.apps.run.n)} has ended` : ""}: ${all}`];
     },
       off: () => { const a = agent("chat01"); return !a.trouble.packages && unfit(a, "patch"); },
       act() {

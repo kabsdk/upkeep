@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -27,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/identity"
@@ -44,6 +46,8 @@ const usage = `Usage:
   upkeepctl run AGENT JOB --reason TEXT [--detach]   ask the agent to run a job, and follow it
   upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
   upkeepctl abort AGENT RUN --reason TEXT            ask the agent to abort a run
+  upkeepctl facts [AGENT] [--job JOB]                what each job last reported on the agent, or on all: the job, the fact, the
+                                                     run that reported it and when, and the value
   upkeepctl config AGENT                             what the agent said of its config: its group and jobs
   upkeepctl config AGENT RUN                         the config file that a run began with, such as patch-15
   upkeepctl agent pause AGENT --reason TEXT [--until TIME]
@@ -117,7 +121,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	until := fs.String("until", "", "when the pause ends, by the server's clock, such as \"2026-12-30 08:00\"")
 	at := fs.String("at", "", "when to start the run, by the server's clock, such as \"2026-12-30 23:00\"")
 	undo := fs.Bool("undo", false, "make the start that was to be skipped, or don't start the run that was asked for with --at")
-	job := fs.String("job", "", "the runs of this job only, or the agents that have it")
+	job := fs.String("job", "", "the runs or the facts of this job only, or the agents that have it")
 	result := fs.String("result", "", "the runs that ended so, such as failed,blocked")
 	before := fs.String("before", "", "what was before this day, or before what the last part of the list said")
 	pos, err := parse(fs, args[1:])
@@ -128,12 +132,12 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if (cmd == "schedules" || cmd == "schedule" || cmd == "agent") && len(pos) > 0 {
 		cmd, pos = cmd+" "+pos[0], pos[1:]
 	}
-	want := map[string]int{"sign-in": 0, "sign-out": 0, "agents": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
+	want := map[string]int{"sign-in": 0, "sign-out": 0, "agents": 0, "facts": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
 		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedules coming": 0, "schedule now": 1, "schedule runs": 1, "schedule run": 1, "schedule skip": 1,
 		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1}
 	n, ok := want[cmd]
-	if cmd == "config" && len(pos) == 2 { // of a run
-		n = 2
+	if cmd == "config" && len(pos) == 2 || cmd == "facts" && len(pos) == 1 { // of a run, or of one agent
+		n = len(pos)
 	}
 	// A flag to which a script gave an empty variable: it would get the latest of all, start a run now, or pause without an end.
 	empty := ""
@@ -152,6 +156,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case len(pos) != n && cmd == "config":
 		fmt.Fprintf(stderr, "upkeepctl config: takes AGENT, or AGENT and RUN\n%s", usage)
 		return 2
+	case len(pos) != n && cmd == "facts":
+		fmt.Fprintf(stderr, "upkeepctl facts: takes one AGENT, or none for all\n%s", usage)
+		return 2
 	case len(pos) != n:
 		fmt.Fprintf(stderr, "upkeepctl %s: takes %d arguments\n%s", cmd, n, usage)
 		return 2
@@ -167,8 +174,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case empty != "":
 		fmt.Fprintf(stderr, "upkeepctl %s: --%s is given, and empty\n", cmd, empty)
 		return 2
-	case *job != "" && cmd != "runs" && cmd != "agents", *result != "" && cmd != "runs", *before != "" && cmd != "runs" && cmd != "schedule runs" && cmd != "schedules changes":
-		fmt.Fprintf(stderr, "upkeepctl %s: --job is for runs and agents, --result for runs, and --before for runs, schedule runs and schedules changes\n", cmd)
+	case *job != "" && cmd != "runs" && cmd != "agents" && cmd != "facts", *result != "" && cmd != "runs", *before != "" && cmd != "runs" && cmd != "schedule runs" && cmd != "schedules changes":
+		fmt.Fprintf(stderr, "upkeepctl %s: --job is for runs, agents and facts, --result for runs, and --before for runs, schedule runs and schedules changes\n", cmd)
 		return 2
 	}
 	which := url.Values{}
@@ -202,6 +209,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch cmd {
 	case "agents":
 		err = c.agents(*job, stdout, stderr)
+	case "facts":
+		err = c.facts(strings.Join(pos, ""), *job, stdout, stderr)
 	case "config":
 		if len(pos) == 2 {
 			err = c.runConfig(pos[0], pos[1], stdout)
@@ -588,6 +597,55 @@ func (c *client) agents(job string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// facts prints what each job last reported, on one agent or on all, the value last, as it may be long.
+func (c *client) facts(agent, job string, stdout, stderr io.Writer) error {
+	of := map[string][]server.AgentFact{}
+	if agent != "" {
+		var r server.AgentFactsAnswer
+		if err := c.get("/api/v1/agents/"+url.PathEscape(agent)+"/facts", &r); err != nil {
+			return err
+		}
+		of[""] = r.Facts
+	} else {
+		var r server.FactsAnswer
+		if err := c.get("/api/v1/facts", &r); err != nil {
+			return err
+		}
+		for a, jobs := range r.Agents {
+			for j, facts := range jobs {
+				for key, value := range facts {
+					from, ok := r.From[a][j][key]
+					if !ok {
+						return errors.New("the Upkeep server is older than this upkeepctl and can't say which run reported a fact: update the server")
+					}
+					of[a] = append(of[a], server.AgentFact{Job: j, Key: key, Value: value, Run: from.Run, At: from.At, Old: from.Old})
+				}
+			}
+		}
+	}
+	out, n := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0), 0
+	for _, a := range slices.Sorted(maps.Keys(of)) {
+		slices.SortFunc(of[a], func(x, y server.AgentFact) int { return cmp.Or(cmp.Compare(x.Job, y.Job), cmp.Compare(x.Key, y.Key)) })
+		for _, f := range of[a] {
+			if job != "" && f.Job != job {
+				continue
+			}
+			if n++; a != "" {
+				fmt.Fprintf(out, "%s\t", text.Line(a))
+			}
+			old := ""
+			if f.Old {
+				old = ", not reported since"
+			}
+			fmt.Fprintf(out, "%s\t%s\t%s at %s%s\t%s\n", text.Line(f.Job), text.Line(f.Key), text.Line(f.Run), stamp(f.At), old, text.Line(f.Value))
+		}
+	}
+	if n == 0 {
+		fmt.Fprintln(stderr, "no fact was reported"+map[bool]string{true: " by the job " + job}[job != ""])
+	}
+	return out.Flush()
+}
+
 // ofJob says when a job last ran on the agent, when it last succeeded and when it runs next.
 func ofJob(a server.AgentInfo, job string) []string {
 	last, success, next := "never ran", "never succeeded", "not scheduled"
@@ -608,7 +666,7 @@ func ofJob(a server.AgentInfo, job string) []string {
 		case a.Status == "blocked" && n.Lease:
 			next = "next: none while the agent is blocked"
 		case n.Waits > 0:
-			next = fmt.Sprintf("next now: waiting in schedule %s, run %d", n.Schedule, n.Waits)
+			next = fmt.Sprintf("next now: waiting in schedule %s #%d", n.Schedule, n.Waits)
 		case strings.HasPrefix(n.Off, "agent "):
 			next = "next: none while the " + strings.Replace(n.Off, "agent ", "agent is ", 1)
 		case n.Off != "":

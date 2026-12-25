@@ -159,7 +159,7 @@ func TestJobRuns(t *testing.T) {
 	}
 }
 
-// The feed's entries come back latest first, by kind and by agent, and the store drops the oldest of a kind alone.
+// The feed's entries come back latest first, by kind and by agent, and the store drops the oldest of one kind of one agent alone.
 func TestEntries(t *testing.T) {
 	for _, s := range bothStores(t) {
 		for _, e := range []Entry{
@@ -199,17 +199,39 @@ func TestEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	// As if an agent's connection had come and gone all night.
-	if _, err := st.db.Exec(`WITH RECURSIVE c(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM c WHERE i < ?) INSERT INTO activity (at, kind, agent, entry)
-		SELECT i, 'connection', 'a', '{}' FROM c`, keptEntries+299); err != nil {
-		t.Fatal(err)
+	many := func(agent string, n int) {
+		t.Helper()
+		if _, err := st.db.Exec(`WITH RECURSIVE c(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM c WHERE i < ?) INSERT INTO activity (at, kind, agent, entry)
+			SELECT i, 'connection', ?, '{}' FROM c`, n, agent); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := st.SaveEntry(Entry{At: 1, Kind: actConnection}); err != nil { // the 10300th, which drops those before
-		t.Fatal(err)
+	many("a", keptOfAgent+299)
+	many("b", 10)
+	many("", keptOfNone)
+	saves := func(agent string, at int64) {
+		t.Helper()
+		if err := st.SaveEntry(Entry{At: at, Kind: actConnection, Agent: agent}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var n, people int
-	st.db.QueryRow(`SELECT count(*), sum(kind = 'person') FROM activity`).Scan(&n, &people)
-	if n != keptEntries+1 || people != 1 {
-		t.Errorf("%d entries are left, %d of people", n, people)
+	left := func(want string) {
+		t.Helper()
+		var got string
+		if err := st.db.QueryRow(`SELECT group_concat(of, ' ') FROM (SELECT kind || ':' || agent || ':' || count(*) || ':' || min(at) AS of FROM activity GROUP BY kind, agent ORDER BY kind, agent)`).Scan(&got); err != nil || got != want {
+			t.Errorf("%v\n%s are left, want\n%s", err, got, want)
+		}
+	}
+	saves("a", 7) // it is told late, and is among the oldest
+	saves("b", 1)
+	left(fmt.Sprintf("connection::%d:2 connection:a:%d:300 connection:b:10:1 person::1:1", keptOfNone-1, keptOfAgent))
+	saves("", 1)
+	left(fmt.Sprintf("connection::%d:1 connection:a:%d:300 connection:b:10:1 person::1:1", keptOfNone, keptOfAgent))
+	saves("", 1e6)
+	left(fmt.Sprintf("connection::%d:2 connection:a:%d:300 connection:b:10:1 person::1:1", keptOfNone, keptOfAgent))
+	saves("a", 8) // too late: it goes at once, and all since 299 is there as before
+	if got, err := st.Dropped("", actKinds); err != nil || fmt.Sprint(got) != "[{connection a 299} {connection  1}]" {
+		t.Errorf("it says that it dropped %v, %v", got, err)
 	}
 }
 

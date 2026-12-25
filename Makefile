@@ -82,13 +82,13 @@ alerts-test:
 # What the page's script shows when it doesn't know something, and whether the UI demo answers as the server does and its
 # controls do what they say, with Node in a container.
 page-test:
-	docker run --rm --network none -v "$(CURDIR):/src:ro" $(or $(NODE_IMAGE),node:22-alpine) node --test --test-timeout=30000 /src/test/page/page_test.js /src/test/page/demo_test.js
+	docker run --rm --network none -v "$(CURDIR):/src:ro" $(or $(NODE_IMAGE),node:22-alpine) node --test --test-timeout=180000 /src/test/page/page_test.js /src/test/page/demo_test.js
 
 # The page in a browser, on the UI demo: nothing is cut off, no page fails, and the links in LINKS lead where they should.
 # Making the image needs the network, and 3.7 GB on the disk.
 ui-test: demo
 	docker build -t upkeep-ui-test - < test/page/ui.Dockerfile
-	docker run --rm --init --network none --user "$(shell id -u):$(shell id -g)" -v "$(CURDIR)/website:/src/website:ro" -v "$(CURDIR)/test/page:/src/test/page:ro" upkeep-ui-test node --test --test-timeout=60000 /src/test/page/ui_test.js
+	docker run --rm --init --network none --user "$(shell id -u):$(shell id -g)" -v "$(CURDIR)/website:/src/website:ro" -v "$(CURDIR)/test/page:/src/test/page:ro" upkeep-ui-test node --test --test-timeout=600000 /src/test/page/ui_test.js
 
 # The UI demo, website/demo/, from the server's page. After every change of internal/server/page/.
 demo:

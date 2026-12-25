@@ -834,10 +834,12 @@ func (r *Run) reason() string {
 
 // changed says whether the run may have changed the machine: it got past its point of no return, and there ran more than what puts
 // back what a step before did, and the closing check. So one that had nothing to do didn't, nor one that only skipped its reboot. A
-// blocked one may have at any step with the lease.
+// blocked one may have at any step with the lease, and has if it couldn't put that back.
 func (r *Run) changed() bool {
 	from := r.Plan.NoReturn
 	switch {
+	case r.Result == Blocked && r.isUndo():
+		return true
 	case r.Early == NothingToDo || r.Early == Deferred:
 		return false
 	case r.Result == Blocked:

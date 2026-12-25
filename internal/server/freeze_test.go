@@ -720,7 +720,7 @@ func TestFreezeSaysWhatItCuts(t *testing.T) {
 		freeze   Freeze
 		want     string
 	}{
-		{"today", "", Freeze{"2000-01-01", "2000-01-02", "x"}, "changed n: its run #1 skips a.example.com and b.example.com, because of the freeze"},
+		{"today", "", Freeze{"2000-01-01", "2000-01-02", "x"}, "changed n: schedule n #1 skips a.example.com and b.example.com, because of the freeze"},
 		{"tomorrow", "", Freeze{"2000-01-02", "2000-01-02", "x"}, ""},
 		{"by a person", "ann", Freeze{"2000-01-01", "2000-01-02", "x"}, ""},
 	} {

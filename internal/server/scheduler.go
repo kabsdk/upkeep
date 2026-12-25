@@ -368,6 +368,20 @@ func (s *scheduler) resume(r *SchedRun) {
 	go s.drive(g)
 }
 
+// turnOf is the schedule's run, one that goes on, of which an agent's run is a turn, or nil. born is when it began, by the agent's clock.
+func (s *scheduler) turnOf(agent, run string, born int64) *TurnOf {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.going {
+		if slices.ContainsFunc(g.run.Agents, func(t Turn) bool {
+			return t.Agent == agent && t.Run != "" && (t.Run == run && (t.Born == born || t.Born == 0 || born == 0) || strings.HasPrefix(run, t.Run+".") && t.Born == born && born != 0)
+		}) {
+			return &TurnOf{g.run.Schedule, g.run.N}
+		}
+	}
+	return nil
+}
+
 // follows are the runs of an agent whose end a schedule waits for.
 func (s *scheduler) follows(agent string) (runs []string) {
 	s.mu.Lock()
@@ -483,7 +497,7 @@ func (s *scheduler) dueOnce(sc Schedule, now time.Time) {
 	case now.Sub(at) > lateStart:
 		why = cmpOr(s.unmade[sc.Name], "the server was down or busy then, or its clock was set forward")
 	case g != nil:
-		why = fmt.Sprintf("its run #%d still went on", g.run.N)
+		why = fmt.Sprintf("schedule %s #%d still went on", sc.Name, g.run.N)
 	default:
 		_, err := s.begin(sc, &o.Planned, time.Time{}, time.Time{})
 		if err != nil && s.unmade[sc.Name] == "" {
@@ -566,7 +580,7 @@ func (s *scheduler) dueOf(sc Schedule, now time.Time) {
 	case late:
 		s.missed(sc, start, "the server was down or busy then, or its clock was set forward")
 	case g != nil:
-		s.missed(sc, start, fmt.Sprintf("its run #%d still goes on", g.run.N))
+		s.missed(sc, start, fmt.Sprintf("schedule %s #%d still goes on", sc.Name, g.run.N))
 	default:
 		if _, err := s.begin(sc, nil, start, until); err != nil {
 			s.unkept[sc.Name], s.next[sc.Name] = err.Error(), start
@@ -1349,7 +1363,7 @@ func (s *scheduler) changes(next Document, now time.Time) (what, unskips, unplan
 				}
 			}
 			if len(left) > 0 {
-				what = append(what, fmt.Sprintf("changed %s: its run #%d skips %s, because of the freeze", sc.Name, g.run.N, someOf(left)))
+				what = append(what, fmt.Sprintf("changed %[1]s: schedule %[1]s #%[2]d skips %[3]s, because of the freeze", sc.Name, g.run.N, someOf(left)))
 			}
 		}
 		o, err := s.schedule(sc.Name)
@@ -1758,7 +1772,7 @@ func (s *scheduler) runNow(name, by, reason string) (*SchedRun, error) {
 		return nil, err
 	}
 	if g := s.going[name]; g != nil {
-		return nil, fmt.Errorf("%w: its run #%d still goes on", errConflict, g.run.N)
+		return nil, fmt.Errorf("%w: schedule %s #%d still goes on", errConflict, name, g.run.N)
 	}
 	return s.begin(sc, &Planned{Action: Action{By: by, Reason: reason}}, time.Time{}, time.Time{})
 }

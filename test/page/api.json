@@ -1,6 +1,13 @@
 {
  "answers": {
   "/activity": {
+   "dropped?": [
+    {
+     "agent?": "string",
+     "at": "int",
+     "kind": "string"
+    }
+   ],
    "entries": [
     {
      "agent?": "string",
@@ -17,9 +24,6 @@
      "text?": "string"
     }
    ],
-   "kept_from?": {
-    "*": "int"
-   },
    "left_out?": {
     "*": "int"
    },
@@ -337,6 +341,10 @@
     ],
     "summary?": "string",
     "text?": "string"
+   },
+   "schedule_run?": {
+    "n": "int",
+    "schedule": "string"
    }
   },
   "/agents/{agent}/runs/{run}/config": {
@@ -876,7 +884,7 @@
   "feedOfOne": 50,
   "foundLimit": 8,
   "foundOfOne": 3,
-  "keptEntries": 10000,
+  "keptOfAgent": 5000,
   "runsLimit": 200,
   "schedRuns": 100
  },

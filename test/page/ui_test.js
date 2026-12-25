@@ -286,25 +286,24 @@ test("Activity goes on to its first entry, has none twice, and Back brings the o
   const pg = await open("#/activity"), all = await pg.evaluate(async () => { let n = 0; for (let m = ""; ; ) { const a = await api("/activity" + (m && "?before=" + encodeURIComponent(m))); n += a.entries.length; if (!(m = a.more)) return n; } });
   assert.match(await rest(pg), /^Older\s*Back to \w+/);
   await more(pg);
-  await more(pg);
-  const three = await feed(pg);
-  assert.equal(three.length, 600);
+  const two = await feed(pg);
+  assert.equal(two.length, 400);
   await pg.clock.runFor(60_000); // runs go on, and the page asks for the newest part again
-  assert.deepEqual((await feed(pg)).filter((x, i) => x !== three[i] && !/Running/.test(three[i])), [], "something came in between while somebody reads"); // what ran then may have ended
+  assert.deepEqual((await feed(pg)).filter((x, i) => x !== two[i] && !/Running/.test(two[i])), [], "something came in between while somebody reads"); // what ran then may have ended
   await pg.click("text=/^Show \\d+ new$/");
   const now = await feed(pg);
-  assert.ok(now.length > 600 && now.at(-1) === three.at(-1), `${now.length} entries`);
-  assert.deepEqual(three.filter((x) => !now.includes(x) && !/Running/.test(x)), []);
+  assert.ok(now.length > 400 && now.at(-1) === two.at(-1), `${now.length} entries`);
+  assert.deepEqual(two.filter((x) => !now.includes(x) && !/Running/.test(x)), []);
   await pg.locator("#x-feed a", { hasText: "find-updates #" }).last().click();
   await shown(pg, "#/activity");
   const from = await pg.evaluate("location.hash");
   await pg.goBack();
   await shown(pg, from);
-  assert.equal((await feed(pg)).at(-1), three.at(-1));
+  assert.equal((await feed(pg)).at(-1), two.at(-1));
   assert.ok((await pg.evaluate("scrollY")) > 1000);
   while ((await rest(pg)).startsWith("Older")) await more(pg);
   const last = await feed(pg);
-  assert.equal(await rest(pg), "That is the end of the list");
+  assert.match(await rest(pg), /^That is the end of the list$/m);
   assert.ok(last.length >= all && new Set(last).size === last.length, `${last.length} of ${all}`);
   assert.match(last.at(-1), /Oct|Sep/);
   await pg.done();
@@ -368,13 +367,16 @@ test("Activity says what it doesn't have, and why", async () => {
     globalThis.all ??= fetch;
     fetch = async (path, o) => (/^\/api\/v1\/activity/.test(path) ? new Response(JSON.stringify(status === 200 ? { ...(await (await all(path, o)).json()), ...more } : { error: "it is busy" }), { status }) : all(path, o));
   }, [more, status]);
-  await say({ left_out: { "b.example.com": 7, "a.example.com": 1 }, kept_from: { connection: 1e12, person: 4e12 } });
+  await say({ left_out: { "b.example.com": 7, "a.example.com": 1 }, dropped: [{ kind: "person", at: 4e12 }, { kind: "connection", agent: "a.example.com", at: 3e12 }, { kind: "connection", agent: "b.example.com", at: 1e12 }] });
   await pg.evaluate("look(cur)");
-  const notes = async () => (await rest(pg)).split("\n").filter((x) => x && !/^Older|^Back to/.test(x)), gone = `What people did: complete since ${await pg.evaluate("at(4e12)")}. The server keeps the last 10,000 of them.`;
-  assert.deepEqual(await notes(), ["Not all of a.example.com, b.example.com is here: they have more than 50 runs or connections in a day.", gone]); // the connections are all here so far
-  await say({ entries: [], more: undefined, kept_from: { person: 4e12 } }); // also when it has dropped all that would be here
+  const notes = async () => (await rest(pg)).split("\n").filter((x) => x && !/^Older|^Back to/.test(x)), gone = `What people did: complete since ${await pg.evaluate("at(4e12)")}.`, under = "A run that passed in a schedule's run isn't here once that has ended. It is on the page of the schedule's run.";
+  assert.deepEqual(await notes(), ["Not all of a.example.com, b.example.com is here: they have more than 50 runs or connections in a day.", under, gone, `Connections on a.example.com: complete since ${await pg.evaluate("at(3e12)")}. The server keeps the last 5,000 of each agent.`]); // b's are all here so far
+  await say({ dropped: Array.from({ length: 5 }, (_, i) => ({ kind: "alert", agent: `n${i}.example.com`, at: 4e12 - i })) });
   await pg.evaluate("look(cur)");
-  assert.deepEqual([(await pg.innerText("#x-feed")).trim(), await notes()], ["Nothing yet.", [gone]]);
+  assert.deepEqual((await notes()).slice(1).map((x) => x.replace(/: complete.*/, "")), [...[0, 1, 2, 3].map((i) => `Alerts on n${i}.example.com`), "And others that aren't complete."]);
+  await say({ entries: [], more: undefined, dropped: [{ kind: "person", at: 4e12 }] }); // also when it has dropped all that would be here
+  await pg.evaluate("look(cur)");
+  assert.deepEqual([(await pg.innerText("#x-feed")).trim(), await notes()], ["Nothing yet.", [under, gone]]);
   await say({}, 503);
   await pg.selectOption("#x-res", "failed");
   await pg.waitForFunction(() => /^\s*Not loaded: it is busy$/.test(document.querySelector("#x-feed").innerText));
@@ -418,7 +420,7 @@ test("an agent's Activity has what each of its jobs did, and leads there from wh
   assert.ok((await feed(pg)).every((x) => /Failed|Blocked/.test(x) && !/backup01/.test(x)) && (await feed(pg)).length > 0);
   await go(pg, "#/activity?kind=run&q=patch");
   await pg.evaluate("data.left.add('game01.infra.example.com'), redraw()");
-  assert.match(await rest(pg), /Not all of game01\.infra\.example\.com is here: it has more than 50 runs or connections in a day\.$/);
+  assert.match(await rest(pg), /Not all of game01\.infra\.example\.com is here: it has more than 50 runs or connections in a day\.$/m);
   assert.equal(await click(pg, "#x-rest a"), "#/agents/game01" + M + "?tab=activity&kind=run&q=patch");
   assert.equal(await pg.inputValue("#x-kind"), "run");
   await pg.done();
@@ -699,7 +701,7 @@ test("a job's runs say why they aren't there, and a schedule's changes go by its
 });
 test("an agent's Activity says that it has no turn that was skipped", async () => {
   const pg = await open(media + "?tab=activity"), says = () => pg.innerText("#x-rest");
-  assert.match(await says(), /A turn that a schedule skipped isn't here\. It is on the schedule's page\./);
+  assert.match(await says(), /A schedule's turn that was skipped or refused isn't here\. It is on the schedule's page\./);
   await pg.selectOption("#x-kind", "person");
   await pg.waitForFunction(() => !/skipped/.test(document.querySelector("#x-rest").innerText));
   await go(pg, "#/activity");
@@ -857,6 +859,7 @@ test("one thing has one word on every page", async () => {
   said.going = await text("#x-m > :nth-child(2)");
   await to("#/activity?kind=run&q=schedule find-updates #", "#x-feed li > span > a[href^='#/schedules/']");
   said.run = await text("#x-feed li > span:has(> a[href^='#/schedules/'])");
+  await to("#/activity?kind=run&result=succeeded&q=find-updates", "#x-feed li small:has(a)");
   said.by = await text("#x-feed li small:has(a)");
   await to("#/activity?kind=alert&q=schedule apps", "#x-feed li a");
   said.alert = await text("#x-feed li > span");
@@ -896,6 +899,12 @@ test("one thing has one word on every page", async () => {
     row: "lb01.infra.example.com group lb", after: "continues if an agent fails", by: "by schedule find-updates",
     tile: "ldap01.infra.example.com Online last had the lease 6 days ago", expires: "Certificate expires in 24 days",
   });
+  await pg.done();
+});
+test("a run leads to the schedule's run that it was a turn of, and to no other schedule's of that number", async () => {
+  const pg = await open("#/agents"), by = (turn) => pg.evaluate((turn) => { const x = h("p", {}, byH("the Upkeep server, for schedule apps, run now by ann", turn)), a = x.querySelector("a"); return [x.textContent, a.getAttribute("href")]; }, turn);
+  assert.deepEqual(await by({ schedule: "apps", n: 3 }), ["by schedule apps #3, run now by ann", "#/schedules/apps/runs/3"]);
+  for (const other of [{ schedule: "lb-ldap", n: 3 }, undefined]) assert.deepEqual(await by(other), ["by schedule apps, run now by ann", "#/schedules/apps"]);
   await pg.done();
 });
 test("the search finds a run by its number, however old it is", async () => {
@@ -988,7 +997,7 @@ test("what comes while somebody reads in Activity waits, and pushes nothing away
   await pg.locator("#x-feed li", { hasText: "comes while one reads 0" }).waitFor();
   await pg.evaluate("scrollTo(0, 700)");
   await ready();
-  const at = pg.locator("#x-feed li").nth(14), text = await at.innerText(), y = (await at.boundingBox()).y;
+  const at = pg.locator("#x-feed li").nth(await pg.evaluate(() => [...document.querySelectorAll("#x-feed li")].findIndex((x) => / #\d+ on /.test(x.innerText) && !/Running/.test(x.innerText)) + 3)), text = await at.innerText(), y = (await at.boundingBox()).y;
   await pg.evaluate(() => { ends = Date.now(); }); // a run that is in the list, above it, ends: it moves to the top once one looks there
   await come(3);
   await button.waitFor();
@@ -1228,6 +1237,8 @@ test("the row that somebody chose in the search stays the chosen one, and no oth
   await pg.keyboard.press("ArrowUp"); // the first one, by hand
   await more("ceph01", "ceph012");
   assert.match(await on(), /^ceph011/);
+  await pg.fill("#pal-q", "patch backup01");
+  assert.match(await pg.innerText("#pal-r a[href$='/backup01.infra.example.com/jobs/patch']"), /not while blocked$/); // as in the list of agents
   await pg.fill("#pal-q", "patch wrk05"); // the way to the job, and to run it, have one address
   await pg.clock.runFor(2000);
   while (!(await on()).startsWith("Run patch")) await pg.keyboard.press("ArrowDown");
@@ -1865,7 +1876,7 @@ test("days can be frozen, on which no schedule starts anything, until somebody r
   assert.deepEqual([await next("lb-ldap"), await next("find-updates")], ["Thu 7 Jan 02:00,\nafter a freeze", "today 06:00"]);
   await pg.locator("#x-up tr.off", { hasText: "lb-ldap" }).filter({ hasText: /Frozen\s+it starts nothing/ }).waitFor();
   const change = pg.locator("#x-hi li").first();
-  assert.match(await change.innerText(), /visitor froze 2026-12-24 to 2027-01-03: Christmas\s+Christmas$/);
+  assert.match(await change.innerText(), /visitor froze 2026-12-24 to 2027-01-03: Christmas$/);
   assert.equal(await change.locator("a").count(), 0);
 
   // A schedule's own page, and its editor, which leaves the freezes as they are.
@@ -2025,7 +2036,7 @@ test("in a freeze each page says so until it is over, and why nothing runs", asy
   assert.match(await pg.innerText("#m-body"), /A schedule's run that goes on when the freeze begins finishes on the agents where it has started, and skips those that wait\. Run now works all the same\.$/);
   await pg.fill("#m-from", "2026-12-23");
   await says(pg, "schedule apps");
-  const cut = /Run #(\d+) of schedule apps goes on now, and skips (.+)\./.exec(await pg.innerText("#m-says"));
+  const cut = /Schedule apps #(\d+) goes on now, and skips (.+)\./.exec(await pg.innerText("#m-says"));
   assert.deepEqual([+cut[1], cut[2].split(/, | and /).sort()], [apps, waits.sort()]);
   await pg.keyboard.press("Escape");
   await frozen(pg, "2026-12-23", "2026-12-23", "Is this the day?");
@@ -2146,7 +2157,7 @@ test("while a run goes on, the next one can be asked for, and not now", async ()
   await pg.locator("#x-d", { hasText: "Running" }).waitFor();
   await run.click();
   assert.deepEqual([await pg.locator("#m-pick option").allInnerTexts(), await pg.isVisible("#m-own"), await pg.innerText("#m-ok"), await pg.locator("#m-first").count()], [["Once, at another time…"], true, "Run it then", 0]);
-  assert.match(await pg.innerText("#m-body"), /^It is running now, as #\d+\. Another run can start once that has ended\.$/);
+  assert.match(await pg.innerText("#m-body"), /^Schedule \S+ #\d+ is running now\. Another run can start once that has ended\.$/);
   await pg.fill("#m-time", "2026-12-23T12:00");
   await pg.fill("#m-reason", "and once more");
   await pg.click("#m-ok");
@@ -2192,7 +2203,75 @@ test("a run that a person asked for and that wasn't made leaves a note, also on 
   await pg.clock.runFor(20_000);
   const note = pg.locator("#x-ban .note.warn", { hasText: "It didn't make" });
   await note.waitFor();
-  assert.match((await note.innerText()).replace(/\s+/g, " "), /^It didn't make the run that visitor had asked for, today 02:03: its run #\d+ still went on$/);
+  assert.match((await note.innerText()).replace(/\s+/g, " "), /^It didn't make the run that visitor had asked for, today 02:03: schedule storage #\d+ still went on$/);
+  await pg.done();
+});
+test("what an agent refused can be chosen in Activity, and not among a job's runs, where it is none", async () => {
+  const pg = await open("#/activity"), choices = () => pg.locator("#x-res option").allInnerTexts();
+  assert.deepEqual((await choices()).filter((t) => /Deferred|Refused/.test(t)), ["Deferred", "Refused"]);
+  await pg.selectOption("#x-res", "refused");
+  await pg.waitForFunction(() => /A schedule's turn that an agent refused isn't here\. It is on the page of the schedule's run\./.test(document.querySelector("#x-rest").innerText));
+  await go(pg, "#/activity?kind=run");
+  assert.equal(await pg.locator("#x-res option", { hasText: "Refused" }).isDisabled(), true); // what is refused was no run
+  assert.doesNotMatch(await rest(pg), /refused/);
+  await go(pg, media + "/jobs/patch");
+  assert.deepEqual((await choices()).filter((t) => /Deferred|Refused/.test(t)), ["Deferred"]);
+  await pg.done();
+});
+test("a text in Activity's filter keeps what Older has loaded, and leads to all the runs of the agents that it names", async () => {
+  const pg = await open("#/activity"), under = "A run that passed in a schedule's run isn't here once that has ended. It is on the page of the schedule's run";
+  while ((await rest(pg)).startsWith("Older")) await more(pg);
+  const all = await feed(pg);
+  await pg.fill("#x-q", "bob");
+  assert.deepEqual([await feed(pg), await pg.innerText("#x-say")], [all.filter((x) => /bob/.test(x)), ""]);
+  await pg.fill("#x-q", "");
+  assert.deepEqual(await feed(pg), all);
+  assert.ok((await rest(pg)).includes(under + "."));
+  await pg.fill("#x-q", "ldap");
+  assert.ok((await rest(pg)).includes(under + ", and in all that there is of ldap01.infra.example.com and ldap02.infra.example.com."));
+  assert.equal(await click(pg, "#x-rest a >> text=ldap02"), "#/agents/ldap02.infra.example.com?tab=activity&q=ldap");
+  assert.ok((await feed(pg)).some((x) => /find-updates #\d+.*by schedule find-updates/.test(x)));
+  await go(pg, "#/activity?q=example.com"); // too many to name
+  assert.ok((await rest(pg)).includes(under + "."));
+  await pg.done();
+});
+test("a run's page keeps the address of the view that is open", async () => {
+  const pg = await open(media + "/runs/patch-11");
+  assert.equal(await click(pg, ".tabs >> text=Facts"), media + "/runs/patch-11?view=facts");
+  assert.equal(await pg.evaluate("cur.hash"), media + "/runs/patch-11?view=facts"); // it is where a person comes back to who signs in again
+  await pg.done();
+});
+test("who resumes a blocked schedule that is paused too reads by whom, until when and why", async () => {
+  const pg = await open("#/schedules/apps");
+  await pg.click("text=Break something");
+  await pg.click('dialog[open] button:has-text("Break chat01")');
+  await pg.clock.runFor(300_000);
+  await pg.evaluate(() => send("POST", "/schedules/apps/pause", { reason: "ann is away", until: "2026-12-30 09:00" }));
+  await go(pg, "#/schedules/apps");
+  await pg.click("text=Resume anyway…");
+  assert.match(await pg.innerText("#m-body"), /since it failed\. The schedule is also paused since today 02:\d\d, until Wed 30 Dec 09:00, by visitor: ann is away\. It stays so\./);
+  await pg.done();
+});
+test("the editor says that the next runs aren't known while a schedule can't be saved", async () => {
+  const pg = await open("#/schedules/apps/edit");
+  await pg.locator("#e-pv li").first().waitFor();
+  await pg.fill("#e-wait", "soon");
+  await pg.clock.runFor(2000);
+  assert.match(await pg.innerText("#e-pv"), /^Next runs\s+Not known, as this can't be saved:\s+\S/);
+  await pg.done();
+});
+test("a reboot step that rebooted nothing says so on its run's page, as a schedule's run does", async () => {
+  const pg = await open("#/agents"), found = await pg.evaluate(async () => {
+    for (const a of D.agents) {
+      const c = await config(a.name), of = {};
+      for (const r of (await api(`/agents/${enc(a.name)}/runs`)).runs) for (const p of pieces(r, c)) if (p.stayed) of[p.stayed] ??= [runHref(a.name, r.run), p.name];
+      if (of["not needed"]) return of;
+    }
+  });
+  for (const [word, [href, step]] of Object.entries(found)) {
+    await go(pg, href);
+    assert.equal((await pg.locator("#x-steps button", { hasText: step }).innerText()).replace(/\s+/g, " "), `${step} ${word}`);
+  }
   await pg.done();
 });
 test("a run that a person asked for and that a later failure stopped leaves its note beside the block", async () => {

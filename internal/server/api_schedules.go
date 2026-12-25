@@ -410,7 +410,11 @@ func (s *Server) apiSchedRun(w http.ResponseWriter, r *http.Request, _ caller) {
 	case err != nil:
 		fail(w, http.StatusInternalServerError, "the run can't be read: "+err.Error())
 	case run == nil:
-		fail(w, http.StatusNotFound, fmt.Sprintf("schedule %s has no run #%d", name, n))
+		why := fmt.Sprintf("there is no schedule %s #%d", name, n)
+		if newest, _ := s.store.SchedRuns(name, 0, 1); len(newest) > 0 && n < newest[0].N {
+			why = fmt.Sprintf("schedule %s #%d isn't kept any more: the server has the last %d of each schedule. Its agents' runs are still on their own pages", name, n, keptRuns)
+		}
+		fail(w, http.StatusNotFound, why)
 	default:
 		reply(w, http.StatusOK, SchedRunAnswer{s.zone, run, runs})
 	}

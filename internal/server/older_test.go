@@ -1,12 +1,15 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"math/rand/v2"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -365,42 +368,363 @@ func TestSmallFleet(t *testing.T) {
 	}
 }
 
-// The server keeps so many entries of a kind, and says from when on it has them all.
-func TestKeptFrom(t *testing.T) {
-	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
+// The server keeps so many entries of an agent, and says of which it dropped some, and since when it has all.
+func TestDropped(t *testing.T) {
+	const a, b = "a.example.com", "b.example.com"
+	path := filepath.Join(t.TempDir(), DBFile)
+	st, err := OpenStore(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
-	pp := newPeople(t, "a.example.com")
+	defer func() { st.Close() }()
+	pp := newPeople(t, a, b)
 	pp.srv.UseStore(st)
-	if _, err := st.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO activity (at, kind, agent, entry) SELECT i, 'connection', 'a.example.com', json_object('at', i, 'kind', 'connection', 'agent', 'a.example.com', 'text', 'x') FROM n`, keptEntries-1); err != nil {
-		t.Fatal(err)
-	}
-	if a := ask[ActivityAnswer](t, pp, "/activity", nil); len(a.KeptFrom) != 0 {
-		t.Errorf("with fewer than it keeps: %v", a.KeptFrom)
-	}
-	for i := range int64(5) {
-		if err := st.SaveEntry(Entry{At: keptEntries + i, Kind: actConnection, Agent: "a.example.com", Text: "x"}); err != nil {
+	many := func(kind, agent string, from, n int) {
+		t.Helper()
+		if _, err := st.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?4 - 1)
+			INSERT INTO activity (at, kind, agent, entry) SELECT i + ?3, ?1, ?2, json_object('at', i + ?3, 'kind', ?1, 'agent', ?2, 'text', 'x') FROM n`, kind, agent, from, n); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for q, want := range map[string]map[string]int64{"": {actConnection: 5}, actConnection: {actConnection: 5}, actPerson: nil} {
-		if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"kind": {q}}); !maps.Equal(a.KeptFrom, want) {
-			t.Errorf("kind %q: %v, and not %v", q, a.KeptFrom, want)
+	saves := func(kind, agent string, at int64) {
+		t.Helper()
+		if err := st.SaveEntry(Entry{At: at, Kind: kind, Agent: agent, Text: "x"}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"result": {"failed"}}); a.KeptFrom != nil {
-		t.Errorf("no connection can be among what failed, and it says %v", a.KeptFrom)
+	is := func(q url.Values, want ...Dropped) {
+		t.Helper()
+		if got := ask[ActivityAnswer](t, pp, "/activity", q).Dropped; !slices.Equal(got, want) {
+			t.Errorf("%v: %v, and not %v", q, got, want)
+		}
 	}
+	many(actConnection, a, 1, keptOfAgent-1)
+	saves(actConnection, a, keptOfAgent)
+	is(nil)
+	for i := range int64(5) {
+		saves(actConnection, a, keptOfAgent+1+i)
+	}
+	is(nil, Dropped{actConnection, a, 5})
+	is(url.Values{"kind": {actConnection}}, Dropped{actConnection, a, 5})
+	is(url.Values{"kind": {actPerson}})
+	is(url.Values{"agent": {b}})
+	is(url.Values{"result": {"failed"}}) // none of them can be a connection
+	is(url.Values{"result": {"failed"}, "kind": {actConnection}})
 	// An agent's own list has its starts too, which the page calls connections.
-	if _, err := st.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO activity (at, kind, agent, entry) SELECT i + 50, 'start', 'a.example.com', json_object('at', i + 50, 'kind', 'start', 'agent', 'a.example.com', 'text', 'x') FROM n`, keptEntries); err != nil {
+	many(actStart, a, 50, keptOfAgent)
+	saves(actStart, a, 1e6)
+	is(url.Values{"agent": {a}}, Dropped{actConnection, a, 50})
+	many(actPerson, b, 1, keptOfAgent)
+	saves(actPerson, b, 1e6)
+	is(nil, Dropped{actConnection, a, 5}, Dropped{actPerson, b, 1})
+
+	// After a year the entries go, but not by a clock that is years ahead.
+	const year = int64(365 * 24 * 60 * 60 * 1000)
+	forgets := func(before int64, want int) {
+		t.Helper()
+		var n int
+		if err := errors.Join(st.ForgetEntries(before), st.db.QueryRow(`SELECT count(*) FROM activity`).Scan(&n)); err != nil || n != want {
+			t.Errorf("%d are left, and not %d: %v", n, want, err)
+		}
+	}
+	all := 3 * keptOfAgent
+	forgets(9*year, all)
+	if _, err := st.Add(a, "patch-1", 1, ran(year+10, "succeeded", ""), ""); err != nil {
 		t.Fatal(err)
 	}
-	if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"agent": {"a.example.com"}}); !maps.Equal(a.KeptFrom, map[string]int64{actConnection: 51}) {
-		t.Errorf("an agent's own: %v", a.KeptFrom)
+	forgets(3, all-1)       // b's second one, as its first is gone
+	forgets(9*year, all-12) // those before 10
+	is(nil)                 // all that came since the last that was dropped is there, and nothing older is kept
+
+	// A database that the server of 0.1.0 wrote: it kept the last 10,000 of each kind, whoever they were of.
+	if _, err := st.db.Exec(`DELETE FROM activity; CREATE INDEX activity_kind ON activity (kind, id)`); err != nil {
+		t.Fatal(err)
+	}
+	many(actConnection, a, 100, 9999)
+	many(actConnection, b, 200, 1)
+	many(actPerson, b, 300, 9999)
+	for range 2 {
+		st.Close()
+		if st, err = OpenStore(path); err != nil {
+			t.Fatal(err)
+		}
+		pp.srv.UseStore(st)
+		is(nil, Dropped{actConnection, "", 100})
+		is(url.Values{"agent": {b}}, Dropped{actConnection, "", 100})
+		many(actPerson, b, 20_000, 10) // more than 0.1.0 kept, and nothing is dropped
+	}
+
+	// Of more agents than that it says it of the latest.
+	var latest []Dropped
+	for i := range int64(droppedSaid + 5) {
+		d := Dropped{actAlert, fmt.Sprintf("m%02d.example.com", i), 1000 + i}
+		if _, err := st.db.Exec(`INSERT INTO activity_dropped (kind, agent, at) VALUES (?, ?, ?)`, d.Kind, d.Agent, d.At); err != nil {
+			t.Fatal(err)
+		}
+		latest = append([]Dropped{d}, latest...)
+	}
+	is(nil, latest[:20]...)
+}
+
+// The runs that passed in a schedule's run stand under that one once it has ended, and the others for themselves.
+func TestRunsUnderTheirSchedules(t *testing.T) {
+	const a, b, c, d, e = "a.example.com", "b.example.com", "c.example.com", "d.example.com", "e.example.com"
+	path := filepath.Join(t.TempDir(), DBFile)
+	sqlite, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { sqlite.Close() }()
+	for name, st := range map[string]Store{"memory": NewMemoryStore(), "sqlite": sqlite} {
+		t.Run(name, func(t *testing.T) {
+			pp := newPeople(t, a, b, c, d, e)
+			pp.srv.UseStore(st)
+			feed := func(q url.Values) (all string) {
+				t.Helper()
+				for _, x := range ask[ActivityAnswer](t, pp, "/activity", q).Entries {
+					all += fmt.Sprintf("%s%s ", strings.TrimSuffix(x.Agent, ".example.com"), cmp.Or(strings.TrimPrefix(x.Run, "patch"), x.Schedule))
+				}
+				return strings.TrimSpace(all)
+			}
+			in := func(agent, run string) string {
+				t.Helper()
+				if of := ask[RunAnswer](t, pp, "/agents/"+agent+"/runs/"+run, nil).ScheduleRun; of != nil {
+					return fmt.Sprintf("%s #%d", of.Schedule, of.N)
+				}
+				return ""
+			}
+			at := int64(1e12)
+			ends := func(agent, run, result string, by ...string) {
+				t.Helper()
+				at += 1000
+				for _, by := range by {
+					if err := st.Asked(agent, run, by, at, 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := st.Add(agent, run, 1, ran(at, result, ""), ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ends(a, "patch-1", "succeeded", "schedule nightly")
+			ends(b, "patch-1", "nothing to do", "schedule nightly")
+			ends(c, "patch-1", "failed", "schedule nightly")
+			ends(a, "patch-2", "succeeded")                     // by hand
+			ends(d, "patch-1", "succeeded", "schedule nightly") // after the schedule had given up on it
+			ends(e, "patch-1", "reboot pending", "schedule nightly, run now by ann")
+			ends(a, "patch-3", "succeeded", "schedule weekly")
+			// Of another schedule's run with the same number, the entry was never written.
+			if err := st.SaveRun(&SchedRun{Schedule: "weekly", N: 7, Started: 1e12, Ended: at, Result: "succeeded", Agents: []Turn{{Agent: a, Run: "patch-3", State: "succeeded"}}}); err != nil {
+				t.Fatal(err)
+			}
+			run := &SchedRun{Schedule: "nightly", N: 7, Started: 1e12, Agents: []Turn{{Agent: a, Run: "patch-1", State: "succeeded"}, {Agent: b, Run: "patch-1", State: "nothing to do"},
+				{Agent: c, Run: "patch-1", State: "failed"}, {Agent: d, Run: "patch-1", State: turnLost}, {Agent: e, Run: "patch-1", State: "reboot pending"}, {Agent: "f.example.com", State: turnSkipped}}}
+			pp.srv.sched.going["nightly"] = &going{run: run}
+			if err := st.SaveRun(run); err != nil {
+				t.Fatal(err)
+			}
+			const each = "a-3 e-1 d-1 a-2 c-1 b-1 a-1"
+			if got := feed(nil); got != each {
+				t.Errorf("while the schedule's run goes on: %s", got)
+			}
+			if of := pp.srv.sched.turnOf("f.example.com", "patch-1", 0); of != nil {
+				t.Errorf("another agent's run with that name is in %v", of)
+			}
+			if in(a, "patch-1") != "nightly #7" || in(a, "patch-2") != "" {
+				t.Errorf("while it goes on, a's runs are in %s and %s", in(a, "patch-1"), in(a, "patch-2"))
+			}
+			delete(pp.srv.sched.going, "nightly")
+			run.Ended, run.Result = at+500, "failed"
+			if err := st.SaveRun(run); err != nil {
+				t.Fatal(err)
+			}
+			if got := feed(nil); got != each {
+				t.Errorf("without the entry of the schedule's run nothing stands for them: %s", got)
+			}
+			if err := st.SaveEntry(Entry{At: run.Ended, Kind: actRun, Schedule: "nightly", N: 7, Result: "failed"}); err != nil {
+				t.Fatal(err)
+			}
+			check := func() {
+				t.Helper()
+				for _, x := range []struct {
+					q    url.Values
+					want string
+				}{{nil, "nightly a-3 d-1 a-2 c-1"}, {url.Values{"kind": {actRun}}, "nightly a-3 d-1 a-2 c-1"}, {url.Values{"agent": {b}}, "b-1"},
+					{url.Values{"result": {"succeeded,nothing to do"}}, "a-3 d-1 a-2 b-1 a-1"}, {url.Values{"kind": {actPerson}}, ""}} {
+					if got := feed(x.q); got != x.want {
+						t.Errorf("%v: %q, want %q", x.q, got, x.want)
+					}
+				}
+				for of, want := range map[[2]string]string{{a, "patch-1"}: "nightly #7", {c, "patch-1"}: "nightly #7", {d, "patch-1"}: "nightly #7", {a, "patch-3"}: "weekly #7", {a, "patch-2"}: ""} {
+					if got := in(of[0], of[1]); got != want {
+						t.Errorf("%v is in the schedule's run %s, want %s", of, got, want)
+					}
+				}
+			}
+			check()
+			if name == "sqlite" { // as 0.1.0 left it
+				for _, q := range []string{`DROP INDEX runs_apart`, `ALTER TABLE runs DROP COLUMN schedule`, `ALTER TABLE runs DROP COLUMN turn_of`, `ALTER TABLE runs DROP COLUMN under`} {
+					if _, err := sqlite.db.Exec(q); err != nil {
+						t.Fatal(q, err)
+					}
+				}
+				for range 2 {
+					sqlite.Close()
+					if sqlite, err = OpenStore(path); err != nil {
+						t.Fatal(err)
+					}
+					st = sqlite
+					pp.srv.UseStore(st)
+					check()
+				}
+				// 0.1.0 opened it again meanwhile, and its runs of then have no place yet.
+				if _, err := sqlite.db.Exec(`UPDATE runs SET schedule = NULL, turn_of = NULL, under = NULL; CREATE INDEX activity_kind ON activity (kind, id)`); err != nil {
+					t.Fatal(err)
+				}
+				sqlite.Close()
+				if sqlite, err = OpenStore(path); err != nil {
+					t.Fatal(err)
+				}
+				st = sqlite
+				pp.srv.UseStore(st)
+				check()
+			}
+			// The agent tells of a run only after the schedule had given up on it, and its run had ended.
+			late := &SchedRun{Schedule: "nightly", N: 8, Started: 2e12, Ended: 2e12 + 1, Result: "failed", Agents: []Turn{{Agent: b, Run: "patch-9", State: turnLost}}}
+			if err := st.SaveRun(late); err != nil {
+				t.Fatal(err)
+			}
+			at += 1000
+			for i, agent := range []string{b, c} {
+				by, told := []string{"schedule nightly, run now by ann", "ann"}[i], ran(at+int64(i), "succeeded", "")
+				told[0].GetEvent().By = throughServer + by
+				if err := st.Asked(agent, "patch-9", by, at+int64(i), 0); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := st.Add(agent, "patch-9", 1, told, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if in(b, "patch-9") != "nightly #8" || in(c, "patch-9") != "" {
+				t.Errorf("runs of which an agent told late are in %s and %s", in(b, "patch-9"), in(c, "patch-9"))
+			}
+			// The machine is rebuilt: its older run gets another name, and stays under the schedule's.
+			if old, err := st.Born(a, "patch-1", at+9000, at+9000, true, true); old != "patch-1.1" || err != nil {
+				t.Fatal(old, err)
+			}
+			ends(a, "patch-1", "succeeded")
+			if got := feed(nil); got != "a-1 c-9 b-9 nightly a-3 d-1 a-2 c-1" || in(a, "patch-1.1") != "nightly #7" || in(a, "patch-1") != "" {
+				t.Errorf("after a rebuild: %s; the older one is in %s and the new one in %s", got, in(a, "patch-1.1"), in(a, "patch-1"))
+			}
+		})
+	}
+}
+
+// What a schedule's run that passed hides from the feed is only what it asked for, and what passed: whatever an agent does with the names of
+// its runs, and whatever becomes of a run later.
+func TestRunsThatNoScheduleHides(t *testing.T) {
+	const a, b, c, d = "a.example.com", "b.example.com", "c.example.com", "d.example.com"
+	for i, st := range bothStores(t) {
+		pp := newPeople(t, a, b, c, d)
+		pp.srv.UseStore(st)
+		is := func(when, want string) {
+			t.Helper()
+			var all []string
+			for _, x := range ask[ActivityAnswer](t, pp, "/activity", nil).Entries {
+				all = append(all, strings.TrimSpace(strings.TrimSuffix(x.Agent, ".example.com")+" "+cmp.Or(x.Run, x.Schedule)+" "+cmp.Or(x.Result, "goes on")))
+			}
+			if got := strings.Join(all, ", "); got != want {
+				t.Errorf("store %d, %s: %s\nwant %s", i, when, got, want)
+			}
+		}
+		add := func(agent, run string, first uint64, by string, msgs ...*upkeepv1.RunMsg) {
+			t.Helper()
+			if by != "" {
+				if err := st.Asked(agent, run, by, msgs[0].GetAtUnixMs(), 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := st.Add(agent, run, first, msgs, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		in := func(agent, run string, want TurnOf) {
+			t.Helper()
+			var got TurnOf
+			if of := ask[RunAnswer](t, pp, "/agents/"+agent+"/runs/"+run, nil).ScheduleRun; of != nil {
+				got = *of
+			}
+			if got != want {
+				t.Errorf("store %d: %s of %s is in %v, want %v", i, run, agent, got, want)
+			}
+		}
+		const at = int64(1e12)
+		nightly := TurnOf{"nightly", 7}
+		add(c, "patch-4", 1, "ann", ran(at, "succeeded", "")...)
+		// c was rebuilt with a clock that is behind: the schedule got another patch-4, which hasn't said anything yet.
+		if err := st.Asked(c, "patch-4", "schedule nightly", at-5000, 0); err != nil {
+			t.Fatal(err)
+		}
+		add(a, "patch-1", 1, "schedule nightly", ran(at+1000, "succeeded", "")...)
+		add(b, "patch-1", 1, "schedule nightly", ran(at+2000, "succeeded", "")...)
+		if _, err := st.Born(d, "patch-1", at+3000, at+3000, true, true); err != nil {
+			t.Fatal(err)
+		}
+		add(d, "patch-1", 1, "schedule nightly", ran(at+3000, "succeeded", "")...)
+		run := &SchedRun{Schedule: "nightly", N: 7, Started: at, Agents: []Turn{{Agent: a, Run: "patch-1", State: "succeeded"}, {Agent: b, Run: "patch-1", State: "succeeded"},
+			{Agent: c, Run: "patch-4", State: "succeeded"}, {Agent: d, Run: "patch-1", Born: at + 3000, State: "succeeded"}}}
+		pp.srv.sched.going["nightly"] = &going{run: run}
+		add(b, "patch-1", 3, "", event(at+4000, "blocked", "blocked")) // before the schedule's run ends
+		// d is rebuilt meanwhile.
+		if old, err := st.Born(d, "patch-1", at+5000, at+5000, true, true); old != "patch-1.1" || err != nil {
+			t.Fatal(old, err)
+		}
+		add(d, "patch-1", 1, "", ran(at+5000, "", "")...)
+		in(d, "patch-1.1", nightly)
+		in(d, "patch-1", TurnOf{})
+		delete(pp.srv.sched.going, "nightly")
+		run.Ended, run.Result = at+6000, "succeeded"
+		if err := errors.Join(st.SaveRun(run), st.SaveEntry(Entry{At: at + 6000, Kind: actRun, Schedule: "nightly", N: 7, Result: "succeeded"})); err != nil {
+			t.Fatal(err)
+		}
+		is("once it has ended", "nightly succeeded, d patch-1 goes on, b patch-1 blocked, c patch-4 succeeded")
+		in(a, "patch-1", nightly)
+		in(b, "patch-1", nightly)
+		in(c, "patch-4", TurnOf{})
+		in(d, "patch-1.1", nightly)
+		in(d, "patch-1", TurnOf{})
+		if r, err := st.SchedRun("nightly", 7); err != nil || r.Agents[3].Run != "patch-1.1" || run.Agents[3].Run != "patch-1" {
+			t.Errorf("store %d: the schedule's run names %v, %v", i, r, err)
+		}
+		add(a, "patch-1", 3, "", event(at+7000, "blocked", "blocked"))
+		add(d, "patch-1", 2, "", event(at+8000, "failed", "failed"))
+		is("later", "d patch-1 failed, a patch-1 blocked, nightly succeeded, b patch-1 blocked, c patch-4 succeeded")
+
+		// Two schedules asked for the same run, and the first got no answer.
+		add(a, "patch-2", 1, "schedule db", ran(at+9000, "succeeded", "")...)
+		if err := errors.Join(st.Asked(a, "patch-2", "schedule apps", at+9000, 0),
+			st.SaveRun(&SchedRun{Schedule: "apps", N: 3, Ended: at + 9500, Agents: []Turn{{Agent: a, Run: "patch-2", State: "succeeded"}}})); err != nil {
+			t.Fatal(err)
+		}
+		in(a, "patch-2", TurnOf{"apps", 3})
+	}
+}
+
+// An entry of the feed outlives its schedule's run, and what its link leads to says so.
+func TestScheduleRunNotKept(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	st := bothStores(t)[0] // the one in memory keeps all
+	pp.srv.UseStore(st)
+	for _, n := range []int64{1, keptRuns + 1} {
+		if err := st.SaveRun(&SchedRun{Schedule: "nightly", N: n, Started: n, Ended: n + 1, Result: "succeeded"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for n, want := range map[int]string{1: "schedule nightly #1 isn't kept any more: the server has the last 1000 of each schedule. Its agents' runs are still on their own pages",
+		keptRuns + 2: "there is no schedule nightly #1002"} {
+		if resp, body := pp.get("GET", fmt.Sprintf("/api/v1/schedules/nightly/runs/%d", n), viewerToken); resp.StatusCode != http.StatusNotFound || !strings.Contains(body, want) {
+			t.Errorf("#%d: %d %s", n, resp.StatusCode, body)
+		}
 	}
 }
 
@@ -434,7 +758,9 @@ func TestListsHaveAnIndex(t *testing.T) {
 	}
 	defer st.Close()
 	after := place{at: 77, of: inRuns, agent: "a.example.com", run: "patch-1"}
-	for index, q := range map[string]RunQuery{"runs_over": {ByEnd: true, After: after}, "runs_started": {After: after}, "runs_latest": {Agent: "a.example.com", After: after}} {
+	for index, q := range map[string]RunQuery{"runs_over": {ByEnd: true, After: after}, "runs_started": {After: after}, "runs_latest": {Agent: "a.example.com", After: after},
+		"runs_apart": {ByEnd: true, Apart: true, After: after}, "runs_bad_over": {ByEnd: true, Results: []string{"refused", "unknown"}, After: after},
+		"runs_bad_started": {Results: []string{"stopped"}, After: after}} {
 		at, where, args := q.where()
 		if plan := planOf(t, st, `SELECT agent, run FROM runs WHERE `+where+` ORDER BY `+at+` DESC, agent, run LIMIT 200`, args...); !strings.Contains(plan, index) {
 			t.Errorf("%+v: %s", q, plan)

@@ -19,7 +19,7 @@ make packages-test  # the packages, installed, upgraded and removed in a contain
 make trial          # the container trial: a group of three killed, restored and cut off at random; no two down at once
 make alerts-test    # the alerts in monitoring/ with promtool, in a container, against the metrics that the agent writes
 make page-test      # what the page's script shows when it doesn't know something, and the UI demo against the API, with Node in a container
-make ui-test        # the page in a browser, on the UI demo: nothing is cut off, no page fails, and its main links lead where they should; under a minute, after a download of 1 GB
+make ui-test        # the page in a browser, on the UI demo: nothing is cut off, no page fails, and its main links lead where they should; one to two minutes, after a download of 1 GB
 make demo           # the UI demo in website/demo/, from the server's page: after every change of internal/server/page/
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
@@ -50,7 +50,7 @@ Nothing is pushed to `main` or `dev` directly.
    runs or the connection changed, and before `dev` goes to `main`. A failed trial prints `TRIAL_SEED`, and keeps the
    witness and each machine's journal in the folder that it names. The same seed draws the same numbers
    at each tick, but what they lead to also depends on the machines, so it repeats a run only as far as they are in the
-   same state. GitHub runs none of them for now (decision 60).
+   same state. GitHub runs `make check`, `make page-test`, `make ui-test` and `make systemd-test` for each pull request too, the last without AlmaLinux 10 (decision 60).
 4. **Review.** Two reviews, one per lens, as [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes. The author answers each
    finding in the pull request, and fixes the must-fixes.
 5. **Merge.** Once the must-fixes are in and the tests of step 3 pass, the increment is squashed onto `dev`, and
