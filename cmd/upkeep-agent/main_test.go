@@ -472,3 +472,14 @@ func TestCheckConfigDropsNotedMember(t *testing.T) {
 		})
 	}
 }
+
+// Each upkeep-agent in the guide is one that the program has, with flags that it takes.
+func TestGuideCommands(t *testing.T) {
+	bad, n := guidetest.Unknown(t, program, usage+"  upkeep-agent unit run\n")
+	for _, c := range bad {
+		t.Errorf("the guide has %s", c)
+	}
+	if n < 60 {
+		t.Errorf("only %d commands were found", n)
+	}
+}

@@ -90,7 +90,7 @@ func TestGuideFirstKeys(t *testing.T) {
 // The commands for many machines, with an ssh that plays them: only the hash is taken from what a machine prints, one that says nothing or
 // more than one is named and left out, and all the others are given the whole list.
 func TestGuideManyMachines(t *testing.T) {
-	_, more, order := guidetest.Console(t, "keys")
+	_, more, order := guidetest.Console(t, "three-steps")
 	from := slices.IndexFunc(order, func(c string) bool { return strings.HasPrefix(c, "server=") })
 	if from < 0 {
 		t.Fatalf("the guide has no such commands, only %q", order)
@@ -143,8 +143,7 @@ esac
 
 // Another name for a machine, with the guide's command for it and with what that prints: the server's list has the new name with a new key.
 func TestGuideRename(t *testing.T) {
-	_, s, _ := strings.Cut(guidetest.Section(t, "keys"), `id="rename"`)
-	s, _, _ = strings.Cut(s, "</ol>")
+	s, _, _ := strings.Cut(guidetest.Section(t, "rename"), "</ol>")
 	command := regexp.MustCompile(`<code>sudo upkeep-agent (key[^<]*)</code>`).FindStringSubmatch(s)
 	if command == nil {
 		t.Fatal("the steps for another name have no command for the key")
@@ -181,9 +180,82 @@ func TestGuideSpareKey(t *testing.T) {
 	m.goesBy = []string{"app01.infra.example.com"} // so it had a key
 	why := strings.ReplaceAll(m.Identity("upkeep01.infra.example.com").KeyWhy.Error(), m.dir()+"/", "/etc/upkeep/")
 	says := regexp.MustCompile(`sudo install .*? COPY /etc/upkeep/server\.key`).FindString(why)
-	_, _, order := guidetest.Console(t, "keys")
+	_, _, order := guidetest.Console(t, "spare-key")
 	if want := strings.Replace(says, "COPY", "spare.key", 1); says == "" || !slices.Contains(order, want) {
 		t.Errorf("the guide doesn't have %q, only %q; %s", want, order, why)
+	}
+}
+
+// After a break-in, the commands of the guide put a new line in the place of the old one, on every machine that has it.
+func TestGuideBreakIns(t *testing.T) {
+	const app01, app02, server = "app01.infra.example.com", "app02.infra.example.com", "upkeep01.infra.example.com"
+	config := func(name string) string {
+		return "version: 1\nagent_name: " + name + "\nupkeep_server: {name: " + server + "}\ngroup:\n  name: app\n  members: [" + app01 + ", " + app02 + "]\njobs: {}\n"
+	}
+	machine := map[string]*machine{"upkeep01": newMachine(t, keys.Server, "version: 1\nname: "+server+"\n"), "app01": newMachine(t, keys.Agent, config(app01)), "app02": newMachine(t, keys.Agent, config(app02))}
+	run := func(on, args string) string {
+		t.Helper()
+		m := machine[on]
+		var out bytes.Buffer
+		if code, ok := m.Command(strings.Fields(args), strings.NewReader(""), &out, &out); code != 0 || !ok {
+			t.Fatalf("%s %s: %d %v\n%s", m.Program, args, code, ok, &out)
+		}
+		return hash.FindString(m.line())
+	}
+	// at is the commands of a section at the prompts of the machines, with a hash in the place of HASH.
+	at := regexp.MustCompile(`(?m)^(\w+)\$ sudo upkeep-(?:agent|server) ((?:add|register|key)\b.*)$`)
+	play := func(section, hash string, want int) {
+		t.Helper()
+		all := at.FindAllStringSubmatch(guidetest.Shown(guidetest.Section(t, section)), -1)
+		if len(all) != want {
+			t.Fatalf("%s has the commands %q, want %d", section, all, want)
+		}
+		for _, c := range all {
+			run(c[1], strings.ReplaceAll(c[2], "HASH", hash))
+		}
+	}
+	old, one, two := run("upkeep01", "key"), run("app01", "key"), run("app02", "key")
+	for _, m := range []string{"app01", "app02"} {
+		run(m, "register --server "+server+" "+old)
+	}
+	run("app01", "add agent "+app02+" "+two)
+	run("app02", "add agent "+app01+" "+one)
+	run("upkeep01", "add agent "+app01+" "+one)
+	run("upkeep01", "add agent "+app02+" "+two)
+
+	machine["app01"] = newMachine(t, keys.Agent, config(app01)) // rebuilt
+	rebuilt := run("app01", "register --server "+server+" "+old)
+	play("machine-broken-into", rebuilt, 2)
+	for _, m := range []string{"upkeep01", "app02"} {
+		if list := machinesIn(machine[m]); strings.Contains(list, one) || strings.Count(list, "agent "+app01+" "+rebuilt+"\n") != 1 {
+			t.Errorf("after the break-in on app01, %s has the list %q", m, list)
+		}
+	}
+
+	list := machine["upkeep01"].read(machine["upkeep01"].List)
+	machine["upkeep01"] = newMachine(t, keys.Server, "version: 1\nname: "+server+"\n")
+	replaced := run("upkeep01", "key")
+	machine["upkeep01"].write(machine["upkeep01"].List, list, 0o644)
+	play("server-broken-into", replaced, 2) // key once more, and register on app01
+	if list := machinesIn(machine["app01"]); strings.Contains(list, old) || strings.Count(list, "server "+server+" "+replaced+"\n") != 1 {
+		t.Errorf("after the break-in on the server, app01 has the list %q", list)
+	}
+
+	// For all agents at once, with an ssh that only says what it is asked for.
+	dir, script := t.TempDir(), ""
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/bash\necho \"$*\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, _, order := guidetest.Console(t, "replace-ca")
+	for _, c := range order {
+		script += strings.ReplaceAll(c, "HASH", replaced) + "\n"
+	}
+	cmd := exec.CommandContext(t.Context(), "bash", "-c", script)
+	cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin"}
+	did, err := cmd.CombinedOutput()
+	add, restart := " sudo upkeep-agent register --new --server "+server+" "+replaced+"\n", " sudo systemctl restart upkeep-agent\n"
+	if want := "-n " + app01 + add + "-n " + app02 + add + "-n " + app01 + restart + "-n " + app02 + restart; err != nil || string(did) != want {
+		t.Errorf("the commands for many agents: %v, %s", err, did)
 	}
 }
 

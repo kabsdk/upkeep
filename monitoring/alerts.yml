@@ -16,8 +16,8 @@ groups:
         annotations:
           summary: "No agent is connected to the Upkeep server {{ $labels.server }}"
           description: >-
-            Every agent of {{ $labels.server }} has been cut off from it for 10 minutes. Runs that need the lease are
-            deferred meanwhile, as members ask each other through the server. On the server: systemctl status
+            Every agent of {{ $labels.server }} has been cut off from it for 10 minutes. No job that needs a group's
+            lease starts meanwhile, as members ask each other through the server. On the server: systemctl status
             upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says what
             that one sees.
 
@@ -114,8 +114,8 @@ groups:
           summary: "{{ $labels.instance }} isn't connected to the Upkeep server"
           description: >-
             {{ $labels.instance }} has been cut off from {{ $labels.server }} for 10 minutes, while other agents are
-            connected. If it is in a group, its runs that need the lease are deferred meanwhile, and so are the other
-            members'. On the machine: sudo upkeep-agent status.
+            connected. If it is in a group, it refuses jobs that need the lease meanwhile, and such runs of the other
+            members are deferred. On the machine: sudo upkeep-agent status.
 
       - alert: UpkeepConnectionUnsteady
         expr: increase(upkeep_connection_lost_total{job="upkeep-agent"}[1h]) > 10

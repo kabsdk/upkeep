@@ -2983,7 +2983,7 @@ test("each link of the guide into the demo leads to what it is about", async () 
     [back + "/runs/patch-10?find=lock.exclusive"]: ["#o-log", /lock\.exclusive/],
     "#/new-schedule": ["main", /Runs on, in this order[\s\S]*Next runs/],
   };
-  assert.deepEqual(links, Object.keys(shows));
+  assert.deepEqual(links.toSorted(), Object.keys(shows).sort());
   const pg = await open(links[0]); // done() fails when a page can't show something
   for (const to of links) {
     await go(pg, to);
@@ -2994,7 +2994,7 @@ test("each link of the guide into the demo leads to what it is about", async () 
   await pg.done();
 });
 test("what the guide names on the page is there", async () => {
-  const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), section = /<div class="sub" id="page">[\s\S]*?<div class="sub"/.exec(guide)[0].replaceAll("&amp;", "&");
+  const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), section = [...guide.matchAll(/<div class="sub" id="page(?:-[a-z-]+)?">[\s\S]*?\n  <\/div>/g)].join("").replaceAll("&amp;", "&");
   const pg = await open("#/agents"), all = new Set(), named = (x) => [...x.matchAll(/<em>(.*?)<\/em>/g)].map((m) => m[1]);
   const look = async () => {
     const seen = await pg.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility()).flatMap((e) => [e.placeholder, ...[...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data)]).filter(Boolean).map((x) => x.replace(/[↑↓✓]/g, "").trim()));
@@ -3016,7 +3016,7 @@ test("what the guide names on the page is there", async () => {
   await pg.fill("#pal-q", "run patch");
   await pg.clock.runFor(1500);
   assert.match(await pg.innerText("#pal-r"), /Run patch/i);
-  const names = new Set(named(section)), js = fs.readFileSync(path.join(site, "demo", "page.js"), "utf8"), rare = ["more than 30 days ago", "may have it", "rebooted since"]; // which none of the demo's machines has
+  const names = new Set(named(section)), js = fs.readFileSync(path.join(site, "demo", "page.js"), "utf8"), rare = ["more than 30 days ago", "may have it"]; // which none of the demo's machines has
   assert.ok(names.size > 20, [...names].join());
   assert.deepEqual([...names].filter((x) => !all.has(x)), rare);
   for (const x of rare) assert.match(js, new RegExp(`["\`] ?${x}`));

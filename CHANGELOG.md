@@ -75,8 +75,6 @@ of the unit. If you need one of your own, change its path right after the upgrad
   `kernel=5.14.0-570` any more, nor `pending=1` `updates.pending=1`. Without its key, `5.14` finds it.
 - **Schedules fits the window.** In one of 1,221 to about 1,500 px the column *Next* was cut off, and nobody could scroll to it. It was worse where the browser
   isn't in the server's time zone.
-- **The guide is more exact.** It says what "one group member at a time" covers, that `undo` takes no patch back, what the server sees of an agent's config, what the end of a run does to its
-  agent and its schedule, and what ends each kind of blocked and lost. It also says where the server's time zone comes from, and has `UPKEEP_SERVER`.
 - **The UI demo is the server's own page,** on machines that it makes up, so it shows what you get. It is in UTC, starts at 02:00 with three schedules running, and runs ten
   times as fast as the clock. Its buttons work, you can be a viewer, an operator or an admin in it, and **Break something,** at the top of the sidebar, breaks the machines so
   that you see what Upkeep does. The addresses in it are the page's, such as `#/agents/…` for `#/agent/…`.
@@ -151,28 +149,17 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **No press is lost any more after a group or an agent was chosen for a schedule.** The list of them lies over the form now, and closes after a choice. It pushed the form down before, so the next press
   could miss, and leave the days or the time as they were.
 - **A blocked member's tile says for how long it has had the lease.**
-- **The guide goes through every view of the page,** each with a link that opens it in the demo, and says who may do what. It makes a schedule step by step, and has two nights of it by the
-  clock, one of which fails. *Metrics and alerts* goes as far as an alert that you see fire, and *The API by example* has the answers of a real server.
-- **The guide's chapter *Writing jobs* is new.** It explains one job, a patch with a check of a web server, and has a second script for facts. Tables say what each exit code does at each place, how a check is
-  tried again, and what still runs when a run ends early.
-- **The guide's chapter *Groups and leases* begins with two pictures,** a normal night and one that fails. Then come a whole config with checks that work, the way from a failure back to normal with
-  what each command prints, and work on a member by hand. The rules have sections of their own, and the page's notes on members that disagree lead to them.
-- **The guide explains Upkeep before it sets anything up.** *How it works* has the parts, a job, a group with its lease, a failure and a schedule, with pictures. Then *Getting started* goes from two machines to a server, an
-  agent and a first job that prints a greeting, each command with what it prints. Patching a web server is an example with a chapter of its own, which builds its two scripts and the job a piece at a time.
-- **The guide's chapter *Keys* begins with what to do when:** a new machine, one that is sold, rebuilt, renamed, stolen or broken into, and the server moved or lost. It has the commands for many machines at
-  once, and what a program has to know that writes these files.
+- **The guide is new from its first page to its last,** in shorter sentences and plainer words. It explains Upkeep before it sets anything up, goes from two machines to a first small job, and then builds one example: a patch
+  with a check of a web server, on `app01` and `app02`, as `docs/agent.yaml` has it too. Chapters on writing jobs, groups, using it, running it, security and what to do when something fails follow, each with a table of what is where, and a reference. Every link to a
+  part of the older guide still leads there.
+- **New in the guide:** pictures of the parts and of two nights of a group. Every view of the page, with a link into the demo. A schedule made step by step. An alert that you see fire. The API by example. Why a job was refused or deferred. The way back from
+  a failure, and from a break-in into a machine or the server, with every command. What to do when a machine or a person leaves. A list of all words.
 - **`upkeep-agent check-config` says `known by 2 keys` behind the server** if the list has two lines for it, as with a spare key, or if somebody put one there. `upkeepctl agents` says so when the server's list has no agent, instead of nothing.
   "Which server?" has the hash in its example, and the last line of `upkeep-server restore` also has the server start after a boot.
 - **A machine that has left the server's list counts in no group any more.** Until the server restarted, a schedule went by what it had last said, as after another name for a machine, and warned of the old one.
 - **`upkeepctl` gives up after 10 seconds** when a firewall drops what it sends, where it said nothing for two minutes. `upkeepctl token` refuses an end that has passed, and says what to do
   when the token's file is there already. `upkeep-server check-config` warns of a token that has expired.
-- **The guide has one example,** `dnf-patch` with a check of a web server, on `app01` and `app02`, and `docs/agent.yaml` has the same.
-- **The guide shows the parts of Upkeep as a picture,** where it had a drawing made of text.
 - **The server has no right to open a port below 1024 any more,** and people reach it on 9443 (decision 78). `check-config` says when `server.yaml` has a port that the service may not open.
-- **The guide says each thing once,** such as when to restart what, what each role may do and how to put a machine out, and leads there from the other places. A warning is repeated where missing
-  it could do harm. Long paragraphs are lists or tables now.
-- **The guide has a new order:** what Upkeep is and how it works, a first try, an example, writing jobs, groups, using it, running it, security, what to do when something fails, and a reference. Every link to a
-  part of it still leads there. New are what to do when somebody has broken into the Upkeep server, step by step, and a table of the commands and their exit codes.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
 - **A connection could wait for a place that was free:** with every place on the server taken, one that was given back at the very moment in which the next connection began to wait went unnoticed until

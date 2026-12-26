@@ -649,3 +649,14 @@ func TestLines(t *testing.T) {
 		t.Errorf("%d bytes", b.Len())
 	}
 }
+
+// Each upkeep-server in the guide is one that the program has, with flags that it takes.
+func TestGuideCommands(t *testing.T) {
+	bad, n := guidetest.Unknown(t, "upkeep-server", usage)
+	for _, c := range bad {
+		t.Errorf("the guide has %s", c)
+	}
+	if n < 20 {
+		t.Errorf("only %d commands were found", n)
+	}
+}

@@ -1,28 +1,52 @@
 # Upkeep
 
-Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and doesn't let the
-next one start until the last has passed its checks. It replaces cron jobs and Jenkins jobs that SSH into machines to
-patch them.
+Upkeep runs maintenance on Linux machines with systemd. You write scripts for the work, for example one that installs
+the updates. Upkeep starts them on each machine at the right time, reboots the machine if it has to, and checks that
+everything works afterwards.
 
-- An agent on each machine dials one Upkeep server and keeps a connection open. No agent opens a port for that: the server
-  listens, on 8443 for the agents and on 9443 for people.
-- The Upkeep server decides **when**: schedules, and people pressing Run.
-- Each agent's config, written by whatever deploys the machine, decides **what** a job does and **whether** it is safe right now. The
-  server can only ask for a job by name.
-- Upkeep knows steps, exit codes, output, groups, leases and reboots, and no package manager, kernel or cluster.
-  The work is done by scripts.
+It is made for machines that do the same work, such as two web servers for one website. It sees to it that only one of
+them is down at a time.
 
-**For** pairs and small groups of plain Linux machines that mustn't be down together, such as load balancers, LDAP
-servers and databases. For single machines, `dnf-automatic` or a systemd timer does almost as well. For Kubernetes nodes
-there is [kured](https://kured.dev), and for whoever patches by hand an Ansible playbook with `serial: 1`.
+## A night with Upkeep
 
-**Status:** 0.1.0, the first release: [CHANGELOG.md](CHANGELOG.md). Nobody outside the project has reviewed its security yet, and settings
-may change until version 1. What comes next: [docs/roadmap.md](docs/roadmap.md).
+`app01` and `app02` serve the same website, and both need updates:
+
+1. `app01` installs its updates and reboots. `app02` serves the website meanwhile.
+2. `app01` checks that its web server answers again.
+3. Only then does `app02` do the same.
+
+If the check on `app01` fails, `app02` isn't touched. The website stays up, and `app01` waits until somebody has looked
+at it.
+
+## How it works
+
+- **An agent runs on each machine,** and does the work there. Its config on that machine has the jobs. A job is a list
+  of steps, such as a check, your script and a reboot.
+- **One Upkeep server says when.** It has the schedules, the output of every run, and a web page on which people see
+  what goes on and start jobs by hand.
+- **The server can only name a job.** What the job does is in the agent's config, which only root on that machine can
+  change. So somebody who breaks into the server can't run anything else.
+- **The agents connect to the server,** so they need no open port.
+  The server listens, on 8443 for the agents and on 9443 for people.
+
+The guide explains [the parts](https://kabsdk.github.io/upkeep/#concepts) first, and then sets up
+[a server and an agent](https://kabsdk.github.io/upkeep/#getting-started).
+
+## Is it for you?
+
+Upkeep is for pairs and small groups of machines that mustn't be down together, such as load balancers, LDAP servers and
+databases. For a machine on its own, `dnf-automatic` or a systemd timer does almost as well. For Kubernetes nodes there
+is [kured](https://kured.dev), and for whoever patches by hand an Ansible playbook with `serial: 1`.
+
+**Status:** 0.1.0, the first release: [CHANGELOG.md](CHANGELOG.md). Nobody outside the project has reviewed its security
+yet, and settings may change until version 1. What comes next: [docs/roadmap.md](docs/roadmap.md).
+
+## Where to find what
 
 | | |
 | --- | --- |
-| Documentation | [kabsdk.github.io/upkeep](https://kabsdk.github.io/upkeep/). To try it: [Getting started](https://kabsdk.github.io/upkeep/#getting-started). That of a checkout: `make docs`, then http://127.0.0.1:8088/ |
-| The UI, as a demo | [kabsdk.github.io/upkeep/demo](https://kabsdk.github.io/upkeep/demo/) |
+| The guide | [kabsdk.github.io/upkeep](https://kabsdk.github.io/upkeep/). That of a checkout: `make docs`, then http://127.0.0.1:8088/ |
+| The web page, as a demo | [kabsdk.github.io/upkeep/demo](https://kabsdk.github.io/upkeep/demo/) |
 | The packages | Of [the latest release](https://github.com/kabsdk/upkeep/releases/latest), `.rpm` and `.deb`. From a checkout: `make packages`, with Go 1.27, puts them in `bin/packages/` |
 | Design and decisions | [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md) |
 | Reporting a vulnerability | [SECURITY.md](SECURITY.md) |

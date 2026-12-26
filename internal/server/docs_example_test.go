@@ -68,16 +68,18 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := strings.Fields(`
-		a-failure a-group a-job a-schedule after-a-boot agent agent-status api api-examples apply apply-server audit-log backup bad-night begin browser-certificate by-hand by-program certificates
-		check-config commands concepts config contract copied early example example-check example-job example-patch example-plan example-run
-		exit-codes facts failed-night failures find-by-fact first-agent
-		first-agent-config first-ca first-need first-next first-packages first-run first-script first-server first-server-config
-		first-token first-upkeepctl fit freezes from-0-1-0 getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
-		journal keep-journal kept keys last-change lease-rules machine machine-broken-into machines meanwhile metrics move-server need new-schedule normal-night older
-		one-at-a-time one-key-twice other-system packages page parts patching pause-until pem port-443 reboots rebuilt recover reference remote-limit rename replace-ca restore restored
-		results retire retry revoke roles root-on-the-server running safe schedules second-factor security server server-agent server-broken-into
-		server-config server-crl server-zone setup sign-in spare-key stable states status steps three-steps token top units upgrades upkeepctl using
-		waysin what who why wont words`)
+		a-failure a-group a-job a-schedule abort after-a-boot after-a-quarantine agent agent-status agent-trouble alerts api api-examples apply apply-server around
+		audit-log backup bad-night begin blocked-otherwise browser-certificate by-hand by-program certificates check-config closing-check
+		coming-up commands concepts config contract copied deferred early ends-a-block example example-check example-job example-patch example-plan example-run
+		exit-codes facts failed-night failures find-by-fact first-agent first-agent-config first-ca first-need first-next first-packages first-run
+		first-script first-server first-server-config first-token first-upkeepctl fit freezes from-0-1-0 getting-started gone-for-good good-night
+		group-changes group-config groups how install introduction jobs journal keep-journal kept keys last-change lease-rules leaves machine
+		machine-broken-into machine-exit-codes machine-keys machines meanwhile metrics metrics-missing move-server need new-schedule no-lease no-success normal-night not-connected older one-at-a-time
+		one-key-twice other-system packages page page-agents page-others page-runs parts patching pause-until pem port-443 reboot-trouble reboots
+		rebuilt recover reference refused remote-limit removing rename replace-ca restore restored results retire retry revoke roles
+		root-on-the-server running safe schedule-commands schedule-file schedule-results schedules second-factor security server server-agent server-broken-into server-config
+		server-crl server-down server-zone setup sign-in spare-key stable states status step-keys steps three-steps token top units upgrades
+		upkeepctl using waysin what who why wont words`)
 	for _, id := range ids {
 		if !strings.Contains(string(guide), ` id="`+id+`"`) {
 			t.Errorf("website/index.html has no place called %s any more: give the id to where its text is now", id)
@@ -200,6 +202,12 @@ func TestGuideContents(t *testing.T) {
 	}
 	if len(listed) < 50 || !slices.Equal(listed, headings) {
 		t.Errorf("the contents have\n%s\nand the headings are\n%s", strings.Join(listed, "\n"), strings.Join(headings, "\n"))
+	}
+	// A sentence that says "see The API" says the heading as it is.
+	for _, m := range regexp.MustCompile(`(?s)\b(?:under|see|in)\s+<a href="#([^"]+)">([A-Z].*?)</a>`).FindAllStringSubmatch(page, -1) {
+		if i := slices.IndexFunc(headings, func(h string) bool { return strings.HasPrefix(h, m[1]+": ") }); i >= 0 && !strings.HasSuffix(headings[i], " "+guidetest.Shown(m[2])) {
+			t.Errorf("a sentence calls the section %q %s", headings[i], guidetest.Shown(m[2]))
+		}
 	}
 }
 
