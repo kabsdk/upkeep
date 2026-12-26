@@ -44,7 +44,7 @@ import (
 //	GET  /api/v1/agents/{agent}/facts                     the latest facts of an agent's jobs, each with the run that reported it
 //	GET  /api/v1/agents/{agent}/jobs/{job}/facts/{key}    what the runs of a job reported as one fact, the latest first
 //	GET  /api/v1/agents/{agent}/runs/{run}                a run, and the ones of its job right before it and after it
-//	GET  /api/v1/agents/{agent}/runs/{run}/facts          a run's facts, before the first step that needs the lease and after
+//	GET  /api/v1/agents/{agent}/runs/{run}/facts          a run's facts, by the step that reported them
 //	GET  /api/v1/activity                                 what happened, the latest first: all, or of one ?kind= or ?agent=,
 //	                                                      or what ended with a ?result=
 //	GET  /api/v1/server                                   the server itself: its version, since when it runs, who it refused

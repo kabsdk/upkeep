@@ -467,18 +467,18 @@ For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 `reboot.required=0`. Even `reboot.required=1` asks for no reboot: exit code 10 does.
 
 - Keys match `[a-z][a-z0-9_.]{0,63}`, values are plain text of at most 256
-  bytes, and a run reports at most 64 facts. A line that breaks these rules is
+  bytes, and a run reports at most 128 facts. A line that breaks these rules is
   left out, and the run says why. It does not fail the step.
 - The agent sends the facts with the run's events, so the server has them for
   each run. A fact belongs to the job that reported it: two jobs that report
   one of the same name each keep their own ([decision 57](decisions.md)). The
   UI shows with each of an agent's jobs what it last reported, and finds agents
   by it.
-- A run keeps its facts in two groups: those reported **before** the first
-  step that needs the lease, and those from then on, **after**. The UI shows
-  them side by side for each run, with what changed on top. To see what a
-  patch changed, run a script that reports facts in a step before it and in
-  one after it.
+- A run keeps its facts by the step that reported them, the last value of each
+  ([decision 84](decisions.md)), and the UI shows them under those steps. To
+  see what a patch changed, run a script that reports facts in a step before it
+  and in one after it. Where one value has to stand for the run, as in the
+  search, it is the last one, whichever step reported it.
 - Upkeep never interprets a fact, and a fact never changes what the agent
   does. Swapping dnf for apt changes the script and nothing else.
 - One key is shown specially: `summary`, a line the UI shows as the run's
@@ -1786,10 +1786,10 @@ The API is JSON:
 | `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
 | `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`, or only the last N with `?last=N`; with `?follow=1` also those that come, until it ends | viewer |
 | `GET /api/v1/agents/{agent}/runs/{run}` | a run, as the list has it, the runs of its job right before and after it, `older` and `newer`, and in `schedule_run` the `schedule` and the number `n` of the schedule's run that it was a turn of | viewer |
-| `GET /api/v1/agents/{agent}/runs/{run}/facts` | a run's facts: of each key what was reported before the first step that needs the lease and after, and by which step | viewer |
+| `GET /api/v1/agents/{agent}/runs/{run}/facts` | a run's facts, each with the `step` that reported it, in the order of the run | viewer |
 | `GET /api/v1/agents/{agent}/runs/{run}/config` | the config file that the run began with, and its `sha256`; the agent's last one in `now`, and in `passed` that of the last run of the job before it that passed, if this one ended and did not pass: each with its `file` if that is another one, or `why` it is not known | viewer |
 | `GET /api/v1/agents/{agent}/facts` | the latest facts of each of the agent's jobs, each with the job, the run and the step that reported it, when, and `old` if a later run of the job passed without it | viewer |
-| `GET /api/v1/agents/{agent}/jobs/{job}/facts/{key}` | what the job's runs reported as that fact, 200 runs at once, the latest first: before the first step that needs the lease and after, and `changed` where it is not what the run before it reported | viewer |
+| `GET /api/v1/agents/{agent}/jobs/{job}/facts/{key}` | what the job's runs reported as that fact, 200 runs at once, the latest first: in `values`, one for each step that reported it | viewer |
 | `GET /api/v1/facts` | the latest facts of every agent, by job: their values in `agents`, and in `from` the run, when, and `old` | viewer |
 | `GET /api/v1/find` | the latest 8 runs with `?q=` in their output, at most 3 of one agent, each with the first line that has it. `q` is 3 to 200 bytes, and a to z are found whatever their case. `cut` when two seconds, or half a second in one run, were not enough, and `back_to` how far back it came; a 429 while two others look | viewer |
 | `POST /api/v1/agents/{agent}/pause`, `resume` | have the schedules skip the agent, `{"reason": "..."}`, also until a time by the server's clock, `"until": "2026-12-30 08:00"`, or include it again | operator |
@@ -2118,11 +2118,11 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     or at the one that somebody chose, which is in the address. Abort is there until
     the job's point of no return has started. One
     line says what went wrong, whether anything was changed or put back, and
-    what to do. Its facts, before and after, are beside the output. Abort and
+    what to do. Its facts, by step, are beside the output. Abort and
     Run again. *Older* and *Newer* lead to the job's runs beside it on the
     same machine, and stay on the step that was chosen, on all output or on the
     facts. The facts of a run that is not the latest with any say so, and those of the latest name what earlier runs reported and it did not.
-  - **A fact:** its value in each run of that job on the agent, those marked in which it is another than in the run before.
+  - **A fact:** its value in each run of that job on the agent, with a column for each step that reported it.
   - **A group:** on top, whether something is running now: which job, what
     each member is doing, who holds the lease and who waits for it, or when
     the next run is, and the schedules that run something on it, or that skip it as

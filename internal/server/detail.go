@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"database/sql"
 	"errors"
 
@@ -206,8 +205,8 @@ func (m *memoryStore) Detail(runs []RunInfo) error {
 			r.Steps[last].To = r.Ended
 		}
 		for _, f := range factsOf(m.runs[[2]string{r.Agent, r.Run}]) {
-			if v := cmp.Or(f.After, f.Before); f.Key == summaryKey {
-				r.Summary = v.Value
+			if f.Key == summaryKey {
+				r.Summary = f.Value
 			}
 		}
 	}

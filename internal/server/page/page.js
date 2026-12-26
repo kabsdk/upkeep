@@ -927,33 +927,43 @@ function reportedH(a, j, facts, last) {
 }
 const newestOf = (F) => F.reduce((x, f) => (!x || f.at > x.at ? f : x), null);
 
-// A run's facts: before the change and after it, with those that changed first.
-const changed = (f) => !!(f.before && f.after && f.before.value !== f.after.value);
 const factsOf = async (a, run) => (await api(`/agents/${enc(a)}/runs/${enc(run)}/facts`)).facts;
 const latestOf = async (a) => (await api(`/agents/${enc(a)}/facts`)).facts;
 // A run's facts, and what the job's other runs have to do with them: that a later one reported newer facts, or what an earlier one
 // reported and this one, the latest with any, did not. It goes by when they were reported, as the server has it: a machine that was built
 // anew counts from 1 again, and the clock of one may have been ahead when the run began.
-function factsIn(a, j, r, facts, latest, over, two) {
+function factsIn(a, j, r, facts, latest, over) {
   const F = latest.filter((f) => f.job === j && f.run !== r?.run), is = newestOf(F), own = r && newestOf(latest.filter((f) => f.job === j && f.run === r.run));
   const newer = !!(r && is && (own ? is.at > own.at : facts.length || is.at > r.started)); // with none of its own left, all have newer values
   const rest = newer || !r?.result ? [] : F.filter((f) => f.key !== "summary" && !facts.some((x) => x.key === f.key));
-  return [newer ? h("p", { class: "mu" }, h("a", { href: factsHref(a, j, "run", numberOf(is.run)) }, h("u", {}, runT(is.run))), " reported newer facts, ", agoH(is.at), ".") : null, factsH(facts, over, two, (key) => factKeyH(a, j, key)),
+  return [newer ? h("p", { class: "mu" }, h("a", { href: factsHref(a, j, "run", numberOf(is.run)) }, h("u", {}, runT(is.run))), " reported newer facts, ", agoH(is.at), ".") : null, factsH(a, j, r, facts, over),
     rest.length ? [h("h2", {}, "Not reported by this run"), h("table", { class: "stack" }, th("Fact", "Last value", "Reported by"), h("tbody", {}, rest.map((f) => h("tr", {}, h("td", {}, factKeyH(a, j, f.key)), h("td", { "data-l": "Last value" }, f.value), h("td", { "data-l": "By" }, h("a", { href: factsHref(a, j, "run", numberOf(f.run)) }, h("u", {}, runT(f.run))), ", ", agoH(f.at))))))] : null];
 }
 const factKeyH = (a, j, key) => h("a", { href: factsHref(a, j, "key", key), title: "Its value in each run" }, h("u", {}, h("code", {}, key)));
-// One fact over a job's runs.
-const valuesH = (a, job, key, L) => (L.all.length ? [h("p", { class: "mu" }, "Marked: another value than the last run before it that reported one. Runs that did not report it are not listed."),
-  h("table", { class: "stack" }, th("Run", "When", "Value"), h("tbody", {}, L.all.map((r) => h("tr", { class: r.changed ? "ch" : null },
+// The steps that reported a fact in any of these runs, in the order in which the runs have them.
+function reportersOf(runs) {
+  const all = [];
+  for (const r of runs) {
+    let at = all.length;
+    for (const { step } of r.values.toReversed()) if (all.includes(step)) at = all.indexOf(step); else all.splice(at, 0, step);
+  }
+  return all;
+}
+// One fact over a job's runs, with a column for each step that reported it.
+function valuesH(a, job, key, L) {
+  if (!L.all.length) return h("p", { class: "none" }, `No run of ${job} has reported ${key}.`);
+  const steps = reportersOf(L.all);
+  return [h("p", { class: "mu" }, "Runs that did not report it are not listed."), h("table", { class: "stack vals" }, th("Run", "When", ...steps), h("tbody", {}, L.all.map((r) => h("tr", {},
     h("td", {}, h("a", { href: runHref(a, r.run) + "?view=facts" }, runT(r.run))), h("td", { "data-l": "When", title: full(r.started) }, at(r.started)),
-    h("td", { "data-l": "Value" }, (r.after || r.before).value, changed(r) ? h("small", {}, ` ${r.before.value || "empty"} before`) : null))))), restH(L)] : h("p", { class: "none" }, `No run of ${job} has reported ${key}.`));
-function factsH(facts, over, two, keyH) {
-  const R = facts.filter((f) => f.key !== "summary").sort((x, y) => changed(y) - changed(x)), by = (side) => [...new Set(R.map((f) => f[side]?.step).filter(Boolean))].join(", ");
-  const td = (v, l) => h("td", { "data-l": l }, v ? v.value : h("small", {}, "not reported")), key = (f) => h("td", {}, keyH(f.key));
-  if (!R.length) return h("p", { class: "none" }, over ? noFacts("None") : "Nothing reported yet.");
-  if (!two && !R.some((f) => f.before)) return h("table", { class: "stack" }, th("Fact", "Value", "Reported by"), h("tbody", {}, R.map((f) => h("tr", {}, key(f), td(f.after, "Value"), h("td", { "data-l": "By" }, f.after.step)))));
-  return [h("table", { class: "stack" }, h("thead", {}, h("tr", {}, h("th", {}, "Fact"), h("th", {}, "Before ", h("small", {}, by("before"))), h("th", {}, "After ", h("small", {}, by("after"))))),
-    h("tbody", {}, R.map((f) => h("tr", { class: changed(f) ? "ch" : null }, key(f), td(f.before, "Before"), td(f.after, "After"))))), h("p", { class: "mu" }, "Before: reported ahead of the first step that needs the lease. After: from that step on.")];
+    steps.map((step) => h("td", { "data-l": step }, r.values.find((v) => v.step === step)?.value ?? h("small", {}, "not reported"))))))), restH(L)];
+}
+// A run's facts under the steps that reported them. They come in the order of the run.
+function factsH(a, j, r, facts, over) {
+  const F = facts.filter((f) => f.key !== "summary");
+  if (!F.length) return h("p", { class: "none" }, over ? noFacts("None") : "Nothing reported yet.");
+  return h("table", { class: "bystep", "aria-label": "Facts by step" }, [...new Set(F.map((f) => f.step))].map((step) => h("tbody", {},
+    h("tr", {}, h("th", { colspan: 2, scope: "rowgroup" }, r ? h("a", { href: stepHref(runHref(a, r.run), { name: step }), title: "Its output" }, step) : step)),
+    F.filter((f) => f.step === step).map((f) => h("tr", {}, h("td", {}, factKeyH(a, j, f.key)), h("td", {}, f.value))))));
 }
 
 // oldAgainH says of an old key what is wrong if the list had a newer one: not the machine, but the list.
@@ -1018,7 +1028,7 @@ PAGES.job = {
     if (PAGES.job.facts(p)) {
       const r = is?.run;
       put($("x-fs"), r ? [stepperH(is, (run) => factsHref(a.name, p.job, "run", numberOf(run))), h("a", { href: runHref(a.name, r.run) }, h("b", {}, runT(r.run))), h("span", {}, endH(r)), h("small", {}, at(r.started))] : null);
-      return put($("x-ft"), r ? factsIn(a.name, p.job, r, facts, latest, !!r.result, steps.some((s) => s.lease)) : h("p", { class: "none" }, L.all.length ? noFacts("None") : "Never run."));
+      return put($("x-ft"), r ? factsIn(a.name, p.job, r, facts, latest, !!r.result) : h("p", { class: "none" }, L.all.length ? noFacts("None") : "Never run."));
     }
     const some = foundIn(L, PAGES.job.asks(p), p.q);
     put($("x-say"), some ? farH(L, p.q) : null);
@@ -1078,11 +1088,11 @@ PAGES.run = {
   turn: (p) => { const is = PAGES.run.view(p); main.className = is ? "" : "fit"; for (const [id, view] of [["x-rv", ""], ["x-ft", "facts"], ["x-cf", "config"]]) $(id).hidden = view !== is; },
   draw: (p) => {
     PAGES.run.turn(p);
-    const v = RV, href = runHref(p.agent, p.run), n = v.facts.filter((f) => f.key !== "summary" && changed(f)).length;
-    put($("x-tb"), tabsH([["out", "Output", href], ["facts", ["Facts", n ? [" ", h("i", {}, n + " changed")] : null], href + "?view=facts"], ["config", ["Config", beganElse(v.cfg) ? [" ", h("i", {}, "changed")] : null], href + "?view=config"]], PAGES.run.view(p) || "out"));
+    const v = RV, href = runHref(p.agent, p.run);
+    put($("x-tb"), tabsH([["out", "Output", href], ["facts", "Facts", href + "?view=facts"], ["config", ["Config", beganElse(v.cfg) ? [" ", h("i", {}, "changed")] : null], href + "?view=config"]], PAGES.run.view(p) || "out"));
     put($("x-cf"), PAGES.run.view(p) === "config" ? beganH(p, v) : null);
-    put($("x-ft"), factsIn(p.agent, jobOf(p.run), v.is?.run, v.facts, v.latest, !!v.end, !!jobIn(v.c, p.job)?.steps?.some((s) => s.lease)));
-    v.summary = (v.facts.find((f) => f.key === "summary")?.after || v.facts.find((f) => f.key === "summary")?.before)?.value;
+    put($("x-ft"), factsIn(p.agent, jobOf(p.run), v.is?.run, v.facts, v.latest, !!v.end));
+    v.summary = v.facts.findLast((f) => f.key === "summary")?.value;
     runDraw();
   },
 };

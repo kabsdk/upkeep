@@ -551,7 +551,7 @@ function ask(a, job, by) {
 // starting starts a run. unblocks is the run that blocked the agent, for root's upkeep-agent unblock: that is a run of the closing check alone.
 function starting(a, job, by, unblocks) {
   a.numbers[job] = (a.numbers[job] || 0) + 1;
-  const r = { agent: a.name, run: `${job}-${a.numbers[job]}`, job, by, unblocks, started: now(), told: 0, messages: [], facts: {},
+  const r = { agent: a.name, run: `${job}-${a.numbers[job]}`, job, by, unblocks, started: now(), told: 0, messages: [], facts: [],
     readers: new Set(), ends: [] }; // who is told of each message, and of its end
   hands(a, () => {
     a.runs.push(r);
@@ -564,10 +564,19 @@ function starting(a, job, by, unblocks) {
 }
 const runOf = (a, name) => a.runs.find((r) => r.run === name);
 
+// Each step has a fact once, with its last value, and what was said last stands last.
+function putFact(facts, is) {
+  const i = facts.findIndex((f) => f.step === is.step && f.key === is.key);
+  if (i >= 0) facts.splice(i, 1);
+  facts.push(is);
+}
+// A run's facts as the server gives them: by step, in the order of the run, and by key.
+const factsBy = (facts) => [...new Set(facts.toReversed().map((f) => f.step))].reverse().flatMap((step) => facts.filter((f) => f.step === step).sort((x, y) => (x.key < y.key ? -1 : 1)));
+
 const ABORTED = Symbol(); // thrown to leave what an abort cuts short
 function* carryOut(a, r, unblocks) {
   const steps = a.jobs[r.job], g = GROUPS[a.group], { peer, shared } = groupOf(a) || {}, needs = steps.findIndex((s) => s.lease), closing = steps.findLastIndex((s) => s.lease);
-  const noReturn = steps.findIndex((s) => s.lease && !s.undo), begun = r.begun = new Set(), facts = {}; // begun: the steps of which a command has started
+  const noReturn = steps.findIndex((s) => s.lease && !s.undo), begun = r.begun = new Set(), facts = []; // begun: the steps of which a command has started
   let asked = "", stays = "", warned = "", wants = null; // the step that asked for the reboot; what to say of the job's reboot step if one is still needed; the step that had a warning; the reboot that is pending once the run ends
   let step = steps[unblocks ? closing : 0], commands = 0, runs = false, early = "", unsure = false; // runs: a command does; unsure: nobody knows whether it still has the lease
   let aborted = "", stop = false; // who aborted it, and that nothing is waited for because of that
@@ -612,12 +621,12 @@ function* carryOut(a, r, unblocks) {
       yield* rest(value);
     }
     runs = false;
-    const side = needs >= 0 && steps.indexOf(of) < needs ? "before" : "after";
-    const news = reported.filter(([key, value]) => { const was = facts[key + " " + side]; return was?.value !== value || was.step !== of.name; });
+    const news = reported.filter(([key, value]) => facts.find((f) => f.step === of.name && f.key === key)?.value !== value);
     for (const [key, value] of news) {
-      const is = (facts[key + " " + side] = { value, step: of.name }), at = now();
+      const is = { step: of.name, key, value }, at = now();
+      putFact(facts, is);
       hands(a, () => {
-        (r.facts[key] ??= {})[side] = is;
+        putFact(r.facts, is);
         (a.facts[r.job] ??= {})[key] = { job: r.job, key, value, run: r.run, step: of.name, at };
       });
     }
@@ -1394,7 +1403,7 @@ function stepsOf(messages) {
   }
   return steps;
 }
-const summary = (r) => (r.facts.summary?.after || r.facts.summary?.before)?.value;
+const summary = (r) => r.facts.findLast((f) => f.key === "summary")?.value;
 // Whether a run of the job that began after the one of a fact passed without it.
 const oldFact = (a, f) => a.runs.some((r) => r.job === f.job && !r.unblocks && PASSED.includes(r.result) && r.started > a.runs.find((x) => x.run === f.run).started) || undefined;
 const short = ({ run, job, started, ended, result }) => ({ run, job, started, ended, result });
@@ -1639,8 +1648,8 @@ const ANSWERS = {
   "/agents/{agent}/facts": (q, name) => ({ facts: Object.values(known(name).facts).flatMap(Object.values).sort((a, b) => (a.job + " " + a.key < b.job + " " + b.key ? -1 : 1)).map((f) => ({ ...f, old: oldFact(known(name), f) })) }),
   "/agents/{agent}/jobs/{job}/facts/{key}": (q, name, job, key) => {
     if (!/^[a-z][a-z0-9-]{0,62}$/.test(job) || !/^[a-z][a-z0-9_.]{0,63}$/.test(key)) throw no(400, `"${job}" is not a job's name, or "${key}" is not a fact's`);
-    const L = known(name).runs.filter((r) => r.job === job && r.facts[key]).sort((x, y) => orderOf(runPlace(x, x.started), runPlace(y, y.started))), value = (r) => (r.facts[key].after || r.facts[key].before).value;
-    const { list, more } = part(L.map((r, i) => [runPlace(r, r.started), { run: r.run, started: r.started, ...r.facts[key], changed: (L[i + 1] && value(r) !== value(L[i + 1])) || undefined }]), q, 200);
+    const L = known(name).runs.filter((r) => r.job === job && r.facts.some((f) => f.key === key)).sort((x, y) => orderOf(runPlace(x, x.started), runPlace(y, y.started)));
+    const { list, more } = part(L.map((r) => [runPlace(r, r.started), { run: r.run, started: r.started, values: r.facts.filter((f) => f.key === key).map(({ step, value }) => ({ step, value })) }]), q, 200);
     return { values: list, more };
   },
   "/agents/{agent}/runs": (q, name) => {
@@ -1652,7 +1661,7 @@ const ANSWERS = {
     const r = knownRun(name, run), L = known(name).runs.filter((x) => x.job === r.job).sort((x, y) => orderOf(runPlace(x, x.started), runPlace(y, y.started))), i = L.indexOf(r);
     return { run: full(r), older: L[i + 1]?.run, newer: L[i - 1]?.run, schedule_run: ((x) => x && { schedule: x.schedule, n: x.n })(Object.values(SCHED_RUNS).flat().find((x) => x.agents.some((t) => t.agent === name && t.run === run))) };
   },
-  "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: Object.entries(knownRun(name, run).facts).sort().map(([key, f]) => ({ key, ...f })) }),
+  "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: factsBy(knownRun(name, run).facts) }),
   "/agents/{agent}/runs/{run}/config": (q, name, run) => {
     const a = known(name), r = knownRun(name, run), is = versionAt(a, r.started), good = ["succeeded", "nothing to do", "reboot pending"], than = (v) => (v.sha256 === is.sha256 ? { ...v, file: undefined } : v);
     const p = r.result && !good.includes(r.result) && a.runs.findLast((x) => x.job === r.job && x.started < r.started && good.includes(x.result) && !x.unblocks);

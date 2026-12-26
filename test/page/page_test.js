@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { valuesH, reportersOf, reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -305,12 +305,25 @@ test("without the facts the page says so, and that no agent matches only when it
   assert.match(P.noneH(["!x"], "None."), /^None\. The facts cannot be read: /);
 });
 
+test("a run's facts stand under their steps, and one fact has a column for each step that reported it", () => {
+  const P = page(), r = { run: "patch-9", started: 1, result: "succeeded" }, of = (step, key, value) => ({ step, key, value });
+  P.setD(known);
+  const is = P.factsIn(a.name, "patch", r, [of("pre-check", "pending", "12"), of("pre-check", "summary", "12 pending"), of("patch", "summary", "12 installed"), of("post-check", "kernel", ""), of("post-check", "pending", "0")], [], true);
+  assert.equal(flatText(is).replace(/\s+/g, " ").trim(), "pre-checkpending12post-checkkernelpending0"); // a summary stands beside the run
+  assert.deepEqual(hrefs(is[1]).filter((x) => x.includes("step=")), ["#/agents/a.example.com/runs/patch-9?step=pre-check", "#/agents/a.example.com/runs/patch-9?step=post-check"]);
+  assert.match(flatText(P.factsIn(a.name, "patch", r, [of("patch", "summary", "done")], [], true)), /^None\. /);
+  const one = (n, ...values) => ({ run: `patch-${n}`, started: n, values: values.map(([step, value]) => ({ step, value })) });
+  const L = { all: [one(4, ["check", "4"]), one(3, ["pre-check", "3"], ["check", "0"]), one(2, ["patch", "2"], ["check", ""]), one(1, ["pre-check", "1"], ["patch", "1"], ["after", "1"])], more: "", n: 20 };
+  assert.deepEqual([...P.reportersOf(L.all)], ["pre-check", "patch", "check", "after"]);
+  assert.match(flatText(P.valuesH(a.name, "patch", "pending", { all: [] })), /No run of patch has reported pending\./);
+});
+
 test("facts of an old run, and what a run did not report any more", () => {
   const P = page(), now = Date.now(), r = (n, started) => ({ run: `check-${n}`, started, ended: started + 5e3, result: "succeeded" });
   P.setD(known);
   const f = (key, n, at, more) => ({ job: "check", key, value: "v" + n, run: `check-${n}`, step: "s", at, ...more });
-  let latest = [f("pending", 78, now - 3600e3), f("gone", 76, now - 50 * 3600e3, { old: true }), f("summary", 76, now - 50 * 3600e3, { old: true }), { ...f("other", 9, now), job: "patch", run: "patch-9" }], one = [{ key: "pending", after: { value: "3", step: "s" } }];
-  const says = (run, over = true) => flatText(P.factsIn(a.name, "check", run, one, latest, over, false));
+  let latest = [f("pending", 78, now - 3600e3), f("gone", 76, now - 50 * 3600e3, { old: true }), f("summary", 76, now - 50 * 3600e3, { old: true }), { ...f("other", 9, now), job: "patch", run: "patch-9" }], one = [{ step: "s", key: "pending", value: "3" }];
+  const says = (run, over = true) => flatText(P.factsIn(a.name, "check", run, one, latest, over));
   assert.match(says(r(77, now - 26 * 3600e3)), /^check #78 reported newer facts, 1h ago\./);
   assert.doesNotMatch(says(r(77, now - 26 * 3600e3)), /Not reported by this run/);
   const is = says(r(78, now - 3601e3));

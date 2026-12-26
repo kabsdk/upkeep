@@ -314,17 +314,14 @@
    "more?": "string",
    "values": [
     {
-     "after?": {
-      "step": "string",
-      "value": "string"
-     },
-     "before?": {
-      "step": "string",
-      "value": "string"
-     },
-     "changed?": "bool",
      "run": "string",
-     "started": "int"
+     "started": "int",
+     "values": [
+      {
+       "step": "string",
+       "value": "string"
+      }
+     ]
     }
    ]
   },
@@ -406,15 +403,9 @@
   "/agents/{agent}/runs/{run}/facts": {
    "facts": [
     {
-     "after?": {
-      "step": "string",
-      "value": "string"
-     },
-     "before?": {
-      "step": "string",
-      "value": "string"
-     },
-     "key": "string"
+     "key": "string",
+     "step": "string",
+     "value": "string"
     }
    ]
   },

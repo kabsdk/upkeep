@@ -471,7 +471,8 @@ them on 15 December 2026. The full text is in
 
 Decided by the owner, 15 December 2026: facts are in two groups, before and
 after, and can be inspected per job. Which steps need the lease is decision
-21.
+21. Changed by decision 84: a fact belongs to the step that reported it, and
+there are no groups.
 
 - **Before** is what steps report ahead of the first step that needs the
   lease. **After** is what they report from that step on. The last value of a
@@ -1745,6 +1746,7 @@ looks. Left are the buttons, which wait for the second factor (decision 46), and
   - **What the server takes:** 64 facts of a run and the latest 256 keys of an agent, each value as an
     agent would send it, 256 bytes on one line. The time of a fact is never later than the server's
     clock, or one from a machine whose clock was ahead would stay the latest.
+  - Changed by decision 84: a fact goes by the step that the event names, and a run has at most 128.
 - **The agent sends its config file as it is, to be shown.** The mockup's Config tab is that file,
   and `docs/agent.yaml` has said from the start that the server shows it. Decision 44 kept commands and
   checks on the machine. That helped nobody: a run's output has said each command with its arguments since
@@ -2639,3 +2641,19 @@ With the list alone, a key was out only for as long as its line was. A quarantin
   - A number in the list that may only go up, as a CRL has. Whoever writes the file by hand or by a tool would have to keep it, and one mistake puts out everybody.
   - Refusing every key that ever left the list. A line that was taken out by mistake, or a file that was put back after a slip, would need a new key on the machine.
   - Keeping it on the agents too. They would need it from the server, which they do not believe about each other's keys.
+
+### 84. A fact belongs to the step that reported it
+
+Decided by the owner, 26 December 2026, who saw a mockup of it first.
+
+"Before" and "after" said where a step stood in the job, and the owner had to know the rule to read them. "Facts belong to steps", with the step's name above its facts, says exactly where each one came from.
+
+- **A run keeps the last value of each key in each step.** The same key of two steps is two facts. The page shows them under their steps, in the order of the run, and one fact over the runs of a job has a column for each step that reported it.
+- **Nothing says what changed.** There is no mark, no count and no earlier value beside a fact: the step before it has that, some lines above.
+- **Where one value has to stand for the run, it is the last one,** whichever step reported it: in the filter, the search, `upkeepctl facts`, the summary, and what a job last reported.
+- **A run has at most 128 facts.** It had 64 keys, each with one value before and one after.
+- **Nothing is lost of what 0.1.0 has.** The server puts the facts in its database by step when it first starts, also in a copy that is restored later. An agent reads the file of a run that began before its upgrade. Of a run from before, only two values of a key are known.
+- **The protocol says only the key and the value,** as the event has always named the step.
+- **Rejected:**
+  - Keeping the groups beside the steps. Two orders for one thing, and the one that needs a rule would stay.
+  - The value of the first step beside that of the last. It was in the mockup, and the owner took it out.

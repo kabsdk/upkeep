@@ -1185,13 +1185,11 @@ func (x *RunEvent) GetChanged() bool {
 	return false
 }
 
-// A value that a step reported, such as updates.pending and 12. before is one from before the first step that needs the
-// lease, and the rest are from then on (decision 22). The server shows them, and decides nothing by them.
+// A value that the event's step reported, such as updates.pending and 12. The server shows them, and decides nothing by them.
 type Fact struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	Before        bool                   `protobuf:"varint,3,opt,name=before,proto3" json:"before,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1238,13 +1236,6 @@ func (x *Fact) GetValue() string {
 		return x.Value
 	}
 	return ""
-}
-
-func (x *Fact) GetBefore() bool {
-	if x != nil {
-		return x.Before
-	}
-	return false
 }
 
 // A line that a command wrote, stdout and stderr together. command is the command's number in the run.
@@ -1942,11 +1933,10 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x05lease\x18\b \x01(\tR\x05lease\x12\x1d\n" +
 	"\achanged\x18\t \x01(\bH\x00R\achanged\x88\x01\x01B\n" +
 	"\n" +
-	"\b_changed\"F\n" +
+	"\b_changed\"<\n" +
 	"\x04Fact\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
-	"\x06before\x18\x03 \x01(\bR\x06before\":\n" +
+	"\x05value\x18\x02 \x01(\tR\x05valueJ\x04\b\x03\x10\x04R\x06before\":\n" +
 	"\n" +
 	"OutputLine\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\x05R\acommand\x12\x12\n" +

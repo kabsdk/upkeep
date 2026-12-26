@@ -430,8 +430,7 @@ func TestEngine(t *testing.T) {
 		if r.Result != RebootPending || r.By != "root" || m.cmds.steps() != "pre-check pre-check patch=10 post-check" || r.Ended.Sub(r.Started) < 4*time.Second {
 			t.Errorf("%+v\n%s", r, m.cmds.steps())
 		}
-		if r.Facts.Before["updates.pending"].Value != "12" || r.Facts.After["updates.pending"].Value != "0" ||
-			r.Facts.After["summary"].Value != "12 packages installed" || r.Facts.Dropped != "" {
+		if got := factsText(r.Facts); got != "pre-check updates.pending=12, post-check updates.pending=0, post-check summary=12 packages installed" || r.Facts.Dropped != "" {
 			t.Errorf("facts: %+v", r.Facts)
 		}
 		begins := func(v Event) bool { return v.Begins }
@@ -863,7 +862,7 @@ func TestFormat(t *testing.T) {
 		m.down()
 		// It was aborted, and its step uncordon waited for its second try.
 		r := m.read(id)
-		if r.Result != Aborted || r.By != "timer" || r.AbortedBy != "root" || r.Facts.Before["updates.pending"].Value != "12" || r.Command != 5 ||
+		if r.Result != Aborted || r.By != "timer" || r.AbortedBy != "root" || factsText(r.Facts) != "pre-check updates.pending=12, drain pods=3" || r.Command != 5 ||
 			!strings.HasPrefix(r.Steps[1].Warning, "command 02, /drain: ") ||
 			m.cmds.steps() != "uncordon post-check" || !strings.HasPrefix(r.reason(), "aborted by root; a reboot is still needed: step pre-check asked for it") {
 			t.Errorf("%+v: %s", r, m.cmds.steps())
@@ -1640,7 +1639,7 @@ func TestClockSetBack(t *testing.T) {
 
 func TestFacts(t *testing.T) {
 	many := &strings.Builder{}
-	for i := range 70 {
+	for i := range maxFacts {
 		fmt.Fprintf(many, "n%d=%d\n", i, i)
 	}
 	for _, tc := range []struct {
@@ -1669,8 +1668,8 @@ func TestFacts(t *testing.T) {
 			r.next(start)
 			r.report(path, start)
 			got := map[string]string{}
-			for k, f := range r.Facts.Before {
-				got[k] = f.Value
+			for _, f := range r.Facts.All {
+				got[f.Key] = f.Value
 			}
 			if tc.want == nil {
 				tc.want = map[string]string{}
@@ -1693,8 +1692,17 @@ func TestFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.report(path, start)
-	if len(r.Facts.Before) != 64 || r.Facts.Dropped != "command 01, line 65: n64 is one too many: a run has at most 64" {
-		t.Errorf("%d facts; %s", len(r.Facts.Before), r.Facts.Dropped)
+	if len(r.Facts.All) != maxFacts || r.Facts.Dropped != "" {
+		t.Errorf("%d facts; %s", len(r.Facts.All), r.Facts.Dropped)
+	}
+	if err := os.WriteFile(path, []byte("n1=again\nn5=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.report(path, start)
+	r.Step++ // the same key of another step is one more
+	r.report(path, start)
+	if len(r.Facts.All) != maxFacts || r.Facts.All[1].Value != "again" || r.Facts.Dropped != "command 01, line 1: n1 is one too many: a run has at most 128 facts" {
+		t.Errorf("%d facts, %+v; %s", len(r.Facts.All), r.Facts.All[1], r.Facts.Dropped)
 	}
 	// Anything but a file is not read, and cannot hold up the agent.
 	for _, make := range []func(string) error{
@@ -1708,8 +1716,8 @@ func TestFacts(t *testing.T) {
 		}
 		r.Facts = Facts{}
 		r.report(odd, start)
-		if r.Facts.keys() != 0 || r.Facts.Dropped == "" {
-			t.Errorf("%d facts; %s", r.Facts.keys(), r.Facts.Dropped)
+		if len(r.Facts.All) != 0 || r.Facts.Dropped == "" {
+			t.Errorf("%d facts; %s", len(r.Facts.All), r.Facts.Dropped)
 		}
 	}
 }
@@ -1727,7 +1735,7 @@ func TestFactsNews(t *testing.T) {
 		r.report(path, now)
 		for _, e := range r.news(now) {
 			if e.Facts != nil {
-				all = append(all, fmt.Sprintf("%s: %s, %d of them, before: %v", e.Step, e.Text, len(e.Facts), e.Facts[0].Before))
+				all = append(all, fmt.Sprintf("%s: %s, %d of them", e.Step, e.Text, len(e.Facts)))
 			} else if strings.Contains(e.Text, "fact") {
 				all = append(all, fmt.Sprintf("%v: %s", e.Bad, e.Text))
 			}
@@ -1735,24 +1743,61 @@ func TestFactsNews(t *testing.T) {
 		return all
 	}
 	first := r.Plan.Steps[r.Step].Name
-	if got, want := say("b=2\na=1\n", start), []string{first + ": step " + first + " reported a=1, b=2, 2 of them, before: true"}; !reflect.DeepEqual(got, want) {
+	if got, want := say("b=2\na=1\n", start), []string{first + ": step " + first + " reported a=1, b=2, 2 of them"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
 	if got := say("a=1\nb=2\n", start); got != nil {
 		t.Errorf("the same again: %q", got)
 	}
-	if got, want := say("a=1\nb=3\nB=1\nC=1\n", start), []string{first + ": step " + first + " reported b=3, 1 of them, before: true",
+	if got, want := say("a=1\nb=3\nB=1\nC=1\n", start), []string{first + ": step " + first + " reported b=3, 1 of them",
 		"false: not every fact was kept: command 01, line 3: a key is a lower-case letter, then up to 63 lower-case letters, digits, _ and ."}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
 	r.Step = r.Plan.LeaseFrom
-	if got, name := say("a=1\n", start), r.Plan.Steps[r.Step].Name; len(got) != 1 || got[0] != name+": step "+name+" reported a=1, 1 of them, before: false" {
-		t.Errorf("after: %q", got)
+	if got, name := say("a=1\n", start), r.Plan.Steps[r.Step].Name; len(got) != 1 || got[0] != name+": step "+name+" reported a=1, 1 of them" {
+		t.Errorf("another step: %q", got)
 	}
 	long := strings.Repeat("x", 250)
-	if got := showFacts([]FactNews{{Key: "a", Value: long}, {Key: "b", Value: long}, {Key: "c", Value: long}, {Key: "d", Value: long}, {Key: "e", Value: long}, {Key: "f", Value: long}}); len(got) > maxFactsText+20 ||
+	if got := showFacts([]Fact{{Key: "a", Value: long}, {Key: "b", Value: long}, {Key: "c", Value: long}, {Key: "d", Value: long}, {Key: "e", Value: long}, {Key: "f", Value: long}}); len(got) > maxFactsText+20 ||
 		!strings.HasSuffix(got, ", and 2 more") {
 		t.Errorf("%d bytes: ...%s", len(got), got[len(got)-30:])
+	}
+}
+
+// factsText are a run's facts in the order in which they were reported.
+func factsText(facts Facts) string {
+	var all []string
+	for _, f := range facts.All {
+		all = append(all, f.Step+" "+f.Key+"="+f.Value)
+	}
+	return strings.Join(all, ", ")
+}
+
+// A run of 0.1.0 has its facts in two groups. All are kept, and written by step from then on.
+func TestFactsOfAnOlderRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run.json")
+	read := func(text string) (*Run, error) {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := &Run{}
+		return r, durable.ReadJSON(path, r)
+	}
+	r, err := read(`{"facts": {"before": {"pods": {"value": "12", "step": "drain", "at": "2026-12-01T10:00:00Z"}, "pending": {"value": "9", "step": "pre-check", "at": "2026-12-01T09:00:00Z"}},
+		"after": {"pending": {"value": "0", "step": "post-check", "at": "2026-12-01T11:00:00Z"}, "pods": {"value": "3", "step": "drain", "at": "2026-12-01T12:00:00Z"}}, "dropped": "one too many"}}`)
+	const want = "pre-check pending=9, drain pods=3, post-check pending=0"
+	if err != nil || factsText(r.Facts) != want || r.Facts.Dropped != "one too many" || r.Facts.All[0].At.Hour() != 9 {
+		t.Fatalf("%s, %+v, %v", factsText(r.Facts), r.Facts, err)
+	}
+	if err := durable.WriteJSON(path, r); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if again, err := read(string(b)); err != nil || !reflect.DeepEqual(again.Facts, r.Facts) || strings.Contains(string(b), `"before"`) {
+		t.Errorf("written and read again: %s, %v\n%s", factsText(again.Facts), err, b)
+	}
+	if _, err = read(`{"facts": {"later": {}}}`); err == nil || !strings.Contains(err.Error(), `unknown field "later"`) {
+		t.Errorf("something new: %v", err)
 	}
 }
 

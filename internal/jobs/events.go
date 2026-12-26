@@ -1,8 +1,8 @@
 package jobs
 
 import (
+	"cmp"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -30,15 +30,9 @@ type Event struct {
 	// The run that blocks the agent now that this one has unblocked it from another.
 	StillBlocks *runner.RunID
 	// The facts that the step has just reported.
-	Facts []FactNews
+	Facts []Fact
 	// link.LeaseTaken when the run has got the group's lease, and link.LeaseOver when the machine does not have it any more.
 	Lease string
-}
-
-// FactNews is a fact that a step has just reported, and whether it is one from before the first step that needs the lease.
-type FactNews struct {
-	Key, Value string
-	Before     bool
 }
 
 // ThenUnblock is what to do once a run has blocked the agent.
@@ -56,7 +50,7 @@ type Watcher interface {
 func (r *Run) snapshot() *Run {
 	was := *r
 	was.Steps, was.told = slices.Clone(r.Steps), nil
-	was.Facts.Before, was.Facts.After = maps.Clone(r.Facts.Before), maps.Clone(r.Facts.After)
+	was.Facts.All = slices.Clone(r.Facts.All)
 	return &was
 }
 
@@ -79,14 +73,15 @@ func (r *Run) news(now time.Time) []Event {
 	}
 	// Before what became of the step: they are of its time.
 	for _, f := range r.Facts.since(was.Facts) {
-		if last := len(all) - 1; last < 0 || all[last].Facts == nil || all[last].Step != f.step {
-			add(f.step, false, "")
+		if last := len(all) - 1; last < 0 || all[last].Facts == nil || all[last].Step != f.Step {
+			add(f.Step, false, "")
 		}
 		e := &all[len(all)-1]
-		e.Facts = append(e.Facts, f.FactNews)
+		e.Facts = append(e.Facts, f)
 	}
 	for i, e := range all {
 		if e.Facts != nil {
+			slices.SortFunc(e.Facts, func(a, b Fact) int { return cmp.Compare(a.Key, b.Key) })
 			all[i].Text = "step " + e.Step + " reported " + showFacts(e.Facts)
 		}
 	}

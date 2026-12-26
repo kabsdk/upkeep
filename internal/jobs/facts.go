@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,27 +18,64 @@ import (
 	"unicode/utf8"
 )
 
-// Facts are what a run's scripts reported: before the first step that needs the lease, and from then on (decision 22).
-// The last value of a key in each counts. A job without such a step has only After. Upkeep shows them and never acts on
-// them.
+// Facts are what a run's scripts reported. A fact belongs to the step that reported it, and the last value of a key in a step counts
+// (decision 84). Upkeep shows them and never acts on them.
 type Facts struct {
-	Before map[string]Fact `json:"before,omitempty"`
-	After  map[string]Fact `json:"after,omitempty"`
+	All []Fact `json:"all,omitempty"` // in the order in which they were first reported
 	// Why some were not kept. A script that reports nonsense has not failed: only exit codes count.
 	Dropped string `json:"dropped,omitempty"`
 }
 
 // Fact is a value that a step reported.
 type Fact struct {
-	Value string    `json:"value"`
 	Step  string    `json:"step"`
+	Key   string    `json:"key"`
+	Value string    `json:"value"`
 	At    time.Time `json:"at"`
 }
 
+// UnmarshalJSON also reads the facts of 0.1.0, which put them in two groups by their keys. A run that was going on when its agent was
+// updated has them, and so may one that blocks the machine.
+func (f *Facts) UnmarshalJSON(b []byte) error {
+	type plain Facts
+	var is struct {
+		plain
+		Before map[string]Fact `json:"before"`
+		After  map[string]Fact `json:"after"`
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields() // as durable.ReadJSON
+	if err := d.Decode(&is); err != nil {
+		return err
+	}
+	*f = Facts(is.plain)
+	for _, group := range []map[string]Fact{is.Before, is.After} {
+		for _, k := range slices.Sorted(maps.Keys(group)) {
+			one := group[k]
+			one.Key = k
+			f.set(one)
+		}
+	}
+	return nil
+}
+
+// at is the place in All of what a step reported as key, or -1.
+func (f *Facts) at(step, key string) int {
+	return slices.IndexFunc(f.All, func(is Fact) bool { return is.Step == step && is.Key == key })
+}
+
+func (f *Facts) set(one Fact) {
+	if i := f.at(one.Step, one.Key); i >= 0 {
+		f.All[i] = one
+	} else {
+		f.All = append(f.All, one)
+	}
+}
+
 const (
-	maxFacts     = 64        // keys in a run
+	maxFacts     = 128       // of a run
 	maxFactValue = 256       // bytes
-	maxFactsFile = 128 << 10 // more than 64 of the longest lines, with room for keys that are written again
+	maxFactsFile = 128 << 10 // more than 128 of the longest lines, with room for keys that are written again
 )
 
 var factKey = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,63}$`)
@@ -93,30 +131,12 @@ func (r *Run) keep(line string, now time.Time) string {
 	case !utf8.ValidString(value) || strings.ContainsFunc(value, func(c rune) bool { return !unicode.IsPrint(c) && c != '\t' }):
 		return key + " is not plain text"
 	}
-	_, before := r.Facts.Before[key]
-	_, after := r.Facts.After[key]
-	if !before && !after && r.Facts.keys() >= maxFacts {
-		return fmt.Sprintf("%s is one too many: a run has at most %d", key, maxFacts)
+	step := r.Plan.Steps[r.Step].Name
+	if len(r.Facts.All) >= maxFacts && r.Facts.at(step, key) < 0 {
+		return fmt.Sprintf("%s is one too many: a run has at most %d facts", key, maxFacts)
 	}
-	into := &r.Facts.After
-	if r.Phase == Forward && r.Step < r.Plan.LeaseFrom {
-		into = &r.Facts.Before
-	}
-	if *into == nil {
-		*into = map[string]Fact{}
-	}
-	(*into)[key] = Fact{Value: value, Step: r.Plan.Steps[r.Step].Name, At: now}
+	r.Facts.set(Fact{Step: step, Key: key, Value: value, At: now})
 	return ""
-}
-
-func (f Facts) keys() int {
-	n := len(f.Before)
-	for k := range f.After {
-		if _, ok := f.Before[k]; !ok {
-			n++
-		}
-	}
-	return n
 }
 
 // dropped notes the first reason only: a check that is tried for an hour would give the same one each time.
@@ -126,25 +146,13 @@ func (r *Run) dropped(why string) {
 	}
 }
 
-// told is a fact that a step has reported since an earlier look at the run.
-type told struct {
-	step string
-	FactNews
-}
-
 // since are the facts that were reported after was: those that are new, or that a step reported again with another value.
 // The same value again is not news: a check that is tried for an hour would give the same each time.
-func (f Facts) since(was Facts) []told {
-	var all []told
-	for _, side := range []struct {
-		now, was map[string]Fact
-		before   bool
-	}{{f.Before, was.Before, true}, {f.After, was.After, false}} {
-		for _, k := range slices.Sorted(maps.Keys(side.now)) {
-			n := side.now[k]
-			if w, ok := side.was[k]; !ok || w.Value != n.Value || w.Step != n.Step {
-				all = append(all, told{n.Step, FactNews{Key: k, Value: n.Value, Before: side.before}})
-			}
+func (f Facts) since(was Facts) []Fact {
+	var all []Fact
+	for i, is := range f.All {
+		if i >= len(was.All) || was.All[i].Value != is.Value {
+			all = append(all, is)
 		}
 	}
 	return all
@@ -154,7 +162,7 @@ func (f Facts) since(was Facts) []told {
 const maxFactsText = 1 << 10
 
 // showFacts are facts for a person to read, as many as fit on a line.
-func showFacts(facts []FactNews) string {
+func showFacts(facts []Fact) string {
 	var b strings.Builder
 	for i, f := range facts {
 		one := f.Key + "=" + f.Value

@@ -18,13 +18,12 @@ import (
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 )
 
-// reported is an event of a step that reports facts: key=value, with a < before the key for one from before.
+// reported is an event of a step that reports facts: key=value.
 func reported(at int64, step string, facts ...string) *upkeepv1.RunMsg {
 	m := stepEvent(at, step, "step "+step+" reported something", false)
 	for _, f := range facts {
 		k, v, _ := strings.Cut(f, "=")
-		k, before := strings.CutPrefix(k, "<")
-		m.GetEvent().Facts = append(m.GetEvent().Facts, &upkeepv1.Fact{Key: k, Value: v, Before: before})
+		m.GetEvent().Facts = append(m.GetEvent().Facts, &upkeepv1.Fact{Key: k, Value: v})
 	}
 	return m
 }
@@ -37,46 +36,48 @@ func TestFacts(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		add("a.example.com", "patch-1", 1, event(10, "started", ""), reported(11, "pre-check", "<pending=9", "<kernel=5.14.1", "<summary=9 pending"),
-			reported(20, "patch", "installed=9", "pending=3", "summary=9 installed"), reported(30, "post-check", "pending=0", "kernel=5.14.1"), event(31, "done", "succeeded"))
-		add("a.example.com", "patch-1", 2, reported(11, "pre-check", "<pending=1000")) // again: it is kept as it was
+		add("a.example.com", "patch-1", 1, event(10, "started", ""), reported(11, "pre-check", "pending=9", "kernel=5.14.1", "summary=9 pending"),
+			reported(20, "patch", "pending=5", "installed=9", "pending=3", "summary=9 installed"), reported(30, "check", "pending=1"), reported(31, "check", "pending=0", "kernel=5.14.1"),
+			event(32, "done", "succeeded"))
+		add("a.example.com", "patch-1", 2, reported(11, "pre-check", "pending=1000")) // again: it is kept as it was
 		add("a.example.com", "check-7", 1, reported(40, "check", "pending=2"))
 		add("a.example.com", "check-6", 1, reported(15, "check", "pending=5", "disk=80")) // sent late: an older value
-		add("b.example.com", "patch-1", 1, event(5, "started", ""), reported(6, "pre-check", "<summary=only before"))
+		add("b.example.com", "patch-1", 1, event(5, "started", ""), reported(6, "pre-check", "summary=only one"))
 
 		facts, err := s.Facts("a.example.com", "patch-1")
-		want := []RunFact{{"installed", nil, &FactValue{"9", "patch"}}, {"kernel", &FactValue{"5.14.1", "pre-check"}, &FactValue{"5.14.1", "post-check"}},
-			{"pending", &FactValue{"9", "pre-check"}, &FactValue{"0", "post-check"}}, {"summary", &FactValue{"9 pending", "pre-check"}, &FactValue{"9 installed", "patch"}}}
+		want := []RunFact{{"pre-check", "kernel", "5.14.1"}, {"pre-check", "pending", "9"}, {"pre-check", "summary", "9 pending"},
+			{"patch", "installed", "9"}, {"patch", "pending", "3"}, {"patch", "summary", "9 installed"}, {"check", "kernel", "5.14.1"}, {"check", "pending", "0"}}
 		if err != nil || !reflect.DeepEqual(facts, want) {
 			got, _ := json.Marshal(facts)
 			t.Errorf("%T: the run's facts are %s, %v", s, got, err)
 		}
 		latest, err := s.LatestFacts("a.example.com")
 		if want := []AgentFact{{"check", "disk", "80", "check-6", "check", 15, false}, {"check", "pending", "2", "check-7", "check", 40, false},
-			{"patch", "installed", "9", "patch-1", "patch", 20, false}, {"patch", "kernel", "5.14.1", "patch-1", "post-check", 30, false},
-			{"patch", "pending", "0", "patch-1", "post-check", 30, false}, {"patch", "summary", "9 installed", "patch-1", "patch", 20, false}}; err != nil || len(latest) != 1 || !reflect.DeepEqual(latest["a.example.com"], want) {
+			{"patch", "installed", "9", "patch-1", "patch", 20, false}, {"patch", "kernel", "5.14.1", "patch-1", "check", 31, false},
+			{"patch", "pending", "0", "patch-1", "check", 31, false}, {"patch", "summary", "9 installed", "patch-1", "patch", 20, false}}; err != nil || len(latest) != 1 || !reflect.DeepEqual(latest["a.example.com"], want) {
 			t.Errorf("%T: the latest facts are %+v, %v", s, latest, err)
 		}
 		if all, err := s.LatestFacts(""); err != nil || len(all) != 2 || len(all["b.example.com"]) != 1 {
 			t.Errorf("%T: every agent's facts are %+v, %v", s, all, err)
 		}
 		runs := []RunInfo{{Agent: "a.example.com", Run: "patch-1"}, {Agent: "b.example.com", Run: "patch-1"}, {Agent: "a.example.com", Run: "check-7"}}
-		if err := s.Detail(runs); err != nil || runs[0].Summary != "9 installed" || runs[1].Summary != "only before" || runs[2].Summary != "" {
+		if err := s.Detail(runs); err != nil || runs[0].Summary != "9 installed" || runs[1].Summary != "only one" || runs[2].Summary != "" {
 			t.Errorf("%T: the summaries are %+v, %v", s, runs, err)
 		}
 
 		// An agent in the wrong hands: as many as an agent keeps of a run, and not without end over its runs.
 		for run := range 10 {
 			var many []string
-			for i := range 70 {
+			for i := range maxRunFacts + 6 {
 				many = append(many, fmt.Sprintf("r%d.k%d=x", run, i))
 			}
-			add("c.example.com", fmt.Sprintf("patch-%d", run+1), 1, reported(int64(run), "patch", many...))
+			add("c.example.com", fmt.Sprintf("patch-%d", run+1), 1, reported(int64(run), "patch", many[:100]...), reported(int64(run), "check", many[100:]...))
+			add("c.example.com", fmt.Sprintf("patch-%d", run+1), 3, reported(int64(run), "check", "more=1", "still=2"), reported(int64(run), "patch", many[0]+"y"))
 		}
-		if facts, err := s.Facts("c.example.com", "patch-1"); err != nil || len(facts) != maxRunFacts {
-			t.Errorf("%T: %d facts of a run with 70, %v", s, len(facts), err)
+		if facts, err := s.Facts("c.example.com", "patch-1"); err != nil || len(facts) != maxRunFacts || !slices.Contains(facts, RunFact{"patch", "r0.k0", "xy"}) {
+			t.Errorf("%T: %d facts of a run with more, %v", s, len(facts), err)
 		}
-		if latest, err := s.LatestFacts("c.example.com"); err != nil || len(latest["c.example.com"]) > 10*70 {
+		if latest, err := s.LatestFacts("c.example.com"); err != nil || len(latest["c.example.com"]) > 10*(maxRunFacts+8) {
 			t.Errorf("%T: %d facts, %v", s, len(latest["c.example.com"]), err)
 		} else if _, disk := s.(*SQLStore); disk && len(latest["c.example.com"]) != maxAgentFacts {
 			t.Errorf("%d facts of an agent are kept, not %d", len(latest["c.example.com"]), maxAgentFacts)
@@ -283,7 +284,7 @@ func TestPassedJobsAreFew(t *testing.T) {
 	}
 }
 
-// One fact over a job's runs goes back to the first, and says at which run it changed. A job whose name begins the same has its own.
+// One fact over a job's runs goes back to the first. A job whose name begins the same has its own.
 func TestFactRuns(t *testing.T) {
 	const a, path = "a.example.com", "/agents/a.example.com/jobs/check/facts/pending"
 	for i, st := range bothStores(t) {
@@ -307,13 +308,9 @@ func TestFactRuns(t *testing.T) {
 			t.Errorf("store %d: of three from %+v, %v", i, some, err)
 		}
 
-		var changed []string
 		seen, _ := walk(t, pp, path, url.Values{}, func(x FactRunsAnswer) (names []string, at []int64, more string, _ map[string]int) {
 			for _, v := range x.Values {
-				names, at = append(names, v.Run+"="+v.After.Value), append(at, v.Started)
-				if v.Changed {
-					changed = append(changed, v.Run)
-				}
+				names, at = append(names, v.Run+"="+v.Values[0].Value), append(at, v.Started)
 			}
 			if len(names) > factRunsLimit {
 				t.Errorf("store %d: %d at once", i, len(names))
@@ -323,17 +320,18 @@ func TestFactRuns(t *testing.T) {
 		if len(seen) != n || seen["check-1=0"] != 1 || seen[fmt.Sprintf("check-%d=2", n)] != 1 {
 			t.Errorf("store %d: %d values of %d", i, len(seen), n)
 		}
-		if want := []string{fmt.Sprintf("check-%d", 2*factRunsLimit+1), fmt.Sprintf("check-%d", factRunsLimit+1)}; !slices.Equal(changed, want) {
-			t.Errorf("store %d: it changed at %v, not at %v", i, changed, want)
-		}
 	}
 }
 
-// What a run left is what counts: that from after, or if it has none, that from before.
-func TestFactRunsChange(t *testing.T) {
+// One fact in each run has a value for each step that reported it, in the order of the run.
+func TestFactRunsBySteps(t *testing.T) {
 	for _, st := range bothStores(t) {
-		for i, facts := range [][]string{{"<x=1"}, {"<x=5", "x=1"}, {"<x=1", "x=2"}, {"<x=2"}} {
-			if _, err := st.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{reported(int64(i), "patch", facts...)}, ""); err != nil {
+		for i, msgs := range [][]*upkeepv1.RunMsg{
+			{reported(1, "pre-check", "x=1")},
+			{reported(2, "pre-check", "x=5"), reported(2, "patch", "x=3", "y=1"), reported(2, "check", "x=1"), reported(2, "check", "x=0")},
+			{reported(3, "check", "x=2", "y=2")},
+		} {
+			if _, err := st.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -341,11 +339,68 @@ func TestFactRunsChange(t *testing.T) {
 		pp.srv.UseStore(st)
 		var got []string
 		for _, v := range ask[FactRunsAnswer](t, pp, "/agents/a.example.com/jobs/patch/facts/x", nil).Values {
-			got = append(got, fmt.Sprint(v.Run, " ", v.value(), " ", v.Changed))
+			got = append(got, fmt.Sprint(v.Run, " ", v.Values))
 		}
-		if want := []string{"patch-4 2 false", "patch-3 2 true", "patch-2 1 false", "patch-1 1 false"}; !slices.Equal(got, want) {
+		if want := []string{"patch-3 [{check 2}]", "patch-2 [{pre-check 5} {patch 3} {check 0}]", "patch-1 [{pre-check 1}]"}; !slices.Equal(got, want) {
 			t.Errorf("%T: %q", st, got)
 		}
+	}
+}
+
+// A database of 0.1.0 loses no fact: also a restored copy is one. Its run that goes on gets the rest by step, and a step that reported
+// a key on both sides has the value that it said last.
+func TestFactsOfAnOlderDatabase(t *testing.T) {
+	const a = "a.example.com"
+	path := filepath.Join(t.TempDir(), DBFile)
+	st, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { st.Close() }()
+	for run, msgs := range map[string][]*upkeepv1.RunMsg{
+		"patch-1": {event(10, "started", ""), stepEvent(11, "pre-check", "began", false), stepEvent(12, "patch", "began", false), stepEvent(13, "drain", "put back", false),
+			stepEvent(14, "check", "began", false), event(15, "done", "succeeded")},
+		"patch-2": {event(20, "started", ""), stepEvent(21, "pre-check", "began", false), stepEvent(22, "patch", "began", false)},
+	} {
+		if _, err := st.Add(a, run, 1, msgs, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.db.Exec(`DROP TABLE facts;
+		CREATE TABLE facts (agent TEXT NOT NULL, run TEXT NOT NULL, key TEXT NOT NULL, before INTEGER NOT NULL, value TEXT NOT NULL, step TEXT NOT NULL, PRIMARY KEY (agent, run, key, before)) WITHOUT ROWID;
+		INSERT INTO facts (agent, run, key, before, value, step) VALUES
+			('a.example.com', 'patch-1', 'pending', 1, '9', 'pre-check'), ('a.example.com', 'patch-1', 'pending', 0, '0', 'check'),
+			('a.example.com', 'patch-1', 'pods', 1, '12', 'drain'), ('a.example.com', 'patch-1', 'pods', 0, '3', 'drain'),
+			('a.example.com', 'patch-1', 'summary', 0, '9 installed', 'patch'), ('a.example.com', 'patch-1', 'kernel', 1, '5.14', 'pre-check'),
+			('a.example.com', 'patch-2', 'pending', 1, '4', 'pre-check'), ('a.example.com', 'patch-2', 'pending', 0, '2', 'patch'),
+			('a.example.com', 'patch-3', 'pending', 0, '1', 'check'), ('a.example.com', 'patch-3', 'pending', 1, '2', 'pre-check')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, again := range []string{"at the first start", "at the next one"} {
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if st, err = OpenStore(path); err != nil {
+			t.Fatal(err)
+		}
+		for run, want := range map[string]string{
+			"patch-1": "[{pre-check kernel 5.14} {pre-check pending 9} {patch summary 9 installed} {drain pods 3} {check pending 0}]",
+			"patch-2": "[{pre-check pending 4} {patch pending 2}]",
+			"patch-3": "[{pre-check pending 2} {check pending 1}]", // without its messages
+		} {
+			if facts, err := st.Facts(a, run); err != nil || fmt.Sprint(facts) != want {
+				t.Errorf("%s, %s: %v, %v", again, run, facts, err)
+			}
+		}
+		if s, err := st.summary(a, "patch-1"); s != "9 installed" || err != nil {
+			t.Errorf("%s, its summary: %q, %v", again, s, err)
+		}
+	}
+	if _, err := st.Add(a, "patch-2", 4, []*upkeepv1.RunMsg{reported(23, "patch", "pending=1", "summary=3 installed"), reported(24, "check", "pending=0")}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if facts, err := st.Facts(a, "patch-2"); err != nil || fmt.Sprint(facts) != "[{pre-check pending 4} {patch pending 1} {patch summary 3 installed} {check pending 0}]" {
+		t.Errorf("the run that went on: %v, %v", facts, err)
 	}
 }
 
@@ -365,7 +420,7 @@ func TestTidyFacts(t *testing.T) {
 
 func TestFactsAPI(t *testing.T) {
 	pp := newPeople(t, "a.example.com", "b.example.com")
-	pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "pre-check", "<pending=9"), reported(20, "patch", "pending=0")}, "")
+	pp.srv.store.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "pre-check", "pending=9"), reported(20, "patch", "pending=0")}, "")
 	pp.srv.store.Add("c.example.com", "patch-1", 1, []*upkeepv1.RunMsg{reported(11, "patch", "pending=1")}, "") // it was taken out of the list
 	for _, c := range []struct {
 		path string
@@ -375,10 +430,10 @@ func TestFactsAPI(t *testing.T) {
 		{"/api/v1/agents/a.example.com/facts", 200, `{"facts":[{"job":"patch","key":"pending","value":"0","run":"patch-1","step":"patch","at":20}]}`},
 		{"/api/v1/agents/b.example.com/facts", 200, `{"facts":[]}`},
 		{"/api/v1/agents/c.example.com/facts", 404, `is not in the Upkeep server's list`},
-		{"/api/v1/agents/a.example.com/runs/patch-1/facts", 200, `{"facts":[{"key":"pending","before":{"value":"9","step":"pre-check"},"after":{"value":"0","step":"patch"}}]}`},
+		{"/api/v1/agents/a.example.com/runs/patch-1/facts", 200, `{"facts":[{"step":"pre-check","key":"pending","value":"9"},{"step":"patch","key":"pending","value":"0"}]}`},
 		{"/api/v1/agents/a.example.com/runs/patch-2/facts", 404, `has no run patch-2 of a.example.com`},
 		{"/api/v1/facts", 200, `{"agents":{"a.example.com":{"patch":{"pending":"0"}}},"from":{"a.example.com":{"patch":{"pending":{"run":"patch-1","at":20}}}}}`},
-		{"/api/v1/agents/a.example.com/jobs/patch/facts/pending", 200, `{"values":[{"run":"patch-1","started":11,"before":{"value":"9","step":"pre-check"},"after":{"value":"0","step":"patch"}}]}`},
+		{"/api/v1/agents/a.example.com/jobs/patch/facts/pending", 200, `{"values":[{"run":"patch-1","started":11,"values":[{"step":"pre-check","value":"9"},{"step":"patch","value":"0"}]}]}`},
 		{"/api/v1/agents/b.example.com/jobs/patch/facts/pending", 200, `{"values":[]}`},
 		{"/api/v1/agents/c.example.com/jobs/patch/facts/pending", 404, `is not in the Upkeep server's list`},
 		{"/api/v1/agents/a.example.com/jobs/Patch/facts/pending", 400, `\"Patch\" is not a job's name`},
@@ -568,13 +623,13 @@ func TestFactsOfABatch(t *testing.T) {
 	for _, s := range bothStores(t) {
 		var msgs []*upkeepv1.RunMsg
 		for i := range 1000 {
-			msgs = append(msgs, reported(int64(i), "pre-check", fmt.Sprintf("<n=%d", i), fmt.Sprintf("m=%d", i), fmt.Sprintf("k%d=x", i)))
+			msgs = append(msgs, reported(int64(i), "pre-check", fmt.Sprintf("n=%d", i), fmt.Sprintf("m=%d", i), fmt.Sprintf("k%d=x", i)))
 		}
 		if _, err := s.Add("a.example.com", "patch-1", 1, msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 		facts, err := s.Facts("a.example.com", "patch-1")
-		if err != nil || len(facts) != maxRunFacts || !slices.ContainsFunc(facts, func(f RunFact) bool { return f.Key == "n" && f.After == nil && f.Before.Value == "999" }) {
+		if err != nil || len(facts) != maxRunFacts || !slices.ContainsFunc(facts, func(f RunFact) bool { return f.Key == "n" && f.Value == "999" }) {
 			t.Errorf("%T: %d facts, %v", s, len(facts), err)
 		}
 	}
@@ -592,7 +647,7 @@ func TestFactsPerJob(t *testing.T) {
 		msg *upkeepv1.RunMsg
 	}{
 		{"find-updates-9", reported(10, "list", "pending=8")}, {"find-updates-10", reported(20, "list", "pending=0", "kernel=5")},
-		{"patch-1", reported(12, "pre-check", "<pending=8", "<free=1")}, {"patch-2.1", reported(5, "patch", "pending=99")},
+		{"patch-1", reported(12, "pre-check", "pending=8", "free=1")}, {"patch-2.1", reported(5, "patch", "pending=99")},
 	} {
 		if _, err := st.Add("a.example.com", x.run, 1, []*upkeepv1.RunMsg{x.msg}, ""); err != nil {
 			t.Fatal(err)
