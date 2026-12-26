@@ -709,13 +709,13 @@ func TestFactsAgainInAFullRun(t *testing.T) {
 		rest = append(rest, fmt.Sprintf("k%d=x", i))
 	}
 	for _, s := range bothStores(t) {
-		for i, m := range []*upkeepv1.RunMsg{reported(1, "pre-check", "x=1"), reported(2, "patch", "x=2"), reported(3, "patch", rest...), reported(4, "pre-check", "x=3")} {
+		for i, m := range []*upkeepv1.RunMsg{reported(1, "pre-check", "x=1"), reported(2, "patch", "x=2"), reported(3, "patch", rest...), reported(4, "pre-check", "x=3"), reported(5, "pre-check", "x=4")} {
 			if _, err := s.Add(a, "patch-1", uint64(i+1), []*upkeepv1.RunMsg{m}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
 		runs, err := s.FactRuns(t.Context(), a, "patch", "x", place{}, 9)
-		if got := fmt.Sprint(runs); err != nil || got != "[{patch-1 1 [{patch 2} {pre-check 3}]}]" {
+		if got := fmt.Sprint(runs); err != nil || got != "[{patch-1 1 [{patch 2} {pre-check 4}]}]" {
 			t.Errorf("%T: %s, %v", s, got, err)
 		}
 		if facts, err := s.Facts(a, "patch-1"); err != nil || len(facts) != maxRunFacts {
