@@ -82,7 +82,7 @@ async function open(hash, { width = 1280, zone, clock = "UTC", days = 0, pace = 
   await pg.clock.pauseAt(Date.UTC(2026, 11, 23 + days, 20));
   await pg.addInitScript(watch, answers);
   await pg.goto(at + (zone ? "?zone=" + zone : "") + hash);
-  await pg.evaluate((n) => demo.pace(n), pace); // the tests wait for whole patches
+  if (pace) await pg.evaluate((n) => demo.pace(n), pace); // the tests wait for whole patches
   await shown(pg);
   if (wrong.length) throw new Error(wrong.join("\n"));
   assert.equal(await pg.evaluate("D.zone"), zone || "UTC");
@@ -2977,7 +2977,7 @@ test("another role, and a change of somebody else's, leave what was typed into t
 });
 
 test("the demo runs in real time, and its bar has the time, the speed and every control", async () => {
-  const pg = await open("#/agents", { pace: 1 }), time = () => pg.innerText("#demo time"), bar = pg.getByRole("region", { name: "The demo's controls" }), panel = pg.getByRole("region", { name: "Break something" });
+  const pg = await open("#/agents", { pace: 0 }), time = () => pg.innerText("#demo time"), bar = pg.getByRole("region", { name: "The demo's controls" }), panel = pg.getByRole("region", { name: "Break something" });
   const from = Date.parse("2026-12-23T" + (await time()).slice(0, 8) + "Z");
   assert.match(await time(), /^02:00:0\d UTC$/);
   await pg.clock.runFor(60_000);
@@ -3013,13 +3013,38 @@ test("a control says what it does, and leads to the page that shows it", async (
   await pg.done();
 });
 
+test("a double click on a control counts once, and another role says what it may do where that can be seen", async () => {
+  const pg = await open("#/agents"), broken = () => pg.evaluate(`!!demo.agents.get("chat01${M}").trouble.packages`), toast = () => pg.locator("#toast.on"), says = pg.locator("#break [role=status]");
+  await pg.locator("#break button", { hasText: "chat01" }).first().dblclick();
+  assert.ok(await broken(), "broken, and repaired at once");
+  await pg.click('#demo button:has-text("viewer")');
+  await says.getByText("A viewer can only look.").waitFor();
+  assert.equal(await toast().count(), 0);
+  await pg.getByRole("button", { name: /^Break something/ }).click();
+  assert.ok(!(await says.isVisible()));
+  await pg.click('#demo button:has-text("admin")');
+  await toast().getByText("An admin can do everything.").waitFor();
+  // While the server reboots, nobody gets another role, and the visitor hears why.
+  await pg.evaluate((M) => send("POST", `/agents/upkeep01${M}/jobs/reboot/run`, { reason: "a try" }), M);
+  let gone = false;
+  for (let i = 0; i < 60 && !gone; i++) { await pg.clock.runFor(1000); gone = await pg.evaluate(() => !demo.be("admin")); }
+  assert.ok(gone, "the server did not go down");
+  await pg.click('#demo button:has-text("viewer")');
+  await toast().getByText("The Upkeep server is rebooting.").waitFor();
+  assert.equal(await pg.locator('#demo button:has-text("admin")').getAttribute("aria-pressed"), "true");
+  pg.wrong.splice(0); // the page says that the server is away
+  await pg.context().close();
+});
+
 test("the demo's bar stays in view, its controls fold away and stay so, and neither covers the page", async () => {
-  for (const width of [1920, 1280, 1000]) {
+  for (const width of [1920, 1280, 1000, 390]) {
     const pg = await open("#/agents", { width }), opens = pg.getByRole("button", { name: /^Break something/ }), panel = pg.locator("#break");
     const boxes = () => pg.evaluate(() => ["#demo", "#break", ".rail", "main h1"].map((x) => document.querySelector(x).getBoundingClientRect()).map(({ top, bottom }) => [top, bottom]));
+    if (width === 390) await opens.click(); // on a phone they are folded at first
     const [bar, controls, rail, h1] = await boxes();
     assert.ok(bar[0] === 0 && controls[0] >= bar[1] - 1 && rail[0] >= controls[1] - 1 && h1[0] >= controls[1], `${width}: ${JSON.stringify(await boxes())}`);
     assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#demo *, #break *")].filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || r.left < 0 || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline"; }).map((e) => e.textContent)), [], `${width}: cut off`);
+    assert.ok(await pg.evaluate(() => [...document.querySelectorAll("#demo, #break > div")].every((e) => e.scrollHeight <= e.clientHeight + 1)), `${width}: one lies over another`);
     if (width >= 1180) {
       await pg.evaluate(() => scrollTo(0, 600));
       await pg.waitForFunction(() => document.querySelector("#demo").getBoundingClientRect().top === 0 && document.querySelector(".rail").getBoundingClientRect().top === document.querySelector("#demo").getBoundingClientRect().bottom);
@@ -3036,8 +3061,7 @@ test("the demo's bar stays in view, its controls fold away and stay so, and neit
     await opens.focus();
     await pg.keyboard.press("Enter");
     assert.ok(await panel.isVisible());
-    await pg.wrong.splice(0); // the reload has no watch on the clock
-    await pg.context().close();
+    await pg.done();
   }
 });
 

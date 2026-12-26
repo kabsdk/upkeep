@@ -1961,7 +1961,7 @@ function happened() {
 }
 
 // ---------- the demo's own controls ----------
-// Break something, at the top of the sidebar. Each control has its name with what comes of it, both as things are now, why it
+// Break something, in the bar above the page. Each control has its name with what comes of it, both as things are now, why it
 // cannot be used now, and what it does, which gives the page that shows it.
 
 const pageOf = (host) => `#/agents/${host}${DOMAIN}`, toggle = (o, k, v) => { if (o[k]) delete o[k]; else o[k] = v; };
@@ -2148,9 +2148,11 @@ main.fit{height:calc(100vh - var(--demo))}
 #break{grid-column:1/-1;background:light-dark(#fff8dc,#2a2614);border-bottom:1px solid var(--bd);padding:10px 20px 12px;display:grid;gap:8px}
 #break>div{display:grid;grid-template-columns:154px minmax(0,1fr);gap:4px 14px;align-items:baseline}
 #break .acts{margin:0;gap:6px}
+#break .btn{white-space:normal;text-align:left}
 #break h2{margin:0;font-size:13.5px;line-height:1.3}
 #break p{margin:0;font-size:14.5px;min-height:1.45em}
-@media(max-width:1179px){:root{--demo:0px}#demo{position:static;grid-column:1/-1;flex-wrap:wrap;gap:8px 24px;padding:10px 20px}}
+@media(max-width:1179px){:root{--demo:0px}#demo{position:static;height:auto;grid-column:1/-1;flex-wrap:wrap;gap:8px 24px;padding:10px 20px}}
+@media(max-width:699px){#break>div{grid-template-columns:minmax(0,1fr)}}
 `;
 
 globalThis.addEventListener?.("DOMContentLoaded", () => {
@@ -2169,10 +2171,17 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
     looks.push(() => b.setAttribute("aria-pressed", v === is()));
     return b;
   })));
-  const told = h("p", { role: "status" }), tell = (...what) => put(told, ...what), WHAT = "Press one, and see below what Upkeep makes of it.";
+  const told = h("p", { role: "status" }, "Press one, and see below what Upkeep makes of it.");
+  const tell = (...what) => {
+    put(told, ...what);
+    const { height, bottom } = told.getBoundingClientRect();
+    if (!height || bottom < 80) toast(told.textContent); // folded, or scrolled away under the bar
+  };
   const control = (c) => {
-    const b = button("", () => {
+    const b = button("", (e) => {
       const [name] = c.is(), off = c.off();
+      if (e.detail > 1) return; // a double click would repair what it has just broken
+      if (name !== b.textContent) return fill(); // it is about something else since the last look
       if (off) return tell(h("b", {}, name + ": "), "not now. " + off + ".");
       const { to, says } = press(c);
       tell(h("b", {}, name + ": "), says, rate === 1 && " At 1× a patch takes minutes, as it does on a machine. 60× shows it in seconds.");
@@ -2188,7 +2197,7 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
     });
     return b;
   };
-  const time = h("time", {}), clocks = () => shows(time, two(new Date(now()).getHours()) + when(now()).slice(13) + ":" + two(new Date(now()).getSeconds()) + " UTC");
+  const time = h("time", {}), clocks = () => shows(time, new Date(now()).toISOString().slice(11, 19) + " UTC");
   const panel = h("div", { id: "break", role: "region", "aria-label": "Break something" },
     Object.entries(CONTROLS).map(([heading, of]) => h("div", {}, h("h2", {}, heading), h("div", { class: "acts" }, Object.values(of).map(control)))), told);
   const opens = button("", () => {
@@ -2210,8 +2219,7 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
       else redraw(); // which keeps what the visitor has typed into the editor
     }),
     opens, button("Start again", () => location.reload()), h("a", { class: "far", href: "../" }, "About Upkeep"));
-  tell(WHAT);
-  folded(pref("demo") === "folded");
+  folded(pref("demo") ? pref("demo") === "folded" : innerWidth < 700); // on a phone they would fill the screen
   fill();
   clocks();
   setInterval(() => { clocks(); fill(); }, 1000);
