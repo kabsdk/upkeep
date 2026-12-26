@@ -181,7 +181,7 @@ setInterval(() => {
   }
 }, 1000);
 
-// A name with its first label first: lbint01 .infra.example.com
+// A name with its first label first: ldap01 .infra.example.com
 const first = (n) => n.split(".")[0];
 const host = (n) => (D?.twice?.has(first(n)) ? n : first(n)); // the whole name where two agents have the same first label
 const nameH = (n) => h("span", { class: "nm" }, h("b", {}, first(n)), h("span", { class: "dom" }, n.slice(first(n).length).split(/(?=\.)/).map((x) => [h("wbr"), x])));

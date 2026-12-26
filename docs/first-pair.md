@@ -7,7 +7,8 @@ the lab, and what came of it. **The owner decides** whether Upkeep goes on; the 
 section is my reading of it.
 
 Times are Copenhagen time (CET). The machines log UTC, an hour earlier, and the quotes
-from them are as they were, except that the domain and the addresses are made up.
+from them are as they were, except that the names, the domain and the addresses are made
+up.
 
 ## In short
 
@@ -35,11 +36,10 @@ The table is for the second; the restores were not repeated with it.
 
 In the lab's own repository, which is not public:
 
-- **upkeep01**, the Upkeep server: its own VM on the services network, as the spec says.
-  Port 8443 is open to the agents only, through a firewalld ipset and a UniFi policy for
-  the agents in the public zone.
-- **The CA**, its key in the inventory's vault. Each agent made its own keys on its
-  machine; only certificates are in the repository.
+- **upkeep01**, the Upkeep server: its own VM, as the spec says. Its port for the agents is
+  open to them only.
+- **The CA**, as Upkeep had one then. Each agent made its own keys on its machine; only
+  certificates are in the repository.
 - **The agents**: lb01/02 as group `lb`, lb11/12 as group `lb-inner`, chat01 and
   upkeep01 as singles. The jobs are the lab's autopatch steps in Upkeep's form:
   `find-updates`, `patch` (its update, reboot and the checks after them with the lease)
@@ -48,8 +48,8 @@ In the lab's own repository, which is not public:
   the shared check is that every VIP is held once.
 - **Metrics and alerts**: node_exporter reads the agents' metrics files, and Upkeep's
   alerts are in Mimir, so they reach Discord as the lab's others do. upkeep01's metrics
-  were scraped only later: it needed a target, a firewall rule and a UniFi
-  policy that the first setup left out.
+  were scraped only later: it needed a target and two firewall
+  rules that the first setup left out.
 - **The nightly patch of the inner pair** moved from Jenkins to Upkeep: see [The inner pair](#the-inner-pair).
 
 A VM, a CA, and about 180 lines of the lab's configuration and play for the pair as first
@@ -314,10 +314,9 @@ by the lab's play, whose second run changed nothing.
 
 ## The inner pair
 
-The nightly patch of the inner pair moved from Jenkins to Upkeep. Until the server has schedules (increment 11), a systemd timer on each member
-runs `upkeep-agent run patch` as root: lb12 at 02:01 and lb11 at 02:31, Copenhagen time,
-the order of Jenkins' job. Its reboot window is 00:00-05:00 UTC, which holds both times in
-winter and in summer. The patch, its reboot and the checks after it hold the lease, so the
+The nightly patch of the inner pair moved from Jenkins to Upkeep. Until the server has
+schedules (increment 11), a systemd timer on each member runs `upkeep-agent run patch` as
+root, half an hour apart, in the order of Jenkins' job. The patch, its reboot and the checks after it hold the lease, so the
 other member waits; if one still has it when the other's timer fires, that one is deferred
 to the next night. Jenkins' job stays, without its schedule, to patch by hand if Upkeep is
 taken out again.

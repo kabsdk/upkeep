@@ -2144,9 +2144,10 @@ Decided by the owner, 22 December 2026: on GitHub Pages, as Holdfast's is.
 - **The tests run on GitHub too,** by `.github/workflows/ci.yml`: `make check`, the tests of the page, and those against systemd on all but
   AlmaLinux 10. The others are run by hand, as [CONTRIBUTING.md](../CONTRIBUTING.md) says.
 - **They run for a pull request that is ready for review, and when `main` gets something.** The owner, 26 December 2026, wants no hundred failed runs. A draft
-  starts none, a newer commit stops the run of the one before, and `dev` gets only what has just passed.
+  starts none, and on a pull request a newer commit stops the run of the one before. A merge into `dev` starts none again, so a branch has all of `dev` when its tests run.
 - **Each action is named by its commit** (the owner, the same day). A version such as `v5` can be moved to other code, which would then run here, and `pages.yml` may write
-  the site. The price: a newer version is taken by hand.
+  the site. The price: GitHub does not warn of a flaw in an action that is named so, and a newer version is taken by
+  hand, before a release.
 - **With the free plan the repository has to be public.**
 - **Rejected:** the site alone on a branch or in a repository of its own, put there by hand at each release. It is one more step to
   forget, and the site's links to the source would lead nowhere for others.

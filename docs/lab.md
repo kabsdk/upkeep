@@ -1,7 +1,7 @@
 # The lab
 
 Upkeep's first deployment, on a small network of its owner's: the scripts that its jobs run, and the order in which its
-machines moved to Upkeep. It is an example, and no part of Upkeep. The domain is made up. How the first pair was tried is in
+machines moved to Upkeep. It is an example, and no part of Upkeep. The names and the domain are made up. How the first pair was tried is in
 [first-pair.md](first-pair.md).
 
 ## The lab's scripts
@@ -48,6 +48,5 @@ reboot included.
 
   The hypervisor stays out.
 - **What it gains.** Ceph and storage01 get patched without a way in for the
-  scheduler. The lab's configuration management still reaches them over SSH, when a person runs it. ci01's
-  shared passwords and SSH reach disappear. Every run has its steps and full
+  scheduler. The lab's configuration management still reaches them over SSH, when a person runs it. Every run has its steps and full
   output, per machine, as in Jenkins, kept for a year.

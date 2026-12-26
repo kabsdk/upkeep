@@ -50,11 +50,11 @@ Nothing is pushed to `main` or `dev` directly.
    witness and each machine's journal in the folder that it names. The same seed draws the same numbers
    at each tick, but what they lead to also depends on the machines, so it repeats a run only as far as they are in the
    same state. GitHub runs `make check`, `make page-test`, `make ui-test` and `make systemd-test` too, the last without AlmaLinux 10, once the pull request is no draft any more (decision 60).
-   So mark it as ready when they pass here.
 4. **Review.** Two reviews, one per lens, as [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes. The author answers each
    finding in the pull request, and fixes the must-fixes.
-5. **Merge.** Once the must-fixes are in and the tests of step 3 pass, the increment is squashed onto `dev`, and
-   [docs/roadmap.md](docs/roadmap.md) says it is done.
+5. **Merge.** Once the must-fixes are in and the tests of step 3 pass, mark the pull request as ready, which starts them on GitHub. When they have passed there too, the increment is squashed onto `dev`, and
+   [docs/roadmap.md](docs/roadmap.md) says it is done. They count if they ran on its last commit, with all of `dev` in it. On GitHub,
+   *skipped* is what a draft has, and no pass.
 
 An increment is small enough to review in one sitting: one concern, usually under 1,500 changed lines with its tests.
 If it grows past that, split it.
@@ -62,14 +62,14 @@ If it grows past that, split it.
 ## The workflows
 
 An action in `.github/workflows/` is named by its commit, with its version behind it. To take a newer one, read what changed, and put
-the commit of the new version there: `gh api repos/actions/checkout/commits/v5.1.0 --jq .sha`. Nothing opens pull requests for that by itself.
+the commit of the new version there: `gh api repos/actions/checkout/commits/v5.1.0 --jq .sha`. Nothing says by itself that there is one, so look at each release.
 
 ## A release
 
 Versions are `0.1.0`: the last number goes up for fixes, the middle one when an operator has something to change or an
 agent and a server of the two versions cannot work together. The owner makes a release:
 
-1. On `dev`: `make check`, `make systemd-test`, `make packages-test` and `make trial`. In `CHANGELOG.md`, *Unreleased* becomes `## 0.1.0, 2026-12-31`, with a new, empty *Unreleased*
+1. On `dev`: see whether an action has a [newer version](#the-workflows). Then `make check`, `make systemd-test`, `make packages-test` and `make trial`. In `CHANGELOG.md`, *Unreleased* becomes `## 0.1.0, 2026-12-31`, with a new, empty *Unreleased*
    above it. What an operator must do comes first in it. If the unit of a metrics' socket changed, say so: another address counts at once, so Prometheus's targets change too, and the rest from the next boot.
 2. `dev` goes to `main` through a pull request, merged with a merge commit, so that `main` has the commits of `dev`.
 3. On `main`: `git tag -a v0.1.0 -m "Upkeep 0.1.0"` and `git push origin v0.1.0`.
