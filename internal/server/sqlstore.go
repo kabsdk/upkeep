@@ -147,6 +147,9 @@ func (st *SQLStore) init() error {
 	if err := askedOnce(st.db); err != nil {
 		return fmt.Errorf("who asked for each run cannot be noted: %w", err)
 	}
+	if err := factsByStep(st.db); err != nil {
+		return fmt.Errorf("the facts cannot be put by step: %w", err)
+	}
 	if err := factsPerJob(st.db); err != nil {
 		return fmt.Errorf("the facts cannot be put by job: %w", err)
 	}
@@ -212,7 +215,7 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 		n++
 		e, l := m.GetEvent(), m.GetLine()
 		if result == "" { // what comes after a run's end is kept, and changes nothing of what the run says
-			facts.add(m.GetAtUnixMs(), e)
+			facts.add(n, m.GetAtUnixMs(), e)
 			lease.add(m.GetAtUnixMs(), e.GetLease())
 		}
 		if saysNothing(m) {

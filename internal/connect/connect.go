@@ -656,7 +656,7 @@ func hash(text string) []byte {
 
 func facts(all []link.Fact) (out []*upkeepv1.Fact) {
 	for _, f := range all {
-		out = append(out, &upkeepv1.Fact{Key: f.Key, Value: f.Value, Before: f.Before})
+		out = append(out, &upkeepv1.Fact{Key: f.Key, Value: f.Value})
 	}
 	return out
 }

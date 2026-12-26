@@ -1350,9 +1350,9 @@ test("the ways back and the steps are easy to hit and to read", async () => {
   assert.ok((await pg.locator(".stp a").evaluateAll((L) => Math.min(...L.map((a) => a.getBoundingClientRect().height)))) >= 24);
   assert.deepEqual(await css(".bc a", "fontSize", "color"), ["14.5px", (await css("h1", "color"))[0]]);
   await go(pg, media + "/jobs/patch?view=facts&run=11");
-  const [changed, page, weight] = [...(await css("tr.ch td:nth-child(3)", "backgroundColor")), (await css("body", "backgroundColor"))[0], (await css("tr.ch td", "fontWeight"))[0]];
-  const [r, g, b] = /(\d+), (\d+), (\d+)/.exec(changed).slice(1).map(Number);
-  assert.ok(changed !== page && Math.max(r, g, b) - Math.min(r, g, b) < 6 && weight === "700", `${changed} on ${page}, ${weight}`); // grey: green says that something succeeded
+  // The facts of a step stand under its name, which leads to its output.
+  assert.deepEqual(await pg.locator(".bystep tbody").evaluateAll((L) => L.map((b) => [b.rows[0].innerText.trim(), b.rows.length > 1])), [["pre-check", true], ["patch", true], ["post-check", true]]);
+  assert.equal(await click(pg, pg.locator(".bystep th a", { hasText: "patch" })), media + "/runs/patch-11?step=patch");
   await pg.done();
 });
 test("the row that somebody chose in the search stays the chosen one, and no other", async () => {
@@ -1597,11 +1597,11 @@ test("agents are found by a fact, with its run and its age, once the facts are t
   assert.equal(await none(), "No agent with the job reboot matches. No updates.pending is more than 11.");
   await pg.done();
 });
-test("one fact of a job goes back run by run, and marks where it changed", async () => {
+test("one fact of a job goes back run by run, with a column for each step that reported it", async () => {
   const ldap = "#/agents/ldap01" + M, pg = await open("#/agents"), all = await pg.evaluate(`api("/agents/ldap01${M}/jobs/find-updates/facts/updates.pending").then((x) => x.values)`);
   await parts(pg, "/facts/updates.pending", "values");
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=updates.pending");
-  const rows = () => pg.locator(".fct tbody tr").evaluateAll((L) => L.map((r) => [r.cells[0].innerText, r.cells[2].innerText, r.className === "ch"]));
+  const rows = () => pg.locator(".fct tbody tr").evaluateAll((L) => L.map((r) => [r.cells[0].innerText, r.cells[2].innerText]));
   assert.equal((await rows()).length, 20);
   const end = () => pg.innerText(".fct .rest");
   assert.match(await end(), /^Older\s*Back to \w+/);
@@ -1611,19 +1611,43 @@ test("one fact of a job goes back run by run, and marks where it changed", async
   }
   assert.equal(await end(), "That is the end of the list");
   const got = await rows();
-  assert.deepEqual(got, all.map((r) => ["find-updates #" + r.run.replace("find-updates-", ""), r.after.value, !!r.changed]));
+  assert.deepEqual(got, all.map((r) => ["find-updates #" + r.run.replace("find-updates-", ""), r.values[0].value]));
   assert.equal(got.at(-1)[0], "find-updates #1");
-  got.forEach(([run, value, marked], i) => assert.equal(marked, i + 1 < got.length && value !== got[i + 1][1], run));
-  assert.ok(got.some((r) => r[2]) && got.some((r) => !r[2]));
-  assert.equal(await pg.evaluate("getComputedStyle(document.querySelector('.fct tr.ch')).display"), "table-row");
 
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=updates.security_for"); // it is not reported without any
   assert.match(await pg.innerText("#x-fs"), /^All facts\s+updates\.security_for/);
-  // One that a run reported before the lease and after: what it left counts, and beside it what was there before.
   await go(pg, media + "/jobs/patch?view=facts&key=updates.pending");
-  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 0 13 before$/);
+  assert.deepEqual((await pg.locator(".fct th").allInnerTexts()).slice(2), ["pre-check", "patch", "post-check"]);
+  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 13 0 0$/);
+  await pg.evaluate(() => [...demo.agents.values()].find((a) => a.name.startsWith("media01")).runs.find((r) => r.run === "patch-11").facts.unshift({ step: "pre-check", key: "summary", value: "13 to install" }));
+  await go(pg, media + "/runs/patch-11"); // what came last is its summary
+  assert.match(await pg.innerText("main"), /“13 packages installed”/);
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=no.such");
   assert.equal(await pg.innerText(".fct"), "No run of find-updates has reported no.such.");
+  await pg.done();
+});
+test("one fact of many steps with long names fits the window: its table scrolls by itself", async () => {
+  const pg = await open("#/agents");
+  await pg.evaluate(() => {
+    const was = api, values = Array.from({ length: 14 }, (_, i) => ({ step: `a-step-with-a-name-as-long-as-${i + 10}`, value: "12" }));
+    api = (path, ...more) => (path.endsWith("/facts/updates.pending") ? Promise.resolve({ values: [{ run: "patch-11", started: Date.now(), values }] }) : was(path, ...more));
+  });
+  for (const width of [1920, 1280, 1000, 390]) {
+    await pg.setViewportSize({ width, height: 900 });
+    await go(pg, media + "/jobs/patch?view=facts&key=updates.pending&w=" + width);
+    assert.equal(await pg.locator(".fct th").count(), 14); // of the steps, twelve
+    assert.match(await pg.innerText(".fct"), /2 more steps reported it, and have no column/);
+    assert.ok(await pg.evaluate("document.querySelector('.fct').getBoundingClientRect().right <= innerWidth && document.querySelector('.fct .tw').getBoundingClientRect().right <= innerWidth"), `at ${width}`);
+    if (width < 1000) { // each value has its step above it
+      assert.ok(await pg.evaluate("document.querySelector('.fct .tw').scrollWidth <= innerWidth"));
+      assert.equal(await pg.evaluate("getComputedStyle(document.querySelector('.fct td:last-child'), '::before').display"), "block");
+      continue;
+    }
+    const cell = pg.locator(".fct td").last();
+    await cell.evaluate((e) => (e.closest(".tw").scrollLeft = 1e5));
+    const { right } = await cell.evaluate((e) => e.getBoundingClientRect());
+    assert.ok(right <= width, `the last value ends at ${right} of ${width}`);
+  }
   await pg.done();
 });
 test("the facts of an old run say that a later one reported newer facts, and the latest what it left out", async () => {
@@ -2932,7 +2956,7 @@ test("a link into the demo shows everybody the same", async () => {
       said.push(await pg.innerText("main"));
       await pg.done();
     }
-    assert.match(said[0], /reboot\.required\s+0\s+1/);
+    assert.match(said[0], /pre-check\s[\s\S]*reboot\.required\s+0\s[\s\S]*post-check\s[\s\S]*reboot\.required\s+1\s/);
     for (const x of said) assert.equal(x, said[0]);
   }
 });
@@ -2960,7 +2984,7 @@ test("each link of the guide into the demo leads to what it is about", async () 
   const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), links = [...new Set([...guide.matchAll(/href="demo\/(#\/[^"]+)"/g)].map((m) => m[1].replaceAll("&amp;", "&")))];
   const app = "#/agents/app01" + M, shows = { // what the text at the link says is there
     [app + "/runs/patch-11"]: ["main", /patch #11[\s\S]*dnf-patch/],
-    ["#/agents/media01" + M + "/runs/patch-11?view=facts"]: ["main table", /Before [\s\S]*After [\s\S]*updates\.pending/],
+    ["#/agents/media01" + M + "/runs/patch-11?view=facts"]: ["main table", /^pre-check\s[\s\S]*updates\.pending\s+13\s[\s\S]*patch\s[\s\S]*updates\.pending\s+0\s/],
     [back + "/runs/patch-10?view=config"]: ["#x-cf", /What changed since patch #9, the last run that passed before this one[\s\S]*What has changed since this run began[\s\S]*The config that this run began with/],
     "#/agents": ["#x-b", /app01[\s\S]*wrk05/],
     "#/agents?f=needs": ["#x-b", /(^|\n)backup01\S*\s+single\s+Blocked[\s\S]*Reboot pending/],

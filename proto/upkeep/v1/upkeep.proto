@@ -162,12 +162,12 @@ message RunEvent {
   optional bool changed = 9;
 }
 
-// A value that a step reported, such as updates.pending and 12. before is one from before the first step that needs the
-// lease, and the rest are from then on (decision 22). The server shows them, and decides nothing by them.
+// A value that the event's step reported, such as updates.pending and 12. The server shows them, and decides nothing by them.
 message Fact {
   string key = 1;
   string value = 2;
-  bool before = 3;
+  reserved 3; // of 0.1.0: whether it is from before the first step that needs the lease
+  reserved "before";
 }
 
 // A line that a command wrote, stdout and stderr together. command is the command's number in the run.

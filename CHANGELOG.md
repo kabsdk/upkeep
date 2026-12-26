@@ -60,6 +60,8 @@ of the unit. If you need one of your own, change its path right after the upgrad
   - **If an old list is put back,** the log, the page, `upkeepctl agents`, `upkeep-server add` and `check-config` name the line that is wrong, and the key that belongs there, if the machine is still to have one.
   - **Each line that comes into the list of machines, changes or goes** is in Activity and in the server's log. An agent's *Connection* has its key, and since when.
   - **In the API:** agents have `key`, with `hash`, `since`, `out`, `before`, `newer`, `of`, `first` and `also`. New is `also_quarantined`, who is not in the list of machines and is quarantined. The end of a quarantine takes `key` and `same_key`, and answers with the key that it let in. Its start and its end have in `also` the other agents that it cuts off or lets in.
+- **A fact belongs to the step that reported it,** and *Before* and *After* are gone. A run's facts stand under the names of its steps, so you see where each came from. A run has at most 128 facts, and the same key of two steps is two. In a run with more, the last value of a key takes the place of its oldest.
+  - **In the API:** `/agents/A/runs/R/facts` gives each fact with its `step`, `key` and `value`. `before` and `after` are gone. The server changes the facts that it has when it first starts. That takes some seconds, or minutes with a very large database, and its log says so.
 - **Prometheus scrapes each agent and the server,** and node_exporter is not needed any more. The agent's metrics are on port 9138, and the server's on
   9139. Both are off until you enable `upkeep-metrics.socket` and `upkeep-server-metrics.socket`, and then for the machine itself alone, until you give
   them another address. What answers is a program of its own that can read the metrics and do nothing else. `upkeep-agent status` and `check-config` say where they are.
@@ -144,7 +146,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **A schedule can be duplicated:** the editor for a new one opens with all but the name.
 - **Agents are found by more of their facts:** `updates.pending>0`, also `>=`, `<`, `<=` and `!=`, `kernel.running=5.14*`, and `!updates.pending` for those that do not report it. What is found says which run
   reported it and how long ago, and *not reported since* if a later run of that job passed without it. `/facts` has that in `from`.
-- **One fact goes back run by run:** its key on a job's tab *Facts* leads to the value in each run, with those marked where it changed. `/agents/A/jobs/J/facts/KEY` gives them. The facts of an old run say that a later one
+- **One fact goes back run by run:** its key on a job's tab *Facts* leads to the value in each run, with a column for each step that reported it. `/agents/A/jobs/J/facts/KEY` gives them. The facts of an old run say that a later one
   reported newer facts.
 - **No press is lost any more after a group or an agent was chosen for a schedule.** The list of them lies over the form now, and closes after a choice. It pushed the form down before, so the next press
   could miss, and leave the days or the time as they were.

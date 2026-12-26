@@ -321,7 +321,7 @@ func TestSystemdJobs(t *testing.T) {
 			if r.Result != tc.want || !strings.Contains(r.reason(), tc.why) || strings.Join(ran, " ") != tc.ran {
 				t.Errorf("%s: %s: ran %s\nwant %s: %s: %s", r.Result, r.reason(), ran, tc.want, tc.why, tc.ran)
 			}
-			if r.Facts.Before["look.done"].Value != "1" || r.Facts.Dropped != "" {
+			if !strings.Contains(factsText(r.Facts), "look.done=1") || r.Facts.Dropped != "" {
 				t.Errorf("facts: %+v", r.Facts)
 			}
 		})

@@ -127,11 +127,10 @@ const (
 	LeaseOver  = "over"
 )
 
-// Fact is a value that a step reported: before the first step that needs the lease, or from then on (decision 22).
+// Fact is a value that a step reported.
 type Fact struct {
-	Key    string `json:"key"`
-	Value  string `json:"value"`
-	Before bool   `json:"before,omitempty"`
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 // The longest each part of a request or an abort may be, in bytes.

@@ -360,7 +360,7 @@ func (o *outbox) Event(v jobs.Event) {
 	msg := link.RunMsg{At: v.At.UnixMilli(), Step: v.Step, Text: v.Text, Bad: v.Bad, Result: string(v.Result), By: v.By, Changed: v.Changed, Unblocks: unblocks,
 		Lease: v.Lease}
 	for _, f := range v.Facts {
-		msg.Facts = append(msg.Facts, link.Fact{Key: f.Key, Value: f.Value, Before: f.Before})
+		msg.Facts = append(msg.Facts, link.Fact{Key: f.Key, Value: f.Value})
 	}
 	if v.Begins {
 		b.config = o.hash

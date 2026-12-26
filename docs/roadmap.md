@@ -84,6 +84,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 48 | The guide in plain words | Every chapter says what is in it, and what one does comes before the exceptions. New are sections on why a job was refused or deferred, on somebody who leaves, and on what ends a block, and a list of all words |
 | 49 | `--new` leaves one key | `register --new` and `add --new` leave only the line that they are given, also beside a spare key. After a break-in, the stolen key's line went only by hand |
 | 50 | No contractions | The guide, the page, the programs and the documents write `do not` and `cannot` in full, and a test finds what does not |
+| 51 | Facts by step | A fact stands under the step that reported it, on the page and in the API, and there is no before and after any more |
 
 ## Found on 21 December 2026
 

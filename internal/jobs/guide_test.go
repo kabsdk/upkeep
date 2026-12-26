@@ -316,44 +316,30 @@ exit ${!n:-0}
 	}
 }
 
-// Which steps have the lease, and which column of a run's facts each step's go into.
+// The guide's job for facts, and what each of its steps reports.
 func TestGuideFacts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cfg, m.upFor = parsed(t, "app01.infra.example.com", "", jobsIn(t, "facts")[0]), 100*time.Hour
 		m.cmds.facts = map[string]string{}
-		want, steps := map[string]string{}, []string{}
+		var want []string
 		for _, row := range guidetest.Table(t, "facts")[1:] {
-			lease, _, _ := strings.Cut(row[1], ",")
-			for name := range strings.SplitSeq(row[0], ", ") {
-				steps = append(steps, name+" "+lease)
+			facts := strings.Fields(row[1])
+			m.cmds.facts[row[0]] = strings.Join(facts, "\n")
+			for _, f := range facts {
+				want = append(want, row[0]+" "+f)
 			}
-			if row[2] == "nothing" {
-				continue
-			}
-			facts := strings.Fields(row[2])
-			m.cmds.facts[row[0]], want[row[3]] = strings.Join(facts, "\n"), strings.Join(slices.Sorted(slices.Values(facts)), " ")
 		}
-		var is []string
-		for _, s := range m.cfg.Jobs["patch"].Steps {
-			is = append(is, s.Name+map[bool]string{true: " yes", false: " no"}[s.NeedsLease()])
-		}
-		if len(want) != 2 || !slices.Equal(steps, is) {
-			t.Fatalf("%q, and the steps are %q, want %q", want, steps, is)
+		if steps := m.cfg.Jobs["patch"].Steps; steps[len(steps)-1].Name != "facts-after" || steps[len(steps)-1].NeedsLease() {
+			t.Errorf("the last step is %+v, and the guide says that the lease is over by then", steps[len(steps)-1])
 		}
 		m.up()
 		defer m.down()
 		id := m.start("patch")
 		m.Wait()
-		r := m.read(id)
-		for column, facts := range map[string]map[string]Fact{"Before": r.Facts.Before, "After": r.Facts.After} {
-			var got []string
-			for k, f := range facts {
-				got = append(got, k+"="+f.Value)
-			}
-			if slices.Sort(got); strings.Join(got, " ") != want[column] {
-				t.Errorf("%s: %q, want %q", column, got, want[column])
-			}
+		got := strings.Split(factsText(m.read(id).Facts), ", ")
+		if slices.Sort(got); len(want) != 4 || !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Errorf("%q, want %q", got, want)
 		}
 	})
 }
@@ -1027,7 +1013,7 @@ func TestGuideRunLimits(t *testing.T) {
 	for _, n := range []struct{ section, says string }{
 		{"early", fmt.Sprintf("the run stood still for more than %.0f minutes", maxHeldUp.Minutes())},
 		{"facts", "A key matches " + strings.Trim(factKey.String(), "^$") + ","},
-		{"facts", fmt.Sprintf("at most %d bytes. A run reports at most %d facts, a command writes at most %d KiB", maxFactValue, maxFacts, maxFactsFile>>10)},
+		{"facts", fmt.Sprintf("at most %d bytes. A run reports at most %d facts, and the same key of two steps is two. A command writes at most %d KiB", maxFactValue, maxFacts, maxFactsFile>>10)},
 	} {
 		if text := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, n.section))), " "); !strings.Contains(text, n.says) {
 			t.Errorf("section %s does not say %q", n.section, n.says)

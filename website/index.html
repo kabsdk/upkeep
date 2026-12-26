@@ -1061,24 +1061,21 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
         run: [/usr/libexec/upkeep/jobs/facts]
         timeout: 5m
         retry: {every: 1m, for: 10m}</code></pre>
-    <p>The page then shows two columns, <em>Before</em> and <em>After</em>. What was reported before the first step with <code>lease: true</code> is in the first one, and all else in the second:</p>
+    <p>The page then shows the facts under the step that reported them:</p>
     <div class="tw keep"><table>
-      <tr><th>Step</th><th>Lease</th><th>Reported</th><th>Column</th></tr>
-      <tr><td><code>pre-check</code></td><td>no</td><td>nothing</td><td></td></tr>
-      <tr><td><code>facts-before</code></td><td>no</td><td><code>updates.pending=96</code><br><code>glibc.version=2.34-168.el9_6.24</code></td><td>Before</td></tr>
-      <tr><td><code>patch</code>, <code>reboot</code>, <code>post-check</code></td><td>yes</td><td>nothing</td><td></td></tr>
-      <tr><td><code>facts-after</code></td><td>no, the lease is over</td><td><code>updates.pending=0</code><br><code>glibc.version=2.34-290.el9_9.3</code></td><td>After</td></tr>
+      <tr><th>Step</th><th>Reported</th></tr>
+      <tr><td><code>facts-before</code></td><td><code>updates.pending=96</code><br><code>glibc.version=2.34-168.el9_6.24</code></td></tr>
+      <tr><td><code>facts-after</code></td><td><code>updates.pending=0</code><br><code>glibc.version=2.34-290.el9_9.3</code></td></tr>
     </table></div>
     <p><code>facts-after</code> is a step of its own, after the closing check, and has <code>lease: false</code>. If it were part of the closing check, a script that cannot count updates would block an agent that is well. When <code>facts-after</code> runs, the lease is over, and the next member may go already.</p>
     <ul>
-      <li><b>If <code>facts-after</code> fails,</b> the run has failed all the same, and its schedule is <a href="#states">blocked</a>. After the patch, exit code 12 is a failure too. That is what the <code>retry</code> is for: the network may only be gone for a moment. If a number is not worth a blocked schedule, let the script end with 0 whatever happens. Then the page has what was reported before the patch.</li>
-      <li><b>If a key is reported twice,</b> the last value before and the last one after are kept, also when the step fails.</li>
-      <li><b>A job without the lease</b> has one column, <em>Value</em>.</li>
-      <li><b>The key <code>summary</code></b> is not in the table. The page shows its last value beside the run, as the script's own words: here <code>0 updates pending</code>.</li>
+      <li><b>If <code>facts-after</code> fails,</b> the run has failed all the same, and its schedule is <a href="#states">blocked</a>. After the patch, exit code 12 is a failure too. That is what the <code>retry</code> is for: the network may only be gone for a moment. If a number is not worth a blocked schedule, let the script end with 0 whatever happens. Then the page has what <code>facts-before</code> reported.</li>
+      <li><b>If a step reports a key twice,</b> the last value counts, also when the step fails.</li>
+      <li><b>The key <code>summary</code></b> does not stand under its step. The page shows its last value beside the run, as the script's own words: here <code>0 updates pending</code>.</li>
       <li><b>Facts belong to their job.</b> Two jobs can each have their own <code>updates.pending</code>.</li>
     </ul>
-    <p><b>Where you see them:</b> an agent's page has what each job last reported, in the column <em>Reported</em>. A job and a run have a tab <em>Facts</em>: <a href="demo/#/agents/media01.infra.example.com/runs/patch-11?view=facts">see one in the demo</a>. Choose a key there, and you get its value in each run of that job. <code>upkeepctl facts</code> lists those of all agents, or of the one that you name, and with <code>--job patch</code> those of that job. The <a href="#api">API</a> has them all.</p>
-    <p class="muted">A key matches <code>[a-z][a-z0-9_.]{0,63}</code>, and a value is plain text of at most 256 bytes. A run reports at most 64 facts, a command writes at most 128 KiB, and
+    <p><b>Where you see them:</b> an agent's page has what each job last reported, in the column <em>Reported</em>. A job and a run have a tab <em>Facts</em>: <a href="demo/#/agents/media01.infra.example.com/runs/patch-11?view=facts">see one in the demo</a>. Choose a key there, and you get its value in each run of that job, with a column for each step that reported it. Everywhere else, as in the search, the last value of a run counts, whichever step reported it. <code>upkeepctl facts</code> lists those of all agents, or of the one that you name, and with <code>--job patch</code> those of that job. The <a href="#api">API</a> has them all.</p>
+    <p class="muted">A key matches <code>[a-z][a-z0-9_.]{0,63}</code>, and a value is plain text of at most 256 bytes. A run reports at most 128 facts, and the same key of two steps is two. A command writes at most 128 KiB, and
       the server keeps at most 512 facts of an agent. A line that breaks these rules is left out, and the run says why. The step does not fail for it.</p>
   </div>
 
@@ -3298,11 +3295,11 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
       <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs on it, its last run, the last one that may have changed the machine, and its next, by a schedule or asked for at a time. <code>?job=NAME</code> gives only the agents that have this job, with its last run and its last success. The others are in <code>without</code>, or in <code>unknown</code> if the server does not know</td></tr>
       <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
       <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent, or of all. Each has the run that reported it, and when. <code>old</code> says that a later run of the job passed and did not report it</td></tr>
-      <tr><td><code>GET /agents/A/jobs/JOB/facts/KEY</code></td><td>One fact, in each run of the job that reported it</td></tr>
+      <tr><td><code>GET /agents/A/jobs/JOB/facts/KEY</code></td><td>One fact, in each run of the job that reported it, with a value for each step that did</td></tr>
       <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, or of all. <code>?number=55</code> gives those with that number, and for one agent <code>?job=NAME</code> those of a job</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN</code></td><td>One run. Also the runs of its job right before and after it, and the schedule's run that it was in</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, <code>?from=N</code> starts at message N, and <code>?last=N</code> gives only the last N</td></tr>
-      <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, before the change and after</td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, by step</td></tr>
       <tr><td><code>GET /agents/A/runs/RUN/config</code></td><td>The config that it began with, and in <code>now</code> the one that the agent has now. If it did not pass, <code>passed</code> has that of the last run before it that did</td></tr>
       <tr><td><code>GET /groups</code></td><td>The groups and their members</td></tr>
       <tr><td><code>GET /schedules</code>, <code>/schedules/changes</code></td><td>The schedules with their revision, or who changed them. <code>next</code> is a schedule's next start by itself. <code>once</code> is a run that somebody asked for at a time</td></tr>
@@ -3371,10 +3368,10 @@ $ api "/agents/app02.infra.example.com/runs/patch-206/messages?follow=1" -N
     <p><b>What the run reported,</b> and the latest facts of all jobs of an agent:</p>
 <pre><code>$ api /agents/app02.infra.example.com/runs/patch-206/facts
 {"facts": [
-  {"key": "glibc.version", "before": {"value": "2.34-168.el9_6.24", "step": "facts-before"},
-                           "after": {"value": "2.34-290.el9_9.3", "step": "facts-after"}}, …,
-  {"key": "updates.pending", "before": {"value": "96", "step": "facts-before"},
-                             "after": {"value": "0", "step": "facts-after"}}]}
+  {"step": "facts-before", "key": "glibc.version", "value": "2.34-168.el9_6.24"}, …,
+  {"step": "facts-before", "key": "updates.pending", "value": "96"},
+  {"step": "facts-after", "key": "glibc.version", "value": "2.34-290.el9_9.3"}, …,
+  {"step": "facts-after", "key": "updates.pending", "value": "0"}]}
 $ api /agents/app02.infra.example.com/facts
 {"facts": [ …,
   {"job": "patch", "key": "updates.pending", "value": "0", "run": "patch-206", "step": "facts-after", "at": 1799075390711}]}</code></pre>

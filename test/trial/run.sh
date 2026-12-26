@@ -227,10 +227,11 @@ refused() { # refused MEMBER PATTERN WHAT: its run does not end well, and says w
 	if out=$(on "$1" upkeep-agent run patch 2>&1); then fail "$3: $1's run ended well: $out"; fi
 	grep -qE -- "$2" <<<"$out" || fail "$3: $1's run did not end well, but does not say /$2/: $out"
 }
-runs_well() { # runs_well MEMBER SECONDS WHAT: its job, again until it ends well
+runs_well() { # runs_well MEMBER SECONDS WHAT: its job, again until it ends well. It may do a reboot that an earlier run could not.
 	local m=$1 end=$((SECONDS + $2)) what=$3 out
 	until out=$(on "$m" upkeep-agent run patch 2>&1); do
 		[ "$SECONDS" -lt "$end" ] || fail "$what: $m's run does not end well: $out"
+		running "$m" || power_on "$m"
 		sleep 2
 	done
 }
