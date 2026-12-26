@@ -255,7 +255,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     <p>Somebody who steals an agent's key can pose as that agent, but cannot use the API or pose as the server.</p>
   </div>
 
-  <div class="sub" id="audit-log" data-find="history accountability compliance syslog who started a job who changed the schedule reason">
+  <div class="sub" id="audit-log" data-find="history accountability compliance syslog who started a job who changed the schedule reason who patched this machine">
     <h3>The audit log</h3>
     <p>The Upkeep server's journal is the audit log: who asked for what, and why. To see it, run <code>sudo journalctl -u upkeep-server</code> on its machine. <a href="alerts.html#keep-journal">Keep the journal on disk</a>, or a reboot may empty it. Send it to another machine too, so that it is not lost with this one. When the journal is full, its oldest lines are deleted. <code>SystemMaxUse=</code> in <code>journald.conf</code> gives it more room.</p>
     <p>These names are in the log and in <em>Activity</em>:</p>

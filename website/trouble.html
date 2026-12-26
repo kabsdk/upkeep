@@ -73,7 +73,7 @@
     <p>Beside the status stands what the agent says of itself, such as who has the group's lease. If it is not connected, that is what it said last.</p>
   </div>
 
-  <div class="sub" id="recover" data-find="agent blocked group is blocked machine blocked unblock repair rollback revert undo fix broken bad update package upgrade broke website wrong check">
+  <div class="sub" id="recover" data-find="agent blocked group is blocked machine blocked unblock repair rollback revert undo fix broken bad update package upgrade broke website wrong check patching failed job failed run again site down after update service does not start">
     <h3>When an agent is blocked</h3>
     <p id="failed-night">In the night, <code>app01</code> was patched and rebooted, and then its <code>post-check</code> failed. The agent is <b>blocked</b>. It keeps the lease until a person has looked at the machine, so no job can take <code>app02</code> down. The schedule is blocked too, and starts nothing. This is the morning after.</p>
     <p>The list of agents says <em>1 needs attention</em>, which leads to <code>app01</code>. If you have set up the <a href="alerts.html#metrics">alerts</a>, they came within a minute or two:</p>
@@ -227,7 +227,7 @@ patch #8 succeeded after 1m1s</code></pre>
 <section class="chapter" id="not-working">
   <h2>Something is down</h2>
 
-  <div class="sub" id="not-connected" data-find="offline lost never connected disconnected unreachable">
+  <div class="sub" id="not-connected" data-find="offline lost never connected disconnected unreachable server refuses agent">
     <h3>An agent is not connected</h3>
     <p>The web interface shows the agent as <b>lost</b>: at once if its program ended, and within about two minutes if the machine lost its power or its network. While the machine reboots for a job, the agent is <b>down</b> until <code>boot_timeout</code> is over.</p>
     <ol>
@@ -238,7 +238,7 @@ patch #8 succeeded after 1m1s</code></pre>
     <p>Root can still start jobs on the machine, unless they need a group's lease.</p>
   </div>
 
-  <div class="sub" id="both-down" data-find="outage downtime simultaneously both servers last night">
+  <div class="sub" id="both-down" data-find="outage downtime simultaneously both servers last night two servers rebooted at the same time">
     <h3>Both machines of a group were down</h3>
     <p>The lease holds back only Upkeep's own jobs, and only their steps with <code>lease: true</code>. First see what ran when: <em>Past runs</em> and <em>The lease's log</em> on the group's page show what each member did, and when it had the lease. A job without the lease is only in <em>Activity</em>. These are the possible causes:</p>
     <ul>
@@ -251,14 +251,14 @@ patch #8 succeeded after 1m1s</code></pre>
     </ul>
   </div>
 
-  <div class="sub" id="reboot-trouble">
+  <div class="sub" id="reboot-trouble" data-find="machine did not come back after reboot server does not boot hangs">
     <h3>Trouble with a reboot</h3>
     <p><b>A machine does not come back.</b> While it is away, no other member gets the lease or goes down. Once it is back, the run goes on by itself. In a group, if it was away for longer than <code>boot_timeout</code>, every other member first has to confirm the lease. If one of them does not, the agent is <a href="#blocked-otherwise">blocked</a>. If the machine will never come back, <a href="running.html#retire">take it out for good</a>.</p>
     <p><b>A machine hangs while it shuts down.</b> The agent has stopped by then, and does not answer. Run <code>systemctl list-jobs</code>: systemd waits for the line with <code>running</code>. Once the machine has booted, the run goes on by itself.</p>
     <p><b>A machine does not go down at all.</b> If it is still up <code>boot_timeout</code> after the agent asked for the reboot, the agent is blocked, because the machine may be half shut down. Find the cause, also with <code>systemctl list-jobs</code>. Then <code>sudo upkeep-agent resume</code> asks for the reboot again.</p>
   </div>
 
-  <div class="sub" id="agent-trouble" data-find="disk full no space left">
+  <div class="sub" id="agent-trouble" data-find="disk full no space left upkeep-agent not running agent crashed does not start">
     <h3>Trouble with the agent itself</h3>
     <ul>
       <li><b>It cannot use its config.</b> It does not start, and <code>sudo upkeep-agent check-config</code> says why. Once the file is repaired, it starts by itself within 30 seconds.</li>
@@ -269,7 +269,7 @@ patch #8 succeeded after 1m1s</code></pre>
     </ul>
   </div>
 
-  <div class="sub" id="server-down">
+  <div class="sub" id="server-down" data-find="cannot open the web interface does not load unreachable ui is down">
     <h3>The Upkeep server is down</h3>
     <p>Until the Upkeep server is back, no schedule starts a job, and no member of a group gets the lease, so nothing in a group is patched. A job that runs goes on to its end, even over a reboot, unless it still needs the lease: then it ends as Deferred. Root can start jobs on a machine with <code>sudo upkeep-agent run JOB</code>, except those that need a group's lease.</p>
     <p>On the server's machine, <code>systemctl status upkeep-server</code> and <code>sudo journalctl -u upkeep-server</code> say why it does not run. If the machine is lost, follow <a href="running.html#move-server">Moving the server</a>, with your copies in place of the old machine.</p>
@@ -305,7 +305,7 @@ patch #8 succeeded after 1m1s</code></pre>
     <p><b>If a blocked machine goes silent,</b> its <code>UpkeepBlocked</code> stays for 3 days, or for an hour after you have taken it out of Prometheus's targets. The agent is still blocked after that. The same holds for <code>UpkeepScheduleBlocked</code> and the server's machine.</p>
   </div>
 
-  <div class="sub" id="metrics-missing">
+  <div class="sub" id="metrics-missing" data-find="prometheus target down">
     <h3>If metrics are missing</h3>
     <div class="tw"><table>
       <tr><th>Prometheus gets</th><th>So</th></tr>

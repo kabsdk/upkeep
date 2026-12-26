@@ -132,7 +132,7 @@ function find(all, q) {
   const any = new RegExp("(?:" + words.map((w) => w.as).join("|") + ")[\\p{L}\\p{N}]*", "giu"), whole = typed.map(escape).join("[^\\p{L}\\p{N}]+"), phrase = new RegExp(start + whole, "iu"), term = new RegExp("^" + whole + "[^–]* – ", "iu");
   return all.flatMap((s, n) => {
     const text = has(texts[n]);
-    if (text < 0.5) return [];
+    if (!text) return [];
     const lines = s.pieces.map((p) => [p, has(p) + (phrase.test(p) ? 0.5 : 0) + (p.length > 40 ? 0.1 : 0)]).sort((a, b) => b[1] - a[1]), row = s.term && s.pieces.find((p) => term.test(p));
     const many = s.pieces.filter((p) => has(p) > 0.4).length;
     return [{ ...s, any, line: row || lines[0]?.[0] || "", score: 20 * has(s.name) + 18 * has(s.also) + 12 * (lines[0]?.[1] || 0) + (phrase.test(s.name) || phrase.test(s.also) ? 10 : 0) + Math.min(5, many) + 15 * text + (row ? 40 : 0) }];
@@ -172,12 +172,13 @@ async function look() {
     L = find(await sections(), q);
   } catch (e) {
     reading = undefined; // the next try reads them again
+    if (!search.contains(document.activeElement)) return;
     found.replaceChildren();
     says.textContent = "The pages could not be read: " + e.message + ".";
     return show(true);
   }
-  if (q !== box.value.trim()) return; // somebody has gone on typing
-  says.textContent = !L.length ? "Nothing in the guide has " + (/\s/.test(q) ? "all of these words." : "this word.") : L.length > 30 ? L.length + " sections, and these fit best:" : L.length === 1 ? "1 section" : L.length + " sections";
+  if (q !== box.value.trim() || !search.contains(document.activeElement)) return; // somebody has gone on typing, or has left
+  says.textContent = !L.length ? "Nothing in the guide has " + (/\s/.test(q) ? "these words." : "this word.") : L.length > 30 ? L.length + " sections, and these fit best:" : L.length === 1 ? "1 section" : L.length + " sections";
   found.replaceChildren(...L.slice(0, 30).map((s, i) => make("a", { href: s.to, role: "option", id: "found-" + i, tabindex: "-1" }, make("b", {}, ...lit(s.name, s.any)), make("small", {}, s.title), make("span", {}, ...lit(s.line, s.any)))));
   show(true);
   choose(0);

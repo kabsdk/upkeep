@@ -3283,11 +3283,15 @@ test("the guide's search finds what people look for, with the keyboard alone, an
     ["job stuck", "trouble.html#stuck"], ["nothing ran last night", "trouble.html#not-started"], ["always deferred", "trouble.html#deferred"], ["both servers down", "trouble.html#both-down"], ["bad update broke the website", "trouble.html#recover"], ["restore vm", "trouble.html#restored"],
     ["password in output", "alerts.html#kept"], ["third web server", "groups.html#group-changes"], ["output of an old run", "using.html#page-runs"], ["config change has no effect", "jobs.html#apply"], ["UpkeepAgentNotConnected", "trouble.html#alerts"],
     ["firewall", "running.html#need"], ["agent blocked", "trouble.html#recover"], ["group is blocked", "trouble.html#recover"], ["unblock", "trouble.html#recover"], ["agent offline", "trouble.html#not-connected"], ["add a server", "running.html#install"], ["once a month", "schedules.html#schedules"],
+    ["site is down after update", "trouble.html#recover"], ["both nodes down", "trouble.html#both-down"], ["machine did not come back after reboot", "trouble.html#reboot-trouble"], ["ui is down", "trouble.html#server-down"], ["agent will not start", "trouble.html#agent-trouble"], ["unfreeze", "schedules.html#pause-until"], ["release the lock", "groups.html#by-hand"],
     ["move server", "running.html#move-server"], ["make a schedule", "schedules.html#new-schedule"], ["lost, never connected", "trouble.html#not-connected"], ['"boot_timeout"', "jobs.html#reboots"]]) {
     const L = await look(q);
     if (!L.slice(0, 3).some((x) => x.startsWith(to))) lacks.push(`${q}: ${L.slice(0, 5).join(" ")}`);
   }
   assert.deepEqual(lacks, []);
+  assert.equal((await look("three servers"))[0], "groups.html#group-changes"); // a rare word counts for more than a common one
+  await look("when is the lease free");
+  for (const m of await found.first().locator("mark").allInnerTexts()) assert.match(m, /^(lease|free)/i); // and small ones for nothing
   const first = await look("renaming");
   assert.equal(first[0], "keys.html#rename");
   assert.match(await found.first().innerText(), /Renaming a machine[^]*Keys/);
@@ -3301,14 +3305,22 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   assert.deepEqual(await look("xyzzy"), []);
   assert.equal(await says.innerText(), "Nothing in the guide has this word.");
   await look("machine (");
-  await look("[");
+  assert.deepEqual(await look("a(b[c"), []);
+  assert.equal(await says.innerText(), "Nothing in the guide has this word.");
   await pg.keyboard.press("Escape");
   assert.ok(await says.isHidden());
   // What is not looked for any more is not opened, and the results cover nothing that has the focus.
   await look("rename");
   const chosen = await found.evaluateAll((L) => L.slice(0, 2).map((a) => getComputedStyle(a).backgroundColor));
   assert.notEqual(chosen[0], chosen[1]);
+  for (const width of [390, 1280]) {
+    await pg.setViewportSize({ width, height: 900 });
+    await look("rename");
+    const b = await pg.locator(".found").boundingBox();
+    assert.ok(b.x >= 0 && b.x + b.width <= width, `at ${width} px the results go from ${b.x} to ${b.x + b.width}`);
+  }
   await box.fill("");
+  assert.equal(await found.count(), 0);
   await pg.keyboard.press("Enter");
   assert.ok(pg.url().endsWith("keys.html#rename") && await says.isHidden());
   await look("schedule");
@@ -3329,6 +3341,21 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   await pg.getByText(/^The pages could not be read: /).waitFor();
   await pg.unroute("**/access.html");
   assert.ok((await look("token of a script")).length);
+  // Somebody has left the box before the pages are read, or cannot be: nothing opens over the text.
+  for (const reads of [true, false]) {
+    let go;
+    const wait = new Promise((done) => (go = done));
+    await pg.route("**/access.html", async (r) => { await wait; await (reads ? r.continue() : r.abort()); });
+    await pg.goto(site + "jobs.html");
+    await box.fill("token");
+    await pg.keyboard.press("Tab");
+    const done = pg.waitForEvent(reads ? "requestfinished" : "requestfailed", (r) => r.url().endsWith("access.html"));
+    go();
+    await done;
+    await pg.waitForTimeout(150);
+    assert.ok(await says.isHidden());
+    await pg.unroute("**/access.html");
+  }
   await pg.goto(site + "all.html"); // where everything is on this page
   await pg.locator("#api").waitFor();
   assert.ok((await look("rename")).includes("#rename"));

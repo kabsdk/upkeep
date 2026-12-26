@@ -76,7 +76,7 @@
     <p><b>Each schedule has a switch for stopping after a failure.</b> It is on by default if a step of the job has <code>lease: true</code>. For other jobs, such as a backup, it is off.</p>
   </div>
 
-  <div class="sub" id="new-schedule" data-find="create add new weekdays weekend monday friday">
+  <div class="sub" id="new-schedule" data-find="create add new weekdays weekend monday friday try on one machine first canary">
     <h3>Making a schedule</h3>
     <p>In the web interface, choose <em>New schedule</em> on the page <em>Schedules</em>. The form has the job, the groups and agents, the days, and the time. <a href="demo/#/new-schedule">Try it in the demo</a>. You need the role <a href="access.html#roles">operator</a> and a <a href="access.html#second-factor">second factor</a>. Two choices are worth a thought:</p>
     <ul>
@@ -137,7 +137,7 @@ revision 8:
 <section class="chapter" id="less-often">
   <h2>When a schedule should not start, or did not</h2>
 
-  <div class="sub" id="pause-until" data-find="holiday vacation december christmas blackout no maintenance disable turn off schedule stop all jobs suspend postpone skip tonight patch now urgent">
+  <div class="sub" id="pause-until" data-find="holiday vacation december christmas blackout no maintenance disable turn off schedule stop all jobs suspend postpone skip tonight patch now urgent unfreeze start again">
     <h3>Pausing, skipping and freezing</h3>
     <p>All times here are by the Upkeep server's clock, and each command needs <code>--reason TEXT</code>:</p>
 <div class="tw wrap"><table>
