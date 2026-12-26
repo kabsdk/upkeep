@@ -26,7 +26,7 @@ import (
 const serviceConfig = `
 version: 1
 agent_name: app01.example.com
-upkeep_server: {name: patch01.example.com}
+upkeep_server: {name: upkeep01.example.com}
 jobs:
   patch:
     steps:
@@ -260,7 +260,7 @@ func TestSystemdMachines(t *testing.T) {
 	}
 	must(t, "/usr/bin/upkeep-agent", "key")
 	restart(key)
-	server := "server patch01.example.com sha256//" + strings.Repeat("A", 43) + "=\n"
+	server := "server upkeep01.example.com sha256//" + strings.Repeat("A", 43) + "=\n"
 	write(t, list, server, 0o644)
 	restart(list)
 	write(t, list, server+"agent app01.infra.example.com sha256//cut\n", 0o644)
@@ -720,7 +720,7 @@ func TestServiceAfterShutdown(t *testing.T) {
 const rebootConfig = `
 version: 1
 agent_name: app01.example.com
-upkeep_server: {name: patch01.example.com}
+upkeep_server: {name: upkeep01.example.com}
 reboot_limit: {min_uptime: 10000d}
 jobs:
   patch:

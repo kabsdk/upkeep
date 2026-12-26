@@ -24,7 +24,7 @@ import (
 const systemdJobs = `
 version: 1
 agent_name: app01.example.com
-upkeep_server: {name: patch01.example.com}
+upkeep_server: {name: upkeep01.example.com}
 jobs:
   patch:
     steps:

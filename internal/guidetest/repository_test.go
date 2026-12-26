@@ -1,6 +1,7 @@
 package guidetest
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -47,5 +48,54 @@ func TestNoContractions(t *testing.T) {
 		if got := Contractions(in("the agent#s config, somebody#s, one#s own, its, cannot, #it# and don")); len(got) > 0 {
 			t.Errorf("%q is no contraction", got)
 		}
+	}
+}
+
+// A version such as @v5 can be moved to other code by whoever has the action's repository, and that code then runs with what the
+// workflow may do. A commit cannot.
+func TestActionsArePinned(t *testing.T) {
+	uses, pinned, n := regexp.MustCompile(`(?m)^[ -]*uses:.*$`), regexp.MustCompile(`uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$`), 0
+	Repository(t, func(name, text string) {
+		if !strings.HasPrefix(name, ".github/") {
+			return
+		}
+		for _, line := range uses.FindAllString(text, -1) {
+			n++
+			if !pinned.MatchString(line) {
+				t.Errorf("%s: %q: name the commit, and its version behind it as # v1.2.3", name, strings.TrimSpace(line))
+			}
+		}
+	})
+	if n < 8 {
+		t.Errorf("found %d actions", n)
+	}
+}
+
+// The documents are public. A machine in them has a name of the guide's or the demo's kind, such as app or ldap with a number, and
+// not that of a real one.
+func TestMachinesAreMadeUp(t *testing.T) {
+	host := regexp.MustCompile(`\b([a-z]+(?:-[a-z]+)*)(?:0[1-9]|1[0-9])\b`)
+	made, seen := map[string]bool{}, 0
+	Repository(t, func(name, text string) {
+		if strings.HasPrefix(name, "website/") {
+			for _, m := range host.FindAllStringSubmatch(text, -1) {
+				made[m[1]] = true
+			}
+		}
+	})
+	Repository(t, func(name, text string) {
+		if !strings.HasSuffix(name, ".md") {
+			return
+		}
+		for i, line := range strings.Split(text, "\n") {
+			for _, m := range host.FindAllStringSubmatch(line, -1) {
+				if seen++; !made[m[1]] {
+					t.Errorf("%s:%d: no machine of the guide or the demo has a name like %s", name, i+1, m[0])
+				}
+			}
+		}
+	})
+	if seen < 100 || !made["ldap"] || made["lbext"] {
+		t.Errorf("found %d names in the documents, and in the guide and the demo %v", seen, made)
 	}
 }

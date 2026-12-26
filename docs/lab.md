@@ -30,25 +30,24 @@ reboot included.
 
 ## First deployment: the lab
 
-- **What it replaces.** The Jenkins autopatch job, its SSH rules and the
-  su_autopatch account. The Compose update job is not part of Upkeep: it goes
-  once the lab's own patch script for app01 and matrix01 updates their stacks.
+- **What it replaces.** The Jenkins autopatch job, its SSH rules and its
+  account. The Compose update job is not part of Upkeep: it goes
+  once the lab's own patch script for app01 and chat01 updates their stacks.
   After that, Jenkins can go.
-- **Where the Upkeep server runs.** patch01.infra.example.com, its own VM in
-  the services network: not in k3s, which would drain it, and not in VLAN
-  113. Agents reach it directly on port 8443.
+- **Where the Upkeep server runs.** upkeep01.infra.example.com, its own VM in
+  the services network: not in k3s, which would drain it. Agents reach it directly on port 8443.
 - **The order of the move** ([decision 34](decisions.md)):
   1. The lb group, for some months of patches, and with the trials in the decision.
      If Upkeep is not clearly better there than a playbook, it stops here.
   2. The ldap group.
-  3. The single machines: jen01, ha02, app01, game01, plex01, matrix01 and backup01.
+  3. The single machines: ci01, home01, app01, game01, media01, chat01 and backup01.
   4. The k3s nodes and the Ceph nodes, patched weekly. They are two groups: Ceph serves on with
      one node down, so k3s, which keeps its volumes there, need not wait for it. In one group a
      lost k3s node would keep Ceph from its patches for nothing.
   5. storage01.
 
-  pve04 stays out.
+  The hypervisor stays out.
 - **What it gains.** Ceph and storage01 get patched without a way in for the
-  scheduler. The lab's configuration management still reaches them over SSH, when a person runs it. jen01's
+  scheduler. The lab's configuration management still reaches them over SSH, when a person runs it. ci01's
   shared passwords and SSH reach disappear. Every run has its steps and full
   output, per machine, as in Jenkins, kept for a year.

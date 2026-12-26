@@ -49,7 +49,8 @@ Nothing is pushed to `main` or `dev` directly.
    runs or the connection changed, and before `dev` goes to `main`. A failed trial prints `TRIAL_SEED`, and keeps the
    witness and each machine's journal in the folder that it names. The same seed draws the same numbers
    at each tick, but what they lead to also depends on the machines, so it repeats a run only as far as they are in the
-   same state. GitHub runs `make check`, `make page-test`, `make ui-test` and `make systemd-test` for each pull request too, the last without AlmaLinux 10 (decision 60).
+   same state. GitHub runs `make check`, `make page-test`, `make ui-test` and `make systemd-test` too, the last without AlmaLinux 10, once the pull request is no draft any more (decision 60).
+   So mark it as ready when they pass here.
 4. **Review.** Two reviews, one per lens, as [CHANGE_REVIEW.md](CHANGE_REVIEW.md) describes. The author answers each
    finding in the pull request, and fixes the must-fixes.
 5. **Merge.** Once the must-fixes are in and the tests of step 3 pass, the increment is squashed onto `dev`, and
@@ -57,6 +58,11 @@ Nothing is pushed to `main` or `dev` directly.
 
 An increment is small enough to review in one sitting: one concern, usually under 1,500 changed lines with its tests.
 If it grows past that, split it.
+
+## The workflows
+
+An action in `.github/workflows/` is named by its commit, with its version behind it. To take a newer one, read what changed, and put
+the commit of the new version there: `gh api repos/actions/checkout/commits/v5.1.0 --jq .sha`. Nothing opens pull requests for that by itself.
 
 ## A release
 

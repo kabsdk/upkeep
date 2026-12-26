@@ -9,7 +9,7 @@ import (
 // that overrides one from a merge would not.
 func TestJobNamesAreText(t *testing.T) {
 	const job = "\n    steps: [{name: list, run: [/usr/bin/true]}]\n"
-	const head = "version: 1\nagent_name: app01.example.com\nupkeep_server: {name: patch01.example.com}\njobs:\n"
+	const head = "version: 1\nagent_name: app01.example.com\nupkeep_server: {name: upkeep01.example.com}\njobs:\n"
 	for text, good := range map[string]bool{
 		"  nightly:" + job:   true,
 		"  \"false\":" + job: true,

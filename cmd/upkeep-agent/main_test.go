@@ -49,7 +49,7 @@ func writeConfig(t *testing.T, dir, body string) string {
 
 const config = `version: 1
 agent_name: web01.infra.example.com
-upkeep_server: {name: patch01.infra.example.com}
+upkeep_server: {name: upkeep01.infra.example.com}
 jobs:
   find-updates:
     steps:
@@ -95,7 +95,7 @@ func TestCheckConfigOK(t *testing.T) {
 	for _, want := range []string{
 		path + ": ok\n",
 		"  agent   web01.infra.example.com\n",
-		"  server  patch01.infra.example.com at patch01.infra.example.com:8443\n",
+		"  server  upkeep01.infra.example.com at upkeep01.infra.example.com:8443\n",
 		"  group   web: web01.infra.example.com, web02.infra.example.com; hash ",
 		"  jobs    find-updates  list; never with the lease; the Upkeep server may start it at any time, at most 10 times an hour\n",
 		"          local-only    list; never with the lease; only root can start it\n",
@@ -149,11 +149,11 @@ func TestCheckConfigHash(t *testing.T) {
 	}
 
 	// It takes either key of a server that has two lines: a spare one, or one that somebody put there.
-	server := func(of byte) string { return fmt.Sprintf("server patch01.infra.example.com %s\n", keys.Hash{of}) }
+	server := func(of byte) string { return fmt.Sprintf("server upkeep01.infra.example.com %s\n", keys.Hash{of}) }
 	for list, want := range map[string]string{server(1): ":8443\n", server(1) + server(2): ":8443, known by 2 keys\n"} {
 		hash(list+line(two, 2), func(out, errs *bytes.Buffer) int {
 			code := installed(out, errs)
-			if !strings.Contains(out.String(), "  server  patch01.infra.example.com at patch01.infra.example.com"+want) {
+			if !strings.Contains(out.String(), "  server  upkeep01.infra.example.com at upkeep01.infra.example.com"+want) {
 				t.Errorf("no %q in %s", want, out)
 			}
 			return code
