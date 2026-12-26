@@ -1806,6 +1806,9 @@ func TestFactsOfAnOlderRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if again, err := read(string(b)); err != nil || factsText(again.Facts) != want || again.Facts.Dropped != "one too many" || strings.Contains(string(b), `"before"`) ||
 		!strings.Contains(string(b), `"post-check/pending"`) {
 		t.Errorf("written and read again: %s, %v\n%s", factsText(again.Facts), err, b)

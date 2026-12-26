@@ -317,10 +317,12 @@ test("a run's facts stand under their steps, and one fact has a column for each 
   assert.deepEqual(P.reportersOf(L.all).map((x) => (x.map ? [...x] : x)), [["pre-check", "patch", "check", "after"], 0]);
   // An agent can say any names. The latest runs have their columns, and the browser is not asked for thousands.
   const odd = Array.from({ length: 200 }, (_, n) => one(200 - n, ...Array.from({ length: 128 }, (_, k) => [`s${n}-${k}`, "1"]))), from = Date.now(), [few, more] = P.reportersOf([L.all[0], ...odd]);
-  assert.deepEqual([few.length, few.slice(0, 3).join(), more], [12, "check,s0-0,s0-1", 200 * 128 - 11]);
+  assert.deepEqual([few.length, few.slice(0, 3).join(), more], [12, "check,s0-117,s0-118", 200 * 128 - 11]);
   assert.ok(Date.now() - from < 500);
-  assert.match(flatText(P.valuesH(a.name, "patch", "pending", { all: odd, more: "", n: 200 })), /not listed\. 25588 more steps of older runs reported it, and have no column: see those runs\./);
+  assert.match(flatText(P.valuesH(a.name, "patch", "pending", { all: odd, more: "", n: 200 })), /not listed\. 25588 more steps reported it, and have no column: each run has them all\./);
   assert.match(flatText(P.valuesH(a.name, "patch", "pending", { all: [] })), /No run of patch has reported pending\./);
+  const cells = (r) => { const all = []; (function walk(x) { if (Array.isArray(x)) x.forEach(walk); else if (x?.tag === "td") all.push(flatText(x)); else walk(x?.kids || []); })(P.valuesH(a.name, "patch", "pending", { all: [r], more: "", n: 20 })); return all.slice(2); };
+  assert.deepEqual(cells(L.all[2]), ["2", ""]); // an empty value was reported
 });
 
 test("facts of an old run, and what a run did not report any more", () => {

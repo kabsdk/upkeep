@@ -2123,7 +2123,7 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     Run again. *Older* and *Newer* lead to the job's runs beside it on the
     same machine, and stay on the step that was chosen, on all output or on the
     facts. The facts of a run that is not the latest with any say so, and those of the latest name what earlier runs reported and it did not.
-  - **A fact:** its value in each run of that job on the agent, with a column for each step that reported it.
+  - **A fact:** its value in each run of that job on the agent, with a column for each step that reported it, at most 12.
   - **A group:** on top, whether something is running now: which job, what
     each member is doing, who holds the lease and who waits for it, or when
     the next run is, and the schedules that run something on it, or that skip it as

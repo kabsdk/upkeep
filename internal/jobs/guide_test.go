@@ -330,6 +330,9 @@ func TestGuideFacts(t *testing.T) {
 				want = append(want, row[0]+" "+f)
 			}
 		}
+		if steps := m.cfg.Jobs["patch"].Steps; steps[len(steps)-1].Name != "facts-after" || steps[len(steps)-1].NeedsLease() {
+			t.Errorf("the last step is %+v, and the guide says that the lease is over by then", steps[len(steps)-1])
+		}
 		m.up()
 		defer m.down()
 		id := m.start("patch")

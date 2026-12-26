@@ -940,11 +940,11 @@ function factsIn(a, j, r, facts, latest, over) {
     rest.length ? [h("h2", {}, "Not reported by this run"), h("table", { class: "stack" }, th("Fact", "Last value", "Reported by"), h("tbody", {}, rest.map((f) => h("tr", {}, h("td", {}, factKeyH(a, j, f.key)), h("td", { "data-l": "Last value" }, f.value), h("td", { "data-l": "By" }, h("a", { href: factsHref(a, j, "run", numberOf(f.run)) }, h("u", {}, runT(f.run))), ", ", agoH(f.at))))))] : null];
 }
 const factKeyH = (a, j, key) => h("a", { href: factsHref(a, j, "key", key), title: "Its value in each run" }, h("u", {}, h("code", {}, key)));
-// The steps that reported a fact in any of these runs, in the order in which the runs have them. At most so many, those of the latest
-// runs, and how many more there are: an agent can say any names.
+// The steps that reported a fact in any of these runs, in the order in which the runs have them. At most so many, the last ones of the
+// latest runs, and how many more there are: an agent can say any names.
 const COLUMNS = 12;
 function reportersOf(runs) {
-  const names = new Set(runs.flatMap((r) => r.values.map((v) => v.step))), few = new Set([...names].slice(0, COLUMNS)), all = [];
+  const names = new Set(runs.flatMap((r) => r.values.map((v) => v.step).toReversed())), few = new Set([...names].slice(0, COLUMNS)), all = [];
   for (const r of runs) {
     let at = all.length;
     for (const { step } of r.values.toReversed()) if (!few.has(step)) continue; else if (all.includes(step)) at = all.indexOf(step); else all.splice(at, 0, step);
@@ -955,7 +955,7 @@ function reportersOf(runs) {
 function valuesH(a, job, key, L) {
   if (!L.all.length) return h("p", { class: "none" }, `No run of ${job} has reported ${key}.`);
   const [steps, more] = reportersOf(L.all);
-  return [h("p", { class: "mu" }, "Runs that did not report it are not listed.", more ? ` ${plural(more, "more step")} of older runs reported it, and ${more === 1 ? "has" : "have"} no column: see those runs.` : ""), h("div", { class: "tw" }, h("table", { class: "stack vals" }, th("Run", "When", ...steps), h("tbody", {}, L.all.map((r) => h("tr", {},
+  return [h("p", { class: "mu" }, "Runs that did not report it are not listed.", more ? ` ${plural(more, "more step")} reported it, and ${more === 1 ? "has" : "have"} no column: each run has them all.` : ""), h("div", { class: "tw" }, h("table", { class: "stack vals" }, th("Run", "When", ...steps), h("tbody", {}, L.all.map((r) => h("tr", {},
     h("td", {}, h("a", { href: runHref(a, r.run) + "?view=facts" }, runT(r.run))), h("td", { "data-l": "When", title: full(r.started) }, at(r.started)),
     steps.map((step) => h("td", { "data-l": step }, r.values.find((v) => v.step === step)?.value ?? h("small", {}, "not reported")))))))), restH(L)];
 }

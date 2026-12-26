@@ -1633,10 +1633,11 @@ test("one fact of many steps with long names fits the window: its table scrolls 
     await pg.setViewportSize({ width, height: 900 });
     await go(pg, media + "/jobs/patch?view=facts&key=updates.pending&w=" + width);
     assert.equal(await pg.locator(".fct th").count(), 14); // of the steps, twelve
-    assert.match(await pg.innerText(".fct"), /2 more steps of older runs reported it, and have no column/);
+    assert.match(await pg.innerText(".fct"), /2 more steps reported it, and have no column/);
     assert.ok(await pg.evaluate("document.querySelector('.fct').getBoundingClientRect().right <= innerWidth && document.querySelector('.fct .tw').getBoundingClientRect().right <= innerWidth"), `at ${width}`);
     if (width < 1000) { // each value has its step above it
       assert.ok(await pg.evaluate("document.querySelector('.fct .tw').scrollWidth <= innerWidth"));
+      assert.equal(await pg.evaluate("getComputedStyle(document.querySelector('.fct td:last-child'), '::before').display"), "block");
       continue;
     }
     const cell = pg.locator(".fct td").last();

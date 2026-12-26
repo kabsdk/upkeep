@@ -681,6 +681,9 @@ func TestFactsOfAFullRun(t *testing.T) {
 				}
 			}
 			latest, err := s.LatestFacts(a)
+			if err != nil {
+				t.Fatal(err)
+			}
 			for _, f := range latest[a] {
 				if want := map[string]string{"summary": "post-check", "k0": "9", "new": "1"}[f.Key]; f.Value != cmp.Or(want, "2") {
 					t.Errorf("%T, together %v: the job has %+v", s, together, f)
