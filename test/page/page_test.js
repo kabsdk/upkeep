@@ -543,13 +543,13 @@ test("the page's words have the server's limits", () => {
 test("each way to the guide leads to a place that is there, by the name that it has", () => {
   const root = __dirname + "/../../", src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), guide = fs.readFileSync(root + "website/index.html", "utf8");
   const ways = [...new Set([...src.matchAll(/guideA\("([^"]+)", "([^"]+)"\)/g)].map((m) => m[1] + "|" + m[2]))].map((x) => x.split("|"));
-  assert.deepEqual(ways.map(([id]) => id).sort(), ["failures", "keys", "lease-rules", "machine-broken-into", "reboots"]);
+  assert.deepEqual(ways.map(([id]) => id).sort(), ["failures", "keys", "lease-rules", "machine-broken-into", "one-key-twice", "reboots"]);
   assert.equal(new Set(ways.map(([id]) => id)).size, ways.length); // one name each
   assert.equal([...src.matchAll(/guideA\("[^"]+", "[^"]+"\)/g)].length, [...src.matchAll(/guideA\("/g)].length); // and none with words of its own
   for (const [id, name] of ways) {
     const at = guide.split(`id="${id}"`);
     assert.equal(at.length, 2, id);
-    assert.equal(/<(h2|h3|b)\b[^>]*>(.*?)<\/\1>/s.exec(at[1])[2].replace(/<[^>]+>/g, "").replace(/\.$/, "").trim(), name);
+    assert.equal(/<(h2|h3|b)\b[^>]*>(.*?)<\/\1>/s.exec(at[1])[2].replace(/<[^>]+>/g, "").replace(/[.,]$/, "").trim(), name);
   }
   const frame = fs.readFileSync(root + "internal/server/page/index.html", "utf8");
   assert.match(frame, /<a href="https:\/\/kabsdk\.github\.io\/upkeep\/" target="_blank" rel="noreferrer">Documentation<\/a>/);

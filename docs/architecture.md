@@ -1615,7 +1615,8 @@ read, and never prints them.
 
 ## When something fails
 
-- **The Upkeep server is down.** Nothing new starts. A running job finishes,
+- **The Upkeep server is down.** No schedule starts anything. Root can still start
+  jobs on a machine, but in a group none that needs the lease. A running job finishes,
   a rebooted agent carries on by itself, and output is spooled until the
   server is back. Alerts still fire, because Prometheus asks each machine itself.
   A run that has the lease ends as usual, and then the lease is over. Nobody gets

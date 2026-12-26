@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/guidetest"
 	"github.com/kabsdk/upkeep/internal/keys"
 )
 
@@ -828,5 +829,16 @@ func TestAgentsOfJob(t *testing.T) {
 		if code, _, _ := do(args...); code != 2 || asked != "" {
 			t.Errorf("%v: exit %d, asked %q", args, code, asked)
 		}
+	}
+}
+
+// Each upkeepctl in the guide is one that the program has, with flags that it takes.
+func TestGuideCommands(t *testing.T) {
+	bad, n := guidetest.Unknown(t, "upkeepctl", usage+"  upkeepctl only WHOM\n")
+	for _, c := range bad {
+		t.Errorf("the guide has %s", c)
+	}
+	if n < 40 {
+		t.Errorf("only %d commands were found", n)
 	}
 }

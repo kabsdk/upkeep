@@ -146,6 +146,32 @@ func TestGuideJobs(t *testing.T) {
 	}
 }
 
+// The limit that the guide shows is one for a job that runs every night: 24 hours, less the window's length.
+func TestGuideRemoteLimit(t *testing.T) {
+	jobs := jobsIn(t, "remote-limit")
+	if len(jobs) != 0 { // its steps are left out
+		t.Fatalf("it has %d whole jobs", len(jobs))
+	}
+	_, shown, _ := strings.Cut(guidetest.Shown(guidetest.Section(t, "remote-limit")), "jobs:\n")
+	shown, _, ok := strings.Cut(shown, "steps:")
+	if !ok {
+		t.Fatal("it has no job")
+	}
+	l := parsed(t, "app01.infra.example.com", "", shown+"steps: [{name: a, run: [/a]}]\n").Jobs["patch"].RemoteLimit
+	if l == nil {
+		t.Fatal("the job has no limit")
+	}
+	day, open := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), 0
+	for m := range 24 * 60 {
+		if l.WhyNot(day.Add(time.Duration(m)*time.Minute)) == "" {
+			open++
+		}
+	}
+	if want := 24*time.Hour - time.Duration(open)*time.Minute; l.MinInterval.Duration != want {
+		t.Errorf("min_interval is %s, and the window leaves %s", l.MinInterval, want)
+	}
+}
+
 // written is what the example has the reader write into files on app01: the whole config, and the two scripts.
 func written(t *testing.T) map[string]string {
 	t.Helper()
@@ -613,7 +639,7 @@ func TestGuideTries(t *testing.T) {
 // apps are the two members of the guide's group, with the config and the list of machines that it shows.
 func apps(t *testing.T) []*agentconfig.Config {
 	t.Helper()
-	list := machines.Read([]byte(guidetest.Shown(regexp.MustCompile(`(?s)<pre><code>(server .*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, "keys"))[1])))
+	list := machines.Read([]byte(guidetest.Shown(regexp.MustCompile(`(?s)<pre><code>(server .*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, "machines"))[1])))
 	if len(list.Bad)+len(list.Odd) > 0 || len(list.Servers) != 1 || len(list.Agents) != 2 {
 		t.Fatalf("the guide's list of machines: %+v", list)
 	}
@@ -931,7 +957,7 @@ func TestGuideAfterABoot(t *testing.T) {
 			two.up()
 			return id
 		}},
-		{"After a boot that the agent didn't ask for, a run that had the lease goes on in no case: the agent is blocked.", "blocked after 0s", 2, time.Minute, func(_ *network, one *member) runner.RunID {
+		{"After a boot that the agent didn't ask for, a run that had the lease never goes on: the agent is blocked.", "blocked after 0s", 2, time.Minute, func(_ *network, one *member) runner.RunID {
 			id := one.start("k3s")
 			time.Sleep(3500 * time.Millisecond) // it drains
 			one.has("for k3s #1")
@@ -993,5 +1019,18 @@ func TestGuideAfterABoot(t *testing.T) {
 	}
 	for says := range rows {
 		t.Errorf("nobody plays this row: %s", says)
+	}
+}
+
+// The limits in the guide's sentences on a run are those of the code.
+func TestGuideRunLimits(t *testing.T) {
+	for _, n := range []struct{ section, says string }{
+		{"early", fmt.Sprintf("the run stood still for more than %.0f minutes", maxHeldUp.Minutes())},
+		{"facts", "A key matches " + strings.Trim(factKey.String(), "^$") + ","},
+		{"facts", fmt.Sprintf("at most %d bytes. A run reports at most %d facts, a command writes at most %d KiB", maxFactValue, maxFacts, maxFactsFile>>10)},
+	} {
+		if text := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, n.section))), " "); !strings.Contains(text, n.says) {
+			t.Errorf("section %s doesn't say %q", n.section, n.says)
+		}
 	}
 }

@@ -26,7 +26,7 @@ tests:
               summary: web01 isn't connected to the Upkeep server
               description: >-
                 web01 has been cut off from a for 10 minutes, while other agents are connected. If it is in a group,
-                its runs that need the lease are deferred meanwhile, and so are the other members'. On the machine:
+                it refuses jobs that need the lease meanwhile, and such runs of the other members are deferred. On the machine:
                 sudo upkeep-agent status.
       - eval_time: 11m
         alertname: UpkeepServerDown
@@ -35,7 +35,7 @@ tests:
             exp_annotations:
               summary: No agent is connected to the Upkeep server b
               description: >-
-                Every agent of b has been cut off from it for 10 minutes. Runs that need the lease are deferred
+                Every agent of b has been cut off from it for 10 minutes. No job that needs a group's lease starts
                 meanwhile, as members ask each other through the server. On the server: systemctl status
                 upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says
                 what that one sees.
@@ -309,7 +309,7 @@ tests:
             exp_annotations:
               summary: No agent is connected to the Upkeep server a
               description: >-
-                Every agent of a has been cut off from it for 10 minutes. Runs that need the lease are deferred
+                Every agent of a has been cut off from it for 10 minutes. No job that needs a group's lease starts
                 meanwhile, as members ask each other through the server. On the server: systemctl status
                 upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says
                 what that one sees.

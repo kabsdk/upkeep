@@ -344,3 +344,160 @@ func TestGuideMetrics(t *testing.T) {
 		}
 	}
 }
+
+// What the guide has a reader put into server.yaml is a config that the server takes, a piece at a time.
+func TestGuideServerConfigs(t *testing.T) {
+	piece := func(id string) string {
+		for _, m := range regexp.MustCompile(`(?s)<pre><code>(people:\n.*?)</code></pre>`).FindAllStringSubmatch(guidetest.Section(t, id), -1) {
+			return guidetest.Shown(m[1]) + "\n"
+		}
+		t.Fatalf("section %s has no lines for server.yaml", id)
+		return ""
+	}
+	parse := func(what, people string) *Config {
+		c, err := ParseConfig([]byte("version: 1\nname: upkeep01.infra.example.com\n" + people))
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", what, err, people)
+		}
+		return c
+	}
+	signIn := piece("sign-in")
+	c := parse("the sign-in", signIn).People
+	if r := c.SignIn.Roles; len(r.Viewer) != 1 || len(r.Operator) != 1 || len(r.Admin) != 1 || c.TLS == nil {
+		t.Errorf("the sign-in is %+v, with tls %+v", c.SignIn, c.TLS)
+	}
+	_, second, ok := strings.Cut(piece("second-factor"), "and:\n")
+	if !ok {
+		t.Fatal("the second factor doesn't go on from the sign-in")
+	}
+	for what, lines := range map[string]string{"a client": second, "everything": strings.ReplaceAll(second, "# ", "")} {
+		if parse(what, signIn+lines).People.SignIn.SecondFactor == nil {
+			t.Errorf("%s: there is no second factor", what)
+		}
+	}
+	token := strings.Replace(piece("token"), "0f3b9c… (64 characters)", strings.Repeat("0f", 32), 1)
+	if all := parse("a token", token).People.Tokens; len(all) != 1 {
+		t.Errorf("there are %d tokens", len(all))
+	}
+}
+
+// The document of the schedules is one that the server takes, also with the freeze beside it.
+func TestGuideScheduleDocument(t *testing.T) {
+	block := regexp.MustCompile(`(?s)<pre><code>([{ ][^$]*?)</code></pre>`)
+	shown := func(id string) string {
+		for _, m := range block.FindAllStringSubmatch(guidetest.Section(t, id), -1) {
+			if s := guidetest.Shown(m[1]); strings.HasPrefix(s, "{") || strings.Contains(s, "freezes") {
+				return strings.TrimSpace(s)
+			}
+		}
+		t.Fatalf("section %s has no document", id)
+		return ""
+	}
+	doc := strings.TrimSuffix(shown("schedule-file"), "\n}") + ",\n" + shown("pause-until") + "\n}"
+	var into struct {
+		Revision  int64        `json:"revision"`
+		Schedules scheduleList `json:"schedules"`
+		Freezes   freezeList   `json:"freezes"`
+	}
+	if err := oneObject(strings.NewReader(doc), 1<<20, &into); err != nil || len(into.Schedules) != 1 || len(into.Freezes) != 1 {
+		t.Fatalf("%v, with %d schedules and %d freezes\n%s", err, len(into.Schedules), len(into.Freezes), doc)
+	}
+	keys, _ := json.Marshal(Schedule{Name: "a", Job: "b", Targets: []string{"c"}, Days: []string{"mon"}, At: "02:00", Window: "01:00-02:00", AtOnce: 1, Wait: "1m", StopOnFailure: new(bool)})
+	for _, row := range guidetest.Table(t, "schedule-file") {
+		for _, key := range strings.Split(row[0], " or ") {
+			if !strings.Contains(string(keys), `"`+key+`":`) {
+				t.Errorf("a schedule has no %s", key)
+			}
+		}
+	}
+}
+
+// The numbers in the guide's sentences are those that the server goes by.
+func TestGuideServerNumbers(t *testing.T) {
+	for _, n := range []struct{ section, says string }{
+		{"api", fmt.Sprintf("One token may ask for %.0f changes at once, and then %.0f a minute", anyChange.atOnce, anyChange.aMinute)},
+		{"api", fmt.Sprintf("On one agent it is %.0f runs and aborts at once, and then %.0f a minute", ofOneRun.atOnce, ofOneRun.aMinute)},
+		{"api", fmt.Sprintf("/activity %d runs and %d connections", feedOfOne, feedOfOne)},
+		{"api", fmt.Sprintf("/runs has at most %d runs in 24 hours", allRunsLimit/2)},
+		{"token", fmt.Sprintf("no token shorter than %d characters", shortToken)},
+		{"kept", fmt.Sprintf("at most %d MiB a day", dayBytes>>20)},
+		{"kept", fmt.Sprintf("at most %d of each agent", keptConfigs)},
+		{"kept", fmt.Sprintf("at most the last %d,%03d connections", keptOfAgent/1000, keptOfAgent%1000)},
+		{"facts", fmt.Sprintf("at most %d facts of an agent", maxAgentFacts)},
+		{"audit-log", map[int]string{10: "ten a minute are written"}[perMinute]},
+	} {
+		text := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, n.section))), " ")
+		if n.says == "" || !strings.Contains(text, n.says) {
+			t.Errorf("section %s doesn't say %q", n.section, n.says)
+		}
+	}
+}
+
+// The guide's table of the alerts has each of them, and the times after which they come.
+func TestGuideAlertTimes(t *testing.T) {
+	rules, err := os.ReadFile("../../monitoring/alerts.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	when := map[string]string{}
+	for _, row := range guidetest.Table(t, "alerts")[1:] {
+		when[row[0]] = row[1]
+	}
+	each := strings.Split(string(rules), "      - alert: ")[1:]
+	if len(each) != len(when) {
+		t.Errorf("there are %d alerts, and the table has %d", len(each), len(when))
+	}
+	for _, r := range each {
+		name, rule, _ := strings.Cut(r, "\n")
+		says, ok := when[name]
+		if !ok {
+			t.Errorf("the table doesn't have %s", name)
+		}
+		for _, x := range []struct{ in, says string }{{`> (\d+) \* 3600`, "%s hours"}, {`[<>] (\d+) \* 86400`, "%s days"}, {`\[(\d+)d:10m\]`, "%s days"}} {
+			if m := regexp.MustCompile(x.in).FindStringSubmatch(rule); m != nil && !strings.Contains(says, fmt.Sprintf(x.says, m[1])) {
+				t.Errorf("%s: %q isn't after %s", name, says, fmt.Sprintf(x.says, m[1]))
+			}
+		}
+		if m := regexp.MustCompile(`(?m)^        for: (\d{2}|5)m$`).FindStringSubmatch(rule); m != nil && !strings.Contains(rule, "86400") && !strings.Contains(rule, "10m])") && !strings.Contains(says, m[1]+" minutes") {
+			t.Errorf("%s: %q isn't after %s minutes", name, says, m[1])
+		}
+	}
+}
+
+// The guide's tables of the API have each of its requests, and no others.
+func TestGuideAPIRequests(t *testing.T) {
+	is := map[string]bool{}
+	for _, file := range []string{"api.go", "api_schedules.go"} {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(`mux\.HandleFunc\("([A-Z]+) /api/v1(/[^"]*)", s\.allow`).FindAllStringSubmatch(string(src), -1) {
+			is[m[1]+" "+strings.NewReplacer("{agent}", "A", "{name}", "S", "{job}", "JOB", "{run}", "RUN", "{key}", "KEY", "{n}", "N").Replace(m[2])] = true
+		}
+	}
+	section := guidetest.Section(t, "api")
+	for _, row := range regexp.MustCompile(`<tr><td>(<code>[A-Z]+ /.*?)</td>`).FindAllStringSubmatch(section, -1) {
+		var method, first string
+		for _, m := range regexp.MustCompile(`<code>(?:([A-Z]+) )?(/[^?<]*)[^<]*</code>`).FindAllStringSubmatch(row[1], -1) {
+			path := m[2]
+			if m[1] != "" {
+				method, first = m[1], path
+			}
+			at := method + " " + path
+			for up := first; !is[at] && strings.Contains(up, "/") && m[1] == ""; { // it takes the place of the end of the first
+				up = up[:strings.LastIndex(up, "/")]
+				at = method + " " + up + path
+			}
+			if _, ok := is[at]; !ok {
+				t.Errorf("the API has no %s %s, as in %s", method, path, row[1])
+			}
+			is[at] = false
+		}
+	}
+	for r, missing := range is {
+		if missing && !strings.HasPrefix(r, "POST /sign-") { // those are for the page and upkeepctl
+			t.Errorf("the guide doesn't have %s", r)
+		}
+	}
+}
