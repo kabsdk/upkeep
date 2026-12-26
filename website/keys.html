@@ -51,7 +51,7 @@
 <section class="chapter" id="machine-keys">
   <h2>Keys and the list of machines</h2>
 
-  <div class="sub" id="keys" data-find="reinstalled fingerprint rotate">
+  <div class="sub" id="keys" data-find="reinstalled fingerprint rotate ssh keys">
     <h3 id="certificates">When a key has to change</h3>
     <p>With its key, a machine proves who it is. The others know the key by its hash, the word that begins with <code>sha256//</code>. The machine's name with that hash is its <b>line</b>, which <code>sudo upkeep-agent key</code> and <code>sudo upkeep-server key</code> print. In these cases you have to do something:</p>
 <div class="tw wrap"><table>
@@ -100,10 +100,15 @@ app01$ sudo upkeep-agent key --new</code></pre>
       <li>Restart the agents of those members, because until then they accept only the old key. Then start this one.</li>
       <li>If you began with a quarantine, compare the hashes and end it, as under <a href="break-in.html#machine-broken-into">Somebody has broken into a machine</a>.</li>
     </ol>
+    <p><b>If <code>key --new</code> says that another member has the lease,</b> or may have it, look on that member with <code>sudo upkeep-agent lease</code>. If it has the lease, wait. If it does not, this machine has not heard that the lease is over, because the server passes nothing on to a quarantined machine. Then start the agent, tell it that, stop it again, and make the key:</p>
+<pre><code>app01$ sudo systemctl start upkeep-agent
+app01$ sudo upkeep-agent lease forget app02.infra.example.com
+app01$ sudo systemctl stop upkeep-agent
+app01$ sudo upkeep-agent key --new</code></pre>
     <p class="warn">If somebody else may have read the old key, <a href="break-in.html#machine-broken-into">quarantine the machine</a> before you begin. The server then refuses that key for good. If somebody may still get into the machine, rebuild it first, or they have the new key too.</p>
   </div>
 
-  <div class="sub" id="rename">
+  <div class="sub" id="rename" data-find="hostname changed new name">
     <h3>Renaming a machine</h3>
     <p>Do this while no job runs on it and, in a group, <a href="groups.html#group-changes">no member has the lease</a>:</p>
     <ol>
@@ -116,7 +121,7 @@ app01$ sudo upkeep-agent key --new</code></pre>
     <p>The web interface does not show the runs under the old name any more.</p>
   </div>
 
-  <div class="sub" id="copied">
+  <div class="sub" id="copied" data-find="clone a vm cloned template image duplicate">
     <h3>Copying a machine</h3>
     <p>Make a copy or a template before you set Upkeep up in it. If a copy has a key already, start it without a network, or it poses as the first machine. Then:</p>
     <ol>

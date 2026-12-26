@@ -12,14 +12,15 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Manrope,system
 a{color:inherit;text-decoration-color:var(--bd);text-underline-offset:3px}
 a:hover{text-decoration-color:currentColor}
 a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:2px}
+.skip{position:absolute;left:16px;top:-60px;z-index:9;background:var(--bg);color:var(--ink);padding:8px 12px;border-radius:0 0 6px 6px}.skip:focus{top:0}
 .top{background:var(--hd);color:#fff;padding:0 max(16px,env(safe-area-inset-left,0px))}
-.top div{max-width:1232px;margin:0 auto;display:flex;align-items:center;gap:18px;min-height:56px;flex-wrap:wrap}
+.top div{max-width:1172px;margin:0 auto;display:flex;align-items:center;gap:18px;min-height:56px;flex-wrap:wrap}
 .brand{font-size:23px;font-weight:800;text-decoration:none;color:#fff;display:flex;align-items:center;gap:10px}
 .brand i{display:inline-block;width:10px;height:22px;background:var(--y);border-radius:2px}
-.top nav{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
+.top nav{display:flex;gap:4px;flex-wrap:wrap;margin:0 -10px 0 auto}
 .top nav a{color:#b9c3cc;text-decoration:none;font-weight:700;padding:8px 10px;border-radius:6px}
 .top nav a:hover{color:#fff;background:#1d252d}
-.layout{max-width:1232px;margin:0 auto;padding:32px max(16px,env(safe-area-inset-left,0px)) 64px;display:grid;grid-template-columns:minmax(0,1fr);gap:40px}
+.layout{max-width:1204px;margin:0 auto;padding:32px max(16px,env(safe-area-inset-left,0px)) 64px;display:grid;grid-template-columns:minmax(0,1fr);gap:40px}
 main{display:grid;gap:16px;min-width:0;max-width:860px}
 main>.chapter,main>footer{margin-top:40px}
 main>h1+.chapter{margin-top:8px}
@@ -89,6 +90,7 @@ aside.toc summary{display:none}
 .search input:focus{outline:2px solid var(--info);outline-offset:0;border-color:var(--info)}
 .search kbd{position:absolute;right:9px;top:9px;font:700 12px/20px var(--mono);color:var(--sl);border:1px solid var(--bd);border-radius:4px;width:20px;text-align:center}
 .search input:focus~kbd{display:none}
+@media (hover:none){.search kbd{display:none}}
 .found{position:absolute;top:46px;left:0;z-index:5;width:min(660px,calc(100vw - 32px));background:var(--bg);border:1px solid var(--bd);border-radius:10px;box-shadow:0 18px 50px #0005;overflow:hidden;font-variant-ligatures:none}
 .found[hidden]{display:none}
 .found p{margin:0;padding:9px 14px;font-size:13px;color:var(--sl);border-bottom:1px solid var(--ln);max-width:none}
@@ -123,4 +125,4 @@ aside.toc .found a:is(:hover,[aria-selected=true]){background:var(--pn);text-dec
 }
 footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top:16px}
 main>h1:not(:first-child){margin-top:64px}
-@media print{.top nav,aside.toc,.next{display:none}.layout{display:block}pre{white-space:pre-wrap;overflow-wrap:anywhere}.tw{overflow:visible}}
+@media print{.swipe,.skip,.top nav,aside.toc,.next{display:none}.layout{display:block}pre{white-space:pre-wrap;overflow-wrap:anywhere}.tw{overflow:visible}}

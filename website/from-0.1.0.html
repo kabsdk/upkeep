@@ -71,14 +71,14 @@
       <li><b><code>upkeep-connect</code> is in <code>/usr/libexec/upkeep-agent/</code>,</b> and no longer in <code>/usr/bin</code>. With the old path in a unit, a drop-in or a script of your own, the agent is not connected afterwards. So delete your copy of the unit before the upgrade, or change its path right after it.</li>
       <li><b>Prometheus gets the metrics from each agent and from the server,</b> and no longer from node_exporter.
         <ul>
-          <li>Before the upgrade, take <code>metrics</code> out of each <code>agent.yaml</code> and restart the agent, which removes its old file. If you upgrade first, delete the file yourself, or node_exporter gives Prometheus its old values for ever.</li>
+          <li>Before the upgrade, each agent has to remove its old file, as in step 1 below. Otherwise node_exporter gives Prometheus the old values for ever.</li>
           <li>After it, set up <a href="alerts.html#metrics">the new metrics and alerts</a>, and take <code>/run/upkeep-server</code> out of the settings of node_exporter. Until then no alert tells you of a blocked machine.</li>
         </ul></li>
     </ul>
     <p><b>Then do this:</b></p>
     <ol>
-      <li><a href="alerts.html#backup">Back up the database</a>, and pause the schedules. Wait until no job runs, and <code>sudo upkeep lease</code> says on no machine that it has the lease.</li>
-      <li>Take <code>agents</code> and <code>tls</code>, but not <code>people.tls</code>, out of <code>server.yaml</code>, and <code>tls</code>, <code>undo</code> and <code>metrics</code> out of each <code>agent.yaml</code>. The new programs do not start with them. Do not restart anything yet.</li>
+      <li><a href="alerts.html#backup">Back up the database</a>, and pause the schedules. Wait until no job runs, and <code>sudo upkeep lease</code> says on no machine that it has the lease. Then take <code>metrics</code> out of each <code>agent.yaml</code> that has it, and restart that agent. It removes its old file. If you have upgraded already, delete the file yourself.</li>
+      <li>Take <code>agents</code> and <code>tls</code>, but not <code>people.tls</code>, out of <code>server.yaml</code>, and <code>tls</code> and <code>undo</code> out of each <code>agent.yaml</code>. The new programs do not start with them. Do not restart anything yet.</li>
       <li>Install the new packages everywhere, on the server's machine <code>upkeepctl</code> with <code>upkeep-server</code>. Then <code>check-config</code> names what is still wrong. Until step 4 the server does not start.</li>
       <li>Give every machine <a href="running.html#three-steps">its key and the list</a>, and restart the server and the agents.</li>
       <li>An agent that was quarantined under 0.1.0 still is. To end that, give it another key with <code>sudo upkeep-agent key --new</code>, once the server has started. Or end the quarantine with <a href="break-in.html#after-a-quarantine"><code>--same-key</code></a>, if nobody else can have its key.</li>

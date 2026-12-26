@@ -50,3 +50,8 @@ func TestGuideDefaults(t *testing.T) {
 		t.Errorf("a step's timeout is %s if it is not given", defaultStepTimeout)
 	}
 }
+
+func TestGuideMaxOutput(t *testing.T) {
+	says := fmt.Sprintf("only the first %d MB of a run's output", defaultMaxOutput>>20)
+	guidetest.Says(t, "page-runs", "The Upkeep server gets "+says)
+}

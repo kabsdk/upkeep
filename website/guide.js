@@ -15,7 +15,7 @@ const PLACES = {
   "using.html": "find-by-fact first-upkeepctl last-change page page-agents page-others page-runs root-on-the-server upkeepctl using " +
     "using-commands",
   "running.html": "agent apply-server by-program install move-server need older packages removing retire running server server-agent " +
-    "three-steps upgrades versions",
+    "three-steps upgrades versions whole-backup",
   "access.html": "access audit-log browser-certificate first-token leaves port-443 roles safe second-factor security sign-in token waysin",
   "alerts.html": "backup history journal keep-journal kept metrics no-success watching",
   "keys.html": "certificates changing-keys copied keys machine-keys machines pem rename replace-ca revoke server-crl spare-key",
@@ -113,13 +113,13 @@ async function sections() {
   }).filter((s) => s.pieces.length)));
 }
 // stem takes a word's ending off, so that "rename" finds "renaming", and "jobs" finds "job".
-const stem = (w) => w.replace(/(?<=\p{L}{5})(?:ing|ed|es|e)$|(?<=\p{L}{2}[^\Wius])s$/u, "");
+const stem = (w) => w.replace(/(?<=\p{L}{3})(?:ing|ed|es|e)$|(?<=\p{L}{2}[^\Wius])s$/u, "");
 // find gives the sections that have at least half of what was typed, the best first. A word counts where it begins one, and in the
 // middle of one only if nothing else has it. One that few sections have weighs more, one that no section has weighs nothing, and one
 // such as "how" counts only where nothing else was typed.
 const SMALL = /^(an?|and|are|be|by|can|do|does|for|happens?|how|i|if|in|is|it|my|of|on|or|the|to|what|when|where|which|who|why|with)$/;
 function find(all, q) {
-  const typed = q.toLowerCase().split(/\s+/).filter(Boolean), large = typed.filter((w) => !SMALL.test(w)), escape = (w) => w.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"), start = "(?<![\\p{L}\\p{N}])";
+  const typed = q.toLowerCase().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean), large = typed.filter((w) => !SMALL.test(w)), escape = (w) => w.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"), start = "(?<![\\p{L}\\p{N}])";
   const texts = all.map((s) => [s.name, s.title, s.also, ...s.pieces].join("\n")), words = [];
   for (const w of new Set(large.length ? large : typed)) for (const as of [start + escape(stem(w)), escape(stem(w))]) {
     const r = new RegExp(as, "iu"), n = texts.filter((t) => r.test(t)).length;
@@ -129,7 +129,7 @@ function find(all, q) {
   }
   if (!words.length) return [];
   const sum = words.reduce((n, w) => n + w.rare, 0), has = (t) => words.reduce((n, w) => n + (w.r.test(t) ? w.rare : 0), 0) / sum;
-  const any = new RegExp("(?:" + words.map((w) => w.as).join("|") + ")[\\p{L}\\p{N}]*", "giu"), whole = typed.map(escape).join("\\s+"), phrase = new RegExp(start + whole, "iu"), term = new RegExp("^" + whole + "[^–]* – ", "iu");
+  const any = new RegExp("(?:" + words.map((w) => w.as).join("|") + ")[\\p{L}\\p{N}]*", "giu"), whole = typed.map(escape).join("[^\\p{L}\\p{N}]+"), phrase = new RegExp(start + whole, "iu"), term = new RegExp("^" + whole + "[^–]* – ", "iu");
   return all.flatMap((s, n) => {
     const text = has(texts[n]);
     if (text < 0.5) return [];
@@ -146,8 +146,8 @@ function lit(text, any) {
   return [from ? "… " : "", ...out, text.slice(last)];
 }
 
-const box = make("input", { type: "search", id: "find", placeholder: "Search the guide", "aria-label": "Search the guide", autocomplete: "off", spellcheck: "false", role: "combobox", "aria-expanded": "false", "aria-controls": "found" });
-const found = make("div", { id: "found", role: "listbox", "aria-label": "Found" }), says = make("p", { role: "status" }), panel = make("div", { class: "found", hidden: "" }, says, found);
+const box = make("input", { type: "search", id: "find", placeholder: "Search the guide", "aria-label": "Search the guide", maxlength: 100, autocomplete: "off", spellcheck: "false", role: "combobox", "aria-expanded": "false", "aria-controls": "found" });
+const found = make("div", { id: "found", role: "listbox", "aria-label": "Found", tabindex: "-1" }), says = make("p", { role: "status" }), panel = make("div", { class: "found", hidden: "" }, says, found);
 let chosen = -1;
 function choose(n) {
   const L = [...found.children];
@@ -162,7 +162,11 @@ function show(is) {
 }
 async function look() {
   const q = box.value.trim();
-  if (!q) return show(false);
+  if (!q) {
+    found.replaceChildren(); // or Enter would open what was found before
+    choose(-1);
+    return show(false);
+  }
   let L;
   try {
     L = find(await sections(), q);
@@ -189,7 +193,6 @@ box.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 found.addEventListener("click", (e) => { if (e.target.closest("a") && !e.ctrlKey && !e.metaKey && !e.shiftKey) { show(false); box.blur(); } });
-document.addEventListener("pointerdown", (e) => { if (!search.contains(e.target)) show(false); });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || e.target.closest("input, textarea")) return;
   e.preventDefault();
@@ -197,9 +200,15 @@ document.addEventListener("keydown", (e) => {
   box.select();
 });
 const search = make("div", { class: "search", role: "search" }, box, make("kbd", { "aria-hidden": "true" }, "/"), panel);
+search.addEventListener("focusout", (e) => { if (!search.contains(e.relatedTarget)) show(false); });
 toc.prepend(search);
 
 // ---------- the pages ----------
+
+// The contents have some fifty links before the text, for somebody who has only the keyboard.
+const main = document.querySelector("main");
+main.id ||= "text";
+document.body.prepend(make("a", { class: "skip", href: "#" + main.id }, "To the text"));
 
 // all.html has every page in one, to print.
 async function joinAll() {
@@ -208,15 +217,15 @@ async function joinAll() {
   try {
     const pages = await guide(), files = pages.map((p) => p.file);
     await sections(); // before the text leaves the pages
-    const text = pages.flatMap(({ file, main, list }, n) => {
+    for (const { file, main } of pages) main.querySelector("h1").id ||= file;
+    const text = pages.flatMap(({ main, list }, n) => {
       const title = main.querySelector("h1");
-      title.id ||= file;
       links[n].setAttribute("href", "#" + title.id);
       links[n].after(list);
       main.querySelector("footer").remove();
       for (const a of main.querySelectorAll("a[href]")) {
         const [page, id] = a.getAttribute("href").split("#");
-        if (id && (page === "" || files.includes(page))) a.setAttribute("href", "#" + id);
+        if (page === "" || files.includes(page)) a.setAttribute("href", "#" + (id || pages[files.indexOf(page)].main.querySelector("h1").id));
       }
       return [...main.childNodes];
     });

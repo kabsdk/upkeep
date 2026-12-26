@@ -422,7 +422,7 @@ func TestGuideEndsEarly(t *testing.T) {
 		within = "From the first step with the lease to the last, the machine may be half changed. If a step fails, the agent is blocked."
 		busy   = "Until its first step with the lease has begun, a run ends as Deferred if another member has the lease or does not answer."
 		stops  = "That stops the step at once, and the run ends as Aborted, which is no failure. It works until the first step with the lease has begun."
-		late   = "After that the abort is refused, and so it always is in a run that goes on after a block."
+		late   = "After that the abort is refused. A run that goes on after a block refuses it from the start."
 		code11 = "the run ends: Nothing to do"
 		code12 = "the run ends: Deferred"
 	)
@@ -872,7 +872,7 @@ func TestGuideResumesAlone(t *testing.T) {
 
 // Which runs a person can abort once a step with the lease could have begun, as the guide says it.
 func TestGuideAborts(t *testing.T) {
-	guidetest.Says(t, "early", "In a job without the lease, such as a backup, it works in every step.", "and so it always is in a run that goes on after a block.")
+	guidetest.Says(t, "early", "In a job without the lease, such as a backup, it works in every step.", "A run that goes on after a block refuses it from the start.")
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cfg = parsed(t, "app01.infra.example.com", "", "  backup: {steps: [{name: dump, run: [/dump]}, {name: copy, run: [/copy]}]}\n"+exampleJob(t))
@@ -1304,7 +1304,7 @@ func TestGuideAfterABoot(t *testing.T) {
 // The limits in the guide's sentences on a run are those of the code.
 func TestGuideRunLimits(t *testing.T) {
 	for _, n := range []struct{ section, says string }{
-		{"early", fmt.Sprintf("the run stood still for more than %.0f minutes", maxHeldUp.Minutes())},
+		{"early", fmt.Sprintf("a run of a job with the lease stood still for more than %.0f minutes", maxHeldUp.Minutes())},
 		{"facts", "A key matches " + strings.Trim(factKey.String(), "^$") + ","},
 		{"facts", fmt.Sprintf("at most %d bytes. A run reports at most %d facts,", maxFactValue, maxFacts)},
 	} {

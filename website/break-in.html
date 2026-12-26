@@ -94,7 +94,7 @@ app01$ sudo upkeep-agent lease release</code></pre></li>
     <h3>Somebody has broken into the Upkeep server</h3>
     <ol>
       <li><b>Turn the Upkeep server's machine off,</b> or cut its network. Runs that have started finish, and nothing new starts.</li>
-      <li><b>Rebuild it,</b> and install the packages. <b>Do not start the server before step 6,</b> whatever a command prints. Write <code>server.yaml</code>, or take a copy from before the break-in, without its <a href="access.html#token"><code>tokens</code></a>, which the intruder has seen. Then make another key:
+      <li><b>Rebuild it,</b> and install the packages. <b>Do not start the server before step 6,</b> whatever a command prints. Write <code>server.yaml</code>, or take a copy from before the break-in, without its <a href="access.html#token"><code>tokens</code></a>, which the intruder has seen. If the server listens on port 443, <a href="access.html#port-443">give it that right</a> again. Then make another key:
 <pre><code>upkeep01$ sudo upkeep-server key</code></pre>
         Never use the old key's file or its copy. If you have <a href="keys.html#spare-key">a spare key</a> that was never on this machine, put that one there instead, without the restart.</li>
       <li><b>Put the new line on every agent's machine,</b> in one go. The server's <code>key</code> has printed the hash:

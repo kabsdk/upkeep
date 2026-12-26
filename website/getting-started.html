@@ -85,7 +85,7 @@ app01$ sudo dnf install ./upkeep-agent-*.rpm</code></pre>
 version: 1
 name: upkeep01.infra.example.com
 EOF</code></pre>
-    <p id="first-server"><b>Make its key.</b> With this key the server proves to the agents that it is the right one:</p>
+    <p id="first-server"><b>Make its key.</b> With this key the server proves to the agents that it is the right one. The command prints the server's <b>line</b>, which has its name and the hash of its key:</p>
 <pre><code>upkeep01$ sudo upkeep-server key
 /etc/upkeep/server.key is made, for upkeep01.infra.example.com.
 server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=
@@ -95,7 +95,7 @@ Each agent needs this line. On its machine:
 warning: /etc/upkeep/machines has no agent whose line counts, so none can connect. An agent's machine prints the command that adds it here when it registers, and later with sudo upkeep-agent key
 Then here:
   sudo upkeep-server check-config &amp;&amp; sudo systemctl enable --now upkeep-server</code></pre>
-    <p>The second row is the server's <b>line</b>: its name, and the hash of its key. The hash is not secret, and every agent recognises the server by it.</p>
+    <p>The hash is not secret. Every agent recognises the server by it.</p>
     <p>Keep the command <code>sudo upkeep-agent register …</code> for <a href="#first-agent">step 5</a>. The warning is right, as the server does not know an agent yet.</p>
     <p><b>Start the server,</b> with the last command that was printed. It checks the config, and then starts the service, now and after each boot:</p>
 <pre><code>upkeep01$ sudo upkeep-server check-config &amp;&amp; sudo systemctl enable --now upkeep-server
@@ -204,7 +204,7 @@ http://localhost/ answers with 200</code></pre>
     <p>For a website of your own, choose an address that answers only if everything behind the website works, such as its database. The address has to lead to this machine itself, because otherwise another machine could answer in its place. Everybody who can sign in to the web interface sees the address too, so put no password in it.</p>
   </div>
 
-  <div class="sub" id="example-patch">
+  <div class="sub" id="example-patch" data-find="security updates only">
     <h3>2. The scripts that patch</h3>
     <p>Both use <code>dnf</code>, and the package <code>dnf-plugins-core</code>, which knows whether the machine needs a reboot. The first one only downloads the package updates:</p>
 <pre><code>app01$ sudo dnf install dnf-plugins-core
@@ -235,6 +235,7 @@ dnf needs-restarting --reboothint || rc=$?
 [ "$rc" = 1 ] &amp;&amp; exit 10
 exit "$rc"
 EOF</code></pre>
+    <p>For security fixes alone, add <code>--security</code> to the three commands <code>dnf … upgrade</code> and <code>dnf … check-update</code>.</p>
     <p>With its exit code a script tells the agent what comes next. These two use four:</p>
 <div class="tw"><table>
       <tr><th>Exit code</th><th>What it says</th><th>What the agent does</th></tr>
@@ -445,7 +446,7 @@ upkeep01$ sudo upkeepctl schedule runs app-nightly          <span class="c"># ab
 
   <div class="sub" id="first-next" data-find="checklist">
     <h3>What comes next</h3>
-    <p><b>See a failure before the first real one.</b> <a href="trouble.html#recover">From a failure back to normal</a> goes through a night in which <code>app01</code> fails its post-check, with every command of the morning after. In <a href="demo/">the demo</a> you can break a machine yourself, with <b>Break something</b>, and see what Upkeep does.</p>
+    <p><b>See a failure before the first real one.</b> <a href="trouble.html#recover">When an agent is blocked</a> goes through a night in which <code>app01</code> fails its post-check, with every command of the morning after. In <a href="demo/">the demo</a> you can break a machine yourself, with <b>Break something</b>, and see what Upkeep does.</p>
     <p>Then do two things on the Upkeep server's machine:</p>
     <ul>
       <li><b>Keep a copy of the server's key.</b> <code>sudo cat /etc/upkeep/server.key</code> prints it. Put the text where you keep your passwords, and nowhere else: whoever has it can pose as your server.</li>

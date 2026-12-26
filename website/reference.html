@@ -153,7 +153,7 @@
       <tr><td><code>upkeep-agent run JOB</code></td><td>Starts a job, and shows its output until it ends. With <code>--ignore-reboot-limit</code>, this run may reboot the machine whatever the reboot limit says</td></tr>
       <tr><td><code>upkeep-agent watch</code></td><td>Shows the job that is running, from any terminal, with what it did before</td></tr>
       <tr><td><code>upkeep-agent abort</code></td><td>Stops that job, if its first step with the lease <a href="jobs.html#abort">has not begun</a></td></tr>
-      <tr><td><code>upkeep-agent resume</code></td><td>Goes on with the job that has blocked the agent: runs the step that failed again, and then every step after it. See <a href="trouble.html#recover">From a failure back to normal</a>. With <code>--from-step STEP</code>, the run begins at the step that you name. <code>--ignore-reboot-limit</code> is as for <code>run</code></td></tr>
+      <tr><td><code>upkeep-agent resume</code></td><td>Goes on with the job that has blocked the agent: runs the step that failed again, and then every step after it. See <a href="trouble.html#recover">When an agent is blocked</a>. With <code>--from-step STEP</code>, the run begins at the step that you name. <code>--ignore-reboot-limit</code> is as for <code>run</code></td></tr>
       <tr><td><code>upkeep-agent status</code></td><td>What is running and, if it waits, for what. Whether the agent is blocked and why, whether it is connected to the Upkeep server, whether the machine still needs a reboot, and how each job ended last</td></tr>
       <tr><td><code>upkeep-agent lease</code></td><td>Whether this machine has its <a href="groups.html#lease-rules">group's lease</a>, since when and for what, and which other member may have it</td></tr>
       <tr><td><code>upkeep-agent lease take</code>, <code>release</code></td><td>Takes the lease before you <a href="groups.html#by-hand">work on the machine by hand</a>, and gives it back afterwards</td></tr>
@@ -268,7 +268,7 @@
 <section class="chapter" id="the-api">
   <h2>The API</h2>
 
-  <div class="sub" id="api" data-find="REST automation webhook rate limit">
+  <div class="sub" id="api" data-find="REST automation webhook rate limit json curl">
     <h3>Requests</h3>
     <p>The web interface and <code>upkeepctl</code> use the same API, and so can a script of yours. It is JSON over HTTPS, on the people port, 9443, under <code>/api/v1</code>. You need an <a href="access.html#token">API token</a>. Everything that changes something also needs a <code>reason</code>, one line of text of at most 1024 bytes:</p>
 <pre><code>$ auth() { printf 'Authorization: Bearer %s\n' "$(cat ~/.config/upkeep/token)"; }

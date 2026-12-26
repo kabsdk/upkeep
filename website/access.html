@@ -53,7 +53,7 @@
 
   <div class="sub" id="roles" data-find="permissions rights RBAC authorization read only access user colleague look">
     <h3>Who may do what</h3>
-    <p>Everybody who <a href="#sign-in">signs in</a> has one of three roles, and so has each <a href="#token">API token</a>. A viewer is read-only:</p>
+    <p>Everybody who <a href="#sign-in">signs in</a> has one of three roles, and so has each <a href="#token">API token</a>. A role counts for all machines, and not for some of them. A viewer is read-only:</p>
 <div class="tw keep"><table>
       <tr><th></th><th>Viewer</th><th>Operator</th><th>Admin</th></tr>
       <tr><td>See everything, with every config and all output</td><td>yes</td><td>yes</td><td>yes</td></tr>
@@ -64,7 +64,7 @@
     <p>Nobody can resume a blocked agent in the web interface. That takes root on its machine, as somebody has to look at the machine first.</p>
   </div>
 
-  <div class="sub" id="sign-in" data-find="login LDAP SSO password account">
+  <div class="sub" id="sign-in" data-find="login log in cannot sign in LDAP SSO password account keycloak authelia">
     <h3>Sign-in to the web interface</h3>
     <p>Until you have set up sign-in, nobody can use the web interface. People sign in at an OIDC provider that you have already, such as Authelia or Keycloak. The web interface is then at an address such as <code>https://upkeep.example.com:9443/</code>. To have it without a number, leave <code>:9443</code> out of every address here, and do what <a href="#port-443">port 443</a> says before step 6.</p>
     <p><b>1. At the provider,</b> register a client for Upkeep, with a secret and these two:</p>
@@ -102,7 +102,7 @@ upkeep01$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
     <p class="warn">Everybody who can sign in sees <a href="using.html#page-agents">each agent's config</a>, <a href="alerts.html#kept">the output of every run</a> and every fact. So keep secrets out of all three.</p>
   </div>
 
-  <div class="sub" id="browser-certificate" data-find="SSL ACME renewed expired">
+  <div class="sub" id="browser-certificate" data-find="SSL ACME lets encrypt renewed expired">
     <h3>A certificate for browsers</h3>
     <p>By itself, the Upkeep server shows a certificate that it has made, which browsers refuse. So give the web interface a certificate from your organisation's web CA, for the web interface's own name:</p>
     <ol>
@@ -138,7 +138,7 @@ upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc
     <p><b>The provider's ID token has to say that there was a second factor:</b> with <code>mfa</code> in <code>amr</code>, or with the value that you set for <code>acr</code>, which the Upkeep server also asks for.</p>
   </div>
 
-  <div class="sub" id="token" data-find="automation service revoke CI">
+  <div class="sub" id="token" data-find="automation service revoke CI forgot">
     <h3>API tokens</h3>
     <p id="first-token">A token is for a script, or for you if there is no sign-in provider. It has a name, one of <a href="#roles">the three roles</a>, and a day on which it ends. For a script that only reads, take <code>viewer</code>.</p>
     <p><b>1. Make it,</b> where it is to be used:</p>
@@ -213,7 +213,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     proxy_buffering off;
 }</code></pre>
         Another proxy needs the same: the file as the only CA, and the server's name to check. In HAProxy that is <code>verify required</code> with <code>ca-file</code>, <code>verifyhost</code> and <code>sni</code>, in Traefik <code>rootCAs</code> and <code>serverName</code> of a <code>serversTransport</code>. The server speaks only TLS 1.3. The proxy has to pass output on as it comes, or <code>upkeepctl</code> gives up on a run after a minute.</li>
-      <li>With SELinux, nginx may connect to the server only after <code>sudo setsebool -P httpd_can_network_connect on</code>.</li>
+      <li>With SELinux, nginx may connect to the server only after <code>sudo setsebool -P httpd_can_network_connect on</code>. That lets it connect to every port of every machine.</li>
     </ol>
     <p>With a proxy, <code>upkeepctl</code> checks the proxy's certificate, <a href="#browser-certificate">as with <code>people.tls</code></a>, and the server's log has the proxy's address in the place of the browser's. After <a href="keys.html#replace-ca">another key for the server</a>, write the file again, and reload nginx.</p>
   </div>
@@ -255,7 +255,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     <p>Somebody who steals an agent's key can pose as that agent, but cannot use the API or pose as the server.</p>
   </div>
 
-  <div class="sub" id="audit-log" data-find="history accountability compliance syslog who started a job reason">
+  <div class="sub" id="audit-log" data-find="history accountability compliance syslog who started a job who changed the schedule reason">
     <h3>The audit log</h3>
     <p>The Upkeep server's journal is the audit log: who asked for what, and why. To see it, run <code>sudo journalctl -u upkeep-server</code> on its machine. <a href="alerts.html#keep-journal">Keep the journal on disk</a>, or a reboot may empty it. Send it to another machine too, so that it is not lost with this one. When the journal is full, its oldest lines are deleted. <code>SystemMaxUse=</code> in <code>journald.conf</code> gives it more room.</p>
     <p>These names are in the log and in <em>Activity</em>:</p>

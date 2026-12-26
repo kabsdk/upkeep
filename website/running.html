@@ -51,7 +51,7 @@
 <section class="chapter" id="running">
   <h2>Installing</h2>
 
-  <div class="sub" id="need" data-find="ports open firewall requirements prerequisites">
+  <div class="sub" id="need" data-find="ports open firewall requirements prerequisites disk space size memory how big rocky">
     <h3>What you need</h3>
     <ul>
       <li><b>Linux with systemd 240 or later</b> and the D-Bus system bus, on every machine. Upkeep is tested on AlmaLinux 9 and 10, Ubuntu 24.04 and Debian 13. RHEL should work too, but nobody has tried it. SELinux can stay in enforcing mode.</li>
@@ -60,7 +60,7 @@
       <li><b>Clocks that are right,</b> because schedules, tokens and the sign-in depend on them.</li>
       <li><b>An OIDC provider,</b> such as Authelia or Keycloak, if people are to use the web interface. Without one there are <code>upkeepctl</code> and the API, with tokens.</li>
     </ul>
-    <p>These ports have to be open:</p>
+    <p>If there is a firewall between them, it has to let these through:</p>
 <div class="tw"><table>
       <tr><th>From</th><th>To</th><th>TCP port</th></tr>
       <tr><td>Every agent</td><td>The Upkeep server</td><td>8443</td></tr>
@@ -71,7 +71,7 @@
     </table></div>
   </div>
 
-  <div class="sub" id="packages">
+  <div class="sub" id="packages" data-find="arm arm64 aarch64 raspberry pi signature signed download">
     <h3>The packages</h3>
 <div class="tw"><table>
       <tr><th>Package</th><th>Where</th><th>What</th></tr>
@@ -89,7 +89,7 @@ upkeepctl-0.2.0-1.x86_64.rpm: OK</code></pre>
     <p>To see which release a machine has, run <code>upkeep-agent version</code>, <code>upkeep-server version</code> or <code>upkeepctl version</code>.</p>
   </div>
 
-  <div class="sub" id="install">
+  <div class="sub" id="install" data-find="add a machine add a server new machine new server">
     <h3>Installing an agent</h3>
     <p>This adds a machine, as <a href="getting-started.html#second-machine">Getting started</a> does with <code>app02</code>. For many of them, see <a href="#three-steps">Many machines at once</a>.</p>
     <ol>
@@ -102,7 +102,7 @@ app02$ sudo upkeep-agent register --server upkeep01.infra.example.com sha256//On
     <p>How to change a config later is under <a href="jobs.html#apply">Changing the agent's config</a>.</p>
   </div>
 
-  <div class="sub" id="three-steps">
+  <div class="sub" id="three-steps" data-find="sudo without password passwordless">
     <h3>Many machines at once</h3>
     <p>First install the package and write the config on each machine, with whatever you use for that. Then collect the lines of all machines, and give every machine the same list. Do it from a computer that reaches all of them with <code>ssh</code>, as a user whose <code>sudo</code> asks for no password:</p>
 <pre><code>$ server=upkeep01.infra.example.com agents=(app01.infra.example.com app02.infra.example.com)
@@ -187,16 +187,22 @@ $ for name in "${agents[@]}"; do ssh $name sudo upkeep-agent add &lt;machines; d
     <p>For 0.1.0 there is <a href="from-0.1.0.html#back-to-0-1-0">more to do</a>.</p>
   </div>
 
-  <div class="sub" id="move-server" data-find="migrate dead lost disk broken">
+  <div class="sub" id="move-server" data-find="migrate dead lost disk broken new ip address">
     <h3>Moving the server</h3>
     <ol>
-      <li><b>On the old machine,</b> run <code>sudo systemctl disable --now upkeep-server</code>, so that it does not start again at the next boot. Then <a href="alerts.html#backup">back it up</a>. If that machine is broken, use your copies. If you have only a backup of the whole machine, take the files from there: the database in it may be broken, and <code>restore</code> refuses it then.</li>
+      <li><b>On the old machine,</b> run <code>sudo systemctl disable --now upkeep-server</code>, so that it does not start again at the next boot. Then <a href="alerts.html#backup">back it up</a>. If that machine is broken, use your copies. If you have only <a href="#whole-backup">a backup of the whole machine</a>, take the files from there.</li>
       <li><b>Look at the copy of <code>machines</code>,</b> and put its lines right. An older one lets in machines that you have taken out since, and keys that you have replaced.</li>
-      <li><b>On the new machine,</b> install the packages. Put <code>machines</code>, <code>server.key</code>, <code>server.yaml</code>, the files that this one names and the client secrets in <code>/etc/upkeep</code>. Each key and each secret has to belong to the user <code>upkeep-server</code>, with the mode 0600.</li>
+      <li><b>On the new machine,</b> install the packages. Put <code>machines</code>, <code>server.key</code>, <code>server.yaml</code>, the files that this one names and the client secrets in <code>/etc/upkeep</code>, and the copy of the database in a directory that only root can write, such as <code>/root</code>. Each key and each secret has to belong to the user <code>upkeep-server</code>, with the mode 0600: these are <a href="keys.html#spare-key">the commands for it</a>. Also copy what you have changed at the service, such as <a href="access.html#port-443"><code>port.conf</code></a>: it is in <code>/etc/systemd/system/upkeep-server.service.d</code>. Then run <code>sudo systemctl daemon-reload</code>, and <code>sudo upkeep-server check-config</code>.</li>
       <li><b><a href="trouble.html#restore">Put the database back</a></b> there, and start the Upkeep server with <code>sudo systemctl enable --now upkeep-server</code>. Do not resume the schedules yet.</li>
       <li><b>Point the server's name</b> at the new machine. The agents connect by themselves. Then look at each schedule, and resume it.</li>
       <li><b>Once every agent is back,</b> clear the old machine, which still has the server's key and secrets. Delete <code>server.key</code>, <code>server.yaml</code>, the files that this one names, <code>sign-in.secret</code> and <code>second-factor.secret</code> from <code>/etc/upkeep</code>. The other files there belong to the machine's agent. Also delete <code>/var/lib/upkeep-server</code> and the copy of the database, such as <code>/var/backups/upkeep.db</code>.</li>
     </ol>
+    <p id="whole-backup"><b>In a backup of the whole machine,</b> the database is two files, and the last changes are only in the second one. With <code>upkeep.db</code> alone, the server would not know who was quarantined last. Put both on the new machine, make one copy of them, and use that in step 4:</p>
+<pre><code>upkeep01$ sudo install -d -o upkeep-server -g upkeep-server -m 0700 /var/lib/upkeep-server
+upkeep01$ sudo install -o upkeep-server -g upkeep-server -m 0600 upkeep.db upkeep.db-wal /var/lib/upkeep-server/
+upkeep01$ sudo upkeep-server backup /root/upkeep.db</code></pre>
+    <p>If the backup has no <code>upkeep.db-wal</code>, the server was stopped then, and <code>upkeep.db</code> has everything.</p>
+    <p><b>If only the server's address changes,</b> change its name in DNS. The agents look it up each time that they connect.</p>
   </div>
 
   <div class="sub" id="retire" data-find="decommission dead gone burned retire unregister remove agent">

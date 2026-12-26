@@ -64,7 +64,7 @@ ListenStream=
 ListenStream=9138
 IPAddressDeny=any
 IPAddressAllow=localhost 192.0.2.30</code></pre>
-        Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's is <code>upkeep-server-metrics.socket</code>, with 9139. If the socket does not start, another program has the port. Then take another number, here and in Prometheus's targets.</li>
+        Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's is <code>upkeep-server-metrics.socket</code>, with 9139. If the socket does not start, <code>sudo systemctl status upkeep-metrics.socket</code> says why. If another program has the port, take another number, here and in Prometheus's targets.</li>
       <li><b>Open the ports to your Prometheus alone,</b> 9138 on each agent's machine and 9139 on the server's. This is what protects the metrics, because they have no sign-in and no encryption, and some kernels ignore the last two lines in the socket. If you do not trust the network, leave the address as it was, and put a proxy with TLS in front that lets in your Prometheus alone.</li>
       <li><b>Tell Prometheus.</b> Copy <code>/usr/share/doc/upkeep-server/alerts.yml</code> from the server's machine to Prometheus's, as <code>upkeep-alerts.yml</code> beside its config. Add these entries to your <code>prometheus.yml</code>. The alerts need these two names of jobs:
 <pre><code>rule_files:

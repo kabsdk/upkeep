@@ -51,7 +51,7 @@
 <section class="chapter" id="jobs">
   <h2>What every job needs</h2>
 
-  <div class="sub" id="steps" data-find="create slow long-running">
+  <div class="sub" id="steps" data-find="create slow long-running timeout script timed out">
     <h3>What makes a good job</h3>
     <p>A job is a list of steps in <a href="reference.html#config">the agent's config</a>, <code>/etc/upkeep/agent.yaml</code>. The agent runs them in that order. The <a href="getting-started.html#example-job">job of the example</a> has five: <code>pre-check</code>, <code>download</code>, <code>patch</code>, <code>reboot</code> and <code>post-check</code>. Three things make it a good job:</p>
     <ol>
@@ -94,7 +94,7 @@
       <li><b>Never reboot the machine.</b> It ends with <a href="#exit-codes">exit code 10</a>, and the agent does the <a href="#reboots">reboot</a>.</li>
       <li><b>Never ask a question.</b> Nobody is there to answer.</li>
       <li><b>Never print a secret.</b> Everybody who can sign in sees the output of each run and the agent's config, so no secret belongs in either.</li>
-      <li><b>As a check, print one line of what it saw,</b> even when it passes, such as <code>http://localhost/ answers with 200</code>. Leave out times and durations, because the web interface folds the tries that say the same.</li>
+      <li><b>As a check, print one line of what it saw,</b> even when it passes, such as <code>http://localhost/ answers with 200</code>. Leave out times and durations, because the web interface puts tries that say the same into one line.</li>
     </ul>
   </div>
 
@@ -135,7 +135,7 @@
       <tr><td>2:30</td><td>passes, and the lease is over</td></tr>
     </table></div>
     <p>A count that has begun goes on to its end, even after the time in <code>for</code>. If a try fails then, the step has failed.</p>
-    <p>For another time than a minute, write <code>stable</code> into the <code>retry</code>, such as <code>stable: 5m</code>, or <code>stable: 0s</code> if one pass is enough. For every other step one pass is enough anyway. So it is on a machine without a group, and for a step that is the only one with the lease.</p>
+    <p>For another time than a minute, write <code>stable</code> into the <code>retry</code>, such as <code>stable: 5m</code>, or <code>stable: 0s</code> if one pass is enough. One pass is enough for every other step, on a machine without a group, and if only one step of the job has the lease.</p>
   </div>
 
   <div class="sub" id="early" data-find="cancel kill">
@@ -146,8 +146,8 @@
       <li><b>From the first step with the lease to the last,</b> the machine may be half changed. If a step fails, the agent is <b>blocked</b>. It waits for a person, who repairs the machine and runs <a href="trouble.html#recover"><code>upkeep-agent resume</code></a>.</li>
       <li><b>After the last step with the lease,</b> the lease is over. If a step fails there, the run has failed, and the agent is not blocked: see <a href="#closing-check">The last step with the lease</a>.</li>
     </ul>
-    <p>Until its first step with the lease has begun, a run ends as Deferred if another member has the lease or does not answer. The same happens if the run stood still for more than 15 minutes, because the agent was away or the disk was full. Once its first step with the lease has begun, the run goes on, however late it is.</p>
-    <p id="abort"><b>A person can abort a run,</b> on the run's page, with <code>upkeepctl abort</code>, or on the machine with <code>sudo upkeep-agent abort</code>. That stops the step at once, and the run ends as Aborted, which is no failure. It works until the first step with the lease has begun. After that the abort is refused, and so it always is in a run that <a href="trouble.html#recover">goes on after a block</a>. In a job without the lease, such as a backup, it works in every step.</p>
+    <p>Until its first step with the lease has begun, a run ends as Deferred if another member has the lease or does not answer. The same happens if a run of a job with the lease stood still for more than 15 minutes, because the agent was away or the disk was full. Once its first step with the lease has begun, the run goes on, however late it is.</p>
+    <p id="abort"><b>A person can abort a run,</b> on the run's page, with <code>upkeepctl abort</code>, or on the machine with <code>sudo upkeep-agent abort</code>. That stops the step at once, and the run ends as Aborted, which is no failure. It works until the first step with the lease has begun. After that the abort is refused. A run that <a href="trouble.html#recover">goes on after a block</a> refuses it from the start. In a job without the lease, such as a backup, it works in every step.</p>
     <p id="abort-refused"><b>If a command hangs and the abort is refused,</b> you can wait for the step's <a href="#step-keys"><code>timeout</code></a>. Or stop the command yourself, as root on the machine, unless it is a package manager that still works. Its number is in the run's output, and <code>systemctl status upkeep.slice</code> shows its processes. This stops the fourth command of <code>patch #15</code>:</p>
 <pre><code>app01$ sudo systemctl stop upkeep-patch-15-04.service</code></pre>
     <p>Either way, that try has failed, and once a step with the lease has no try left, the agent is blocked. The command may have done half of its work, so look at the machine before you run <code>sudo upkeep-agent resume</code>.</p>
@@ -167,7 +167,7 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
 <section class="chapter" id="more-jobs">
   <h2>When you need it</h2>
 
-  <div class="sub" id="reboots" data-find="restart kernel only if needed reboot pending for days">
+  <div class="sub" id="reboots" data-find="restart kernel only if needed did not reboot reboot pending for days every time">
     <h3>Reboots</h3>
     <p>Only the agent reboots the machine, in a step with <code>reboot</code>. With <code>if_requested</code> it does so only if a command of an earlier step ended with <a href="#exit-codes">exit code 10</a>, and with <code>always</code> every time. In a group, it runs the <a href="groups.html#group-config">peer checks</a> once more before that. After the boot, the run goes on with the next step.</p>
     <p><b>Two limits are for all jobs of a machine.</b> They stand beside <code>jobs</code> in the config:</p>
@@ -180,7 +180,7 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
       <li><b>One of the limits does not allow it.</b> Root can ignore them for one run: <code>sudo upkeep-agent run patch --ignore-reboot-limit</code>. If it is the same every night, <code>window</code> does not fit the hours of the schedule.</li>
       <li><b>Another program of root's holds up every shutdown,</b> as dnf does while it installs something. The run names it, and <code>systemd-inhibit --list</code> shows whether it still does.</li>
       <li><b>A peer check fails.</b> The other member does not work, so this one has to stay up.</li>
-      <li><b>The job has no reboot step after the one that asked.</b> Then no later run does it either: add the step, or reboot by hand.</li>
+      <li><b>The job has no reboot step after the one that asked.</b> If no other job has one, nothing does the reboot: add the step, or reboot by hand.</li>
     </ul>
     <p>The next run that gets to its reboot step does the reboot, within the limits, even if its own steps did not ask for one. Until then, each run of a job with a reboot step ends as <i>reboot pending</i>.</p>
     <p>You can also reboot by hand, with <code>sudo systemctl reboot</code>. In a group, <a href="groups.html#by-hand">take the lease</a> before that.</p>
@@ -204,7 +204,7 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
     <p class="warn"><b>Let a schedule begin some minutes after <code>window</code> opens.</b> If both begin at 01:00, and the machine's clock is a moment behind, the agent refuses the job, and its turn is over for that night.</p>
     <p><b>For a job that runs every night,</b> let <code>min_interval</code> be at most 24 hours minus the length of the window, which is 16 hours here. With 20 hours, a job that began at 05:00 would be refused at 22:00 on the same day.</p>
     <p><b><code>min_interval</code> counts from the last run that started a command,</b> whoever started that run and however it ended. But in a job with the lease, a run that ended as Nothing to do or Deferred does not count.</p>
-    <p><b>One limit is always there:</b> ten runs an hour on a machine. All jobs with the lease share one such limit, and each other job has its own.</p>
+    <p><b>One limit is always there.</b> In an hour, the server can start ten runs of a job on a machine. All jobs with the lease count together for that.</p>
     <p id="three-windows">Three settings have a window, and they are easy to mix up:</p>
 <div class="tw"><table>
       <tr><th>Window</th><th>Whose clock</th><th>What it decides</th></tr>
@@ -297,7 +297,7 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
     <p class="muted">A key matches <code>[a-z][a-z0-9_.]{0,63}</code>, and a value is plain text of at most 256 bytes. A run reports at most 128 facts, and the Upkeep server keeps at most 512 facts of an agent. A line that breaks these rules is left out, and the run says why, but the step does not fail.</p>
   </div>
 
-  <div class="sub" id="other-system" data-find="dpkg apt-get debian ubuntu suse zypper">
+  <div class="sub" id="other-system" data-find="dpkg apt-get debian ubuntu suse zypper no internet">
     <h3>With apt or another package manager</h3>
     <p>On Debian, Ubuntu and every other system without <code>dnf</code>, write two scripts of your own in the place of <a href="getting-started.html#example-patch"><code>dnf-download</code> and <code>dnf-patch</code></a>. The steps of the job stay as they are.</p>
     <p><b>1. The script of the step <code>download</code></b> refreshes the list of packages, and fetches the package updates without installing them. It ends with exit code 0 once it has them, and with 12 if it cannot fetch them. It ends with 11 only if there is no update, and no reboot to do either. If you are not sure, leave the 11 out: then the run goes on, and installs nothing.</p>

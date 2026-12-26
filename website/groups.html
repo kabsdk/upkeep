@@ -46,12 +46,12 @@
 
 <main>
 <h1>Groups and the lease</h1>
-<p>Machines that must not be down together belong in one group, whatever runs on them. That can be web servers together with the machines of their database. <a href="index.html#a-group">How it works</a> has the idea of a group and its lease, and <a href="getting-started.html#pair">Getting started</a> sets one up. What to do when a member fails is under <a href="trouble.html#recover">From a failure back to normal</a>.</p>
+<p>Machines that must not be down together belong in one group, whatever runs on them. Two web servers and their two databases can be two groups: then one web server and one database may be down at the same time. A machine is in one group at most. <a href="index.html#a-group">How it works</a> has the idea of a group and its lease, and <a href="getting-started.html#pair">Getting started</a> sets one up. What to do when a member fails is under <a href="trouble.html#recover">When an agent is blocked</a>.</p>
 
 <section class="chapter" id="groups">
   <h2>Setting up</h2>
 
-  <div class="sub" id="group-config" data-find="cluster pair">
+  <div class="sub" id="group-config" data-find="cluster pair postgres database">
     <h3>Setting up a group</h3>
     <p>Each member has the same block <code>group</code> in its config, above <code>jobs</code>. The jobs themselves may differ. This is the block of <a href="getting-started.html#first-group">Getting started</a>, with one more check:</p>
 <pre><code>group:
@@ -83,11 +83,12 @@
       <tr><td>Before a reboot</td><td>The <a href="jobs.html#reboots">reboot limit</a>, and in a group the peer checks again</td><td>Only the reboot is <a href="jobs.html#reboots">skipped</a></td></tr>
       <tr><td>After a reboot</td><td>In a group, it first asks every member for the <a href="#after-a-boot">lease again</a>. Then it carries on with the next step</td><td>Another member has the lease, or the machine is still up <code>boot_timeout</code> after it asked for the reboot: Blocked</td></tr>
       <tr><td>With the last step with the lease, in a group</td><td>The shared checks, after that step's own commands, and tried again together with them. Then the lease is over</td><td>Blocked</td></tr>
+      <tr><td>With <a href="trouble.html#recover"><code>upkeep-agent resume</code></a>, in a group</td><td>It has every other member confirm the lease, and runs the peer checks. Then it goes on with the step that failed</td><td>Nothing runs, and the agent stays blocked</td></tr>
     </table></div>
     <p>An agent runs one job at a time, and refuses another meanwhile.</p>
   </div>
 
-  <div class="sub" id="group-changes" data-find="remove delete join third web server third machine another member">
+  <div class="sub" id="group-changes" data-find="remove delete join third web server three servers third machine another member">
     <h3>Changing a group</h3>
     <p>A change has to be made on every member, in one go:</p>
     <ol>
@@ -206,13 +207,11 @@
     </ul>
   </div>
 
-  <div class="sub" id="by-hand" data-find="manually maintenance shutdown restart machine restart server by hand">
+  <div class="sub" id="by-hand" data-find="manually maintenance shutdown restart machine restart server by hand forgot to give the lease back">
     <h3>Working on a machine by hand</h3>
     <p>Before you reboot or repair a member of a group by hand, or stop something on it, take the lease. Then no job takes another member down meanwhile:</p>
 <pre><code>app01$ sudo upkeep-agent lease take
-10:30:07 lease #3 started, to take the lease to work on the machine by hand, asked for by ann as root
-…
-lease #3 the machine has the lease, and no other member goes down for a job until it is over. …</code></pre>
+…</code></pre>
     <p>If the machine does not get the lease, the command says why. Until you give the lease back, each job that needs it is refused on this machine, and ends as Deferred on another member. A colleague who works on <code>app02</code> by hand is not held back, and has to take the lease too.</p>
     <p><b>Before you give it back, run the checks of the job yourself.</b> The release only runs the shared checks. They may pass because <code>app02</code> works, and not this machine:</p>
 <pre><code>app01$ /usr/libexec/upkeep/checks/web-answers http://localhost/

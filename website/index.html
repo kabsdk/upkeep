@@ -171,7 +171,7 @@
     <p>A <b>group</b> is a set of machines that must not be down at the same time, such as <code>app01</code> and <code>app02</code>. The machines in it are its members.</p>
     <p>Each group has one <b>lease</b>. It is the permission to go down, and only one member can have it at a time:</p>
     <ol>
-      <li>Before a step that can take the machine down, the agent asks every other member for the lease, and needs a yes from each. A member says no if it has the lease itself, or has already said yes to another member. No answer counts as no, because a member that does not answer may be down.</li>
+      <li>Before a step that can take the machine down, the agent asks every other member for the lease, and needs a yes from each. A member says no if it has the lease itself, or has already said yes to another member. If a member does not answer, that counts as a no, because it may be down.</li>
       <li>While the machine has the lease, it patches, reboots and checks itself.</li>
       <li>Once its post-check has passed, it gives the lease back, and another member can have it. A lease never runs out by itself.</li>
     </ol>
@@ -204,7 +204,7 @@
 
   <div class="sub" id="a-failure" data-find="rollback undo">
     <h3>What a failure does</h3>
-    <p>Say that the web server on <code>app01</code> does not answer after the update. The post-check tries again for some minutes. If no try passes, it has failed, and <code>app01</code> is <b>blocked</b>:</p>
+    <p>Say that the web server on <code>app01</code> does not answer after the update. The post-check tries again for some minutes. If the web server still does not answer then, the step has failed, and <code>app01</code> is <b>blocked</b>:</p>
     <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="A failed check, in short, as a picture">
 <svg class="seq" role="img" width="856" height="176" viewBox="0 0 856 176">
@@ -222,9 +222,9 @@
 <rect class="x ok" x="112" y="126" width="736" height="32" rx="5"/><text x="480" y="146.5" text-anchor="middle">serves the website, and no job can take it down</text>
 </svg>
 </div>
-    <p>A blocked <code>app01</code> keeps the lease. So no job can take <code>app02</code> down, and the broken update does not get there. The web interface shows it, and <a href="alerts.html#metrics">an alert</a> can tell you.</p>
-    <p>You log in to <code>app01</code>, repair the web server, and run <code>sudo upkeep-agent resume</code>. The job goes on where it had stopped: it runs the step that failed again, here the post-check, and then every step after it. If all of them pass, <code>app01</code> is not blocked any more, and the lease is free.</p>
-    <p>If the pre-check fails, the agent is not blocked. No step with <code>lease: true</code> has begun by then, so nothing was changed, and there is nothing to resume. Repair what the check has found, and run the job again.</p>
+    <p>A blocked <code>app01</code> keeps the lease. So no job can take <code>app02</code> down, and the broken update does not get there. The web interface shows it, and if you have Prometheus, <a href="alerts.html#metrics">an alert</a> tells you.</p>
+    <p>You log in to <code>app01</code>, repair the web server, and run <code>sudo upkeep-agent resume</code>. The agent first makes sure of the lease and of <code>app02</code>. Then a new run of the job goes on where the old one had stopped: it runs the step that failed again, here the post-check, and then every step after it. If all of them pass, <code>app01</code> is not blocked any more, and the lease is free.</p>
+    <p>If the pre-check fails, the agent is not blocked. No step with <code>lease: true</code> has begun by then, so nothing was changed, and there is nothing to resume. Repair what the check has found, and <a href="trouble.html#failed-unblocked">run the job again</a>.</p>
     <p>Upkeep does not put anything back by itself. It does not know what your scripts have changed, and an attempt to revert it could break more.</p>
   </div>
 
@@ -232,7 +232,7 @@
     <h3>Schedules</h3>
     <p>A <b>schedule</b> starts a job by itself, for example <code>patch</code> on the group of <code>app01</code> and <code>app02</code>. It takes the machines one after the other.</p>
     <p>It starts at an <b>exact time</b>, such as every night at 01:00, or in a <b>time window</b>, such as 01:00 to 05:00. With an exact time, it goes on until every machine has had its turn. With a window, no other machine starts once the window has closed.</p>
-    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. So <code>app02</code> does not get an update that has just broken <code>app01</code>. The schedule is <b>blocked</b> now: it starts nothing more until the job has succeeded on <code>app01</code>, for example after a <code>resume</code>, or until you <a href="trouble.html#ends-a-block">free the schedule</a> yourself.</p>
+    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. The schedule is <b>blocked</b> now: it starts nothing more until the job has succeeded on <code>app01</code>, for example after a <code>resume</code>, or until you <a href="trouble.html#ends-a-block">free the schedule</a> yourself.</p>
     <p>After that the schedule starts at its next time, here the next night at 01:00, and not at once. Then <code>app01</code> has nothing left to do, and <code>app02</code> gets its updates.</p>
   </div>
 
@@ -255,6 +255,7 @@
       <li><b>It does not <a href="#a-failure">revert an update</a>.</b></li>
       <li><b>It is not a remote shell.</b> Whoever starts a job cannot add a command or arguments.</li>
       <li><b>It does not react to events.</b> An alert starts no job, and neither does the end of another machine's job. People, schedules and your own scripts do.</li>
+      <li><b>It sends no mail and no chat message.</b> It has <a href="alerts.html#metrics">metrics and alerts for Prometheus</a>, and an <a href="reference.html#the-api">API</a> for your scripts.</li>
     </ul>
   </div>
 </section>

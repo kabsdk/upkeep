@@ -1324,7 +1324,7 @@ test("what is wrong with the list of machines, who was refused, and keys that di
   await go(pg, "#/groups/ldap");
   const note = pg.locator("#x-ban .note.bad");
   assert.equal(await note.count(), 1); // and not that their configs differ
-  assert.match(await note.innerText(), /^Its members have different keys for ldap02\.infra\.example\.com\. None of them can take the lease until they are the same\. Each has them from \/etc\/upkeep\/machines, as it was when its agent started\. Guide: Keys$/);
+  assert.match(await note.innerText(), /^Its members have different keys for ldap02\.infra\.example\.com\. None of them can take the lease until they are the same\. Each has them from \/etc\/upkeep\/machines, as it was when its agent started\. Guide: When a key has to change$/);
   await pg.done();
 });
 test("the server's page leads to the agents of each version, and a column says what its menu does", async () => {
@@ -3192,10 +3192,21 @@ test("the guide's contents stand beside the text, or fold into a bar at the top 
   const list = pg.getByRole("navigation", { name: "Contents" }), bar = pg.locator(".toc summary"), section = list.getByRole("link", { name: "What ends a block" });
   await pg.goto(site + "trouble.html");
   assert.ok(await section.isVisible() && !(await bar.isVisible()));
+  await pg.keyboard.press("Tab"); // past the contents
+  await pg.keyboard.press("Enter");
+  await pg.keyboard.press("Tab");
+  assert.ok(await pg.evaluate(() => document.activeElement.closest("main")));
+  for (const width of [1920, 1280, 1000]) { // the header has the edges of the page below it
+    await pg.setViewportSize({ width, height: 900 });
+    const [brand, find, source, main] = await pg.evaluate(() => [".brand", "#find", ".top nav a:last-child", "main"].map((q) => document.querySelector(q).getBoundingClientRect()));
+    assert.deepEqual([brand.left, source.right - 10], [find.left, main.right], width + " px");
+  }
+  await pg.setViewportSize({ width: 1280, height: 900 });
   assert.deepEqual(await list.locator(":scope > ol > li > a").evaluateAll((l) => l.map((a) => [a.getAttribute("href"), a.getAttribute("aria-current")])), PAGES.map((p) => [p, p === "trouble.html" ? "page" : null]));
   for (const width of [900, 390]) {
     await pg.setViewportSize({ width, height: 900 });
     await list.waitFor({ state: "hidden" }); // folded
+    assert.match(await bar.innerText(), /When something fails/);
     await pg.evaluate(() => scrollTo(0, 5000));
     await pg.waitForFunction(() => document.querySelector(".toc").getBoundingClientRect().y === 0);
     await bar.focus();
@@ -3214,6 +3225,7 @@ test("the guide's contents stand beside the text, or fold into a bar at the top 
   await pg.waitForFunction(() => Math.abs(document.getElementById("ends-a-block").getBoundingClientRect().y) < 40);
   assert.ok(pg.url().endsWith("all.html#ends-a-block"));
   assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll(".toc a")].filter((a) => !document.getElementById(a.hash.slice(1))).map((a) => a.outerHTML)), []);
+  assert.deepEqual(await pg.evaluate((P) => [...document.querySelectorAll("main a")].filter((a) => P.includes(a.getAttribute("href").split("#")[0])).map((a) => a.outerHTML), PAGES), []); // none leads out of it
   await pg.emulateMedia({ media: "print" });
   await pg.setViewportSize({ width: 718, height: 1000 }); // A4 without its margins
   assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("main pre, main .tw")].filter((e) => !e.querySelector("svg") && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.slice(0, 60))), []);
@@ -3244,6 +3256,8 @@ test("the contents have the sections of every page, mark the one that is read, a
   await pg.waitForURL(site + "keys.html#rename");
   const marked = list.locator("[aria-current=location]");
   await pg.waitForFunction(() => document.querySelector(".toc [aria-current=location]")?.getAttribute("href") === "#rename");
+  const [here, other] = await list.locator("ol ol a[href='#rename'], ol ol a[href='#machines']").evaluateAll((L) => L.sort((a) => (a.hash === "#rename" ? -1 : 1)).map((a) => getComputedStyle(a)).map((s) => s.fontWeight + s.borderLeftColor));
+  assert.notEqual(here, other);
   await pg.evaluate(() => document.getElementById("machines").scrollIntoView({ behavior: "instant" }));
   await pg.waitForFunction(() => document.querySelector(".toc [aria-current=location]")?.getAttribute("href") === "#machines");
   assert.equal(await marked.count(), 1);
@@ -3267,7 +3281,9 @@ test("the guide's search finds what people look for, with the keyboard alone, an
     // As people type it: in words of their own, some of which no page has.
     ["what happens when a maintenance window ends", "schedules.html#schedules"], ["databases before web servers", "schedules.html#schedules"], ["alert when patching fails", "alerts.html#metrics"], ["laptop stolen", "break-in.html#token-stolen"], ["colleague left", "access.html#leaves"],
     ["job stuck", "trouble.html#stuck"], ["nothing ran last night", "trouble.html#not-started"], ["always deferred", "trouble.html#deferred"], ["both servers down", "trouble.html#both-down"], ["bad update broke the website", "trouble.html#recover"], ["restore vm", "trouble.html#restored"],
-    ["password in output", "alerts.html#kept"], ["third web server", "groups.html#group-changes"], ["output of an old run", "using.html#page-runs"], ["config change has no effect", "jobs.html#apply"], ["UpkeepAgentNotConnected", "trouble.html#alerts"]]) {
+    ["password in output", "alerts.html#kept"], ["third web server", "groups.html#group-changes"], ["output of an old run", "using.html#page-runs"], ["config change has no effect", "jobs.html#apply"], ["UpkeepAgentNotConnected", "trouble.html#alerts"],
+    ["firewall", "running.html#need"], ["agent blocked", "trouble.html#recover"], ["group is blocked", "trouble.html#recover"], ["unblock", "trouble.html#recover"], ["agent offline", "trouble.html#not-connected"], ["add a server", "running.html#install"], ["once a month", "schedules.html#schedules"],
+    ["move server", "running.html#move-server"], ["make a schedule", "schedules.html#new-schedule"], ["lost, never connected", "trouble.html#not-connected"], ['"boot_timeout"', "jobs.html#reboots"]]) {
     const L = await look(q);
     if (!L.slice(0, 3).some((x) => x.startsWith(to))) lacks.push(`${q}: ${L.slice(0, 5).join(" ")}`);
   }
@@ -3288,6 +3304,24 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   await look("[");
   await pg.keyboard.press("Escape");
   assert.ok(await says.isHidden());
+  // What is not looked for any more is not opened, and the results cover nothing that has the focus.
+  await look("rename");
+  const chosen = await found.evaluateAll((L) => L.slice(0, 2).map((a) => getComputedStyle(a).backgroundColor));
+  assert.notEqual(chosen[0], chosen[1]);
+  await box.fill("");
+  await pg.keyboard.press("Enter");
+  assert.ok(pg.url().endsWith("keys.html#rename") && await says.isHidden());
+  await look("schedule");
+  await pg.keyboard.press("Tab");
+  assert.ok(await says.isHidden());
+  await look("schedule");
+  await pg.locator("h1").click();
+  assert.ok(await says.isHidden());
+  await look("rename");
+  await found.first().click();
+  assert.ok(await says.isHidden());
+  await box.fill("a".repeat(5000));
+  assert.equal((await box.inputValue()).length, 100);
   // A page that cannot be read: it says so, and the next try reads it again.
   await pg.route("**/access.html", (r) => r.abort());
   await pg.goto(site + "jobs.html");

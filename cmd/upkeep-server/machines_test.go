@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kabsdk/upkeep/internal/guidetest"
 	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/server"
 	"github.com/kabsdk/upkeep/internal/setup"
@@ -244,4 +246,8 @@ func TestLastKnown(t *testing.T) {
 	if _, err := io.WriteString(new(short), strings.Repeat("x", 16<<20+1)); err == nil {
 		t.Error("it takes whatever that user says, however much")
 	}
+}
+
+func TestGuideReadsTheListAgain(t *testing.T) {
+	guidetest.Says(t, "machines", fmt.Sprintf("It reads the file every %.0f seconds", rereadWithin.Seconds()))
 }
