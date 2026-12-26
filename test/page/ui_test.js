@@ -3195,7 +3195,7 @@ test("the guide's contents stand beside the text, or fold into a bar at the top 
   assert.deepEqual(await list.locator(":scope > ol > li > a").evaluateAll((l) => l.map((a) => [getComputedStyle(a).fontWeight, getComputedStyle(a).borderLeftWidth])), PAGES.map((p) => ["800", p === "trouble.html" ? "3px" : "0px"]), "the pages stand out, and this one is marked");
   for (const width of [1024, 390]) {
     await pg.setViewportSize({ width, height: 900 });
-    assert.ok(!(await list.isVisible()), "it is folded");
+    await list.waitFor({ state: "hidden" }); // folded
     await pg.evaluate(() => scrollTo(0, 5000));
     await pg.waitForFunction(() => document.querySelector(".toc").getBoundingClientRect().y === 0);
     await bar.focus();
@@ -3204,7 +3204,7 @@ test("the guide's contents stand beside the text, or fold into a bar at the top 
     assert.equal(await list.locator("[aria-current=page]").innerText(), "When something fails");
     await section.click();
     await pg.waitForFunction(() => { const y = document.getElementById("ends-a-block").getBoundingClientRect().y; return y >= document.querySelector(".toc").getBoundingClientRect().bottom && y < 90; });
-    assert.ok(!(await list.isVisible()), "it folds once a section is chosen");
+    await list.waitFor({ state: "hidden" }); // folded again, once a section is chosen
   }
   await pg.setViewportSize({ width: 1280, height: 900 });
   await section.waitFor();

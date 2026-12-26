@@ -575,10 +575,10 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	}
 	tell(runner.RunID{Job: "patch", Number: 1}, jobs.Failed, true)
 	eventually(t, "the schedule is blocked", func() bool { return strings.Contains(status(), `"blocked":{`) })
-	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules/nightly/runs", "", 200); !strings.Contains(got, `"result":"failed"`) ||
-		!strings.Contains(got, `"agent":"a.example.com","state":"failed","run":"patch-1"`) {
-		t.Errorf("runs: %s", got)
-	}
+	eventually(t, "the schedule's run has failed", func() bool { // a moment after the block
+		got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules/nightly/runs", "", 200)
+		return strings.Contains(got, `"result":"failed"`) && strings.Contains(got, `"agent":"a.example.com","state":"failed","run":"patch-1"`)
+	})
 	// What 0.1.0 had not handed in before the update: root had unblocked the agent, which says nothing of the job.
 	var lines string
 	for _, l := range []string{`"text":"started, to unblock the agent, which patch #1 blocked"`, `"text":"succeeded after 1s","result":"succeeded"`} {
