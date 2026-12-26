@@ -369,6 +369,9 @@ func TestAddOnServer(t *testing.T) {
 	// register is a command of the agent only.
 	m.want(1, "", "upkeep-server: upkeep02.example.com has the key "+two[:16]+"… here, and the new line has "+four[:16]+"…. On that machine, sudo upkeep-server key prints the right one\nNothing is added.\n"+
 		"If that is meant: sudo upkeep-server add --new server upkeep02.example.com "+four+"\n", "", "add", "server", "upkeep02.example.com", four)
+	if code, _, _ := m.do("", "register", "--server", "upkeep02.example.com", four); code != -1 {
+		t.Errorf("a server registers: %d", code)
+	}
 	// Whom the server refuses all the same is said of those that are added. The others are only counted, and one with another key now isn't.
 	at := time.Date(2026, 12, 24, 13, 5, 0, 0, time.Local).UnixMilli()
 	m.out = []PutOut{{Agent: app01, Key: hashOf(one), At: at}, {Agent: app02, Key: hashOf(two), At: at}, {Agent: app02, Key: hashOf(three), At: at}, {Agent: "gone.example.com", Key: hashOf(three), At: at}}
@@ -572,6 +575,8 @@ func TestAddRefused(t *testing.T) {
 		{"a flag", "add --force " + its, "", nil, -1, ""},
 		{"too much", "add", strings.Repeat("#", 1<<20+1), nil, 1, "that is more than 1 MB"},
 		{"nobody", "add " + its, "", func(m *machine) { m.Files.Owner++ }, 2, "only root may do this: sudo upkeep-agent add\n"},
+		{"nobody, who registers", "register --server " + server + " " + one, "", func(m *machine) { m.Files.Owner++ }, 2, "only root may do this: sudo upkeep-agent register --server NAME HASH\n"},
+		{"a flag in place of the name", "register --server --force " + one, "", nil, 2, "register takes --server NAME HASH. "},
 		{"no directory", "add " + its, "", func(m *machine) {
 			m.Config, m.List = filepath.Join(filepath.Dir(m.List), "none/config.yaml"), filepath.Join(filepath.Dir(m.List), "none/machines")
 		}, 1, " doesn't exist: make it, root's, mode 0755"},
