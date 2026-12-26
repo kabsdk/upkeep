@@ -102,7 +102,7 @@ func (ss spans) after(t time.Time) (first time.Time) {
 	return first
 }
 
-// open are those that aren't over. The document keeps one that is until the next change, as the clock may go back to before its end.
+// open are those that are not over. The document keeps one that is until the next change, as the clock may go back to before its end.
 func (ss spans) open(now time.Time) []Freeze {
 	out := []Freeze{}
 	for _, f := range ss {
@@ -113,7 +113,7 @@ func (ss spans) open(now time.Time) []Freeze {
 	return out
 }
 
-// free is t, which is one of a schedule's starts, or the first one after it that is in no freeze and that st doesn't skip. past is the first
+// free is t, which is one of a schedule's starts, or the first one after it that is in no freeze and that st does not skip. past is the first
 // freeze that it went past.
 func (ss spans) free(sc Schedule, st *schedState, t time.Time, loc *time.Location) (_ time.Time, past *Freeze) {
 	for !t.IsZero() {
@@ -130,7 +130,7 @@ func (ss spans) free(sc Schedule, st *schedState, t time.Time, loc *time.Locatio
 }
 
 // checkFreezes says what is wrong with the freezes of a change, or gives them as the document keeps them: without those that are over, which
-// it then says. was is what the document has. If the change says nothing of freezes, in is nil: whoever made it doesn't know of them, and
+// it then says. was is what the document has. If the change says nothing of freezes, in is nil: whoever made it does not know of them, and
 // would end them.
 func checkFreezes(in, was []Freeze, now time.Time, loc *time.Location) (out []Freeze, over, problems []string) {
 	out = []Freeze{}

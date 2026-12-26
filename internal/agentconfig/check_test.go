@@ -70,7 +70,7 @@ func TestReference(t *testing.T) {
 		t.Errorf("runs %+v", c.Runs)
 	}
 	if !c.Jobs["patch"].RemoteAllowed() {
-		t.Error("patch isn't remote")
+		t.Error("patch is not remote")
 	}
 }
 
@@ -133,14 +133,14 @@ func TestBase(t *testing.T) {
 	}
 }
 
-// TestNoPeerCheck: without a look at the others, the lease alone doesn't keep the service up.
+// TestNoPeerCheck: without a look at the others, the lease alone does not keep the service up.
 func TestNoPeerCheck(t *testing.T) {
 	const check = `  peer_check: [[/usr/libexec/upkeep/checks/tcp, "{peer}:443"]]
 `
 	for with, want := range map[string]string{
 		"":                   "group.peer_check: missing, so the agent takes this machine down without a look at whether the other members serve",
 		"  peer_check: []\n": "", // none, on purpose
-		"  peer_check: [[/usr/libexec/upkeep/checks/tcp, \"web02.infra.example.com:443\"]]\n": "group.peer_check[0]: doesn't say which member it checks",
+		"  peer_check: [[/usr/libexec/upkeep/checks/tcp, \"web02.infra.example.com:443\"]]\n": "group.peer_check[0]: does not say which member it checks",
 	} {
 		r := checkYAML(t, base+strings.Replace(group, check, with, 1))
 		if want == "" && r.OK() && len(r.Warnings) == 0 {
@@ -193,26 +193,26 @@ func TestProblems(t *testing.T) {
 		want     string
 	}{
 		{"no version", "version: 1\n", "", "version", "missing"},
-		{"a later version", "version: 1", "version: 2", "version", "2 isn't known"},
+		{"a later version", "version: 1", "version: 2", "version", "2 is not known"},
 		{"no name", "agent_name: web01.infra.example.com\n", "", "agent_name", "missing"},
-		{"a short name", "agent_name: web01.infra.example.com", "agent_name: web01", "agent_name", "isn't a full name"},
+		{"a short name", "agent_name: web01.infra.example.com", "agent_name: web01", "agent_name", "is not a full name"},
 		{"capitals", "agent_name: web01.infra.example.com", "agent_name: Web01.infra.example.com", "agent_name",
 			"capital letters"},
 		{"an IP address", "agent_name: web01.infra.example.com", "agent_name: 10.0.0.1", "agent_name", "IP address"},
 		{"a bad label", "agent_name: web01.infra.example.com", "agent_name: web_01.infra.example.com", "agent_name",
-			"isn't a valid DNS name"},
+			"is not a valid DNS name"},
 		{"no server", "upkeep_server: {name: patch01.infra.example.com}\n", "", "upkeep_server.name", "missing"},
 		{"an address without a port", "{name: patch01.infra.example.com}",
-			"{name: patch01.infra.example.com, address: patch01}", "upkeep_server.address", "isn't a host and a port"},
+			"{name: patch01.infra.example.com, address: patch01}", "upkeep_server.address", "is not a host and a port"},
 		{"port 0", "{name: patch01.infra.example.com}", "{name: patch01.infra.example.com, address: \"patch01:0\"}",
 			"upkeep_server.address", "no valid port"},
-		{"a capital in a job name", "  check:", "  Check:", "jobs.Check", "isn't a valid job name"},
+		{"a capital in a job name", "  check:", "  Check:", "jobs.Check", "is not a valid job name"},
 		{"a job with nothing to do", dnfCheck, "", "jobs.check.steps[list]", "does nothing"},
 		{"a job with no steps", "    steps:\n      - name: list\n" + dnfCheck, "    steps: []\n", "jobs.check", "no steps"},
 		{"a job without steps", "    steps:\n      - name: list\n" + dnfCheck, "    remote: false\n", "jobs.check", "no steps"},
 		{"a step with no name", "- name: list\n        run:", "- run:", "jobs.check.steps[0].name", "missing"},
-		{"a capital in a step's name", "name: list", "name: List", "jobs.check.steps[0].name", "isn't a valid step name"},
-		{"a space in a step's name", "name: list", "name: find updates", "jobs.check.steps[0].name", "isn't a valid step name"},
+		{"a capital in a step's name", "name: list", "name: List", "jobs.check.steps[0].name", "is not a valid step name"},
+		{"a space in a step's name", "name: list", "name: find updates", "jobs.check.steps[0].name", "is not a valid step name"},
 		{"a long step name", "name: list", "name: " + strings.Repeat("a", 33), "jobs.check.steps[0].name", "up to 31"},
 		{"a step called none", "name: list", "name: none", "jobs.check.steps[0].name", "not none"},
 		{"a name given twice", "name: post-check", "name: pre-check", "jobs.patch.steps[3].name",
@@ -226,19 +226,19 @@ func TestProblems(t *testing.T) {
 			"jobs.patch.steps[look].lease", "as the steps before and after it have"},
 		{"if_requested with nothing to request it", "        run: [/usr/libexec/upkeep/jobs/dnf-check]\n",
 			"        lease: true\n        reboot: if_requested\n", "jobs.check.steps[list].reboot", "needs an earlier step with run"},
-		{"an unknown reboot", "reboot: if_requested", "reboot: sometimes", "jobs.patch.steps[reboot].reboot", "isn't known"},
+		{"an unknown reboot", "reboot: if_requested", "reboot: sometimes", "jobs.patch.steps[reboot].reboot", "is not known"},
 		{"reboot: never", "reboot: if_requested", "reboot: never", "jobs.patch.steps[reboot].reboot", "use if_requested or always"},
 		{"two reboots", "      - name: post-check\n", "      - name: again\n        lease: true\n        reboot: always\n" +
 			"      - name: post-check\n", "jobs.patch.steps[again].reboot", "at most once, and step reboot does already"},
 		{"a reboot's timeout", "reboot: if_requested", "reboot: if_requested\n        timeout: 10m",
 			"jobs.patch.steps[reboot].timeout", "reboot_limit.boot_timeout"},
 		{"a reboot's retry", "reboot: if_requested", "reboot: if_requested\n        retry: {every: 30s}",
-			"jobs.patch.steps[reboot].retry", "isn't tried again"},
+			"jobs.patch.steps[reboot].retry", "is not tried again"},
 		{"a reboot's undo", "reboot: if_requested", "reboot: if_requested\n        undo: post-check",
-			"jobs.patch.steps[reboot].undo", "can't be undone"},
-		{"an undo that has the lease when its step doesn't", preCheck, preCheck + "\n        undo: post-check",
-			"jobs.patch.steps[pre-check].undo", "post-check has lease: true and this step doesn't"},
-		{"an undo that isn't a step", dnfPatch, dnfPatch + "        undo: post-chek\n", "jobs.patch.steps[patch].undo",
+			"jobs.patch.steps[reboot].undo", "cannot be undone"},
+		{"an undo that has the lease when its step does not", preCheck, preCheck + "\n        undo: post-check",
+			"jobs.patch.steps[pre-check].undo", "post-check has lease: true and this step does not"},
+		{"an undo that is not a step", dnfPatch, dnfPatch + "        undo: post-chek\n", "jobs.patch.steps[patch].undo",
 			"no step called post-chek; did you mean post-check?"},
 		{"an undo that is nothing like a step", dnfPatch, dnfPatch + "        undo: unpause\n", "jobs.patch.steps[patch].undo",
 			"no step called unpause; its steps are patch, post-check, pre-check, reboot"},
@@ -254,11 +254,11 @@ func TestProblems(t *testing.T) {
 			"        undo: post-check\n      - name: reboot\n", "jobs.patch.steps[late].undo", "step patch is the point of no return"},
 		{"a zero timeout", dnfCheck, dnfCheck + "        timeout: 0s\n", "jobs.check.steps[list].timeout", "longer than 0"},
 		{"a relative program", "run: [/usr/libexec/upkeep/jobs/dnf-check]", "run: [dnf-check]", "jobs.check.steps[list].run",
-			"isn't a clean absolute path"},
+			"is not a clean absolute path"},
 		{"a path with ..", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
-			"run: [/usr/libexec/upkeep/../upkeep/jobs/dnf-check]", "jobs.check.steps[list].run", "isn't a clean absolute path"},
-		{"a program that isn't there", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
-			"run: [/usr/libexec/upkeep/jobs/apt-check]", "jobs.check.steps[list].run", "apt-check doesn't exist"},
+			"run: [/usr/libexec/upkeep/../upkeep/jobs/dnf-check]", "jobs.check.steps[list].run", "is not a clean absolute path"},
+		{"a program that is not there", "run: [/usr/libexec/upkeep/jobs/dnf-check]",
+			"run: [/usr/libexec/upkeep/jobs/apt-check]", "jobs.check.steps[list].run", "apt-check does not exist"},
 		{"an empty command", "run: [/usr/libexec/upkeep/jobs/dnf-check]", "run: []", "jobs.check.steps[list].run",
 			"an empty command"},
 		{"an empty command in a list", `- [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:80"]`, "- []", "jobs.patch.steps[post-check].run[1]",
@@ -284,13 +284,13 @@ func TestProblems(t *testing.T) {
 		{"reconnecting at once", "jobs:", "connection: {reconnect_min: 100ms}\njobs:", "connection.reconnect_min", "100ms; it is from 1s to 1h"},
 		{"waiting for days", "jobs:", "connection: {reconnect_max: 25h}\njobs:", "connection.reconnect_max", "25h; it is from 1s to 1h"},
 		{"a window without minutes", "jobs:", "reboot_limit: {window: 2-5}\njobs:", "reboot_limit.window",
-			"isn't a window"},
+			"is not a window"},
 		{"a server that may start it never and at times", "jobs:\n", "jobs:\n  x:\n    remote: false\n    remote_limit: {min_interval: 1h}\n    steps: [{name: a, " +
 			preCheck + "}]\n", "jobs.x.remote_limit", "has no effect beside remote: false"},
 		{"a server's window without minutes", "jobs:\n", "jobs:\n  x:\n    remote_limit: {window: 2-5}\n    steps: [{name: a, " + preCheck + "}]\n",
-			"jobs.x.remote_limit.window", "isn't a window"},
+			"jobs.x.remote_limit.window", "is not a window"},
 		{"such a window beside the one for reboots", "jobs:\n", "reboot_limit: {window: \"02:00-05:00\"}\njobs:\n  x:\n    remote_limit: {window: 2-5}\n" +
-			"    steps: [{name: a, " + preCheck + "}, {name: b, reboot: always, undo: none}]\n", "jobs.x.remote_limit.window", "isn't a window"},
+			"    steps: [{name: a, " + preCheck + "}, {name: b, reboot: always, undo: none}]\n", "jobs.x.remote_limit.window", "is not a window"},
 		{"an interval longer than runs are kept", "jobs:\n", "jobs:\n  x:\n    remote_limit: {min_interval: 31d}\n    steps: [{name: a, " + preCheck + "}]\n",
 			"jobs.x.remote_limit.min_interval", "31d is longer than runs.keep, 30d"},
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
@@ -365,14 +365,14 @@ func TestGroupProblems(t *testing.T) {
 		{"one member", "[web01.infra.example.com, web02.infra.example.com]", "[web01.infra.example.com]",
 			"group.members", "at least two members"},
 		{"not a member", "[web01.infra.example.com, web02.infra.example.com]",
-			"[web02.infra.example.com, web03.infra.example.com]", "group.members", "isn't a member"},
+			"[web02.infra.example.com, web03.infra.example.com]", "group.members", "is not a member"},
 		{"twice", "[web01.infra.example.com, web02.infra.example.com]",
 			"[web01.infra.example.com, web02.infra.example.com, web01.infra.example.com]", "group.members",
 			"listed 2 times"},
-		{"a short member", "web02.infra.example.com]", "web02]", "group.members[1]", "isn't a full name"},
-		{"a bad name", "name: web", "name: Web", "group.name", "isn't a valid group name"},
+		{"a short member", "web02.infra.example.com]", "web02]", "group.members[1]", "is not a full name"},
+		{"a bad name", "name: web", "name: Web", "group.name", "is not a valid group name"},
 		{"{peer} as the program", `[[/usr/libexec/upkeep/checks/tcp, "{peer}:443"]]`, `[["{peer}", x]]`,
-			"group.peer_check[0]", "can't be in the program's path"},
+			"group.peer_check[0]", "cannot be in the program's path"},
 		{"{peer} in a shared check", `"web.infra.example.com:443"`, `"{peer}:443"`, "group.shared_check[0]",
 			"only replaced in group.peer_check"},
 	}
@@ -392,7 +392,7 @@ func TestGroupProblems(t *testing.T) {
 	}
 }
 
-// TestRunsAnother: a program that runs whatever it is given is refused, also through a link; the script's own path isn't.
+// TestRunsAnother: a program that runs whatever it is given is refused, also through a link; the script's own path is not.
 func TestRunsAnother(t *testing.T) {
 	m := machineFS()
 	for _, p := range []string{"/usr/bin/python3.12", "/usr/bin/bash", "/usr/bin/env", "/usr/bin/busybox", "/usr/bin/systemd-run",
@@ -460,7 +460,7 @@ func TestSteps(t *testing.T) {
 		{"never with the lease", steps("{name: dump, " + patch + "}"), true, 0, 0, -1, -1, nil},
 		{"a snapshot, on a single", steps("{name: snapshot, undo: remove, "+drain+"}", "{name: dump, "+patch+"}", "{name: remove, "+back+"}"), false, 0, 0, -1, -1, nil},
 		{"a snapshot, in a group", steps("{name: snapshot, undo: remove, "+drain+"}", "{name: dump, "+patch+"}", "{name: remove, "+back+"}"), true, 0, 0, -1, -1,
-			warnings{"snapshot": "give it and remove lease: true, or two members can be out at once; if it doesn't, lease: false"}},
+			warnings{"snapshot": "give it and remove lease: true, or two members can be out at once; if it does not, lease: false"}},
 		{"a snapshot, in a group, meant", steps("{name: snapshot, lease: false, undo: remove, "+drain+"}", "{name: remove, "+back+"}"), true, 0, 0, -1, -1, nil},
 		{"a drain without the lease", steps("{name: drain, undo: uncordon, "+drain+"}", "{name: patch, lease: true, "+patch+"}",
 			"{name: post-check, lease: true, "+tcp+", "+again+"}", "{name: uncordon, "+back+"}"), true, 1, 3, 1, 2,
@@ -481,7 +481,7 @@ func TestSteps(t *testing.T) {
 			warnings{"restart": "If it is a check, give it retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it"}},
 		{"a try that hangs uses up the time for tries", steps("{name: a, lease: false, "+tcp+", retry: {every: 30s}}", "{name: b, "+tcp+", timeout: 14m, retry: {every: 61s, for: 15m}}",
 			"{name: c, "+tcp+", timeout: 14m, retry: {every: 1m, for: 15m}}"), true, 0, 0, -1, -1,
-			warnings{"a": "isn't tried again if it hangs: one try may take 1h, its timeout, and retry starts none later than 1h after the step began", "b": "one try may take 14m"}},
+			warnings{"a": "is not tried again if it hangs: one try may take 1h, its timeout, and retry starts none later than 1h after the step began", "b": "one try may take 14m"}},
 		{"one try after a reboot", steps("{name: reboot, lease: true, reboot: always}", "{name: uncordon, lease: true, "+back+"}",
 			"{name: post-check, lease: true, "+tcp+", "+again+"}"), true, 0, 3, 0, 2,
 			warnings{"uncordon": "runs right after a reboot, when services may still be starting, and has one try"}},
@@ -511,7 +511,7 @@ func TestSteps(t *testing.T) {
 			}
 			for i, s := range j.Steps {
 				if why := j.WhyNotClosing(s.Name); (why == "") != (i == tc.closing) {
-					t.Errorf("step %s isn't the closing check: %q", s.Name, why)
+					t.Errorf("step %s is not the closing check: %q", s.Name, why)
 				}
 			}
 			r := Check(c, machineFS().files())
@@ -613,7 +613,7 @@ func TestParseErrors(t *testing.T) {
 			"        rnu: [/usr/libexec/upkeep/jobs/dnf-check]\n", 1), "jobs.check.steps[list]: unknown key rnu; did you mean run? (line 8)"},
 		{"a command straight under the job", strings.Replace(base, "    steps:\n      - name: list\n"+dnfCheck,
 			"    run: [/usr/libexec/upkeep/jobs/dnf-check]\n", 1), "jobs.check: unknown key run; it belongs to a step, in the list under steps (line 6)"},
-		{"steps that aren't a list", strings.Replace(base, "    steps:\n      - name: list\n"+dnfCheck,
+		{"steps that are not a list", strings.Replace(base, "    steps:\n      - name: list\n"+dnfCheck,
 			"    steps:\n      list:\n"+dnfCheck, 1), "jobs.check.steps: expected a list of steps, each with a name and run or reboot, got keys and their values"},
 		{"a retry that is a number", strings.Replace(base, "retry: {every: 30s, for: 15m}", "retry: 3", 1),
 			"jobs.patch.steps[post-check].retry: expected how often to try again and for how long, such as {every: 30s, for: 1h}, got the number 3"},
@@ -654,9 +654,9 @@ func TestParseErrors(t *testing.T) {
 			"run: [/usr/libexec/upkeep/jobs/dnf-check, {a: b}]", 1), "jobs.check.steps[list].run[1]: each part of a command is a single value"},
 		{"a duplicate key", base + "version: 1\n", "version: the key version is given twice, here and on line 1"},
 		{"two documents", base + "---\nversion: 1\n", "more than one YAML document"},
-		{"a bad duration", base + "check_timeout: 60x\n", `"60x" isn't a length of time`},
-		{"a negative duration", base + "check_timeout: -5m\n", "isn't a length of time"},
-		{"a bad size", base + "runs: {max_output: 5 MB}\n", `"5 MB" isn't a size`},
+		{"a bad duration", base + "check_timeout: 60x\n", `"60x" is not a length of time`},
+		{"a negative duration", base + "check_timeout: -5m\n", "is not a length of time"},
+		{"a bad size", base + "runs: {max_output: 5 MB}\n", `"5 MB" is not a size`},
 		{"a list where a mapping goes", strings.Replace(base, "upkeep_server: {name: patch01.infra.example.com}",
 			"upkeep_server: [patch01.infra.example.com]", 1), "upkeep_server: expected keys and their values, got a list"},
 		{"a mapping where a value goes", strings.Replace(base, "version: 1", "version: {a: 1}", 1),
@@ -705,7 +705,7 @@ func TestParseErrors(t *testing.T) {
 			}
 			var pe *ParseError
 			if !errors.As(err, &pe) {
-				t.Fatalf("%T isn't a *ParseError", err)
+				t.Fatalf("%T is not a *ParseError", err)
 			}
 		})
 	}
@@ -754,7 +754,7 @@ func TestUnits(t *testing.T) {
 	}
 }
 
-// TestGroupHash: the same block written two ways hashes the same; a different block doesn't.
+// TestGroupHash: the same block written two ways hashes the same; a different block does not.
 func TestGroupHash(t *testing.T) {
 	c1, err := Parse([]byte(base + group))
 	if err != nil {
@@ -813,7 +813,7 @@ func TestGroupHash(t *testing.T) {
 	}
 	c1.Keys = map[string]keys.Hash{web01: {1}, web02: {2}, "db01.infra.example.com": {4}}
 	if seen[c1.GroupHash()] != "both" {
-		t.Error("the key of an agent that isn't in the group changes its hash")
+		t.Error("the key of an agent that is not in the group changes its hash")
 	}
 }
 
@@ -898,7 +898,7 @@ func TestStateDirectory(t *testing.T) {
 	}
 }
 
-// TestInstalledConfig: the agent can't use a config that others can write or replace. A copy elsewhere, such as the one
+// TestInstalledConfig: the agent cannot use a config that others can write or replace. A copy elsewhere, such as the one
 // a deployment tool checks, may be where others can write, and whose it is only gives a warning.
 func TestInstalledConfig(t *testing.T) {
 	dir := t.TempDir()
@@ -915,7 +915,7 @@ func TestInstalledConfig(t *testing.T) {
 		return slices.ContainsFunc(all, func(p Problem) bool { return strings.Contains(p.Msg, what) })
 	}
 	const directory, file = "it must be writable by its owner only; whoever can write there can replace the config",
-		"the agent refuses to start with a config that root doesn't own or that others can write"
+		"the agent refuses to start with a config that root does not own or that others can write"
 	for _, installed := range []bool{true, false} {
 		installedPath = "/etc/upkeep/agent.yaml"
 		if installed {

@@ -147,14 +147,14 @@ func TestRunRefuses(t *testing.T) {
 		{"a variable in a name", func(_ *Runner, c *Command) { c.Run.Job = "patch$PATH" }, "these are names"},
 		{"a job that is another folder", func(_ *Runner, c *Command) { c.Run.Job = "../patch" }, "these are names"},
 		{"no job", func(_ *Runner, c *Command) { c.Run.Job = "" }, "these are names"},
-		{"a NUL", func(_ *Runner, c *Command) { c.Argv = append(c.Argv, "a\x00b") }, "isn't text"},
-		{"not UTF-8", func(_ *Runner, c *Command) { c.Argv = append(c.Argv, "\xff") }, "isn't text"},
+		{"a NUL", func(_ *Runner, c *Command) { c.Argv = append(c.Argv, "a\x00b") }, "is not text"},
+		{"not UTF-8", func(_ *Runner, c *Command) { c.Argv = append(c.Argv, "\xff") }, "is not text"},
 		{"a program others can write", func(_ *Runner, c *Command) { _ = os.Chmod(c.Argv[0], 0o777) }, "writable by"},
-		{"no program", func(_ *Runner, c *Command) { _ = os.Remove(c.Argv[0]) }, "doesn't exist"},
+		{"no program", func(_ *Runner, c *Command) { _ = os.Remove(c.Argv[0]) }, "does not exist"},
 		{"a $ in the spool", func(r *Runner, _ *Command) { r.spool += "$x" }, "only letters, digits"},
 		{"a second line in the spool", func(r *Runner, _ *Command) { r.spool += "\nUser=x" }, "only letters, digits"},
 		{"a helper others can write", func(r *Runner, _ *Command) { _ = os.Chmod(r.helper, 0o777) }, "writable by"},
-		{"no helper", func(r *Runner, _ *Command) { _ = os.Remove(r.helper) }, "doesn't exist"},
+		{"no helper", func(r *Runner, _ *Command) { _ = os.Remove(r.helper) }, "does not exist"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeSystemd{starts: []func(unit) error{says(nil)}, gone: isGone}
@@ -190,12 +190,12 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 		want   string // the error, or empty if the command ran
 	}{
 		{"comes back", []func(unit) error{away, away, runs(t, "x")}, isGone, 3, ""},
-		{"stays away", []func(unit) error{away}, isGone, 0, "can't reach systemd"},
+		{"stays away", []func(unit) error{away}, isGone, 0, "cannot reach systemd"},
 		{"says no", []func(unit) error{says(errors.New("no"))}, isGone, 1, "no"},
 		{"the name is taken", []func(unit) error{says(errExists)}, isThere, 1, "already"},
 		{"the question was lost", []func(unit) error{lost, runs(t, "x")}, isGone, 2, ""},
 		{"lost and then away", []func(unit) error{lost, away, away, runs(t, "x")}, unsure, 4, ""},
-		{"never an answer", []func(unit) error{lost}, unsure, 0, "systemd didn't answer"},
+		{"never an answer", []func(unit) error{lost}, unsure, 0, "systemd did not answer"},
 		// Started, though the answer never came: never a second time.
 		{"it has run", []func(unit) error{func(u unit) error { _ = runs(t, "x")(u); return errNoAnswer }}, isGone, 1, ""},
 		{"it runs", []func(unit) error{func(u unit) error {
@@ -207,7 +207,7 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 			later(func() { _ = runs(t, "x")(u) })
 			return errExists
 		}}, isThere, 2, ""},
-		// It ran, wrote nothing, and its end couldn't be written down either: that it started is still known.
+		// It ran, wrote nothing, and its end could not be written down either: that it started is still known.
 		{"it ran without a trace", []func(unit) error{func(u unit) error { _ = claim(u.base); return errNoAnswer }}, isGone, 1, "cut off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -239,13 +239,13 @@ func TestRunWhenSystemdIsAway(t *testing.T) {
 			if err == nil {
 				return
 			}
-			// It wasn't started, so it never may be, even if the question reaches systemd late. And who asks later hears why.
+			// It was not started, so it never may be, even if the question reaches systemd late. And who asks later hears why.
 			if err := claim(r.base(c.Run, c.N)); !errors.Is(err, errTwice) {
 				t.Errorf("it can still start: %v", err)
 			}
 			f.gone = isGone
 			if e, err := r.Attach(t.Context(), c, 0, func(Line) {}); err != nil || e.Exited ||
-				e.NeverStarted == taken || !strings.HasPrefix(e.Note, "couldn't be started: ") || !strings.Contains(e.Note, tc.want) {
+				e.NeverStarted == taken || !strings.HasPrefix(e.Note, "could not be started: ") || !strings.Contains(e.Note, tc.want) {
 				t.Errorf("later: %+v, %v", e, err)
 			}
 		})
@@ -293,7 +293,7 @@ func TestAttach(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// It runs, and systemd doesn't always answer: that isn't the end of it.
+	// It runs, and systemd does not always answer: that is not the end of it.
 	f.gone = func(string) (bool, error) {
 		if asks++; asks == 5 {
 			return false, runs(t, "late\n")(f.started[0])
@@ -322,16 +322,16 @@ func TestAttach(t *testing.T) {
 	f.gone = isGone
 	for range 2 {
 		if e, err := attach(); err != nil || e.Note != noteNeverStarted || !e.NeverStarted {
-			t.Errorf("it hasn't started: %+v, %v", e, err)
+			t.Errorf("it has not started: %+v, %v", e, err)
 		}
 	}
 	if err := claim(base); !errors.Is(err, errTwice) {
 		t.Errorf("it can still start: %v", err)
 	}
-	// Its unit has ended, and what ran was only upkeep-agent: the exit code isn't the command's.
+	// Its unit has ended, and what ran was only upkeep-agent: the exit code is not the command's.
 	for _, tc := range []struct{ result, code, status, note string }{
 		{"exit-code", "exited", "1", noteNeverStarted},
-		{"resources", "", "", "systemd couldn't start it: resources"},
+		{"resources", "", "", "systemd could not start it: resources"},
 		{"signal", "killed", "KILL", "killed by SIGKILL"},
 	} {
 		base := next()
@@ -347,7 +347,7 @@ func TestAttach(t *testing.T) {
 			t.Errorf("%s: it can still start: %v", tc.result, err)
 		}
 	}
-	// Its unit isn't there yet, and is when the agent looks again.
+	// Its unit is not there yet, and is when the agent looks again.
 	next()
 	f.gone = func(string) (bool, error) {
 		f.gone = isThere
@@ -380,7 +380,7 @@ func TestAttach(t *testing.T) {
 		t.Errorf("%+v, %v", e, err)
 	}
 
-	// Files that can't be read are no reason to say anything while the command runs.
+	// Files that cannot be read are no reason to say anything while the command runs.
 	base = next()
 	if err := os.Rename(base+".out", base+".away"); err != nil {
 		t.Fatal(err)
@@ -415,7 +415,7 @@ func TestAttach(t *testing.T) {
 		t.Errorf("no output file: %+v, %v", e, err)
 	}
 
-	// The agent stops: the command isn't stopped, and nothing is said about how it ended.
+	// The agent stops: the command is not stopped, and nothing is said about how it ended.
 	c.N++
 	if err := r.start(t.Context(), c); err != nil {
 		t.Fatal(err)
@@ -424,7 +424,7 @@ func TestAttach(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	e, err = r.Attach(ctx, c, 0, func(Line) {})
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "systemd didn't say") || e.Exited || e.Code != -1 {
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "systemd did not say") || e.Exited || e.Code != -1 {
 		t.Errorf("%+v, %v", e, err)
 	}
 	if len(f.stopped) != 0 {
@@ -437,7 +437,7 @@ func TestAttach(t *testing.T) {
 	}
 }
 
-// A command whose folder can't be read for a moment may still run, so only the caller can end the waiting.
+// A command whose folder cannot be read for a moment may still run, so only the caller can end the waiting.
 func TestAttachUnreadableFolder(t *testing.T) {
 	f := &fakeSystemd{starts: []func(unit) error{runs(t, "one\n")}, gone: isGone}
 	r, c := newRunner(t, f)
@@ -451,7 +451,7 @@ func TestAttachUnreadableFolder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	if _, err := r.Attach(ctx, c, 0, func(Line) {}); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), dir) {
-		t.Errorf("while it can't be read: %v", err)
+		t.Errorf("while it cannot be read: %v", err)
 	}
 	time.AfterFunc(20*time.Millisecond, func() {
 		// In one step: there is never no folder, which would mean that there is no such command.
@@ -470,7 +470,7 @@ func TestStop(t *testing.T) {
 	f := &fakeSystemd{starts: []func(unit) error{func(u unit) error { return claim(u.base) }}, gone: isThere}
 	r, c := newRunner(t, f)
 	if err := r.Stop(t.Context(), c.Run, c.N); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a command there isn't: %v", err)
+		t.Errorf("a command there is not: %v", err)
 	}
 	if err := r.start(t.Context(), c); err != nil {
 		t.Fatal(err)
@@ -484,7 +484,7 @@ func TestStop(t *testing.T) {
 	if err := r.Stop(t.Context(), c.Run, c.N); err == nil || !strings.Contains(err.Error(), "upkeep-patch-15-04.service may still run") {
 		t.Errorf("systemd stays away: %v", err)
 	}
-	// It exits with a code that would pass, and the unit couldn't note that it was stopped: it wasn't done all the same.
+	// It exits with a code that would pass, and the unit could not note that it was stopped: it was not done all the same.
 	if err := ended(r.base(c.Run, c.N), env("exit-code", "exited", "10"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func TestStop(t *testing.T) {
 	}
 }
 
-// An abort as soon as there is a command to stop: when Stop says yes, the command doesn't run.
+// An abort as soon as there is a command to stop: when Stop says yes, the command does not run.
 func TestStopDuringTheStart(t *testing.T) {
 	for range 200 {
 		f := &fakeSystemd{starts: []func(unit) error{func(u unit) error {
@@ -518,7 +518,7 @@ func TestStopDuringTheStart(t *testing.T) {
 	}
 }
 
-// A command whose files can't be made wasn't started. Later it can be, with the same number. The test with a full disk is
+// A command whose files cannot be made was not started. Later it can be, with the same number. The test with a full disk is
 // TestSystemdDiskFull.
 func TestRunFilesNotMade(t *testing.T) {
 	if os.Geteuid() == 0 {
@@ -526,7 +526,7 @@ func TestRunFilesNotMade(t *testing.T) {
 	}
 	f := &fakeSystemd{starts: []func(unit) error{runs(t, "x")}, gone: isGone}
 	r, c := newRunner(t, f)
-	for _, dir := range []string{filepath.Dir(r.spool), r.Dir(c.Run)} { // the run's folder can't be made, and then nothing in it
+	for _, dir := range []string{filepath.Dir(r.spool), r.Dir(c.Run)} { // the run's folder cannot be made, and then nothing in it
 		if err := errors.Join(os.MkdirAll(dir, 0o700), os.Chmod(dir, 0o500)); err != nil {
 			t.Fatal(err)
 		}
@@ -611,14 +611,14 @@ func TestReboot(t *testing.T) {
 		asked   bool
 		err     error
 	}{
-		"it reboots":                             {[]error{nil}, true, nil},
-		"it doesn't":                             {[]error{refused}, false, refused},
-		"systemd is back soon":                   {[]error{away, errNoAnswer, nil}, true, nil},
-		"systemd stays away":                     {[]error{away}, false, errNotSent},
-		"systemd never answers":                  {[]error{errNoAnswer}, true, errNoAnswer},
-		"it was asked, and then is away":         {[]error{errNoAnswer, away}, true, errNotSent},
-		"it didn't answer, and then says no":     {[]error{errNoAnswer, refused}, true, refused},
-		"it is asked in vain, and then can't be": {[]error{away, refused}, false, refused},
+		"it reboots":                              {[]error{nil}, true, nil},
+		"it does not":                             {[]error{refused}, false, refused},
+		"systemd is back soon":                    {[]error{away, errNoAnswer, nil}, true, nil},
+		"systemd stays away":                      {[]error{away}, false, errNotSent},
+		"systemd never answers":                   {[]error{errNoAnswer}, true, errNoAnswer},
+		"it was asked, and then is away":          {[]error{errNoAnswer, away}, true, errNotSent},
+		"it did not answer, and then says no":     {[]error{errNoAnswer, refused}, true, refused},
+		"it is asked in vain, and then cannot be": {[]error{away, refused}, false, refused},
 	} {
 		r, _ := newRunner(t, &fakeSystemd{reboots: c.answers})
 		r.patience = 20 * time.Millisecond
@@ -633,11 +633,11 @@ type fakePower struct {
 	locks           []inhibitor
 	strict, noLogin bool
 	broken          bool  // there is a logind, and it has failed
-	unread          error // why the list of them can't be read
+	unread          error // why the list of them cannot be read
 	says, noTarget  error
 	asked           string
 	prepares, stops bool  // logind, and systemd, has begun a shutdown
-	silent          error // why logind doesn't say so
+	silent          error // why logind does not say so
 }
 
 func (p *fakePower) inhibited() (string, error) {
@@ -683,13 +683,13 @@ func TestGoingDown(t *testing.T) {
 		down  bool
 		known bool
 	}{
-		"it stays up":                   {fakePower{}, false, true},
-		"logind waits for a lock":       {fakePower{prepares: true}, true, true},
-		"systemd shuts it down":         {fakePower{stops: true}, true, true},
-		"logind doesn't answer":         {fakePower{silent: errNoAnswer}, false, false},
-		"logind has failed":             {fakePower{broken: true}, false, false},
-		"no logind, and it stays up":    {fakePower{noLogin: true}, false, true},
-		"no logind, and it's shut down": {fakePower{noLogin: true, stops: true}, true, true},
+		"it stays up":                    {fakePower{}, false, true},
+		"logind waits for a lock":        {fakePower{prepares: true}, true, true},
+		"systemd shuts it down":          {fakePower{stops: true}, true, true},
+		"logind does not answer":         {fakePower{silent: errNoAnswer}, false, false},
+		"logind has failed":              {fakePower{broken: true}, false, false},
+		"no logind, and it stays up":     {fakePower{noLogin: true}, false, true},
+		"no logind, and it is shut down": {fakePower{noLogin: true, stops: true}, true, true},
 	} {
 		if down, err := goingDown(&c.p); down != c.down || (err == nil) != c.known {
 			t.Errorf("%s: %v, %v", name, down, err)
@@ -720,15 +720,15 @@ func TestInhibitors(t *testing.T) {
 		"another user's, and a kubelet's":        {fakePower{locks: []inhibitor{delay, kabs}}, "logind ", ""},
 		"another user's, and a systemd from 257": {fakePower{locks: []inhibitor{kabs}, strict: true}, "logind systemd ", ""},
 		"more delay locks than can be read":      {fakePower{locks: []inhibitor{delay}, unread: errors.New("too large")}, "logind ", ""},
-		"a lock that can't be read": {fakePower{locks: []inhibitor{kabs}, unread: errors.New("too large")}, "",
-			"a program keeps the machine from shutting down, and the agent can't find out which: too large"},
+		"a lock that cannot be read": {fakePower{locks: []inhibitor{kabs}, unread: errors.New("too large")}, "",
+			"a program keeps the machine from shutting down, and the agent cannot find out which: too large"},
 		"no logind":           {fakePower{noLogin: true}, "systemd ", ""},
 		"logind has failed":   {fakePower{locks: []inhibitor{rpm}, broken: true}, "", errNotSent.Error() + ": systemd-logind: " + busError + "ServiceUnknown"},
 		"it goes down by now": {fakePower{says: no(loginDest+".OperationInProgress", "")}, "logind ", ""},
 		"logind says no":      {fakePower{says: no(busError+"AccessDenied", "Permission denied")}, "logind ", "systemd refused the reboot: Permission denied"},
 		"logind is broken": {fakePower{says: no(busError+"Failed", "?"), noTarget: no(busError+"AccessDenied", "Unit reboot.target is masked.")}, "logind systemd ",
 			"systemd refused the reboot: Unit reboot.target is masked."},
-		"logind doesn't answer": {fakePower{says: no(noReply[0], "gone")}, "logind ", errNoAnswer.Error() + ": gone"},
+		"logind does not answer": {fakePower{says: no(noReply[0], "gone")}, "logind ", errNoAnswer.Error() + ": gone"},
 	} {
 		got := ""
 		if err := reboot(&c.p); err != nil {

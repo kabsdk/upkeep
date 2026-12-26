@@ -317,7 +317,7 @@ func TestOldRefusalsAreFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"asked for patch, which the agent refused: it is blocked", "asked for patch, and doesn't know whether it runs", "quarantined the agent"} {
+	for _, text := range []string{"asked for patch, which the agent refused: it is blocked", "asked for patch, and does not know whether it runs", "quarantined the agent"} {
 		if err := st.SaveEntry(Entry{At: 5, Kind: actPerson, By: "ann", Agent: "a.example.com", Text: text}); err != nil {
 			t.Fatal(err)
 		}
@@ -661,7 +661,7 @@ func TestRunsThatNoScheduleHides(t *testing.T) {
 		const at = int64(1e12)
 		nightly := TurnOf{"nightly", 7}
 		add(c, "patch-4", 1, "ann", ran(at, "succeeded", "")...)
-		// c was rebuilt with a clock that is behind: the schedule got another patch-4, which hasn't said anything yet.
+		// c was rebuilt with a clock that is behind: the schedule got another patch-4, which has not said anything yet.
 		if err := st.Asked(c, "patch-4", "schedule nightly", at-5000, 0); err != nil {
 			t.Fatal(err)
 		}
@@ -720,7 +720,7 @@ func TestScheduleRunNotKept(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for n, want := range map[int]string{1: "schedule nightly #1 isn't kept any more: the server has the last 1000 of each schedule. Its agents' runs are still on their own pages",
+	for n, want := range map[int]string{1: "schedule nightly #1 is not kept any more: the server has the last 1000 of each schedule. Its agents' runs are still on their own pages",
 		keptRuns + 2: "there is no schedule nightly #1002"} {
 		if resp, body := pp.get("GET", fmt.Sprintf("/api/v1/schedules/nightly/runs/%d", n), viewerToken); resp.StatusCode != http.StatusNotFound || !strings.Contains(body, want) {
 			t.Errorf("#%d: %d %s", n, resp.StatusCode, body)
@@ -952,7 +952,7 @@ func TestOlder(t *testing.T) {
 			}
 		}
 		if resp, body := pp.get("GET", "/api/v1/agents/b.example.com/runs/patch-999", opToken); len(L) < 20 || resp.StatusCode != 404 {
-			t.Errorf("store %d: %d runs; of one that isn't there: %d %s", i, len(L), resp.StatusCode, body)
+			t.Errorf("store %d: %d runs; of one that is not there: %d %s", i, len(L), resp.StatusCode, body)
 		}
 		// A run's number, however old it is, also of one whose name another took.
 		if _, err := st.Add("b.example.com", "patch-7.1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "done", "succeeded")}, ""); err != nil {

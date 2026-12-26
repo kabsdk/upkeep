@@ -12,7 +12,7 @@ import (
 
 // How somebody uses upkeepctl as themself (decision 54). Signed in to the page, they ask it for a code, and type that into
 // upkeepctl sign-in, which gets a session of its own for it: with their name and role, for as long as the page's session has
-// left, and it ends with that one. So upkeepctl needs nothing of the provider's, and nobody who isn't signed in can make the
+// left, and it ends with that one. So upkeepctl needs nothing of the provider's, and nobody who is not signed in can make the
 // server keep anything.
 const codeFor = 2 * time.Minute
 
@@ -90,10 +90,10 @@ func (s *Server) apiCode(w http.ResponseWriter, r *http.Request, who caller) {
 		return
 	case !s.in.fromPage(r):
 		if s.callerSays(who) {
-			s.log.Warn("refused "+who.name+" a code for upkeepctl: the request isn't from the page", "person", who.name, "sub", who.sub, "origin", short(r.Header.Get("Origin")),
+			s.log.Warn("refused "+who.name+" a code for upkeepctl: the request is not from the page", "person", who.name, "sub", who.sub, "origin", short(r.Header.Get("Origin")),
 				"from", r.RemoteAddr)
 		}
-		fail(w, http.StatusForbidden, "this doesn't come from the page at "+s.in.cfg.URL+", so it isn't done")
+		fail(w, http.StatusForbidden, "this does not come from the page at "+s.in.cfg.URL+", so it is not done")
 		return
 	case roles[who.role] > roles["viewer"] && s.in.cfg.SecondFactor != nil && !who.strong:
 		reply(w, http.StatusForbidden, map[string]any{"error": "confirm with a second factor first", "second_factor": true})
@@ -121,15 +121,15 @@ func (s *Server) apiSignIn(w http.ResponseWriter, r *http.Request) {
 	d := json.NewDecoder(io.LimitReader(r.Body, 1<<10))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&body); err != nil {
-		fail(w, http.StatusBadRequest, "the body isn't {\"code\": \"...\"}")
+		fail(w, http.StatusBadRequest, "the body is not {\"code\": \"...\"}")
 		return
 	}
 	token, p, ended, ok := s.in.takeCode(body.Code)
 	if !ok {
 		if s.strangerSays() {
-			s.log.Warn("refused a sign-in to upkeepctl: its code isn't one, or was used, or is too old", "from", r.RemoteAddr)
+			s.log.Warn("refused a sign-in to upkeepctl: its code is not one, or was used, or is too old", "from", r.RemoteAddr)
 		}
-		fail(w, http.StatusForbidden, "the code isn't good: each works once, for two minutes. Get another one on the page at "+s.in.cfg.URL)
+		fail(w, http.StatusForbidden, "the code is not good: each works once, for two minutes. Get another one on the page at "+s.in.cfg.URL)
 		return
 	}
 	s.in.saysEnded(ended)

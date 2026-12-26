@@ -67,7 +67,7 @@ func (t *tail) close() {
 
 // read gives out every complete line written so far. A last line without a newline waits for the rest of it, or until
 // the command has ended. Lines written meanwhile are for the next read, so that a command which never stops writing
-// can't keep the agent from seeing that it has ended. What is cut meanwhile isn't given out, or a command that writes
+// cannot keep the agent from seeing that it has ended. What is cut meanwhile is not given out, or a command that writes
 // faster than this reads would fill the disk.
 func (t *tail) read(ctx context.Context, ended bool, out func(Line)) error {
 	if err := t.open(); err != nil {
@@ -111,7 +111,7 @@ func (t *tail) read(ctx context.Context, ended bool, out func(Line)) error {
 		t.pending = nil
 	}
 	if t.missing > 0 {
-		return fmt.Errorf("the last %d bytes that were read of %s didn't reach the disk", t.missing, t.path)
+		return fmt.Errorf("the last %d bytes that were read of %s did not reach the disk", t.missing, t.path)
 	}
 	return nil
 }

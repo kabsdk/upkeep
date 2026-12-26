@@ -11,7 +11,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 )
 
-// ran are the messages of a run that began at at and ended with result, or hasn't if that is "". unblocked is the run whose block it was to end.
+// ran are the messages of a run that began at at and ended with result, or has not if that is "". unblocked is the run whose block it was to end.
 func ran(at int64, result, unblocked string) []*upkeepv1.RunMsg {
 	first := event(at, "started, asked for by root", "")
 	if unblocked != "" {
@@ -55,7 +55,7 @@ func TestLastChangeOfJobs(t *testing.T) {
 			{"a.example.com", "patch-5", ran(50, "", "")},
 			{"a.example.com", "ipv6-reboot-7", ran(5, "reboot pending", "")},
 			{"a.example.com", "patch-kernel-1", ran(60, "succeeded", "")},
-			{"a.example.com", "db-9", []*upkeepv1.RunMsg{event(1, "started", ""), event(90, "ended", "succeeded")}}, // it took long, and wasn't the last to begin
+			{"a.example.com", "db-9", []*upkeepv1.RunMsg{event(1, "started", ""), event(90, "ended", "succeeded")}}, // it took long, and was not the last to begin
 			{"a.example.com", "db-8.1", ran(4, "succeeded", "")},                                                    // another took its name
 			{"b.example.com", "patch-1", ran(70, "succeeded", "")},
 			{"a.example.com", "web-1", saying(10, "succeeded", true)},
@@ -90,7 +90,7 @@ func TestLastChangeOfJobs(t *testing.T) {
 			{[]string{"ipv6"}, "", ""},
 			{[]string{"web"}, "web-3", "web-5"},
 			{[]string{"old"}, "old-1", "old-2"},
-			{[]string{"idle"}, "idle-1", ""}, // an unblock isn't one that had nothing to do
+			{[]string{"idle"}, "idle-1", ""}, // an unblock is not one that had nothing to do
 			{[]string{"none"}, "", "none-1"},
 			{[]string{"late"}, "late-1", ""},
 		} {
@@ -129,10 +129,10 @@ func TestLastChangeOfJobs(t *testing.T) {
 		if st, ok := s.(*SQLStore); ok {
 			st.Close()
 			if change, idle, err := st.LastChange("a.example.com", []string{"patch"}); change != nil || idle != nil || err == nil {
-				t.Errorf("a database that can't be read says %v, %v, %v", change, idle, err)
+				t.Errorf("a database that cannot be read says %v, %v, %v", change, idle, err)
 			}
 			if _, err := st.Newest("a.example.com", "patch"); err == nil {
-				t.Error("a database that can't be read says that a job never ran")
+				t.Error("a database that cannot be read says that a job never ran")
 			}
 		}
 	}
@@ -170,7 +170,7 @@ func TestLastChange(t *testing.T) {
 		{"failed once it had patched", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": saying(10, "succeeded", true),
 			"patch-2": saying(20, "failed", true), "patch-3": saying(30, "nothing to do", false)}, "patch-3", "patch-2", "patch-3"},
 		{"no job needs the lease", &AgentConfig{Jobs: jobs[2:]}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
-		{"the server doesn't know its jobs", nil, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
+		{"the server does not know its jobs", nil, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			pp := newPeople(t, "a.example.com")
@@ -307,7 +307,7 @@ func TestLastReboot(t *testing.T) {
 		want      string
 	}{
 		{"nothing, since the server started", "patch", nil, ""},
-		{"what the server can't use", "patch", &agentStatus{at: end + 9, refused: "x"}, ""},
+		{"what the server cannot use", "patch", &agentStatus{at: end + 9, refused: "x"}, ""},
 		{"what was so before the run ended", "patch", &agentStatus{at: end - 1}, ""},
 		{"no reboot", "patch", &agentStatus{at: end + 9}, "done"},
 		{"one that another job's run asked for before", "patch", &agentStatus{at: end + 9, reboot: waits(end - 9)}, "waits"},
@@ -339,7 +339,7 @@ func TestLastReboot(t *testing.T) {
 	}
 }
 
-// A database of a server that didn't note it: which runs changed the machine, and which only unblocked their agent, is in what they say.
+// A database of a server that did not note it: which runs changed the machine, and which only unblocked their agent, is in what they say.
 func TestChangesNoted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DBFile)
 	st, err := OpenStore(path)
@@ -352,12 +352,12 @@ func TestChangesNoted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	add("a.example.com", "patch-1", append(ran(10, "", ""), event(11, "started, to unblock the agent, says a script", ""), event(12, "ended", "succeeded"))) // that isn't what it said first
+	add("a.example.com", "patch-1", append(ran(10, "", ""), event(11, "started, to unblock the agent, says a script", ""), event(12, "ended", "succeeded"))) // that is not what it said first
 	add("a.example.com", "patch-2", ran(20, "succeeded", "patch-1"))
 	add("a.example.com", "patch-3", ran(30, "", "patch-1"))
 	add("a.example.com", "web-1", ran(10, "reboot pending", ""))
 	add("a.example.com", "web-2", older(20, "reboot pending", stillNeeded))
-	add("a.example.com", "web-3", []*upkeepv1.RunMsg{event(5, "started", ""), event(6, stillNeeded, ""), event(7, "ended", "reboot pending")}) // that isn't its end
+	add("a.example.com", "web-3", []*upkeepv1.RunMsg{event(5, "started", ""), event(6, stillNeeded, ""), event(7, "ended", "reboot pending")}) // that is not its end
 	add("a.example.com", "db-1", ran(10, "blocked", ""))
 	add("a.example.com", "db-2", ran(20, "failed", ""))
 	add("a.example.com", "mail-1", []*upkeepv1.RunMsg{event(10, "started", "")}) // it goes on, and patches the machine

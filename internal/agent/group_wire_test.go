@@ -29,8 +29,8 @@ func upkeepServer(t *testing.T, k *known) string {
 	return addr
 }
 
-// upkeepServerToo is upkeepServer, which keeps the runs' messages in st if that isn't nil, has a people port if people
-// isn't nil, and gives the server and the people port's address too.
+// upkeepServerToo is upkeepServer, which keeps the runs' messages in st if that is not nil, has a people port if people
+// is not nil, and gives the server and the people port's address too.
 func upkeepServerToo(t *testing.T, k *known, st upkeepserver.Store, people *upkeepserver.People) (string, *upkeepserver.Server, string) {
 	t.Helper()
 	dir := t.TempDir()

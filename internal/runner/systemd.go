@@ -51,8 +51,8 @@ const (
 )
 
 var (
-	errNotSent  = errors.New("can't reach systemd over the D-Bus system bus") // it did nothing
-	errNoAnswer = errors.New("systemd didn't answer")                         // it may have done what it was asked, or not
+	errNotSent  = errors.New("cannot reach systemd over the D-Bus system bus") // it did nothing
+	errNoAnswer = errors.New("systemd did not answer")                         // it may have done what it was asked, or not
 	errExists   = errors.New("there is a unit of this name already, maybe of a run that the agent has forgotten")
 )
 
@@ -104,7 +104,7 @@ func (u unit) properties() []property {
 		p("TimeoutStopUSec", uint64(stopTimeout.Microseconds())),
 		// Services ignore SIGPIPE unless told otherwise, and so would every program in a script's pipe.
 		p("IgnoreSIGPIPE", false),
-		// A command that failed isn't a failed unit for an admin to clean up: the exit file says how it ended.
+		// A command that failed is not a failed unit for an admin to clean up: the exit file says how it ended.
 		p("CollectMode", "inactive-or-failed"),
 	}
 }
@@ -153,7 +153,7 @@ func (b *bus) start(ctx context.Context, u unit) error {
 	return sorted(err)
 }
 
-// sorted tells systemd's own errors from those that say that it couldn't be asked, or that no answer came.
+// sorted tells systemd's own errors from those that say that it could not be asked, or that no answer came.
 func sorted(err error) error {
 	var answer dbus.Error
 	switch {

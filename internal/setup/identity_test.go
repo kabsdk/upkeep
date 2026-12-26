@@ -10,7 +10,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/keys"
 )
 
-// Who a machine is and whom it believes, and why it can't talk to the server or to its group: the words that upkeep-agent status has.
+// Who a machine is and whom it believes, and why it cannot talk to the server or to its group: the words that upkeep-agent status has.
 func TestIdentity(t *testing.T) {
 	const its, second = "server " + server + " " + one + "\n", "agent " + app02 + " " + two + "\n"
 	others := []string{app02, app03}
@@ -18,7 +18,7 @@ func TestIdentity(t *testing.T) {
 		name, list         string // - for no list, and OWN for this machine's line
 		nokey              bool
 		does               func(m *machine)
-		key, server, group string // why there is none, or it can't be asked
+		key, server, group string // why there is none, or it cannot be asked
 		servers            int
 		agents             string // whose keys it knows
 	}{
@@ -30,7 +30,7 @@ func TestIdentity(t *testing.T) {
 		{"a server with two keys", its + "server " + server + " " + three + "\nserver upkeep02.example.com " + three + "\n" + second, false, nil, "", "", app03, 2, app01 + " " + app02},
 		{"its own line has another key", its + "agent " + app01 + " " + three, false, nil, "", "", app02, 1, app01},
 		{"a list that others can write", its + second, false, func(m *machine) { os.Chmod(m.List, 0o666) }, "", "/machines is writable by its group and others", "/machines is writable by its group and others", 0, app01},
-		{"a key that others can read", its, false, func(m *machine) { os.Chmod(m.AgentKey, 0o644) }, "/agent.key can't be used", "", app02, 1, ""},
+		{"a key that others can read", its, false, func(m *machine) { os.Chmod(m.AgentKey, 0o644) }, "/agent.key cannot be used", "", app02, 1, ""},
 	} {
 		m := newMachine(t, keys.Agent, grouped)
 		if !c.nokey {

@@ -232,7 +232,7 @@ func TestReminderOfAFollowedRun(t *testing.T) {
 }
 
 // Which run a turn follows, by when it began. A machine that is restored in the middle of the run goes on with it: until its messages
-// have come again, the server has only the older copy, and that one's end isn't the turn's.
+// have come again, the server has only the older copy, and that one's end is not the turn's.
 func TestFollow(t *testing.T) {
 	s := openFollow(t, t.TempDir())
 	turn := Turn{Agent: asideAgent, Run: followedRun, Born: 1000, Started: 500}
@@ -242,13 +242,13 @@ func TestFollow(t *testing.T) {
 			t.Errorf("%s: %s, %q, %v; want %s, %q", when, now.Run, res, err, run, result)
 		}
 	}
-	follows("of a run that it hasn't heard of", followedRun, "")
+	follows("of a run that it has not heard of", followedRun, "")
 	s.send(1000, 1, event(1000, "started", ""), event(1100, "step one", ""))
 	follows("while it goes on", followedRun, "")
 	if n := s.send(1000, 2, event(1200, "another step", "")); n != 0 {
 		t.Fatalf("the server has %d messages of the restored run", n)
 	}
-	follows("restored, and its messages haven't come yet", followedRun, "")
+	follows("restored, and its messages have not come yet", followedRun, "")
 	s.send(1000, 1, event(1000, "started", ""), event(1200, "another step", ""), event(1300, "succeeded", "succeeded"))
 	follows("restored", followedRun, "succeeded")
 	s.send(9000, 1, event(9000, "of a rebuilt machine", ""))
@@ -260,7 +260,7 @@ func TestFollow(t *testing.T) {
 	follows("of a clock that is behind, before it has sent anything", followedRun, "")
 }
 
-// Whoever wants only how a run ended needn't read all of its output.
+// Whoever wants only how a run ended need not read all of its output.
 func TestLastMessages(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	var msgs []*upkeepv1.RunMsg

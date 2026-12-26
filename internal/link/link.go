@@ -1,6 +1,6 @@
 // Package link is the protocol on the local socket between the agent and upkeep-connect (decision 32): one JSON object
 // on each line, of a few kinds, each line with a limit. The agent's root process reads it, so it is small and strict:
-// a line that is too long, a field that isn't known, or a kind that this end doesn't take ends the connection.
+// a line that is too long, a field that is not known, or a kind that this end does not take ends the connection.
 package link
 
 import (
@@ -93,7 +93,7 @@ type Answer struct {
 }
 
 // Runs are a run's messages, numbered from First. Began is when the run began, in Unix milliseconds, as its first message says, and Config
-// the FileHash of the config that it began with, or empty if the agent doesn't know it.
+// the FileHash of the config that it began with, or empty if the agent does not know it.
 type Runs struct {
 	Run    string   `json:"run"`
 	Began  int64    `json:"began,omitempty"`
@@ -111,13 +111,13 @@ type RunMsg struct {
 	Bad     bool   `json:"bad,omitempty"`
 	Result  string `json:"result,omitempty"`
 	By      string `json:"by,omitempty"`
-	// With Result, whether the run may have changed the machine; nil if the agent can't tell.
+	// With Result, whether the run may have changed the machine; nil if the agent cannot tell.
 	Changed *bool `json:"changed,omitempty"`
 	// On each event of a run of upkeep-agent unblock: the run that blocked the agent.
 	Unblocks string `json:"unblocks,omitempty"`
 	// The facts that the step has just reported.
 	Facts []Fact `json:"facts,omitempty"`
-	// LeaseTaken when the run has got the group's lease, and LeaseOver when the machine doesn't have it any more.
+	// LeaseTaken when the run has got the group's lease, and LeaseOver when the machine does not have it any more.
 	Lease string `json:"lease,omitempty"`
 }
 
@@ -212,7 +212,7 @@ type StepInfo struct {
 	Name   string `json:"name"`
 	Lease  bool   `json:"lease,omitempty"`
 	Reboot string `json:"reboot,omitempty"` // if_requested or always, for one that reboots
-	// It is the job's point of no return: once it has started a command, the run can't be aborted.
+	// It is the job's point of no return: once it has started a command, the run cannot be aborted.
 	NoReturn bool `json:"no_return,omitempty"`
 }
 
@@ -253,7 +253,7 @@ type Blocked struct {
 	Since int64  `json:"since"`
 }
 
-// Reboot is the reboot that a step of a run asked for, and that hasn't happened.
+// Reboot is the reboot that a step of a run asked for, and that has not happened.
 type Reboot struct {
 	Run   string `json:"run"`
 	Step  string `json:"step"`
@@ -285,7 +285,7 @@ const (
 type State struct {
 	Up  bool   `json:"up"`
 	Why string `json:"why,omitempty"`
-	// The server ended the connection once it had seen this machine's key, and before it took a stream: most often its list hasn't got it.
+	// The server ended the connection once it had seen this machine's key, and before it took a stream: most often its list has not got it.
 	Refused bool `json:"refused,omitempty"`
 }
 
@@ -368,7 +368,7 @@ func (r *Reader) Read() (Msg, error) {
 	d := json.NewDecoder(bytes.NewReader(line))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&m); err != nil {
-		return Msg{}, fmt.Errorf("a line that can't be read: %w", err)
+		return Msg{}, fmt.Errorf("a line that cannot be read: %w", err)
 	}
 	if d.More() {
 		return Msg{}, errors.New("a line with more than one message")
@@ -379,7 +379,7 @@ func (r *Reader) Read() (Msg, error) {
 	case k&(k-1) != 0:
 		return Msg{}, errors.New("a line with more than one message")
 	case k&r.takes == 0:
-		return Msg{}, errors.New("a message of a kind that this end doesn't take")
+		return Msg{}, errors.New("a message of a kind that this end does not take")
 	}
 	if err := m.Check(); err != nil {
 		return Msg{}, err
@@ -387,7 +387,7 @@ func (r *Reader) Read() (Msg, error) {
 	// Only as Write writes it. Go's reader takes keys in any case, the last of two, and a } too many at the end, where
 	// another reader may not: then the two would read two things in one line.
 	if again, err := json.Marshal(m); err != nil || !bytes.Equal(again, bytes.TrimSuffix(line, []byte("\n"))) {
-		return Msg{}, errors.New("a line that isn't written as this protocol writes it")
+		return Msg{}, errors.New("a line that is not written as this protocol writes it")
 	}
 	return m, nil
 }
@@ -427,7 +427,7 @@ func (m Msg) Check() error {
 func (s *Status) Check() error {
 	bad := func(what string) error { return errors.New("a status with " + what) }
 	if len(s.Blocked) > MaxBlocked || s.MoreBlocked < 0 || s.MoreBlocked > 0 && len(s.Blocked) < MaxBlocked {
-		return bad(fmt.Sprintf("more than %d blocked runs, or a count of more that doesn't fit", MaxBlocked))
+		return bad(fmt.Sprintf("more than %d blocked runs, or a count of more that does not fit", MaxBlocked))
 	}
 	for _, b := range s.Blocked {
 		if b.Run == "" || len(b.Run) > MaxName || len(b.Step) > MaxName || len(b.Why) > MaxStatusText {

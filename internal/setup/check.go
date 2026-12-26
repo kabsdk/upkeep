@@ -13,7 +13,7 @@ import (
 )
 
 // Check says what is wrong with the machine's key and its list, for check-config, which says itself what is wrong with the config. problems
-// are those with which a server that runs wouldn't start again, or would let nobody in. The rest are warnings: a deployment tool never holds
+// are those with which a server that runs would not start again, or would let nobody in. The rest are warnings: a deployment tool never holds
 // the whole list back for one line, and an agent goes on with root's jobs without any.
 func (m Machine) Check() (warnings, problems []string) {
 	n, err := m.named()
@@ -45,12 +45,12 @@ func (m Machine) check(n named, replaced bool, lines []machines.Machine) (all, p
 	var refused []string
 	for i, p := range odd {
 		if i == machines.Most {
-			say("%s has %d more lines that aren't right. Is it the list of machines?", m.List, len(odd)-i)
+			say("%s has %d more lines that are not right. Is it the list of machines?", m.List, len(odd)-i)
 			break
 		}
 		say("%s, %s", m.List, p)
 	}
-	// This machine's own line isn't needed here. But the others may have got it from the same place.
+	// This machine's own line is not needed here. But the others may have got it from the same place.
 	var own []machines.Machine
 	if o, ok := list.Agents[n.name]; ok && m.Kind == keys.Agent && o.Key == nil {
 		say("%s has no key (none) for this machine, %s. Whoever has the same line believes nothing that it says", m.List, n.name)
@@ -65,12 +65,12 @@ func (m Machine) check(n named, replaced bool, lines []machines.Machine) (all, p
 	if m.Kind == keys.Server {
 		known, err := m.knows()
 		if err != nil && !list.Empty() {
-			say("this can't tell whom the Upkeep server refuses because of a quarantine: %v", err)
+			say("this cannot tell whom the Upkeep server refuses because of a quarantine: %v", err)
 		}
 		if len(list.Agents) == 0 {
 			agents, now := known.Agents, known.Now
 			if list.Empty() && err != nil {
-				say("%s has no line that counts, and this can't tell whether the Upkeep server had agents before: %v", m.List, err)
+				say("%s has no line that counts, and this cannot tell whether the Upkeep server had agents before: %v", m.List, err)
 			}
 			if list.Empty() && len(agents) > 0 && now {
 				problems = append(problems, fmt.Sprintf("%s has no line that counts, and the Upkeep server goes on with the list that it had, which has a key for %s. "+
@@ -89,7 +89,7 @@ func (m Machine) check(n named, replaced bool, lines []machines.Machine) (all, p
 			}
 		}
 		if len(without) > 0 {
-			say("%s has no key (none) for %s: who has none can't connect", m.List, some(without))
+			say("%s has no key (none) for %s: who has none cannot connect", m.List, some(without))
 		}
 		more, out := 0, map[keys.Hash][]PutOut{}
 		for _, o := range known.Out {
@@ -124,7 +124,7 @@ func (m Machine) check(n named, replaced bool, lines []machines.Machine) (all, p
 	}
 	for _, o := range list.Servers {
 		if n.server != "" && o.Name != n.server {
-			say("%s has %s as an Upkeep server, and upkeep_server.name in %s is %s. If it isn't one of yours, take its line out", m.List, o.Name, m.Config, n.server)
+			say("%s has %s as an Upkeep server, and upkeep_server.name in %s is %s. If it is not one of yours, take its line out", m.List, o.Name, m.Config, n.server)
 		}
 	}
 	return append(all, id.NoMembers(n.members)...), nil

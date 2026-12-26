@@ -73,9 +73,9 @@ func (c *client) schedules(stdout io.Writer) error {
 			}
 			if m := st.Missed; m != nil && m.Start > st.LastStart {
 				if m.By != "" {
-					now = append(now, fmt.Sprintf("didn't make the run on %s that %s had asked for: %s", on(m.Start), m.By, m.Why))
+					now = append(now, fmt.Sprintf("did not make the run on %s that %s had asked for: %s", on(m.Start), m.By, m.Why))
 				} else {
-					now = append(now, fmt.Sprintf("didn't start at %s: %s", on(m.Start), m.Why))
+					now = append(now, fmt.Sprintf("did not start at %s: %s", on(m.Start), m.Why))
 				}
 			}
 			if x := st.Skipped; x != nil {
@@ -88,7 +88,7 @@ func (c *client) schedules(stdout io.Writer) error {
 					if st.OnceOff == "frozen" {
 						what = "that day"
 					}
-					once = fmt.Sprintf("doesn't make the run on %s that %s asked for, as %s was %s after that", on(o.Start), o.By, what, st.OnceOff)
+					once = fmt.Sprintf("does not make the run on %s that %s asked for, as %s was %s after that", on(o.Start), o.By, what, st.OnceOff)
 				}
 				now = append(now, once)
 			}
@@ -112,13 +112,13 @@ func (c *client) schedules(stdout io.Writer) error {
 	return nil
 }
 
-// zoneOf is the server's time zone, by its name, or this machine's if this one can't load it, which it then says.
+// zoneOf is the server's time zone, by its name, or this machine's if this one cannot load it, which it then says.
 func zoneOf(name string, stdout io.Writer) *time.Location {
 	if loc, err := time.LoadLocation(name); err == nil && name != "" {
 		return loc
 	}
 	here, _ := time.Now().Zone()
-	fmt.Fprintf(stdout, "the server's time zone is %q, which this machine can't load: times are shown in its own, %s\n", name, here)
+	fmt.Fprintf(stdout, "the server's time zone is %q, which this machine cannot load: times are shown in its own, %s\n", name, here)
 	return time.Local
 }
 
@@ -153,7 +153,7 @@ type schedulesFile struct {
 	Freezes   []json.RawMessage `json:"freezes"` // nil in one of an older version: the server says whether that will do
 }
 
-// body is the document for the server, and with. Freezes are left out if the file doesn't have them, as an older server refuses what it doesn't know.
+// body is the document for the server, and with. Freezes are left out if the file does not have them, as an older server refuses what it does not know.
 func (f schedulesFile) body(with map[string]any) io.Reader {
 	with["schedules"] = f.Schedules
 	if f.Freezes != nil {
@@ -176,7 +176,7 @@ func readSchedules(file string) (doc schedulesFile, err error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&doc); err != nil {
-		return doc, fmt.Errorf("%s isn't a schedules document, as upkeepctl schedules get writes it: %w", file, err)
+		return doc, fmt.Errorf("%s is not a schedules document, as upkeepctl schedules get writes it: %w", file, err)
 	}
 	if doc.Revision == nil || doc.Schedules == nil {
 		return doc, fmt.Errorf("%s has no revision or no schedules: start from upkeepctl schedules get", file)
@@ -334,15 +334,15 @@ func (c *client) ahead(path string, v any) error {
 	return tooOld(c.get(path, v), "say what the schedules are about to do")
 }
 
-// tooOld says that the server is too old to do something, if err is the answer of one that doesn't know the path.
+// tooOld says that the server is too old to do something, if err is the answer of one that does not know the path.
 func tooOld(err error, do string) error {
 	if err != nil && err.Error() == "404 "+http.StatusText(http.StatusNotFound) {
-		return fmt.Errorf("the Upkeep server is older than this upkeepctl and can't %s: update the server", do)
+		return fmt.Errorf("the Upkeep server is older than this upkeepctl and cannot %s: update the server", do)
 	}
 	return err
 }
 
-// schedNow writes what a run of the schedule would do now: how many agents would run it, then why which wouldn't or may not, and who would.
+// schedNow writes what a run of the schedule would do now: how many agents would run it, then why which would not or may not, and who would.
 func (c *client) schedNow(name string, stdout io.Writer) error {
 	var r server.NowAnswer
 	if err := c.ahead("/api/v1/schedules/"+url.PathEscape(name)+"/now", &r); err != nil {
@@ -403,7 +403,7 @@ func (c *client) coming(stdout io.Writer) error {
 		return strings.Join(names, ", ")
 	}
 	for _, s := range r.Starts {
-		takes := "how long it takes isn't known"
+		takes := "how long it takes is not known"
 		if s.Usually != 0 {
 			takes = "usually takes " + (time.Duration(s.Usually) * time.Millisecond).Round(time.Second).String()
 		}
@@ -469,10 +469,10 @@ func inFreeze(f *server.Freeze, stdout io.Writer) {
 	}
 }
 
-// olderFor says that the server is older than this upkeepctl if it doesn't know a field that this one sends, or a path.
+// olderFor says that the server is older than this upkeepctl if it does not know a field that this one sends, or a path.
 func olderFor(what, field string, err error) error {
 	if err != nil && (err.Error() == "404 "+http.StatusText(http.StatusNotFound) || strings.Contains(err.Error(), fmt.Sprintf("json: unknown field %q", field))) {
-		return fmt.Errorf("the Upkeep server is older than this upkeepctl and doesn't know %s: update the server", what)
+		return fmt.Errorf("the Upkeep server is older than this upkeepctl and does not know %s: update the server", what)
 	}
 	return err
 }
@@ -509,7 +509,7 @@ func (c *client) schedRun(name, at, why string, undo bool, stdout io.Writer) err
 		if err := c.postWith(path+"/undo", why, map[string]any{"start": st.Once.Start}, nil); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "schedule %s doesn't make the run on %s any more that %s had asked for\n", name, on(st.Once.Start), st.Once.By)
+		fmt.Fprintf(stdout, "schedule %s does not make the run on %s any more that %s had asked for\n", name, on(st.Once.Start), st.Once.By)
 	case at != "":
 		if err := olderFor("--at", "at", c.postWith(path, why, map[string]any{"at": at}, &r)); err != nil {
 			return err
@@ -543,7 +543,7 @@ func (c *client) schedSkip(name, why string, undo bool, stdout io.Writer) error 
 		return err
 	}
 	if undo {
-		fmt.Fprintf(stdout, "schedule %s doesn't skip its start on %s any more\n", name, on(start))
+		fmt.Fprintf(stdout, "schedule %s does not skip its start on %s any more\n", name, on(start))
 		return nil
 	}
 	then := ""
@@ -559,7 +559,7 @@ func notMade(st server.ScheduleStatus, on func(int64) string) string {
 	if st.Once == nil || st.OnceOff != "paused" {
 		return ""
 	}
-	return fmt.Sprintf("; the run on %s that %s asked for isn't made", on(st.Once.Start), st.Once.By)
+	return fmt.Sprintf("; the run on %s that %s asked for is not made", on(st.Once.Start), st.Once.By)
 }
 
 func (c *client) schedPause(name, until, why string, stdout io.Writer) error {
@@ -596,7 +596,7 @@ func (c *client) schedule(what string, args []string, why string, anyway bool, s
 	case what == "stop", what == "stop-waiting":
 		n, err := strconv.ParseInt(strings.TrimPrefix(args[1], "#"), 10, 64)
 		if err != nil {
-			return fmt.Errorf("%q isn't a run's number", args[1])
+			return fmt.Errorf("%q is not a run's number", args[1])
 		}
 		var r struct{ Stopped string }
 		if err := c.post(fmt.Sprintf("%s/runs/%d/%s", base, n, what), why, &r); err != nil {
@@ -607,7 +607,7 @@ func (c *client) schedule(what string, args []string, why string, anyway bool, s
 		if err := c.post(base+"/resume-anyway", why, nil); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "schedule %s isn't blocked any more\n", args[0])
+		fmt.Fprintf(stdout, "schedule %s is not blocked any more\n", args[0])
 	case what == "resume":
 		if err := c.post(base+"/resume", why, nil); err != nil {
 			return err
@@ -674,7 +674,7 @@ func (c *client) runConfig(agent, run string, stdout io.Writer) error {
 		if r.SHA256 != "" {
 			its = "; its SHA-256 is " + r.SHA256
 		}
-		return errors.New(text.Line(fmt.Sprintf("the config that %s on %s began with can't be shown: %s%s", run, agent, r.Why, its)))
+		return errors.New(text.Line(fmt.Sprintf("the config that %s on %s began with cannot be shown: %s%s", run, agent, r.Why, its)))
 	}
 	for line := range strings.Lines(r.File) {
 		fmt.Fprintln(stdout, text.Line(strings.TrimSuffix(line, "\n")))

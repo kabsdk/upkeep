@@ -39,7 +39,7 @@ func TestGuideRefusal(t *testing.T) {
 	_, err := m.Start("nope", "ann", false, here)
 	says, _ := json.Marshal(map[string]string{"error": strings.TrimPrefix(err.Error(), "refused: ")})
 	if want := strings.Replace(string(says), ":", ": ", 1); !strings.Contains(guidetest.Shown(guidetest.Section(t, "api-examples")), want) {
-		t.Errorf("the guide doesn't show %s", want)
+		t.Errorf("the guide does not show %s", want)
 	}
 }
 
@@ -54,7 +54,7 @@ func jobsIn(t *testing.T, id string) (jobs []string) {
 			continue
 		}
 		if !regexp.MustCompile(`^  [a-z]`).MatchString(s) {
-			t.Errorf("a job of section %s isn't indented as it stands below jobs:", id)
+			t.Errorf("a job of section %s is not indented as it stands below jobs:", id)
 		}
 		jobs = append(jobs, s+"\n")
 	}
@@ -204,7 +204,7 @@ func TestGuideExampleConfig(t *testing.T) {
 		}
 	}
 	if shown := parsed(t, c.AgentName, "", jobsIn(t, "steps")[0]); !reflect.DeepEqual(c.Jobs, shown.Jobs) {
-		t.Errorf("its job isn't the one that Writing jobs shows:\n%+v\n%+v", c.Jobs["patch"], shown.Jobs["patch"])
+		t.Errorf("its job is not the one that Writing jobs shows:\n%+v\n%+v", c.Jobs["patch"], shown.Jobs["patch"])
 	}
 }
 
@@ -239,7 +239,7 @@ func TestGuideExampleExitCodes(t *testing.T) {
 	for _, row := range rows {
 		w := want[row[0]]
 		if row[2] != w.does {
-			t.Errorf("exit code %s: %q isn't played", row[0], row[2])
+			t.Errorf("exit code %s: %q is not played", row[0], row[2])
 			continue
 		}
 		synctest.Test(t, func(t *testing.T) {
@@ -415,11 +415,11 @@ func TestGuideUndo(t *testing.T) {
 				t.Errorf("the abort: %v", err)
 			}
 		}},
-		"pre-check fails":                      {exits: map[string][]int{"pre-check": {1}}, ran: "pre-check=1"},
-		"drained fails":                        {exits: map[string][]int{"drained": slices.Repeat([]int{1}, 99)}, ran: begins + " take-out" + strings.Repeat(" drained=1", 30)},
-		"take-out fails":                       {exits: map[string][]int{"take-out": {1}}, ran: begins + " take-out=1"},
-		"The script of patch can't be started": {gone: "patch", ran: begins + " take-out drained"},
-		"patch fails":                          {exits: map[string][]int{"patch": {1}}, ran: begins + " take-out drained patch=1"},
+		"pre-check fails":                       {exits: map[string][]int{"pre-check": {1}}, ran: "pre-check=1"},
+		"drained fails":                         {exits: map[string][]int{"drained": slices.Repeat([]int{1}, 99)}, ran: begins + " take-out" + strings.Repeat(" drained=1", 30)},
+		"take-out fails":                        {exits: map[string][]int{"take-out": {1}}, ran: begins + " take-out=1"},
+		"The script of patch cannot be started": {gone: "patch", ran: begins + " take-out drained"},
+		"patch fails":                           {exits: map[string][]int{"patch": {1}}, ran: begins + " take-out drained patch=1"},
 	}
 	rest := map[string]string{
 		"nothing": "",
@@ -570,7 +570,7 @@ func TestGuideExitCodes(t *testing.T) {
 						ok = again || r.Result == Failed || r.Result == Blocked || strings.HasPrefix(row[0], "A group's") && r.Result == Deferred
 					}
 					if !ok {
-						t.Errorf("%s, in %s, exit %d: %q isn't so. %s, by %q, after\n%s", row[0], p.step, code, row[i+1], r.Result, r.RebootBy, strings.Join(ran, " "))
+						t.Errorf("%s, in %s, exit %d: %q is not so. %s, by %q, after\n%s", row[0], p.step, code, row[i+1], r.Result, r.RebootBy, strings.Join(ran, " "))
 					}
 				}
 			}
@@ -647,7 +647,7 @@ func apps(t *testing.T) []*agentconfig.Config {
 	for _, name := range []string{"app01.infra.example.com", "app02.infra.example.com"} {
 		const own = "agent_name: app01.infra.example.com\n" // all that differs, as the text says
 		if strings.Count(conf, own) != 1 {
-			t.Fatal("its agent_name isn't app01's")
+			t.Fatal("its agent_name is not app01's")
 		}
 		c, err := agentconfig.Parse([]byte(strings.Replace(conf, own, "agent_name: "+name+"\n", 1)))
 		if err != nil {
@@ -762,7 +762,7 @@ func (n *night) patches(m *member, reboot bool, as Result) {
 	n.add(short(m.name) + " > Upkeep server: patch " + map[Result]string{Succeeded: "succeeded", Blocked: "failed: blocked"}[as])
 }
 
-// said is what a member did, from one of the lines on and without those that aren't about it. What is one box in a picture is one line, and a line begins with * while it
+// said is what a member did, from one of the lines on and without those that are not about it. What is one box in a picture is one line, and a line begins with * while it
 // had the lease.
 func (n *night) said(m *member, from int, but string) string {
 	m.seen.mu.Lock()
@@ -875,9 +875,9 @@ func TestGuideAfterABoot(t *testing.T) {
 		do   func(*network, *member) runner.RunID // until the machine is down
 	}
 	silent := func(n *network) { n.set(func(n *network) { n.cut = n.all[1].name }) }
-	late := "Somebody doesn't answer within a minute, and the machine was back within boot_timeout: The run goes on, with a warning, so an Upkeep server that is down " +
-		"doesn't keep the machine out of service. The agent goes on asking. If it hears that another member has the lease, it starts no other command and is blocked"
-	long := "Somebody doesn't answer, and the machine was away for longer, or its clock shows a time before the reboot: The run waits for them, for as long as boot_timeout. " +
+	late := "Somebody does not answer within a minute, and the machine was back within boot_timeout: The run goes on, with a warning, so an Upkeep server that is down " +
+		"does not keep the machine out of service. The agent goes on asking. If it hears that another member has the lease, it starts no other command and is blocked"
+	long := "Somebody does not answer, and the machine was away for longer, or its clock shows a time before the reboot: The run waits for them, for as long as boot_timeout. " +
 		"Then the agent is blocked"
 	restored := func(n *network, one *member) runner.RunID { // from a backup of when it had the lease, and another one has it by now
 		id := one.rebooting("reboot")
@@ -933,7 +933,7 @@ func TestGuideAfterABoot(t *testing.T) {
 			asked(one, id, -time.Hour)
 			return id
 		}},
-		{"In a group of three or more, a member said yes to a third one, and hasn't heard that its lease is over: The run waits for that one, for as long as boot_timeout. If that lease isn't over " +
+		{"In a group of three or more, a member said yes to a third one, and has not heard that its lease is over: The run waits for that one, for as long as boot_timeout. If that lease is not over " +
 			"by then, the agent is blocked", "blocked after 16m0s", 3, time.Minute, func(n *network, one *member) runner.RunID {
 			id := one.rebooting("reboot")
 			one.down()
@@ -948,7 +948,7 @@ func TestGuideAfterABoot(t *testing.T) {
 			n.set(func(n *network) { n.cut = n.all[2].name })
 			return id
 		}},
-		{"A member whose block group is another one counts as one that doesn't answer.", "goes on after 1m0s, with a warning", 2, time.Minute, func(n *network, one *member) runner.RunID {
+		{"A member whose block group is another one counts as one that does not answer.", "goes on after 1m0s, with a warning", 2, time.Minute, func(n *network, one *member) runner.RunID {
 			id := one.rebooting("reboot")
 			one.down()
 			two := n.all[1]
@@ -957,7 +957,7 @@ func TestGuideAfterABoot(t *testing.T) {
 			two.up()
 			return id
 		}},
-		{"After a boot that the agent didn't ask for, a run that had the lease never goes on: the agent is blocked.", "blocked after 0s", 2, time.Minute, func(_ *network, one *member) runner.RunID {
+		{"After a boot that the agent did not ask for, a run that had the lease never goes on: the agent is blocked.", "blocked after 0s", 2, time.Minute, func(_ *network, one *member) runner.RunID {
 			id := one.start("k3s")
 			time.Sleep(3500 * time.Millisecond) // it drains
 			one.has("for k3s #1")
@@ -973,7 +973,7 @@ func TestGuideAfterABoot(t *testing.T) {
 	below = strings.Join(strings.Fields(guidetest.Shown(below)), " ")
 	for i, p := range plays {
 		if !rows[p.says] && !strings.Contains(below, p.says) {
-			t.Errorf("the guide doesn't say, or no longer: %s", p.says)
+			t.Errorf("the guide does not say, or no longer: %s", p.says)
 		}
 		if i+1 == len(plays) || plays[i+1].says != p.says {
 			delete(rows, p.says)
@@ -1030,7 +1030,7 @@ func TestGuideRunLimits(t *testing.T) {
 		{"facts", fmt.Sprintf("at most %d bytes. A run reports at most %d facts, a command writes at most %d KiB", maxFactValue, maxFacts, maxFactsFile>>10)},
 	} {
 		if text := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, n.section))), " "); !strings.Contains(text, n.says) {
-			t.Errorf("section %s doesn't say %q", n.section, n.says)
+			t.Errorf("section %s does not say %q", n.section, n.says)
 		}
 	}
 }

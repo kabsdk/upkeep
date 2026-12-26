@@ -20,7 +20,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 )
 
-// The places' own rule, with a listener of 8: at most 4 that haven't shown who they are, 2 of one address, and one that has
+// The places' own rule, with a listener of 8: at most 4 that have not shown who they are, 2 of one address, and one that has
 // shown who it is never goes.
 func TestPlaces(t *testing.T) {
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
@@ -51,7 +51,7 @@ func TestPlaces(t *testing.T) {
 	a, b := take(), take()
 	a.shown("somebody")
 	c := take()
-	d := take() // the third of this address that hasn't shown who it is: b, the oldest of them, goes
+	d := take() // the third of this address that has not shown who it is: b, the oldest of them, goes
 	if !gone(b) || gone(a) || gone(c) || gone(d) || len(closed) != 1 {
 		t.Fatalf("after four: b gone %v, a gone %v, c gone %v, d gone %v, closed %v", gone(b), gone(a), gone(c), gone(d), closed)
 	}
@@ -69,7 +69,7 @@ func TestPlaces(t *testing.T) {
 	}
 }
 
-// One token's connections don't take every place: past so many of them, the oldest of the others goes for whoever comes.
+// One token's connections do not take every place: past so many of them, the oldest of the others goes for whoever comes.
 func TestPlacesOfOneCaller(t *testing.T) {
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -131,7 +131,7 @@ func TestPlacesOfOneCaller(t *testing.T) {
 }
 
 // One token or person asks for so many changes, and so many runs of one agent, and no more: each is a line in the log, and an agent takes only
-// so many of everybody. What is over that isn't done, and nobody else has less for it.
+// so many of everybody. What is over that is not done, and nobody else has less for it.
 func TestChangesOfOneCaller(t *testing.T) {
 	pp := newPeople(t, "a.example.com", "b.example.com")
 	pp.begins()
@@ -171,9 +171,9 @@ func TestChangesOfOneCaller(t *testing.T) {
 		t.Errorf("%d changes at once, and %d lines of what ci asks for", n, asks)
 	}
 	if !strings.Contains(pp.logs.String(), "ci may not POST /api/v1/agents/a.example.com/resume now: they have asked for too many changes") {
-		t.Error("the log doesn't say that ci was refused")
+		t.Error("the log does not say that ci was refused")
 	}
-	if got := post(other, "a.example.com/resume"); got != http.StatusConflict { // it isn't paused
+	if got := post(other, "a.example.com/resume"); got != http.StatusConflict { // it is not paused
 		t.Errorf("another token's: %d", got)
 	}
 	pp.wait(2 * time.Hour)
@@ -183,7 +183,7 @@ func TestChangesOfOneCaller(t *testing.T) {
 	}
 }
 
-// Whoever has shown nothing doesn't keep a connection by leaving out the body that they announced.
+// Whoever has shown nothing does not keep a connection by leaving out the body that they announced.
 func TestNobodysBodyThatNeverComes(t *testing.T) {
 	defer func(d time.Duration) { bodyWait = d }(bodyWait)
 	bodyWait = 300 * time.Millisecond
@@ -198,13 +198,13 @@ func TestNobodysBodyThatNeverComes(t *testing.T) {
 			fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: upkeep.example.com\r\nContent-Length: 20\r\n\r\n", path)
 			conn.SetReadDeadline(time.Now().Add(bodyWait + 5*time.Second))
 			if _, err := io.Copy(io.Discard, conn); err != nil {
-				t.Errorf("after %s the server still waits for the body of somebody it doesn't know: %v", bodyWait+5*time.Second, err)
+				t.Errorf("after %s the server still waits for the body of somebody it does not know: %v", bodyWait+5*time.Second, err)
 			}
 		})
 	}
 }
 
-// Whoever has shown nothing doesn't keep a connection of the page's own paths either, by a body that never comes.
+// Whoever has shown nothing does not keep a connection of the page's own paths either, by a body that never comes.
 func TestNobodysBodyOnThePage(t *testing.T) {
 	defer func(d time.Duration) { bodyWait = d }(bodyWait)
 	bodyWait = 300 * time.Millisecond
@@ -219,7 +219,7 @@ func TestNobodysBodyOnThePage(t *testing.T) {
 			fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: upkeep.example.com\r\nContent-Length: 20\r\n\r\n", path)
 			conn.SetReadDeadline(time.Now().Add(bodyWait + 5*time.Second))
 			if _, err := io.Copy(io.Discard, conn); err != nil {
-				t.Errorf("after %s the server still waits for the body of somebody it doesn't know: %v", bodyWait+5*time.Second, err)
+				t.Errorf("after %s the server still waits for the body of somebody it does not know: %v", bodyWait+5*time.Second, err)
 			}
 		})
 	}
@@ -282,8 +282,8 @@ func TestHeadersOnEveryAnswer(t *testing.T) {
 		{"the API without a sign-in", "GET", "/api/v1/agents", "", 401},
 		{"the API's own not found", "GET", "/api/v1/agents/x.example.com/runs", "op-token-of-at-least-32-characters", 404},
 		{"a sign-out, which sends the browser on", "POST", "/sign-out", "", 303},
-		{"a path that isn't there", "GET", "/other", "", 404},
-		{"a method that isn't there", "DELETE", "/api/v1/agents", "op-token-of-at-least-32-characters", 405},
+		{"a path that is not there", "GET", "/other", "", 404},
+		{"a method that is not there", "DELETE", "/api/v1/agents", "op-token-of-at-least-32-characters", 405},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			resp, _ := pp.get(c.method, c.path, c.token)
@@ -324,7 +324,7 @@ func TestSecretInPlaceOfItsFile(t *testing.T) {
 	}
 }
 
-// The log says why somebody asked for a job, also when the agent didn't answer and may have started it.
+// The log says why somebody asked for a job, also when the agent did not answer and may have started it.
 func TestReasonOfAnUnansweredRequest(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	f, cut := pp.fake("a.example.com", false)
@@ -356,23 +356,23 @@ func TestReasonOfAnUnansweredRequest(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	if !kept {
-		t.Error("the feed doesn't have it either")
+		t.Error("the feed does not have it either")
 	}
 	cut()
 	<-over
 	if l := pp.logs.String(); !strings.Contains(l, "ci asks for POST") {
-		t.Errorf("the log doesn't say who asked:\n%s", l)
+		t.Errorf("the log does not say who asked:\n%s", l)
 	} else if !strings.Contains(l, "the-reason-given") {
-		t.Errorf("the log doesn't say why:\n%s", l)
+		t.Errorf("the log does not say why:\n%s", l)
 	}
 }
 
-// noState is a store that can't keep a schedule's state, as on a full disk.
+// noState is a store that cannot keep a schedule's state, as on a full disk.
 type noState struct{ Store }
 
 func (noState) SaveState(string, *schedState) error { return errors.New("the disk is full") }
 
-// A pause that can't be written down isn't said to be done, as it is for an agent's: the next start of the server wouldn't
+// A pause that cannot be written down is not said to be done, as it is for an agent's: the next start of the server would not
 // know it.
 func TestPauseThatCannotBeKept(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -401,14 +401,14 @@ func TestPauseThatCannotBeKept(t *testing.T) {
 		synctest.Wait()
 		w = newSched(t, newFleet(), db)
 		if st := w.status(sc.Name); said == nil && st.Paused == nil {
-			t.Error("the pause was said to be done, and the restarted server doesn't have it")
+			t.Error("the pause was said to be done, and the restarted server does not have it")
 		}
 		w.stop()
 		synctest.Wait()
 	})
 }
 
-// Strangers who hold as many connections to the page as they can don't keep out somebody with a token. Theirs go, the oldest
+// Strangers who hold as many connections to the page as they can do not keep out somebody with a token. Theirs go, the oldest
 // first, and the one that has shown who it is stays.
 func TestStrangersKeepNobodyOut(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
@@ -438,12 +438,12 @@ func TestStrangersKeepNobodyOut(t *testing.T) {
 		}
 		resp.Body.Close()
 	}
-	pp.expectLog("the people port closed a connection from 127.0.0.1: it hadn't shown who it is yet")
+	pp.expectLog("the people port closed a connection from 127.0.0.1: it had not shown who it is yet")
 	pp.srv.report()
 	pp.expectLog("the people port refused somebody who has shown no token and no session")
 }
 
-// A token that could be guessed is never taken, also when the config has its hash: the config can't tell.
+// A token that could be guessed is never taken, also when the config has its hash: the config cannot tell.
 func TestShortToken(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	short, long := strings.Repeat("x", shortToken-1), strings.Repeat("x", shortToken)
@@ -459,7 +459,7 @@ func TestShortToken(t *testing.T) {
 	}
 }
 
-// One token or person has only so many requests open at once, and another isn't held up by that.
+// One token or person has only so many requests open at once, and another is not held up by that.
 func TestOpenRequests(t *testing.T) {
 	pp := rolesPeople(t)
 	for range maxOpen {
@@ -477,7 +477,7 @@ func TestOpenRequests(t *testing.T) {
 	}
 }
 
-// A megabyte of empty schedules is refused after as many as the server keeps, and doesn't become fifty megabytes first.
+// A megabyte of empty schedules is refused after as many as the server keeps, and does not become fifty megabytes first.
 func TestDocumentsMemory(t *testing.T) {
 	text := `{"schedules":[` + strings.Repeat(`{},`, apiDocument/3-10) + `{}]}`
 	var body struct {
@@ -490,7 +490,7 @@ func TestDocumentsMemory(t *testing.T) {
 	if mb := cap(body.Schedules) * int(unsafe.Sizeof(Schedule{})) >> 20; mb > 1 {
 		t.Errorf("a request of 1 MB is %d MB of schedules", mb)
 	}
-	for text, want := range map[string]string{`{"schedules":[{"nme":"x"}]}`: `unknown field "nme"`, `{"schedules":{}}`: "aren't a list", `{"schedules":null}`: ""} {
+	for text, want := range map[string]string{`{"schedules":[{"nme":"x"}]}`: `unknown field "nme"`, `{"schedules":{}}`: "are not a list", `{"schedules":null}`: ""} {
 		body.Schedules = nil
 		req, _ := http.NewRequest("POST", "/", strings.NewReader(text))
 		if err := oneObject(req.Body, apiDocument, &body); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) || body.Schedules != nil && want == "" {

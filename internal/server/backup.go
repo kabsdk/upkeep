@@ -78,7 +78,7 @@ func Lock(dir string) (io.Closer, error) {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, fmt.Errorf("%s: %w: another Upkeep server, or a restore that goes on. The server starts once that has ended", dir, errLocked)
 		}
-		return nil, fmt.Errorf("%s can't be locked: %w", dir, err)
+		return nil, fmt.Errorf("%s cannot be locked: %w", dir, err)
 	}
 	return d, nil
 }
@@ -95,7 +95,7 @@ type Restored struct {
 }
 
 // Restore puts the copy that it reads from r in the database's place, and keeps what was there under a name of its own. The server
-// mustn't run. In the copy it pauses every schedule and carries over what people had decided in the database that it replaces, so
+// must not run. In the copy it pauses every schedule and carries over what people had decided in the database that it replaces, so
 // that the server does nothing by itself before somebody has looked.
 //
 // upkeep.db is there at every moment: the old one gets its second name first, and then the copy takes the first one in one step.
@@ -144,7 +144,7 @@ func Restore(dir string, r io.Reader) (did Restored, err error) {
 		was = readDecided(path, now)
 	}
 	if err := settle(fresh, &did, was, now); err != nil {
-		return did, fmt.Errorf("the copy can't be used: %w", err)
+		return did, fmt.Errorf("the copy cannot be used: %w", err)
 	}
 
 	if did.Earlier, err = keptBeside(path); err != nil {
@@ -153,7 +153,7 @@ func Restore(dir string, r io.Reader) (did Restored, err error) {
 	if !there {
 		err = remove(path+"-wal", path+"-shm")
 	} else if did.Kept, err = keep(path, did.Earlier, now); err != nil {
-		err = fmt.Errorf("what is there can't be kept: %w", err)
+		err = fmt.Errorf("what is there cannot be kept: %w", err)
 	}
 	if err != nil {
 		return did, err
@@ -246,8 +246,8 @@ type decided struct {
 	pairs     map[string][]Pair // the keys that each agent had had
 	noPairs   bool              // whether they may have had others
 	guessed   map[string]bool   // agents whose row says nothing that this version understands: held has them as quarantined
-	unknown   string            // why it doesn't say who is quarantined or paused, or not of everybody; or ""
-	odd       []string          // what else it doesn't say: a sentence each
+	unknown   string            // why it does not say who is quarantined or paused, or not of everybody; or ""
+	odd       []string          // what else it does not say: a sentence each
 }
 
 // freezesIn are the freezes in a revision of the document. With an error there may be others.
@@ -273,7 +273,7 @@ func freezesIn(db *sql.DB, revision int64) (freezes []Freeze, err error) {
 	return freezes, err
 }
 
-// readDecided reads it after unused, and before the file is moved: each table by itself, and each row, so that one that can't be read
+// readDecided reads it after unused, and before the file is moved: each table by itself, and each row, so that one that cannot be read
 // costs no other. An older server's database may have none of it.
 func readDecided(path string, now time.Time) decided {
 	d := decided{held: map[string]Held{}, states: map[string]*schedState{}, people: map[string]string{}, guessed: map[string]bool{}, pairs: map[string][]Pair{}}
@@ -287,32 +287,32 @@ func readDecided(path string, now time.Time) decided {
 		err = pairs(db, `SELECT name, type FROM sqlite_master`, func(name, _ string) { tables[name] = true })
 	}
 	if err != nil {
-		d.unknown = "the database that was here can't be read" + why(err)
+		d.unknown = "the database that was here cannot be read" + why(err)
 		return d
 	}
 	if tables["agent_held"] {
 		err := pairs(db, `SELECT agent, held FROM agent_held`, func(agent, data string) {
 			h, err := heldFrom(data)
 			if err != nil { // it held the agent back somehow
-				h.Quarantined = &Action{At: now.UnixMilli(), By: RestoredBy, Reason: cut("what the database that was replaced has of it can't be "+
+				h.Quarantined = &Action{At: now.UnixMilli(), By: RestoredBy, Reason: cut("what the database that was replaced has of it cannot be "+
 					"understood"+why(err)+", and it may have been quarantined there", link.MaxReason)}
 				d.guessed[agent], h.Before = true, ""
-				d.odd = append(d.odd, fmt.Sprintf("What the database that was here has of %s can't be understood%s. It may have been quarantined, so it is now: "+
+				d.odd = append(d.odd, fmt.Sprintf("What the database that was here has of %s cannot be understood%s. It may have been quarantined, so it is now: "+
 					"see why, and end that if it can be.", asText(agent), why(err)))
 			}
 			d.held[agent] = h
 		})
 		if err != nil {
-			d.unknown = "the database that was here can't be read to its end" + why(err)
+			d.unknown = "the database that was here cannot be read to its end" + why(err)
 		}
 	}
 	var format string
 	if tables["meta"] {
-		db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format) // what it can't say is said below
+		db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format) // what it cannot say is said below
 	}
 	d.noPairs = !tables["agent_keys"]
 	if d.noPairs && format != olderFormat {
-		d.odd = append(d.odd, "Which keys a quarantine had put out isn't in the database that was here: see that no old line is in "+machines.Path+".")
+		d.odd = append(d.odd, "Which keys a quarantine had put out is not in the database that was here: see that no old line is in "+machines.Path+".")
 	}
 	if tables["agent_keys"] {
 		err := readPairs(db, func(agent string, p Pair, err error) error {
@@ -320,13 +320,13 @@ func readDecided(path string, now time.Time) decided {
 				d.pairs[agent] = append(d.pairs[agent], p)
 			} else {
 				d.noPairs = true
-				d.odd = append(d.odd, "In the database that was here, "+asText(err.Error())+". If a quarantine had put it out, that isn't known any more: see that no old line is in "+machines.Path+".")
+				d.odd = append(d.odd, "In the database that was here, "+asText(err.Error())+". If a quarantine had put it out, that is not known any more: see that no old line is in "+machines.Path+".")
 			}
 			return nil
 		})
 		if err != nil {
 			d.noPairs = true
-			d.odd = append(d.odd, "Which keys a quarantine had put out in the database that was here can't be read to its end"+why(err)+": see that no old line is in "+machines.Path+".")
+			d.odd = append(d.odd, "Which keys a quarantine had put out in the database that was here cannot be read to its end"+why(err)+": see that no old line is in "+machines.Path+".")
 		}
 	}
 	if tables["schedule_changes"] {
@@ -337,33 +337,33 @@ func readDecided(path string, now time.Time) decided {
 		}
 		if err != nil {
 			d.noFreezes = true
-			d.odd = append(d.odd, "Which days were frozen in the database that was here can't be read"+why(err)+pick(len(d.freezes) > 0, ", or not of all", "")+".")
+			d.odd = append(d.odd, "Which days were frozen in the database that was here cannot be read"+why(err)+pick(len(d.freezes) > 0, ", or not of all", "")+".")
 		}
 	}
 	if tables["schedule_states"] {
 		err := pairs(db, `SELECT name, state FROM schedule_states`, func(name, data string) {
 			s := &schedState{}
 			if err := strictly(data, s); err != nil {
-				d.odd = append(d.odd, fmt.Sprintf("What the database that was here has of schedule %s can't be understood%s: somebody may have paused it, "+
+				d.odd = append(d.odd, fmt.Sprintf("What the database that was here has of schedule %s cannot be understood%s: somebody may have paused it, "+
 					"or a failure blocked it.", asText(name), why(err)))
 				return
 			}
 			d.states[name] = s
 		})
 		if err != nil {
-			d.odd = append(d.odd, "Which schedules were paused, or blocked by a failure, in the database that was here can't be read to its end"+why(err)+".")
+			d.odd = append(d.odd, "Which schedules were paused, or blocked by a failure, in the database that was here cannot be read to its end"+why(err)+".")
 		}
 	}
 	if tables["people"] {
 		if err := pairs(db, `SELECT name, sub FROM people`, func(name, sub string) { d.people[name] = sub }); err != nil {
-			d.odd = append(d.odd, "Whose each name was in the database that was here can't be read"+why(err)+
+			d.odd = append(d.odd, "Whose each name was in the database that was here cannot be read"+why(err)+
 				": a name that somebody first had after the copy was made may become another person's.")
 		}
 	}
 	return d
 }
 
-// pairs gives each row of a query for two texts. One that can't be read is the error, after the rest.
+// pairs gives each row of a query for two texts. One that cannot be read is the error, after the rest.
 func pairs(db *sql.DB, query string, row func(a, b string)) error {
 	rows, err := db.Query(query)
 	if err != nil {
@@ -383,8 +383,8 @@ func pairs(db *sql.DB, query string, row func(a, b string)) error {
 	return errors.Join(err, rows.Err())
 }
 
-// keepPeople takes over the names that the database that is replaced knew and the copy doesn't, as they are newer than it: else they could
-// become somebody else's (decision 59). Where the two differ, that database didn't come after the copy, such as one that began anew. Then the
+// keepPeople takes over the names that the database that is replaced knew and the copy does not, as they are newer than it: else they could
+// become somebody else's (decision 59). Where the two differ, that database did not come after the copy, such as one that began anew. Then the
 // copy's word counts, as its record says those names.
 func (st *SQLStore) keepPeople(people map[string]string) error {
 	tx, err := st.db.Begin()
@@ -439,7 +439,7 @@ func (st *SQLStore) keepPairs(held map[string]Held, has map[string][]Pair, was d
 					late[a] = append(late[a], p.Key)
 				}
 			} else if q := was.held[a].Quarantined; out != 0 && q != nil && p.Out == q.At {
-				p.Out = out // another quarantine than the one that goes on put it out, so it isn't the key from before: see knowBefore
+				p.Out = out // another quarantine than the one that goes on put it out, so it is not the key from before: see knowBefore
 			}
 			if p.Gone == 0 && is[i].Gone == 0 && !slices.ContainsFunc(began, func(at int64) bool { return is[i].Since <= at && at < p.Since }) {
 				p.Since = min(p.Since, is[i].Since)
@@ -452,14 +452,14 @@ func (st *SQLStore) keepPairs(held map[string]Held, has map[string][]Pair, was d
 	maps.Copy(both, all)
 	for _, o := range outOfAll(both, nil) {
 		if slices.Contains(late[o.Agent], o.Key) {
-			again = append(again, fmt.Sprintf("By the copy, a key of %s is out, and the database that was here didn't say so. The server refuses it now: %s.", o.Agent, o.Why(onClock)))
+			again = append(again, fmt.Sprintf("By the copy, a key of %s is out, and the database that was here did not say so. The server refuses it now: %s.", o.Agent, o.Why(onClock)))
 		}
 	}
 	return again, st.SaveKeys(KeyNotes{Pairs: all})
 }
 
 // wasBlocked is how the reason of a restore's pause ends if the database that it replaced had the schedule blocked. The block itself
-// isn't carried over: it names a run of the schedule that the copy doesn't have.
+// is not carried over: it names a run of the schedule that the copy does not have.
 const wasBlocked = " In the database that this one replaced, it was blocked by the failure on "
 
 // blockedOn says on which agents a schedule's job had failed, as one database has it: by its block, or by an earlier restore's pause.
@@ -563,7 +563,7 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 			switch {
 			case undone:
 				if own != nil && was.unknown == "" {
-					says = " The database that was here didn't have it skip that one any more: undo it, if that is right."
+					says = " The database that was here did not have it skip that one any more: undo it, if that is right."
 				}
 			case x == nil:
 			case own == nil || own.Start == x.Start:
@@ -572,7 +572,7 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 				if s.Skipped = x; own.At > x.At {
 					s.Skipped, own = own, x
 				}
-				says = fmt.Sprintf(" It doesn't skip the one on %s, as %s had it do in the other database.", onClock(own.Start), own.By)
+				says = fmt.Sprintf(" It does not skip the one on %s, as %s had it do in the other database.", onClock(own.Start), own.By)
 			}
 			if s.Once == nil || before.Once == nil || before.Once.Start != s.Once.Start {
 				asked = append(asked, before.Once)
@@ -583,7 +583,7 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 		}
 		for _, o := range asked {
 			if o != nil {
-				ends = append(ends, fmt.Sprintf("%s had asked for a run of schedule %s on %s. It isn't made: ask for it again if it is still to come.", o.By, sc.Name, onClock(o.Start)))
+				ends = append(ends, fmt.Sprintf("%s had asked for a run of schedule %s on %s. It is not made: ask for it again if it is still to come.", o.By, sc.Name, onClock(o.Start)))
 			}
 		}
 		s.Once = nil
@@ -651,7 +651,7 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 		did.Said = append(did.Said, fmt.Sprintf("Every schedule is paused, %d in all: none starts a run by itself until somebody resumes it.", did.Schedules))
 	}
 	if was.unknown != "" {
-		did.Said = append(did.Said, "Who was quarantined or paused after the copy was made, and which days were frozen, isn't known, as "+was.unknown+". If a machine was quarantined "+
+		did.Said = append(did.Said, "Who was quarantined or paused after the copy was made, and which days were frozen, is not known, as "+was.unknown+". If a machine was quarantined "+
 			"because somebody else may have its key, take its line out of "+machines.Path+" before you start it.")
 	}
 	if len(still) > 0 {
@@ -661,12 +661,12 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 	had, _, _ := checkFreezes(was.freezes, nil, now, time.Local)
 	for _, f := range had {
 		if !slices.ContainsFunc(kept, f.sameDays) {
-			did.Said = append(did.Said, fmt.Sprintf("The database that was here had a freeze %s (%s), and the copy hasn't: add it again before you resume a schedule.", f, f.Reason))
+			did.Said = append(did.Said, fmt.Sprintf("The database that was here had a freeze %s (%s), and the copy does not: add it again before you resume a schedule.", f, f.Reason))
 		}
 	}
 	for _, f := range kept {
 		if was.unknown == "" && !was.noFreezes && !slices.ContainsFunc(had, f.sameDays) {
-			did.Said = append(did.Said, fmt.Sprintf("The copy has a freeze %s (%s), and the database that was here hadn't: remove it if it isn't meant any more, as no schedule starts anything then.", f, f.Reason))
+			did.Said = append(did.Said, fmt.Sprintf("The copy has a freeze %s (%s), and the database that was here did not: remove it if it is not meant any more, as no schedule starts anything then.", f, f.Reason))
 		}
 	}
 	did.Said = append(append(did.Said, was.odd...), again...)
@@ -708,7 +708,7 @@ func cut(s string, n int) string {
 }
 
 // unused says whether somebody else has the database open, and writes its log into it if not. One that is too broken to be opened
-// nobody has open. If the log can't be written into it, as on a full disk, what would be kept lacks the latest changes.
+// nobody has open. If the log cannot be written into it, as on a full disk, what would be kept lacks the latest changes.
 func unused(path string) error {
 	db, err := open(path, url.Values{"_pragma": {"busy_timeout(2000)", "locking_mode(EXCLUSIVE)"}})
 	if err != nil {
@@ -727,7 +727,7 @@ func unused(path string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("the server's last changes can't be written into %s, so it can't be kept whole: %w. Put that right, or move the file and "+
+	return fmt.Errorf("the server's last changes cannot be written into %s, so it cannot be kept whole: %w. Put that right, or move the file and "+
 		"%[1]s-wal somewhere else", path, err)
 }
 
@@ -748,7 +748,7 @@ func look(path, check string) (string, error) {
 	defer db.Close()
 	var said, format string
 	if err := db.QueryRow(`PRAGMA ` + check).Scan(&said); err != nil {
-		return "", fmt.Errorf("it isn't a copy of the Upkeep server's database: %w", err)
+		return "", fmt.Errorf("it is not a copy of the Upkeep server's database: %w", err)
 	}
 	if said != "ok" {
 		return "", fmt.Errorf("the copy is broken: %s", asText(strings.ReplaceAll(said, "\n", "; ")))
@@ -759,11 +759,11 @@ func look(path, check string) (string, error) {
 	}
 	if fi, err := os.Stat(path); err != nil {
 		return "", err
-	} else if fi.Size() < size { // SQLite reads the end of a last page that isn't there as zeros
+	} else if fi.Size() < size { // SQLite reads the end of a last page that is not there as zeros
 		return "", fmt.Errorf("the copy is cut short: it has %d bytes of %d", fi.Size(), size)
 	}
 	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format); err != nil {
-		return "", fmt.Errorf("it isn't a copy of the Upkeep server's database: %w", err)
+		return "", fmt.Errorf("it is not a copy of the Upkeep server's database: %w", err)
 	}
 	if format != dbFormat && format != olderFormat {
 		return "", fmt.Errorf("it is from another version of the Upkeep server: its format is %s, and this one knows only %s. Install the version that made it, or a newer one, and restore it then", short(format), dbFormat)

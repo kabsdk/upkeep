@@ -83,7 +83,7 @@ func TestTwoPairsBecomeOneGroupMidRun(t *testing.T) {
 	})
 }
 
-// The same, but each run has the lease and hasn't started its first command with it: each has passed the checks of its own
+// The same, but each run has the lease and has not started its first command with it: each has passed the checks of its own
 // pair. Neither goes down.
 func TestTwoPairsBecomeOneGroupBeforeTheyGoDown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -161,7 +161,7 @@ func TestThirdComesWhileAJobHasTheLease(t *testing.T) {
 	}
 }
 
-// A machine has the lease when its agent is replaced by one that writes down who said yes: its lease.json doesn't say. It
+// A machine has the lease when its agent is replaced by one that writes down who said yes: its lease.json does not say. It
 // asks again, as after a boot, and has the lease again once every member has answered. The run waits for them
 // before its next command.
 func TestLeaseFromBeforeYesWasWrittenDown(t *testing.T) {
@@ -181,7 +181,7 @@ func TestLeaseFromBeforeYesWasWrittenDown(t *testing.T) {
 		}
 		var old map[string]any
 		if err := json.Unmarshal(data, &old); err != nil || old["yes"] == nil {
-			t.Fatalf("lease.json doesn't say who said yes: %v\n%s", err, data)
+			t.Fatalf("lease.json does not say who said yes: %v\n%s", err, data)
 		}
 		delete(old, "yes")
 		if data, err = json.Marshal(old); err != nil {
@@ -225,7 +225,7 @@ func TestTwoPairsBecomeOneGroupByHand(t *testing.T) {
 		one.has("again to work on it by hand")
 		three.has("again to work on it by hand")
 		if s, err := one.Status(); err != nil || s.Lease == nil || !strings.Contains(s.Lease.Waits, three.name+" has it since") {
-			t.Errorf("upkeep-agent status on %s doesn't say who else has the lease: %v, %+v", one.name, err, s.Lease)
+			t.Errorf("upkeep-agent status on %s does not say who else has the lease: %v, %+v", one.name, err, s.Lease)
 		}
 		id := two.start("k3s")
 		two.Wait()
@@ -296,7 +296,7 @@ func TestTwoPairsBecomeOneGroupWithSlowAnswers(t *testing.T) {
 	}
 }
 
-// A new member never answers, as its agent isn't there yet. The run waits a minute for it, and ends well: only the next one needs its yes.
+// A new member never answers, as its agent is not there yet. The run waits a minute for it, and ends well: only the next one needs its yes.
 func TestNewMemberIsSilent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 3)

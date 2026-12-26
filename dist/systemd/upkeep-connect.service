@@ -43,7 +43,7 @@ SystemCallErrorNumber=EPERM
 # The agent's socket, and the Upkeep server.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 InaccessiblePaths=-/etc/upkeep -/var/lib/upkeep
-# It uses 10 MB. Whoever has the server mustn't be able to take the machine's memory through it.
+# It uses 10 MB. Whoever has the server must not be able to take the machine's memory through it.
 MemoryMax=256M
 # Its memory has the secrets of the connection.
 LimitCORE=0

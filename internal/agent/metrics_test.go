@@ -72,10 +72,10 @@ upkeep_step_limit_seconds{upkeep_job="k3s",step="drain"} 450
 # HELP upkeep_lease_since_timestamp_seconds When this machine asked for the lease that it has.
 # TYPE upkeep_lease_since_timestamp_seconds gauge
 upkeep_lease_since_timestamp_seconds{group="web",upkeep_job="k3s"} 1797587880.5
-# HELP upkeep_lease_noted_since_timestamp_seconds Since when the member has the lease that this machine said yes to, and hasn't heard is over.
+# HELP upkeep_lease_noted_since_timestamp_seconds Since when the member has the lease that this machine said yes to, and has not heard is over.
 # TYPE upkeep_lease_noted_since_timestamp_seconds gauge
 upkeep_lease_noted_since_timestamp_seconds{group="web",member="web02.example.com"} 1797577200.5
-# HELP upkeep_connected 1 while the agent is connected to the Upkeep server, 0 when it isn't.
+# HELP upkeep_connected 1 while the agent is connected to the Upkeep server, 0 when it is not.
 # TYPE upkeep_connected gauge
 upkeep_connected{server="upkeep.example.com"} 1
 # HELP upkeep_connected_changed_timestamp_seconds When the agent was last connected or cut off.
@@ -130,7 +130,7 @@ func TestMetricsOfAnIdleSingle(t *testing.T) {
 	}
 }
 
-// The log says once that the metrics can't be written, and once that they can again.
+// The log says once that the metrics cannot be written, and once that they can again.
 func TestMetricsLogOnce(t *testing.T) {
 	var log bytes.Buffer
 	m := sampleMetrics()
@@ -146,8 +146,8 @@ func TestMetricsLogOnce(t *testing.T) {
 			t.Errorf("status gets %q", got)
 		}
 	}
-	if n := strings.Count(log.String(), "can't write its metrics"); n != 1 {
-		t.Errorf("%d times that it can't:\n%s", n, log.String())
+	if n := strings.Count(log.String(), "cannot write its metrics"); n != 1 {
+		t.Errorf("%d times that it cannot:\n%s", n, log.String())
 	}
 	if n := strings.Count(log.String(), "writes its metrics again"); n != 1 {
 		t.Errorf("%d times that it can again:\n%s", n, log.String())

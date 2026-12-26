@@ -1,6 +1,6 @@
 package server
 
-// What the API answers to its GETs, where that isn't a type of its own. test/page/api.json says it to the UI demo.
+// What the API answers to its GETs, where that is not a type of its own. test/page/api.json says it to the UI demo.
 type (
 	MeAnswer struct {
 		Name    string `json:"name"`
@@ -26,18 +26,18 @@ type (
 	}
 	// AboutList is what somebody has to see to in the server's list of machines.
 	AboutList struct {
-		// Why the server can't use it, and goes on with the one it had; and the lines of it that aren't right.
+		// Why the server cannot use it, and goes on with the one it had; and the lines of it that are not right.
 		ListProblem string   `json:"list_problem,omitempty"`
 		ListLines   []string `json:"list_lines,omitempty"`
-		// Who wasn't let in within the last hour or so, by names that aren't in the list or without one, the last first.
+		// Who was not let in within the last hour or so, by names that are not in the list or without one, the last first.
 		Refused []Refusal `json:"refused,omitempty"`
-		// Who is quarantined and isn't in the list, by name.
+		// Who is quarantined and is not in the list, by name.
 		AlsoQuarantined []QuarantinedToo `json:"also_quarantined,omitempty"`
 	}
 	AgentsAnswer struct {
 		Agents []AgentInfo `json:"agents"`
-		// With ?job=, that job, which only the agents above have by their configs; those that don't have it, and those whose config the
-		// server doesn't know. An older server says nothing of it, and gives all agents.
+		// With ?job=, that job, which only the agents above have by their configs; those that do not have it, and those whose config the
+		// server does not know. An older server says nothing of it, and gives all agents.
 		Job     string   `json:"job,omitempty"`
 		Without []string `json:"without,omitempty"`
 		Unknown []string `json:"unknown,omitempty"`
@@ -116,7 +116,7 @@ type (
 		Revision  int64            `json:"revision"`
 		TimeZone  string           `json:"time_zone"`
 		Schedules []Schedule       `json:"schedules"`
-		Freezes   []Freeze         `json:"freezes"`          // those that aren't over
+		Freezes   []Freeze         `json:"freezes"`          // those that are not over
 		Frozen    *Freeze          `json:"frozen,omitempty"` // the one that there is now
 		Status    []ScheduleStatus `json:"status"`
 		Warnings  []string         `json:"warnings"`
@@ -130,12 +130,12 @@ type (
 		Runs     int     `json:"runs"`              // how many of the agents would run it
 		Going    int64   `json:"going,omitempty"`   // the schedule's run that goes on, and has to end first
 		Off      string  `json:"off,omitempty"`     // paused or blocked: a person's run goes all the same, and it stays so
-		Outside  string  `json:"outside,omitempty"` // days or window: that of the schedule which now isn't in. A person's run goes all the same
+		Outside  string  `json:"outside,omitempty"` // days or window: that of the schedule which now is not in. A person's run goes all the same
 		Frozen   *Freeze `json:"frozen,omitempty"`  // the freeze that is on: a person's run goes all the same
 		// The schedule's own, for Outside.
 		Days   []string `json:"days,omitempty"`
 		Window string   `json:"window,omitempty"`
-		// What it can't say of the targets, such as a group whose members don't agree: a run skips those.
+		// What it cannot say of the targets, such as a group whose members do not agree: a run skips those.
 		Notes  []string  `json:"notes,omitempty"`
 		Agents []NowTurn `json:"agents"` // in the order of their turns
 	}

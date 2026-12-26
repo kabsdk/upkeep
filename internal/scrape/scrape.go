@@ -1,7 +1,7 @@
 // Package scrape answers Prometheus with the metrics that the agent or the Upkeep server wrote to a file (decision 62).
 //
-// Whoever breaks into the process that does this has a file that it may read, and nothing else: it isn't the agent or the
-// server, has a user of its own, can't open a connection, and gets its port from systemd. So it never talks to the
+// Whoever breaks into the process that does this has a file that it may read, and nothing else: it is not the agent or the
+// server, has a user of its own, cannot open a connection, and gets its port from systemd. So it never talks to the
 // agent or the server, and they never wait for it.
 package scrape
 
@@ -35,7 +35,7 @@ type Source struct {
 }
 
 // Agent is the agent's metrics. The agent makes the directory, which stays while it is stopped: the unit of
-// upkeep-metrics has it bound in place, and wouldn't see a new one. Its user's group may read the file.
+// upkeep-metrics has it bound in place, and would not see a new one. Its user's group may read the file.
 var Agent = Source{Program: "agent", Path: "/run/upkeep-metrics/metrics", Up: "upkeep_agent_up", Socket: "upkeep-metrics.socket",
 	User: "upkeep-metrics"}
 
@@ -59,7 +59,7 @@ func Run(ctx context.Context, s Source, getenv func(string) string, log *slog.Lo
 		return fmt.Errorf("%w; %s opens the port and starts this", err, s.Socket)
 	}
 	if err := alone(); err != nil {
-		return fmt.Errorf("can't refuse itself what it doesn't need (seccomp): %w", err)
+		return fmt.Errorf("cannot refuse itself what it does not need (seccomp): %w", err)
 	}
 	return serve(ctx, ls, newHandler(s, time.Now, log), log)
 }
@@ -183,8 +183,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// metrics is the file's content and the metric Up. When the file is too old, or can't be read, that is 0 and all there is:
-// what the program said before it stopped isn't so any more, and Prometheus must not take it for new.
+// metrics is the file's content and the metric Up. When the file is too old, or cannot be read, that is 0 and all there is:
+// what the program said before it stopped is not so any more, and Prometheus must not take it for new.
 func (h *handler) metrics() []byte {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -199,7 +199,7 @@ func (h *handler) metrics() []byte {
 
 func (h *handler) up(is string) []byte {
 	var b promtext.Builder
-	b.Gauge(h.Up, fmt.Sprintf("1 if the %s wrote its metrics in the last %.0f seconds, and 0 if it didn't: then there are no others here.",
+	b.Gauge(h.Up, fmt.Sprintf("1 if the %s wrote its metrics in the last %.0f seconds, and 0 if it did not: then there are no others here.",
 		h.Program, maxAge.Seconds()), " "+is)
 	return b.Bytes()
 }
@@ -222,10 +222,10 @@ func (h *handler) say(err error) {
 
 // read has last be of the file as it is now.
 func (h *handler) read() error {
-	// Only its writer can put anything else here. This process mustn't wait for a pipe, or follow a link, even so.
+	// Only its writer can put anything else here. This process must not wait for a pipe, or follow a link, even so.
 	fd, err := unix.Open(h.Path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%s isn't there: it hasn't written it since the machine started", h.Path)
+		return fmt.Errorf("%s is not there: it has not written it since the machine started", h.Path)
 	}
 	if err != nil {
 		return &os.PathError{Op: "open", Path: h.Path, Err: err}
@@ -237,10 +237,10 @@ func (h *handler) read() error {
 	case err != nil:
 		return err
 	case !fi.Mode().IsRegular():
-		return fmt.Errorf("%s isn't a file", h.Path)
+		return fmt.Errorf("%s is not a file", h.Path)
 	// One from the future is as old as the clock was set back.
 	case h.now().Sub(fi.ModTime()).Abs() > maxAge:
-		return fmt.Errorf("%s wasn't written in the last %.0f seconds", h.Path, maxAge.Seconds())
+		return fmt.Errorf("%s was not written in the last %.0f seconds", h.Path, maxAge.Seconds())
 	case fi.Size() > maxSize:
 		return fmt.Errorf("%s is larger than %d MiB", h.Path, maxSize>>20)
 	case h.of != nil && os.SameFile(h.of, fi) && h.of.ModTime().Equal(fi.ModTime()) && h.of.Size() == fi.Size():

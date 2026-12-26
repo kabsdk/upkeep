@@ -18,8 +18,8 @@ func TestInterpretersArgument(t *testing.T) {
 		"#!/usr/bin/bash /srv/shared/lib.sh":           "the file its #! line gives to /usr/bin/bash, /srv/shared/lib.sh belongs to user 1000; it must belong to root",
 		"#!/usr/bin/nice /srv/shared/lib.sh":           "/srv/shared/lib.sh belongs to user 1000",
 		"#!/usr/bin/nice /usr/lib/job/theirs":          "/usr/lib/job/theirs: its interpreter /srv/shared/lib.sh belongs to user 1000",
-		"#!/usr/bin/bash /usr/lib/job/none":            "/usr/lib/job/none doesn't exist",
-		"#!/usr/bin/bash /usr/lib/job/lib.sh":          "", // it is read and not run, so it needn't be executable
+		"#!/usr/bin/bash /usr/lib/job/none":            "/usr/lib/job/none does not exist",
+		"#!/usr/bin/bash /usr/lib/job/lib.sh":          "", // it is read and not run, so it need not be executable
 		"#!/usr/bin/bash -eu":                          "",
 		"#!/usr/bin/bash --rcfile=/srv/shared/lib.sh":  "the file its #! line gives to /usr/bin/bash, /srv/shared/lib.sh belongs to user 1000",
 		"#!/usr/bin/bash --rcfile=/usr/lib/job/lib.sh": "",
@@ -58,7 +58,7 @@ func TestArgumentThatOthersWrite(t *testing.T) {
 		"/usr/bin/play, /srv/a b":                  `replace "/srv/a b", which`,
 		"/usr/bin/play, /srv/theirs/roots.yml":     "directory /srv/theirs belongs to user 1000",
 		"/usr/bin/play, /srv/roots.yml":            "",
-		"/usr/bin/play, --as, /srv/su":             "", // others can't write it, and that is all that this is about
+		"/usr/bin/play, --as, /srv/su":             "", // others cannot write it, and that is all that this is about
 		"/usr/bin/play, /srv/theirs":               "", // a directory
 		"/usr/bin/play, /srv/theirs/none":          "", // the job may make it
 		"/usr/bin/play, srv/group.yml":             "",
@@ -78,7 +78,7 @@ func TestUsualNames(t *testing.T) {
 		m := machineFS()
 		m.script("/usr/bin/"+prog, "\x7fELF")
 		r := Check(withRun(t, "[/usr/bin/"+prog+", x]"), m.files())
-		if got := len(r.Problems) == 1 && strings.Contains(r.Problems[0].Msg, "the agent can't check that"); got != refused || r.OK() == refused {
+		if got := len(r.Problems) == 1 && strings.Contains(r.Problems[0].Msg, "the agent cannot check that"); got != refused || r.OK() == refused {
 			t.Errorf("%s: %v; want refused %v", prog, r.Problems, refused)
 		}
 	}

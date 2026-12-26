@@ -17,7 +17,7 @@ import (
 
 // agentConn is an agent's connection from the end of its handshake on: before that, nobody knows whether the other end has the key that it
 // shows. An agent has one. When a newer one takes its place, when the agent is quarantined and when its line goes, all of it ends, and not
-// only the stream: whoever was put out can't come back on it.
+// only the stream: whoever was put out cannot come back on it.
 type agentConn struct {
 	net.Conn
 	credentials.CommonAuthInfo
@@ -38,7 +38,7 @@ var errNewer = errors.New("a newer connection took its place")
 // errOlder is why a handshake counts for nothing that ends after one that began later. Whoever was in upkeep-connect may have it from then.
 var errOlder = errors.New("its handshake began before that of a connection which the agent has had since")
 
-// errPutOut marks the end of a connection whose agent and key aren't in the list any more. It says nothing itself.
+// errPutOut marks the end of a connection whose agent and key are not in the list any more. It says nothing itself.
 var errPutOut = errors.New("")
 
 func (c *agentConn) AuthType() string { return "upkeep" }
@@ -103,7 +103,7 @@ func (s *Server) begin(conn net.Conn, accepted time.Time, name string, key keys.
 	return c, nil
 }
 
-// admit says why whoever shows this isn't let in, or gives the name: then the handshake goes on, which shows whether the key is theirs.
+// admit says why whoever shows this is not let in, or gives the name: then the handshake goes on, which shows whether the key is theirs.
 func (s *Server) admit(cs tls.ConnectionState, from string) (name string, err error) {
 	name, key, err := keys.Shown(cs)
 	if err != nil {
@@ -133,7 +133,7 @@ func (s *Server) agentsTLS() *tls.Config {
 	cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 		from := hello.Conn.RemoteAddr().String()
 		if err := hello.SupportsCertificate(&s.cert); err != nil {
-			s.refuse(from, fmt.Errorf("it can't check a key such as the server's, as no agent of version 0.1 can: %w", err))
+			s.refuse(from, fmt.Errorf("it cannot check a key such as the server's, as no agent of version 0.1 can: %w", err))
 		}
 		c := base.Clone()
 		c.VerifyConnection = func(cs tls.ConnectionState) error {
@@ -168,7 +168,7 @@ func (b byKey) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, er
 			b.s.refuse(raw.RemoteAddr().String(), fmt.Errorf("it shows the name and the key of %s, and the handshake failed before it proved that it has that key: %w", h.name, err))
 		} else if op := (*net.OpError)(nil); h.name == "" && errors.As(err, &op) && op.Op == "remote error" && strings.Contains(op.Err.Error(), "certificate") {
 			// Its alert, right after it saw the server's key. An agent shows its own only after that, so nobody knows which one it is.
-			b.s.turnAway("", raw.RemoteAddr().String(), "it doesn't take this server's key. If it is an agent, its list of machines needs the line that sudo upkeep-server key prints")
+			b.s.turnAway("", raw.RemoteAddr().String(), "it does not take this server's key. If it is an agent, its list of machines needs the line that sudo upkeep-server key prints")
 		}
 		return nil, nil, err
 	}
@@ -191,11 +191,11 @@ func (b byKey) Clone() credentials.TransportCredentials {
 	return byKey{b.TransportCredentials.Clone(), b.s}
 }
 
-// placesFor is how many connections the agents' port has at once: with fewer, the agents couldn't all connect together after the server's
+// placesFor is how many connections the agents' port has at once: with fewer, the agents could not all connect together after the server's
 // start when they come from one address, as half of the places are for those in their handshake, and half of these for one address.
 func placesFor(r *roster) int { return max(64, 4*len(r.names)) }
 
-// addressOnly is an address without its port, or nothing if it isn't one.
+// addressOnly is an address without its port, or nothing if it is not one.
 func addressOnly(from string) string {
 	ap, err := netip.ParseAddrPort(from)
 	if err != nil {

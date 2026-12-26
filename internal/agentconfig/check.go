@@ -38,14 +38,14 @@ func (p Problem) String() string {
 
 // Report is what Check found.
 type Report struct {
-	Config *Config // nil when the file couldn't be read or parsed
-	// Problems make the config unusable: the agent refuses to start with it, and the deployment doesn't install it.
+	Config *Config // nil when the file could not be read or parsed
+	// Problems make the config unusable: the agent refuses to start with it, and the deployment does not install it.
 	// check-config adds those of a config that takes out a member whose lease this machine noted, which the agent starts
 	// with all the same (decision 43).
 	Problems []Problem
-	// Warnings don't stop the agent, but something needs attention, such as a group without a peer_check.
+	// Warnings do not stop the agent, but something needs attention, such as a group without a peer_check.
 	Warnings []Problem
-	// NotRead is why the file couldn't be read at all, or nil.
+	// NotRead is why the file could not be read at all, or nil.
 	NotRead error
 	// Sum is that of the file's contents: another one means that the file has changed.
 	Sum [sha256.Size]byte
@@ -98,7 +98,7 @@ func (r *Report) warn(field, format string, a ...any) {
 
 // CheckFile reads the config at path and checks it, with files checked as f says.
 //
-// The installed config can't be used if anybody but root could have written it, or can replace it. Of any other file
+// The installed config cannot be used if anybody but root could have written it, or can replace it. Of any other file
 // only its owner and mode are looked at, and are a warning: a deployment tool checks a new config in a temporary directory of its
 // own before it puts it in place.
 func CheckFile(path string, f Files) *Report {
@@ -111,9 +111,9 @@ func CheckFile(path string, f Files) *Report {
 		r.NotRead = err
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			r.problem("", "%s doesn't exist; the agent can't start without its config", show(path))
+			r.problem("", "%s does not exist; the agent cannot start without its config", show(path))
 		case errors.Is(err, fs.ErrPermission):
-			r.problem("", "%s can't be read as user %d; run this as root", show(path), os.Getuid())
+			r.problem("", "%s cannot be read as user %d; run this as root", show(path), os.Getuid())
 		default:
 			r.problem("", "%s: %v", show(path), err)
 		}
@@ -126,7 +126,7 @@ func CheckFile(path string, f Files) *Report {
 		if installed {
 			note = r.problem
 		}
-		note("", "%v; the agent refuses to start with a config that root doesn't own or that others can write", owner)
+		note("", "%v; the agent refuses to start with a config that root does not own or that others can write", owner)
 	} else if installed {
 		if err := f.writableDir(filepath.Dir(path)); err != nil {
 			r.problem("", "%v; whoever can write there can replace the config", about(filepath.Dir(path), err))
@@ -166,7 +166,7 @@ func checkData(data []byte, f Files, r *Report) *Report {
 	return r
 }
 
-// ReadDraft reads a config that isn't in place yet, as check-config does: at most MaxSize bytes of a regular file, such
+// ReadDraft reads a config that is not in place yet, as check-config does: at most MaxSize bytes of a regular file, such
 // as the one that a deployment tool checks in a temporary directory of its own before it puts it in place. owner is what is wrong
 // with the file itself, not with the directories above it: the program refuses that once the config is in place. It is of the
 // same open file as the data, so another one that takes its name meanwhile changes nothing.
@@ -216,7 +216,7 @@ func check(c *Config, f Files, r *Report) {
 		if c.Version == 0 {
 			r.problem("version", "missing; this agent reads version 1")
 		} else {
-			r.problem("version", "%d isn't known; this agent reads version 1", c.Version)
+			r.problem("version", "%d is not known; this agent reads version 1", c.Version)
 		}
 	}
 	if c.AgentName == "" {
@@ -262,7 +262,7 @@ func checkServer(c *Config, r *Report) {
 	}
 	host, port, err := net.SplitHostPort(s.Address)
 	if err != nil || host == "" || strings.ContainsFunc(host, unicode.IsSpace) {
-		r.problem("upkeep_server.address", "%q isn't a host and a port, such as %s:8443", s.Address, s.Name)
+		r.problem("upkeep_server.address", "%q is not a host and a port, such as %s:8443", s.Address, s.Name)
 		return
 	}
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
@@ -320,7 +320,7 @@ func checkJobs(c *Config, f Files, r *Report) {
 		j := c.Jobs[name]
 		field := "jobs." + name
 		if !jobName.MatchString(name) {
-			r.problem(field, "%q isn't a valid job name: a lower-case letter, then up to 62 lower-case letters, "+
+			r.problem(field, "%q is not a valid job name: a lower-case letter, then up to 62 lower-case letters, "+
 				"digits and hyphens", name)
 		}
 		if name == jobByHand {
@@ -341,7 +341,7 @@ func checkRemoteLimit(c *Config, r *Report, field string, j *Job) {
 		return
 	}
 	if !j.RemoteAllowed() {
-		r.problem(field, "has no effect beside remote: false, with which the Upkeep server can't start the job at all")
+		r.problem(field, "has no effect beside remote: false, with which the Upkeep server cannot start the job at all")
 	}
 	if l.Window == "" && l.MinInterval.Duration <= 0 {
 		r.problem(field, "limits nothing, so the Upkeep server could start the job at any time. Give it a window, such as \"22:00-06:00\", or a "+
@@ -349,12 +349,12 @@ func checkRemoteLimit(c *Config, r *Report, field string, j *Job) {
 	}
 	checkWindow(r, field+".window", l.Window)
 	if w := c.RebootLimit.Window; window.MatchString(l.Window) && window.MatchString(w) && !overlap(l.Window, w) && slices.ContainsFunc(j.Steps, func(s *Step) bool { return s != nil && s.Reboot != "" }) {
-		r.warn(field+".window", "%s doesn't overlap with reboot_limit.window, %s, so a run that the Upkeep server starts may never be allowed to "+
+		r.warn(field+".window", "%s does not overlap with reboot_limit.window, %s, so a run that the Upkeep server starts may never be allowed to "+
 			"reboot the machine", l.Window, w)
 	}
 	// The agent goes by the runs that it still has.
 	if l.MinInterval.Duration > c.Runs.Keep.Duration {
-		r.problem(field+".min_interval", "%s is longer than runs.keep, %s, and after that the agent doesn't know any more when "+
+		r.problem(field+".min_interval", "%s is longer than runs.keep, %s, and after that the agent does not know any more when "+
 			"the job ran", l.MinInterval, c.Runs.Keep)
 	}
 }
@@ -366,7 +366,7 @@ func checkWindow(r *Report, field, w string) {
 	}
 	m := window.FindStringSubmatch(w)
 	if m == nil {
-		r.problem(field, "%q isn't a window; write it as 02:00-05:00, in local time", w)
+		r.problem(field, "%q is not a window; write it as 02:00-05:00, in local time", w)
 	} else if m[1] == m[3] && m[2] == m[4] {
 		r.problem(field, "%q starts and ends at the same time", w)
 	}
@@ -391,7 +391,7 @@ func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
 		case s.Name == "":
 			r.problem(fields[i]+".name", "missing; the output, the UI and the log show the step by its name")
 		case !stepName.MatchString(s.Name) || s.Name == UndoNone:
-			r.problem(fields[i]+".name", "%q isn't a valid step name: a lower-case letter, then up to 31 lower-case "+
+			r.problem(fields[i]+".name", "%q is not a valid step name: a lower-case letter, then up to 31 lower-case "+
 				"letters, digits and hyphens, and not none", s.Name)
 		default:
 			if _, ok := names[s.Name]; ok {
@@ -429,13 +429,13 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 		switch s.Reboot {
 		case RebootIfRequested, RebootAlways:
 		default:
-			r.problem(field+".reboot", "%q isn't known; use if_requested or always", s.Reboot)
+			r.problem(field+".reboot", "%q is not known; use if_requested or always", s.Reboot)
 		}
 		if s.Timeout.IsSet() {
 			r.problem(field+".timeout", "a reboot has none; reboot_limit.boot_timeout says how long it may take")
 		}
 		if s.Retry != nil {
-			r.problem(field+".retry", "a reboot isn't tried again")
+			r.problem(field+".retry", "a reboot is not tried again")
 		}
 		return
 	}
@@ -443,7 +443,7 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 	if s.Retry != nil {
 		checkRetry(r, field+".retry", *s.Retry)
 		if s.Timeout.Duration+s.Retry.Every.Duration > s.Retry.For.Duration && s.Retry.For.Duration >= s.Retry.Every.Duration {
-			r.warn(field, "isn't tried again if it hangs: one try may take %s, its timeout, and retry starts none later than "+
+			r.warn(field, "is not tried again if it hangs: one try may take %s, its timeout, and retry starts none later than "+
 				"%s after the step began. Give it a much shorter timeout, such as 2m for a check", s.Timeout, s.Retry.For)
 		}
 	}
@@ -458,7 +458,7 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 
 // checkLease refuses a step without the mark between two that have it: the agent takes the lease once, and holds it
 // until the last step that needs it has passed. It warns where the mark looks forgotten: only the owner knows whether
-// it is, and lease: false says that it isn't.
+// it is, and lease: false says that it is not.
 func checkLease(c *Config, r *Report, fields []string, j *Job) {
 	from, to := j.LeaseSteps()
 	for i := from; i < to; i++ {
@@ -475,7 +475,7 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 			}
 			asked[s.Undo] = true
 			r.warn(fields[i], "has something to put back and runs without the lease. If it takes this machine out of "+
-				"service, give it and %s lease: true, or two members can be out at once; if it doesn't, lease: false", s.Undo)
+				"service, give it and %s lease: true, or two members can be out at once; if it does not, lease: false", s.Undo)
 		}
 	}
 	if to == 0 {
@@ -486,7 +486,7 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 		if s := j.Steps[i]; s.Lease == nil && s.Reboot == "" && !asked[s.Name] {
 			after = true
 			r.warn(fields[i], "runs after the lease is given back, when the next member may already go. If it checks this "+
-				"machine or puts it back in service, give it lease: true; if it doesn't, lease: false")
+				"machine or puts it back in service, give it lease: true; if it does not, lease: false")
 		}
 	}
 	if j.ClosingCheck() >= 0 || after && c.Group == nil {
@@ -506,7 +506,7 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 }
 
 func checkReboot(r *Report, fields []string, j *Job) {
-	// Whether a step with run came before, one of those that needs the lease, and one that doesn't say; and the job's reboot.
+	// Whether a step with run came before, one of those that needs the lease, and one that does not say; and the job's reboot.
 	runs, needs, unsaid, first := false, false, false, -1
 	for i, s := range j.Steps {
 		if s.Reboot == "" {
@@ -548,7 +548,7 @@ func checkUndo(r *Report, fields []string, j *Job, names map[string]int) {
 		}
 		field := fields[i] + ".undo"
 		if s.Reboot != "" {
-			r.problem(field, "a reboot can't be undone")
+			r.problem(field, "a reboot cannot be undone")
 			continue
 		}
 		k, ok := names[s.Undo]
@@ -557,7 +557,7 @@ func checkUndo(r *Report, fields []string, j *Job, names map[string]int) {
 			r.problem(field, "this job has no step called %s%s", s.Undo, strings.Replace(
 				suggest(s.Undo, slices.Sorted(maps.Keys(names))), "the keys here are", "its steps are", 1))
 		case k <= i:
-			r.problem(field, "%s has to be a later step; it runs in its own place too when the run doesn't end early",
+			r.problem(field, "%s has to be a later step; it runs in its own place too when the run does not end early",
 				s.Undo)
 		case j.Steps[k].Reboot != "":
 			r.problem(field, "%s is a reboot; what puts things back is a step with run", s.Undo)
@@ -566,7 +566,7 @@ func checkUndo(r *Report, fields []string, j *Job, names map[string]int) {
 		case s.NeedsLease() && !j.Steps[k].NeedsLease():
 			r.problem(field, "%s needs lease: true, as this step has; the lease is held until things are put back", s.Undo)
 		case !s.NeedsLease() && j.Steps[k].NeedsLease():
-			r.problem(field, "%s has lease: true and this step doesn't; the run could end early before it has the "+
+			r.problem(field, "%s has lease: true and this step does not; the run could end early before it has the "+
 				"lease", s.Undo)
 		case s.NeedsLease() && final >= 0 && final < i:
 			r.problem(field, "has no effect: step %s is the point of no return, because it has the lease and no undo. If %s "+
@@ -597,7 +597,7 @@ func checkCommand(f Files, r *Report, field string, cmd Command, peer bool) {
 		}
 		if strings.Contains(a, peerToken) && (!peer || i == 0) {
 			if peer {
-				r.problem(field, "%s can't be in the program's path, only in its arguments", peerToken)
+				r.problem(field, "%s cannot be in the program's path, only in its arguments", peerToken)
 			} else {
 				r.problem(field, "%s is only replaced in group.peer_check", peerToken)
 			}
@@ -606,7 +606,7 @@ func checkCommand(f Files, r *Report, field string, cmd Command, peer bool) {
 	}
 	prog := cmd[0]
 	if !filepath.IsAbs(prog) || filepath.Clean(prog) != prog {
-		r.problem(field, "%s isn't a clean absolute path; give the program's full path, such as "+
+		r.problem(field, "%s is not a clean absolute path; give the program's full path, such as "+
 			"/usr/libexec/upkeep/checks/tcp", show(prog))
 		return
 	}
@@ -670,10 +670,10 @@ func runsAnother(f Files, prog string) string {
 	for _, n := range names {
 		switch {
 		case interpreter.MatchString(n):
-			return "runs whatever script it is given, and the agent can't check that. Give the script's own path as the " +
+			return "runs whatever script it is given, and the agent cannot check that. Give the script's own path as the " +
 				"program: its #! line says what runs it, and the agent checks both"
 		case launcher.MatchString(n):
-			return "runs the program it is given, and the agent can't check that. Give that program's own path; the agent " +
+			return "runs the program it is given, and the agent cannot check that. Give that program's own path; the agent " +
 				"sets the environment and the timeout"
 		}
 	}
@@ -701,7 +701,7 @@ func checkUnitDirs(f Files, r *Report) {
 func checkRebootLimit(c *Config, r *Report) {
 	l := c.RebootLimit
 	if l.MinUptime.Duration < 0 {
-		r.problem("reboot_limit.min_uptime", "can't be negative")
+		r.problem("reboot_limit.min_uptime", "cannot be negative")
 	}
 	checkPositive(r, "reboot_limit.boot_timeout", l.BootTimeout)
 	checkWindow(r, "reboot_limit.window", l.Window)
@@ -737,7 +737,7 @@ func checkGroup(c *Config, f Files, r *Report) {
 		return
 	}
 	if !groupName.MatchString(g.Name) {
-		r.problem("group.name", "%q isn't a valid group name: a lower-case letter, then up to 62 lower-case "+
+		r.problem("group.name", "%q is not a valid group name: a lower-case letter, then up to 62 lower-case "+
 			"letters, digits and hyphens", g.Name)
 	}
 	if len(g.Members) < 2 {
@@ -757,7 +757,7 @@ func checkGroup(c *Config, f Files, r *Report) {
 		}
 	}
 	if c.AgentName != "" && !slices.Contains(g.Members, c.AgentName) {
-		r.problem("group.members", "this agent, %s, isn't a member; every member's config has the same group block, "+
+		r.problem("group.members", "this agent, %s, is not a member; every member's config has the same group block, "+
 			"listing all of them", c.AgentName)
 	}
 	if g.PeerCheck == nil {
@@ -768,7 +768,7 @@ func checkGroup(c *Config, f Files, r *Report) {
 		field := fmt.Sprintf("group.peer_check[%d]", i)
 		checkCommand(f, r, field, cmd, true)
 		if !slices.ContainsFunc(cmd, func(a string) bool { return strings.Contains(a, peerToken) }) {
-			r.warn(field, "doesn't say which member it checks. Put %s where that member's name goes; a check of the service as a "+
+			r.warn(field, "does not say which member it checks. Put %s where that member's name goes; a check of the service as a "+
 				"whole goes in shared_check", peerToken)
 		}
 	}
@@ -778,7 +778,7 @@ func checkGroup(c *Config, f Files, r *Report) {
 }
 
 // GroupHash is what every member sends: the hash of the group block and of the keys by which this machine knows the members. So
-// members that differ in either are found. It is computed from the values, so it doesn't change with how the YAML is written.
+// members that differ in either are found. It is computed from the values, so it does not change with how the YAML is written.
 func (c *Config) GroupHash() string {
 	of := struct {
 		*Group

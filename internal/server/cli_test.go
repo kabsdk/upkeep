@@ -76,7 +76,7 @@ func TestSignInWithUpkeepctl(t *testing.T) {
 			t.Errorf("a code for %s: %d", name, status)
 		}
 	}
-	pp.expectLog(`refused kabs a code for upkeepctl: the request isn't from the page" person=kabs sub=u-1 origin=https://evil.example.net`)
+	pp.expectLog(`refused kabs a code for upkeepctl: the request is not from the page" person=kabs sub=u-1 origin=https://evil.example.net`)
 	if status, _ := pp.ask("POST", "/api/v1/sign-in/code", "", bearer("op-token-of-at-least-32-characters")); status != http.StatusForbidden {
 		t.Errorf("a code for an API token: %d", status)
 	}
@@ -85,7 +85,7 @@ func TestSignInWithUpkeepctl(t *testing.T) {
 	if status, body := pp.ask("GET", "/api/v1/me", "", bearer(token)); status != 200 || !strings.Contains(body, `"via":"upkeepctl"`) || !strings.Contains(body, `"changes":true`) || !strings.Contains(body, `"name":"kabs"`) {
 		t.Errorf("me: %d %s", status, body)
 	}
-	run := "/api/v1/agents/a.example.com/jobs/patch/run" // the agent isn't connected
+	run := "/api/v1/agents/a.example.com/jobs/patch/run" // the agent is not connected
 	if status, body := pp.ask("POST", run, `{"reason":"a test"}`, bearer(token)); status != http.StatusServiceUnavailable {
 		t.Errorf("a change: %d %s", status, body)
 	}
@@ -129,7 +129,7 @@ func TestSignInWithUpkeepctl(t *testing.T) {
 }
 
 // A new sign-in in the same browser ends upkeepctl's, unless it is a second factor for the same role: upkeepctl could otherwise
-// do what the page can't any more, and whoever once had the cookie would keep what they made with it.
+// do what the page cannot any more, and whoever once had the cookie would keep what they made with it.
 func TestSignInAgainEndsUpkeepctl(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	pp.srv.in.cfg.SecondFactor, pp.srv.in.second = &SecondFactor{ClientID: "upkeep-changes"}, "s3cret-too"
@@ -188,7 +188,7 @@ func TestCodesEnd(t *testing.T) {
 	refused("a code of two minutes ago", old)
 	refused("no code", `{"code":""}`)
 	if status, _ := pp.ask("POST", "/api/v1/sign-in", `{"code":"x","role":"admin"}`, nil); status != http.StatusBadRequest {
-		t.Errorf("a field that isn't one: %d", status)
+		t.Errorf("a field that is not one: %d", status)
 	}
 	last := code()
 	pp.ask("POST", "/sign-out", "", fromThePage, s)

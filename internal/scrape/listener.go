@@ -52,7 +52,7 @@ func listener(protocol uint8, at netip.AddrPort, device string) (uint32, error) 
 			return inode, err
 		}
 	}
-	// It also says that when it can't answer at all. So ask for one that is there.
+	// It also says that when it cannot answer at all. So ask for one that is there.
 	l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		return 0, err
@@ -60,12 +60,12 @@ func listener(protocol uint8, at netip.AddrPort, device string) (uint32, error) 
 	defer l.Close()
 	_, err = ask(protocol, l.Addr().(*net.TCPAddr).AddrPort(), 0)
 	if errors.Is(err, unix.ENOENT) {
-		err = errors.New("it has no tcp_diag, or can't load it")
+		err = errors.New("it has no tcp_diag, or cannot load it")
 	}
 	return 0, err
 }
 
-// ask is listener's question. Its error is ENOENT if the kernel knows of none, or can't look.
+// ask is listener's question. Its error is ENOENT if the kernel knows of none, or cannot look.
 func ask(protocol uint8, at netip.AddrPort, device int) (uint32, error) {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_SOCK_DIAG)
 	if err != nil {

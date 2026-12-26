@@ -60,7 +60,7 @@ import (
 // api_schedules.go. Every action has a reason, for the audit log, which says who asked: the token's name.
 
 // The most of a request's parts that the API reads; the longest a run is followed in one request, and how long one that
-// the server doesn't have yet is waited for; the most runs one token follows at once; how many runs and messages it
+// the server does not have yet is waited for; the most runs one token follows at once; how many runs and messages it
 // gives at most at once.
 const (
 	apiHeaders   = 16 << 10
@@ -89,7 +89,7 @@ var (
 )
 
 // guard is around everything that the people port answers. It says how a browser may treat an answer, which the page's own files
-// say in their own way over it, and it gives a request the time limits of somebody whom the server doesn't know. allow takes
+// say in their own way over it, and it gives a request the time limits of somebody whom the server does not know. allow takes
 // those off once the caller has shown who they are: a run is followed for hours.
 func guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -168,9 +168,9 @@ type AgentInfo struct {
 	Status  string   `json:"status"`
 	Group   string   `json:"group,omitempty"`   // as the agent last said
 	Version string   `json:"version,omitempty"` // the agent's, as its last Hello said
-	Running *RunInfo `json:"running,omitempty"` // its latest run, while that hasn't ended
+	Running *RunInfo `json:"running,omitempty"` // its latest run, while that has not ended
 	// Its last run: of its jobs' last runs that passed (succeeded, nothing to do, reboot pending), failed, were blocked or
-	// were deferred, the newest that didn't pass; or else its newest run that ended. An aborted run doesn't end a
+	// were deferred, the newest that did not pass; or else its newest run that ended. An aborted run does not end a
 	// failure's place.
 	//
 	// Where only the agents that have one job are asked for, that job's: the newest run that ended, and the newest that succeeded or had
@@ -178,44 +178,44 @@ type AgentInfo struct {
 	Last        *RunInfo `json:"last,omitempty"`
 	LastSuccess *RunInfo `json:"last_success,omitempty"`
 	// Then also what became of the reboot that Last left to do, if it ended as reboot pending: "waits", or "done" once the machine has
-	// rebooted. Neither while the server doesn't know.
+	// rebooted. Neither while the server does not know.
 	LastReboot string `json:"last_reboot,omitempty"`
 	// Of its jobs that need the lease (LeaseJobs), the newest run that may have changed the machine, as its agent said; and the newest
-	// since that passed and doesn't count as one, if there is one. Not one that was only to unblock the agent.
+	// since that passed and does not count as one, if there is one. Not one that was only to unblock the agent.
 	LastChange  *RunInfo `json:"last_change,omitempty"`
 	NothingToDo *RunInfo `json:"nothing_to_do,omitempty"`
 	// For one in a group, when it last ended the group's lease: until then it may have been down.
 	LastOut int64 `json:"last_out,omitempty"`
-	// While it is lost, since when, in Unix milliseconds: when its stream ended, or when the server started if it hasn't
+	// While it is lost, since when, in Unix milliseconds: when its stream ended, or when the server started if it has not
 	// connected since.
 	LostSince int64 `json:"lost_since,omitempty"`
 	// While it is lost, that it never was connected, as far as the server knows; then there is no LostSince.
 	NeverConnected bool `json:"never_connected,omitempty"`
 	// Its key in the list of machines.
 	Key *KeyInfo `json:"key,omitempty"`
-	// The list of machines has no key for it (none), so it can't connect.
+	// The list of machines has no key for it (none), so it cannot connect.
 	NoKey bool `json:"no_key,omitempty"`
-	// The last time, within the last hour or so, that somebody said that they are this agent and weren't let in.
+	// The last time, within the last hour or so, that somebody said that they are this agent and were not let in.
 	Refused *Refusal `json:"refused,omitempty"`
 	// While it is down for the reboot that it said it asked for, since when, until its boot_timeout has passed.
 	DownSince int64 `json:"down_since,omitempty"`
 	// What it said of itself last (decision 47): the runs that blocked it, and how many more there are than it tells; the
 	// reboot that its machine needs; its lease in its group.
-	// While it isn't connected, as it said on its last stream, at SaidAt, if the server has heard it since it started.
+	// While it is not connected, as it said on its last stream, at SaidAt, if the server has heard it since it started.
 	Blocked     []BlockInfo `json:"blocked,omitempty"`
 	MoreBlocked int         `json:"more_blocked,omitempty"`
 	Reboot      *RebootInfo `json:"reboot,omitempty"`
 	Lease       *LeaseInfo  `json:"lease,omitempty"`
 	SaidAt      int64       `json:"said_at,omitempty"`
-	// While its status is config differs, the group whose members' configs don't all say the same of the group. It may not
+	// While its status is config differs, the group whose members' configs do not all say the same of the group. It may not
 	// be the agent's own group: another member's config may name it.
 	DiffersIn string `json:"differs_in,omitempty"`
 	// Then also whether it is only this agent that differs: it says that it is in that group, and none of the group's members names it.
 	Outside bool `json:"outside,omitempty"`
-	// While it is connected, why the server doesn't know what it says of itself, so that its status is only what the
+	// While it is connected, why the server does not know what it says of itself, so that its status is only what the
 	// server knows.
 	StateUnknown string `json:"state_unknown,omitempty"`
-	// Why the server can't read its runs, so that Running, Last, LastSuccess, LastChange, NothingToDo and LastOut may lack one.
+	// Why the server cannot read its runs, so that Running, Last, LastSuccess, LastChange, NothingToDo and LastOut may lack one.
 	RunsUnknown string `json:"runs_unknown,omitempty"`
 	// Who paused it, so that the schedules skip it, and who quarantined it, so that the server refuses it (decision 51).
 	Paused      *Pause  `json:"paused,omitempty"`
@@ -236,7 +236,7 @@ type KeyInfo struct {
 	Before bool `json:"before,omitempty"`
 	// If it is out: the agent's key after it, which counts. Then an old list has been put back.
 	Newer *setup.Newer `json:"newer,omitempty"`
-	// If it is out because of another agent, which had it too: that one. This one can't have it back.
+	// If it is out because of another agent, which had it too: that one. This one cannot have it back.
 	Of string `json:"of,omitempty"`
 	// And that one's quarantine goes on, can end as a false alarm, and lets this key in again then.
 	First bool `json:"first,omitempty"`
@@ -250,7 +250,7 @@ type GroupInfo struct {
 	// Its members, as most of the agents that say they are in it say, in their order; on a tie, as the first of them in
 	// the server's list says.
 	Members []string `json:"members"`
-	// When its members' configs don't all agree, each of them, with what its config says. They refuse each other the
+	// When its members' configs do not all agree, each of them, with what its config says. They refuse each other the
 	// lease until their configs agree.
 	Differ []MemberSays `json:"differ,omitempty"`
 	// The members for whom its members have different keys in their lists of machines, or some a key and some none. That is among what
@@ -417,14 +417,14 @@ func (p person) caller(key [32]byte) caller {
 
 type handler func(w http.ResponseWriter, r *http.Request, who caller)
 
-// allow takes a request only with a token that the config has, hasn't expired, and has the role or a higher one; from root's socket;
+// allow takes a request only with a token that the config has, has not expired, and has the role or a higher one; from root's socket;
 // or with a session of the page of somebody with the role. To change something with a session, its person has to have used a second
 // factor in it, and the request has to come from the page itself (decision 51).
 func (s *Server) allow(role string, h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		who, why := s.who(r)
 		if why != "" {
-			// A browser that hasn't signed in to the page isn't news.
+			// A browser that has not signed in to the page is not news.
 			if _, err := r.Cookie(sessionCookie); (err == nil || r.Header.Get("Authorization") != "" || s.in == nil) && s.strangerSays() {
 				s.log.Warn("the people port refused a request from "+r.RemoteAddr+": "+why, "from", r.RemoteAddr, "method", r.Method, "path", r.URL.Path)
 			}
@@ -435,7 +435,7 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 		if p := placeOf(r.Context()); p != nil {
 			p.shown(who.key()) // its connection keeps its place from now on
 		}
-		http.NewResponseController(w).SetWriteDeadline(time.Time{}) // guard's, for somebody whom the server doesn't know
+		http.NewResponseController(w).SetWriteDeadline(time.Time{}) // guard's, for somebody whom the server does not know
 		if roles[who.role] < roles[role] {
 			if s.callerSays(who) {
 				s.log.Warn(fmt.Sprintf("%s, %s, may not %s %s", who.name, article(who.role), r.Method, r.URL.EscapedPath()), who.kind(), who.name,
@@ -461,7 +461,7 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 			}
 			switch {
 			case !who.cli && !s.in.fromPage(r):
-				refuse("the request isn't from the page", map[string]any{"error": "this doesn't come from the page at " + s.in.cfg.URL + ", so it isn't done"})
+				refuse("the request is not from the page", map[string]any{"error": "this does not come from the page at " + s.in.cfg.URL + ", so it is not done"})
 				return
 			case s.in.cfg.SecondFactor == nil:
 				refuse("it can only look", map[string]any{"error": "whoever is signed in can only look on this server, as its server.yaml has no " +
@@ -526,7 +526,7 @@ func (s *Server) body(w http.ResponseWriter, r *http.Request, who caller) bool {
 	limit.SetReadDeadline(time.Now().Add(bodyWait))
 	all, err := io.ReadAll(io.LimitReader(r.Body, apiDocument+1))
 	if err != nil {
-		fail(w, http.StatusRequestTimeout, fmt.Sprintf("the request's body didn't come whole within %s", bodyWait))
+		fail(w, http.StatusRequestTimeout, fmt.Sprintf("the request's body did not come whole within %s", bodyWait))
 		return false
 	}
 	if len(all) > apiDocument {
@@ -536,7 +536,7 @@ func (s *Server) body(w http.ResponseWriter, r *http.Request, who caller) bool {
 	limit.SetReadDeadline(time.Time{})
 	r.Body = io.NopCloser(bytes.NewReader(all))
 	if !s.stillGood(who) {
-		s.log.Warn(fmt.Sprintf("%s %s of %s wasn't done: their token or sign-in ended before the whole request was here", r.Method, r.URL.Path, who.name),
+		s.log.Warn(fmt.Sprintf("%s %s of %s was not done: their token or sign-in ended before the whole request was here", r.Method, r.URL.Path, who.name),
 			who.kind(), who.name, "from", r.RemoteAddr)
 		w.Header().Set("WWW-Authenticate", `Bearer realm="upkeep"`)
 		reply(w, http.StatusUnauthorized, map[string]any{"error": "your token or sign-in ended before the whole request was here, so nothing was done",
@@ -583,7 +583,7 @@ func (s *Server) token(r *http.Request) (caller, string) {
 		}
 	}
 	if found == nil {
-		return caller{}, "an API token that the server doesn't have, or a sign-in to upkeepctl that has ended"
+		return caller{}, "an API token that the server does not have, or a sign-in to upkeepctl that has ended"
 	}
 	end, _ := time.Parse(time.DateOnly, found.Expires)
 	if !s.now().Before(end) {
@@ -608,7 +608,7 @@ func reply(w http.ResponseWriter, code int, v any) {
 func (s *Server) agent(w http.ResponseWriter, r *http.Request) (string, bool) {
 	a := r.PathValue("agent")
 	if !s.list.Load().has(a) {
-		why := fmt.Sprintf("%s isn't in the Upkeep server's list of machines", short(a))
+		why := fmt.Sprintf("%s is not in the Upkeep server's list of machines", short(a))
 		if q := s.heldOf(a).Quarantined; q != nil {
 			why += fmt.Sprintf(". It is quarantined, by %s on %s: %s", q.By, s.sched.when(q.At), q.Reason)
 		}
@@ -630,10 +630,10 @@ type given struct {
 	Reason string `json:"reason"`
 }
 
-// read reads the request into body, of which g is a part, and answers if it isn't as it has to be.
+// read reads the request into body, of which g is a part, and answers if it is not as it has to be.
 func (g *given) read(w http.ResponseWriter, r *http.Request, body any, form string) bool {
 	if err := oneObject(r.Body, apiBody, body); err != nil {
-		fail(w, http.StatusBadRequest, "the body isn't "+form+": "+err.Error())
+		fail(w, http.StatusBadRequest, "the body is not "+form+": "+err.Error())
 		return false
 	}
 	g.Reason = strings.TrimSpace(g.Reason)
@@ -679,7 +679,7 @@ func (s *Server) reasonUntil(w http.ResponseWriter, r *http.Request) (why string
 	return body.Reason, until, true
 }
 
-// noReason says why this can't be the reason of an action, or "". It is one line of text: everybody reads it beside other entries,
+// noReason says why this cannot be the reason of an action, or "". It is one line of text: everybody reads it beside other entries,
 // and none of it may look like another one.
 func noReason(why string) string {
 	if why == "" || len(why) > link.MaxReason {
@@ -691,7 +691,7 @@ func noReason(why string) string {
 		case c == '\n' || c == '\r':
 			return fmt.Sprintf("a reason is one line of text, and this one has a line break after %q", string([]rune(why)[max(0, i-20):i]))
 		default:
-			return fmt.Sprintf("a reason is one line of text, and this one has a character that can't be shown, %U, after %q; leave it out", c,
+			return fmt.Sprintf("a reason is one line of text, and this one has a character that cannot be shown, %U, after %q; leave it out", c,
 				string([]rune(why)[max(0, i-20):i]))
 		}
 	}
@@ -713,7 +713,7 @@ func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
 	reply(w, http.StatusOK, me)
 }
 
-// stays are the results that stay an agent's last run until its job passes, so that a later run of another job doesn't
+// stays are the results that stay an agent's last run until its job passes, so that a later run of another job does not
 // hide them (the spec's UI, Agents); passes are those that end that, as the scheduler counts them. Another, such as
 // aborted, does neither.
 var (
@@ -767,11 +767,11 @@ func (s *Server) lastReboot(agent string, r *RunInfo) string {
 	return "" // the run's end came before the report that says it
 }
 
-// jobAsked is the job that ?job= names, or "". false after it has refused what isn't a job's name.
+// jobAsked is the job that ?job= names, or "". false after it has refused what is not a job's name.
 func jobAsked(w http.ResponseWriter, r *http.Request) (string, bool) {
 	job := r.URL.Query().Get("job")
 	if job != "" && !jobName.MatchString(job) {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("%s isn't a job's name", short(strconv.Quote(job))))
+		fail(w, http.StatusBadRequest, fmt.Sprintf("%s is not a job's name", short(strconv.Quote(job))))
 		return "", false
 	}
 	return job, true
@@ -835,8 +835,8 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 			return // whoever asked is gone
 		}
 		if err != nil {
-			s.log.Warn(fmt.Sprintf("can't read %s's runs", a), "agent", a, "error", err)
-			info.RunsUnknown = "the server can't read them from its database; its journal says why"
+			s.log.Warn(fmt.Sprintf("cannot read %s's runs", a), "agent", a, "error", err)
+			info.RunsUnknown = "the server cannot read them from its database; its journal says why"
 		}
 		s.status(&info, cmpOr(differs[a], outside[a]))
 		if of.Job != "" {
@@ -922,12 +922,12 @@ func groupsOf(agents []string, said map[string]*AgentConfig) []GroupInfo {
 			}
 		}
 		differ := false
-		var checks *AgentConfig // the first that says what they check on each other: an older agent doesn't
+		var checks *AgentConfig // the first that says what they check on each other: an older agent does not
 		var says []MemberSays
 		for _, a := range named {
 			c := said[a]
 			if c == nil {
-				continue // it hasn't said what its config is: the page shows it as lost
+				continue // it has not said what its config is: the page shows it as lost
 			}
 			says = append(says, c.says(a))
 			if c.Group != name || !slices.Equal(c.Members, g.Members) {
@@ -951,7 +951,7 @@ func groupsOf(agents []string, said map[string]*AgentConfig) []GroupInfo {
 	return all
 }
 
-// keysDiffer are the members of whose key these agents don't all say the same. One that is older doesn't say any.
+// keysDiffer are the members of whose key these agents do not all say the same. One that is older does not say any.
 func keysDiffer(agents []string, said map[string]*AgentConfig) (all []string) {
 	keys := map[string]string{}
 	for _, a := range agents {
@@ -991,7 +991,7 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	for _, x := range []string{"before", "result", "number"} {
 		if r.URL.Query().Has(x) {
-			fail(w, http.StatusBadRequest, "each gives the latest runs of each job, so it doesn't go with "+x)
+			fail(w, http.StatusBadRequest, "each gives the latest runs of each job, so it does not go with "+x)
 			return
 		}
 	}
@@ -1059,7 +1059,7 @@ func (s *Server) apiOneRun(w http.ResponseWriter, r *http.Request, _ caller) {
 		in, err = s.lateTurn(is[0])
 	}
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the run can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the run cannot be read: "+err.Error())
 		return
 	}
 	reply(w, http.StatusOK, RunAnswer{is[0], beside[0], beside[1], in})
@@ -1094,7 +1094,7 @@ func (s *Server) replyRuns(w http.ResponseWriter, r *http.Request, q RunQuery, l
 
 func (s *Server) gives(w http.ResponseWriter, a RunsAnswer, err error) {
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the runs cannot be read: "+err.Error())
 		return
 	}
 	for i := range a.Runs {
@@ -1130,7 +1130,7 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 	}
 	job := r.PathValue("job")
 	if !jobName.MatchString(job) {
-		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a job's name, such as patch", short(job)))
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s is not a job's name, such as patch", short(job)))
 		return
 	}
 	if !s.mayAsk(who, a, ofOneRun) {
@@ -1165,7 +1165,7 @@ func (s *Server) apiAbort(w http.ResponseWriter, r *http.Request, who caller) {
 		return
 	}
 	if !runName.MatchString(r.PathValue("run")) {
-		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a run's name, such as patch-15", short(r.PathValue("run"))))
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s is not a run's name, such as patch-15", short(r.PathValue("run"))))
 		return
 	}
 	why, ok := reason(w, r)
@@ -1188,7 +1188,7 @@ func (s *Server) apiAbort(w http.ResponseWriter, r *http.Request, who caller) {
 }
 
 // apiMessages writes a run's messages, one JSON object a line, and with follow those that come, until the run has
-// ended, the caller goes, or followLimit. A run that the server doesn't have is waited for a little, as its first
+// ended, the caller goes, or followLimit. A run that the server does not have is waited for a little, as its first
 // messages may still be on their way.
 func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller) {
 	a, ok := s.agent(w, r)
@@ -1197,7 +1197,7 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 	}
 	run := r.PathValue("run")
 	if !keptName.MatchString(run) {
-		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a run's name, such as patch-15", short(run)))
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s is not a run's name, such as patch-15", short(run)))
 		return
 	}
 	from, err := strconv.ParseUint(cmp.Or(r.URL.Query().Get("from"), "1"), 10, 64)
@@ -1222,7 +1222,7 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 	ctx, cancel := context.WithTimeout(r.Context(), followLimit)
 	defer cancel()
 	failed := func(err error) {
-		s.log.Warn(fmt.Sprintf("can't read %s's run %s", a, run), "agent", a, "run", run, "error", err)
+		s.log.Warn(fmt.Sprintf("cannot read %s's run %s", a, run), "agent", a, "run", run, "error", err)
 	}
 	enc := json.NewEncoder(w)
 	flusher, _ := w.(http.Flusher)
@@ -1258,13 +1258,13 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 					if m.N == 1 && msg.By != "" { // the agent's word, and Detail has what the server knows
 						runs := []RunInfo{{Agent: a, Run: run}}
 						if err := s.store.Detail(runs); err != nil {
-							s.log.Warn(fmt.Sprintf("can't read who asked for %s's %s", a, run), "agent", a, "run", run, "error", err)
+							s.log.Warn(fmt.Sprintf("cannot read who asked for %s's %s", a, run), "agent", a, "run", run, "error", err)
 							msg.By = agentSays + msg.By
 						} else {
 							msg.By = runs[0].By
 						}
 					}
-					if enc.Encode(msg) != nil { // the reader has gone, or doesn't read
+					if enc.Encode(msg) != nil { // the reader has gone, or does not read
 						done()
 						return
 					}
@@ -1276,7 +1276,7 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 		case err != nil && !wrote:
 			done()
 			failed(err)
-			fail(w, http.StatusInternalServerError, "the server can't read the run: "+err.Error())
+			fail(w, http.StatusInternalServerError, "the server cannot read the run: "+err.Error())
 			return
 		case err != nil:
 			done()
@@ -1304,7 +1304,7 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 		wait := time.NewTimer(unknownRun)
 		select {
 		case <-woken:
-		case <-wait.C: // to see again whether a run that the server doesn't have has come, and whether the caller may still
+		case <-wait.C: // to see again whether a run that the server does not have has come, and whether the caller may still
 		case <-ctx.Done():
 		}
 		wait.Stop()

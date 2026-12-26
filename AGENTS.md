@@ -1,6 +1,6 @@
 # AGENTS.md: standing rules for Upkeep
 
-Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and doesn't let the
+Upkeep runs the maintenance jobs you define on each Linux machine, one group member at a time, and does not let the
 next one start until the last has passed its checks. One Upkeep server decides **when**; each agent's config, a file
 written by whatever the owner uses, decides **what** a job does and **whether** it is safe.
 
@@ -9,7 +9,7 @@ It never knows a package manager, a kernel, a cluster or a service: that lives i
 parser of a tool's output, or a rollback (decision 4). What else it never does, such as commands and parameters typed
 when a job runs, or workflows across machines, is decision 25.
 
-**One server, no high availability** (decision 13). Who may be down together doesn't depend on the server. Do not propose HA.
+**One server, no high availability** (decision 13). Who may be down together does not depend on the server. Do not propose HA.
 
 | What | Where |
 | --- | --- |
@@ -27,7 +27,7 @@ Read the spec, and the decisions it points to, before changing anything.
 
 - **Files for deployment and registering agents.** Each machine's config and its list of machines, which says whose keys count,
   are files. There is no button, API call or join token that adds an agent.
-- **Upkeep doesn't know Ansible.** Ansible is how the owner writes those files today; Puppet or an editor would do as
+- **Upkeep does not know Ansible.** Ansible is how the owner writes those files today; Puppet or an editor would do as
   well. No text in the UI, the API, the CLI or the agent's messages names such a tool, and nothing in Upkeep relies on
   one to be safe: the checks are in the programs (`check-config`, `add`, the agent's start). A
   change to Upkeep has no Ansible part. The role that rolls Upkeep out to the lab belongs in the owner's infrastructure repository and follows
@@ -61,12 +61,12 @@ Read the spec, and the decisions it points to, before changing anything.
 - **No shell, anywhere.** Commands are argv lists from the agent's config, run in transient systemd units
   (decision 17). Never `sh -c`, never a string split into words.
 - **The agent and `upkeep-connect` never listen on a network port, and the root process never opens a network socket**
-  (decision 32). `upkeep-connect`, which isn't root, dials the server, and has no key: root's process signs for its connection (decision 82). Only `upkeep-metrics` answers on a port, which systemd
+  (decision 32). `upkeep-connect`, which is not root, dials the server, and has no key: root's process signs for its connection (decision 82). Only `upkeep-metrics` answers on a port, which systemd
   opens for it, and it can read one file and do nothing else (decision 62). The agent has two local sockets: root's, and the one for
   `upkeep-connect`, which takes only what the server may say.
 - **The agent's config is the authority** for what runs and whether it is safe. The server shows it and can never
   change it. Commands must be root-owned files that only root can write, or the agent refuses them.
-- **Fail closed.** An unknown key, a value that doesn't parse, a group whose members disagree, an agent that isn't in
+- **Fail closed.** An unknown key, a value that does not parse, a group whose members disagree, an agent that is not in
   the list: refuse, and say exactly what and where.
 - **A machine has the lease only with a yes from every other member** (decision 31), and writes down what it says or
   wants before it sends it. Only that machine ends its lease: after its closing check, the last step with the lease,
@@ -86,7 +86,7 @@ Read the spec, and the decisions it points to, before changing anything.
   made-up API in `demo.js`. `make demo` copies them, and adds the line that loads `demo.js`, and the server's content
   security policy with nothing allowed out. The page itself has no code for the demo. Never write a second version of anything that the page draws.
 - **Change `internal/server/page/`, run `make demo`, and commit both together.** Never edit the copies in `website/demo/`:
-  `make check` fails when one isn't what `make demo` makes.
+  `make check` fails when one is not what `make demo` makes.
 - **`demo.js` answers the API, and has the demo's own controls. It draws nothing else.** What the demo should show, the
   page has to show first.
 - **The demo answers as the server does:** the same fields, the same limits, the same order. When the API changes,
@@ -106,12 +106,12 @@ Read the spec, and the decisions it points to, before changing anything.
 - **A run is named with its machine:** "patch #9 on backup01.infra.example.com". Every machine has a patch #9.
 - **One word for one thing,** the one in the guide's list of terms (`#words`) and results (`#results`), in the page, the API,
   `upkeepctl` and the documents.
-- **A label names the thing.** No "it" or "its" where the thing isn't named in the same sentence or heading.
+- **A label names the thing.** No "it" or "its" where the thing is not named in the same sentence or heading.
 - **A list that stops says so:** how far back it goes, and how to go on. A filter that only looks at what is loaded says that too.
-- **Bars under each other have one scale,** or the page says that they don't.
-- **Green and red are for what Upkeep knows to be good or bad:** how a run ended, or an agent's status. A fact that changed is neither: Upkeep doesn't know what it means.
-- **Nothing is cut off at 1280 px,** also when the browser's time zone isn't the server's, which makes times longer. `body` has
-  `overflow-x: clip`, so what is too wide can't be scrolled to, and no scrollbar shows that it is there.
+- **Bars under each other have one scale,** or the page says that they do not.
+- **Green and red are for what Upkeep knows to be good or bad:** how a run ended, or an agent's status. A fact that changed is neither: Upkeep does not know what it means.
+- **Nothing is cut off at 1280 px,** also when the browser's time zone is not the server's, which makes times longer. `body` has
+  `overflow-x: clip`, so what is too wide cannot be scrolled to, and no scrollbar shows that it is there.
 - **Back brings a person back** to what they had: the filters, the rows and how far down.
 - **What a person chose is in the address:** the filter, the order, the step. So a page can be shared and bookmarked as it is.
   An address only shows something, and never asks for a change (decision 51).
@@ -125,12 +125,17 @@ Read the spec, and the decisions it points to, before changing anything.
 - **It explains before it asks.** A word of Upkeep's is explained before it is used, and a reader knows what a command is for before typing it. Patching is an example, and never what Upkeep is.
 - **Short sentences and paragraphs, with the subject named.** "It", "one" and "the other" only where they can mean one thing. Say a thing once, and link to it. Repeat a warning only where missing it could cause downtime, data loss or an unsafe step.
 
+## Every text
+
+- **No contractions:** `do not`, `cannot` and `it is`, in the guide, on the page, in what the programs say, in the documents and in comments. What another
+  program printed or a person said is quoted as it was. `TestNoContractions` looks at every file in git, and has the list of those quotations.
+
 ## Before you propose something
 
 - Look for it in `docs/decisions.md` first, also under *Rejected*. Facts as columns on the agents' list are (decision 50).
 - The test for a new feature is in decision 25: does it make it safer to take a machine out of service and put it back?
 - A change that goes against a decision changes that decision in the same pull request, and only if the owner said so.
-- `make check` doesn't run the page's own tests. `make page-test` and `make ui-test` do.
+- `make check` does not run the page's own tests. `make page-test` and `make ui-test` do.
 
 ## Repository
 

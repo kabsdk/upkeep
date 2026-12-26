@@ -24,7 +24,7 @@ import (
 
 // What one agent, which somebody else may control, can do to the others and to the server.
 
-// Connections that show no certificate don't keep an agent out: with every place taken by them, the oldest goes.
+// Connections that show no certificate do not keep an agent out: with every place taken by them, the oldest goes.
 func TestSilentConnectionsKeepNoAgentOut(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	w.start()
@@ -119,7 +119,7 @@ func TestPlacesGivenBackOnce(t *testing.T) {
 	}
 }
 
-// A place that is given back, or a close, just before Accept begins to wait isn't missed.
+// A place that is given back, or a close, just before Accept begins to wait is not missed.
 func TestPlaceGivenBackBeforeTheWait(t *testing.T) {
 	for name, meanwhile := range map[string]func(p *places, first net.Conn){
 		"given back": func(_ *places, first net.Conn) { first.Close() },
@@ -251,7 +251,7 @@ func newOneAgent(t *testing.T, st Store) *oneAgent {
 	return &oneAgent{pp, t, st, &session{name: "a.example.com", out: make(chan *upkeepv1.ServerMsg, queue)}}
 }
 
-// send stores a batch, and says up to which number it was acknowledged, or -1 if it wasn't.
+// send stores a batch, and says up to which number it was acknowledged, or -1 if it was not.
 func (o *oneAgent) send(run string, first uint64, msgs ...*upkeepv1.RunMsg) int {
 	o.t.Helper()
 	r := &upkeepv1.RunMsgs{Run: run, First: first, Msgs: msgs, BeganMs: 1000}
@@ -330,7 +330,7 @@ func TestOutputOfOneAgentInADay(t *testing.T) {
 			t.Errorf("store %d: acknowledged %d", i, n)
 		}
 		got := o.texts("patch-1")
-		if len(got) != 4 || got[0] != "1 started" || !strings.HasPrefix(got[2], "3 what came here isn't kept: the Upkeep server keeps 2 MiB") || got[3] != "8 patch #1 failed" {
+		if len(got) != 4 || got[0] != "1 started" || !strings.HasPrefix(got[2], "3 what came here is not kept: the Upkeep server keeps 2 MiB") || got[3] != "8 patch #1 failed" {
 			t.Errorf("store %d: kept %.90q", i, got)
 		}
 		if r, _, _ := st.Run("a.example.com", "patch-1"); r.Result != "failed" || r.Ended != 1002 {
@@ -365,7 +365,7 @@ func TestOutputOfOneAgentInADay(t *testing.T) {
 	}
 }
 
-// Past the most messages of a run, a result doesn't make a message one that is kept: only the end is.
+// Past the most messages of a run, a result does not make a message one that is kept: only the end is.
 func TestResultsPastTheMostMessagesOfARun(t *testing.T) {
 	defer func(n uint64) { maxRunMsgs = n }(maxRunMsgs)
 	maxRunMsgs = 2
@@ -379,7 +379,7 @@ func TestResultsPastTheMostMessagesOfARun(t *testing.T) {
 	}
 }
 
-// An agent begins only so many runs in a day. One more isn't stored or acknowledged, so the agent has it still when the server
+// An agent begins only so many runs in a day. One more is not stored or acknowledged, so the agent has it still when the server
 // takes it.
 func TestRunsOfOneAgentInADay(t *testing.T) {
 	bound(t, dayBytes, 3)
@@ -403,7 +403,7 @@ func TestRunsOfOneAgentInADay(t *testing.T) {
 			t.Errorf("store %d: the end of a run that had begun: acknowledged %d", i, got)
 		}
 		if l := o.logs.String(); !strings.Contains(l, "the agent began 3 runs since ") {
-			t.Errorf("store %d: the log doesn't say why:\n%s", i, l)
+			t.Errorf("store %d: the log does not say why:\n%s", i, l)
 		}
 		o.wait(aDay)
 		if got := o.send("patch-4", 1, event(1000, "started", "")); got != 1 {
@@ -412,7 +412,7 @@ func TestRunsOfOneAgentInADay(t *testing.T) {
 	}
 }
 
-// What couldn't be stored takes nothing of the day, or an agent that sends it again and again while the disk is full had none left.
+// What could not be stored takes nothing of the day, or an agent that sends it again and again while the disk is full had none left.
 func TestFullDiskTakesNothingOfTheDay(t *testing.T) {
 	o := newOneAgent(t, &noAdd{NewMemoryStore()})
 	if got := o.send("patch-1", 1, event(1000, "started", "")); got != -1 {
@@ -453,14 +453,14 @@ func TestHonestAgentNeverMeetsTheBound(t *testing.T) {
 	}
 	bytes, _ := o.used()
 	if bytes < int64(most) || 24*bytes > dayBytes*3/4 {
-		t.Errorf("a run with %d bytes of output takes %d of the day's %d: 24 of them don't leave a quarter", most, bytes, dayBytes)
+		t.Errorf("a run with %d bytes of output takes %d of the day's %d: 24 of them do not leave a quarter", most, bytes, dayBytes)
 	}
 	if 24*60*4 > dayRuns {
 		t.Errorf("the server takes %d runs a day, fewer than of four jobs that each run every minute", dayRuns)
 	}
 }
 
-// A line of output that says no command isn't an event: else it is one that tidy hasn't seen, of any length.
+// A line of output that says no command is not an event: else it is one that tidy has not seen, of any length.
 func TestLineWithoutACommand(t *testing.T) {
 	for _, command := range []int32{0, -1} {
 		o := newOneAgent(t, bothStores(t)[0])
@@ -471,7 +471,7 @@ func TestLineWithoutACommand(t *testing.T) {
 	}
 }
 
-// A lease message with fields that the server doesn't know isn't passed on with them: they count for no limit.
+// A lease message with fields that the server does not know is not passed on with them: they count for no limit.
 func TestLeaseMessageWithMore(t *testing.T) {
 	w := newWorld(t, "a.example.com", "b.example.com")
 	w.start()
@@ -492,11 +492,11 @@ func TestLeaseMessageWithMore(t *testing.T) {
 			t.Errorf("passed on %v, not %v", got.GetLease(), want)
 		}
 	default:
-		t.Error("the server didn't pass it on")
+		t.Error("the server did not pass it on")
 	}
 }
 
-// fullDisk is a store that can't write down what holds an agent back, nor the feed, while it is full.
+// fullDisk is a store that cannot write down what holds an agent back, nor the feed, while it is full.
 type fullDisk struct {
 	Store
 	full bool
@@ -509,8 +509,8 @@ func (f *fullDisk) SaveHeld(agent string, h Held, pairs ...Pair) error {
 	return f.Store.SaveHeld(agent, h, pairs...)
 }
 
-// A quarantine cuts an agent off also when it can't be written down: whoever asks for one has a reason to hurry. It is written
-// down as soon as it can be, and is in the feed then. Nothing else counts that isn't written down.
+// A quarantine cuts an agent off also when it cannot be written down: whoever asks for one has a reason to hurry. It is written
+// down as soon as it can be, and is in the feed then. Nothing else counts that is not written down.
 func TestQuarantineOnAFullDisk(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	disk := &fullDisk{Store: NewMemoryStore(), full: true}
@@ -524,7 +524,7 @@ func TestQuarantineOnAFullDisk(t *testing.T) {
 	}
 	pause := func(h *Held) error { h.Paused = &Pause{Action: Action{At: 1, By: "kabs", Reason: "x"}}; return nil }
 	if err := w.srv.hold("a.example.com", pause); err == nil || w.srv.heldOf("a.example.com").Paused != nil {
-		t.Errorf("a pause that can't be written down: %v", err)
+		t.Errorf("a pause that cannot be written down: %v", err)
 	}
 	if err := w.srv.hold("a.example.com", quarantine); !errors.Is(err, errUnsaved) || !strings.Contains(err.Error(), "A restart before that forgets it. So until then take its line out of the list of machines too, and after a restart quarantine it again") {
 		t.Errorf("whoever asked is told: %v", err)
@@ -536,7 +536,7 @@ func TestQuarantineOnAFullDisk(t *testing.T) {
 		t.Error("the agent still has its stream")
 	}
 	if err := w.srv.hold("a.example.com", func(h *Held) error { h.Quarantined = nil; return nil }); err == nil || w.srv.admits(sess.conn) == nil {
-		t.Errorf("the end of a quarantine that can't be written down: %v", err)
+		t.Errorf("the end of a quarantine that cannot be written down: %v", err)
 	}
 	w.srv.saveHeld()
 	if err := w.srv.hold("a.example.com", pause); err == nil {
@@ -569,7 +569,7 @@ func TestQuarantineOnAFullDiskAnswers(t *testing.T) {
 	for _, x := range []struct {
 		code int
 		says string
-	}{{http.StatusInsufficientStorage, `"error":"a.example.com is quarantined now, and the server refuses it, but that can't be written down: database or disk is full.`},
+	}{{http.StatusInsufficientStorage, `"error":"a.example.com is quarantined now, and the server refuses it, but that cannot be written down: database or disk is full.`},
 		{http.StatusConflict, "root quarantined it already"}} {
 		req, _ := http.NewRequest("POST", pp.base+"/api/v1/agents/a.example.com/quarantine", strings.NewReader(`{"reason":"the-reason-given"}`))
 		req.Header.Set("Authorization", "Bearer admin-token-of-at-least-32-characters")
@@ -584,7 +584,43 @@ func TestQuarantineOnAFullDiskAnswers(t *testing.T) {
 			t.Errorf("%d %s, not %d %s", resp.StatusCode, body[:n], x.code, x.says)
 		}
 	}
-	if l := pp.logs.String(); !strings.Contains(l, "a.example.com: root quarantined the agent, which isn't written down yet") || !strings.Contains(l, "the-reason-given") {
+	if l := pp.logs.String(); !strings.Contains(l, "a.example.com: root quarantined the agent, which is not written down yet") || !strings.Contains(l, "the-reason-given") {
 		t.Errorf("the log:\n%s", l)
+	}
+}
+
+// The note of a run of which the server did not keep everything is known in the words of each version: a fact that the run does not have
+// is not older for that, and the note is not another run's message.
+func TestNotKeptOfEachVersion(t *testing.T) {
+	for _, note := range []string{notKept, "what came here isn't kept: "} { // 0.1.0 had the second
+		if !noteOfNotKept(0, "", note+"the Upkeep server keeps 100 MiB") || noteOfNotKept(1, "", note) || noteOfNotKept(0, "patch", note) {
+			t.Errorf("%q is not known, or not only as the server's own", note)
+		}
+		for i, st := range bothStores(t) {
+			for run, msgs := range map[string][]*upkeepv1.RunMsg{
+				"patch-1": {reported(1000, "check", "pending=3"), event(1001, "done", "succeeded")},
+				"patch-2": {event(2000, note+"x", ""), event(2001, "done", "succeeded")},
+			} {
+				if _, err := st.Add("a.example.com", run, 1, msgs, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			old := func(when string) {
+				t.Helper()
+				if f, err := st.LatestFacts("a.example.com"); err != nil || len(f["a.example.com"]) != 1 || f["a.example.com"][0].Old {
+					t.Errorf("store %d, %q, %s: %+v, %v", i, note, when, f, err)
+				}
+			}
+			old("as it comes")
+			if s, ok := st.(*SQLStore); ok {
+				if _, err := s.db.Exec(`DROP TABLE job_passed`); err != nil {
+					t.Fatal(err)
+				}
+				if err := passedPerJob(s.db); err != nil {
+					t.Fatal(err)
+				}
+				old("from a database of an older server")
+			}
+		}
 	}
 }

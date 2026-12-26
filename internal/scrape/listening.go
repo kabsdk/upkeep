@@ -24,11 +24,11 @@ import (
 type Listening struct {
 	On   []string // its addresses, or none while it is off
 	From []string // the only addresses that systemd is told to let in, or nil if that is all
-	// Changed: somebody has changed the unit since the port was opened, or the port isn't open where it says. systemd 257 also
+	// Changed: somebody has changed the unit since the port was opened, or the port is not open where it says. systemd 257 also
 	// leaves IPAddressAllow= as it was then.
 	Changed bool
-	Shut    bool     // it is enabled or was started, and couldn't open its port: another program may have it
-	Failing bool     // its service can't start, so nobody answers
+	Shut    bool     // it is enabled or was started, and could not open its port: another program may have it
+	Failing bool     // its service cannot start, so nobody answers
 	sockets []string // what the machine listens with at each of On that is TCP, as in /proc/PID/fd
 }
 
@@ -45,7 +45,7 @@ func (l Listening) String() string {
 	case len(l.From) == 0:
 		return on + "; systemd is told to let nobody in"
 	}
-	// Told: where the kernel can't do it, systemd goes on without a word.
+	// Told: where the kernel cannot do it, systemd goes on without a word.
 	return on + "; systemd is told to let in only " + strings.Join(l.From, ", ") + " (a firewall is what counts)"
 }
 
@@ -87,7 +87,7 @@ func askSystemd(ctx context.Context) (*asking, error) {
 	conn, err := dbus.Connect(systemdBus, dbus.WithContext(ctx))
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("can't ask systemd: %w", err)
+		return nil, fmt.Errorf("cannot ask systemd: %w", err)
 	}
 	return &asking{ctx: ctx, cancel: cancel, conn: conn}, nil
 }
@@ -111,7 +111,7 @@ func (a *asking) get(unit, of, name string, to any) {
 	}
 }
 
-// Has says whether systemd starts a service, whose user isn't root, with this capability, such as unix.CAP_NET_BIND_SERVICE.
+// Has says whether systemd starts a service, whose user is not root, with this capability, such as unix.CAP_NET_BIND_SERVICE.
 func Has(ctx context.Context, service string, capability int) (bool, error) {
 	a, err := askSystemd(ctx)
 	if err != nil {
@@ -187,7 +187,7 @@ func (s Source) Where(ctx context.Context) (Listening, error) {
 		}
 		inode, err := listener(unix.IPPROTO_TCP, at, cmp.Or(zone, device))
 		if err != nil {
-			return Listening{}, fmt.Errorf("can't ask the kernel who listens at %s: %w", a.Address, err)
+			return Listening{}, fmt.Errorf("cannot ask the kernel who listens at %s: %w", a.Address, err)
 		}
 		l.Changed = l.Changed || inode == 0
 		l.sockets = append(l.sockets, fmt.Sprintf("socket:[%d]", inode))
@@ -195,7 +195,7 @@ func (s Source) Where(ctx context.Context) (Listening, error) {
 	return l, nil
 }
 
-// tcp is an address as systemd writes it, such as [fe80::1]:9138%eth0. Others, such as a local socket's, aren't ok.
+// tcp is an address as systemd writes it, such as [fe80::1]:9138%eth0. Others, such as a local socket's, are not ok.
 func tcp(address string) (at netip.AddrPort, zone string, ok bool) {
 	address, zone, _ = strings.Cut(address, "%")
 	at, err := netip.ParseAddrPort(address)
@@ -225,12 +225,12 @@ func (s Source) Held(ctx context.Context) (bool, error) {
 	return !slices.ContainsFunc(l.sockets, func(s string) bool { return !slices.Contains(has, s) }), nil
 }
 
-// Port is the command metrics-port, which a package asks after an upgrade: 0 for Held, 1 if not, and 2 if it can't tell.
+// Port is the command metrics-port, which a package asks after an upgrade: 0 for Held, 1 if not, and 2 if it cannot tell.
 func (s Source) Port(ctx context.Context, program string, stderr io.Writer) int {
 	held, err := s.Held(ctx)
 	switch {
 	case err != nil:
-		fmt.Fprintf(stderr, "%s: can't tell whether %s still has its port, so it was left as it is: %v. If Prometheus gets no metrics: "+
+		fmt.Fprintf(stderr, "%s: cannot tell whether %s still has its port, so it was left as it is: %v. If Prometheus gets no metrics: "+
 			"sudo systemctl restart %s\n", program, s.Socket, err, s.Socket)
 		return 2
 	case !held:
@@ -240,7 +240,7 @@ func (s Source) Port(ctx context.Context, program string, stderr io.Writer) int 
 }
 
 // changedSince says whether one of the files was written or taken away after t. It goes by the time that nobody can set. The
-// package's own don't count: an upgrade writes them anew, also with the same text.
+// package's own do not count: an upgrade writes them anew, also with the same text.
 func changedSince(t time.Time, files []string) bool {
 	return slices.ContainsFunc(files, func(p string) bool {
 		if strings.HasPrefix(p, "/usr/lib/") || strings.HasPrefix(p, "/lib/") {
@@ -267,7 +267,7 @@ func (s Source) words(l Listening, err error) string {
 		return "maybe not where " + s.Socket + " says, as that changed since the port was opened: sudo systemctl daemon-reload && " +
 			"sudo systemctl restart " + s.Socket
 	case l.Failing:
-		return l.String() + ", but nothing answers there: " + s.service() + " can't start. See journalctl -u " + s.service()
+		return l.String() + ", but nothing answers there: " + s.service() + " cannot start. See journalctl -u " + s.service()
 	}
 	return l.String()
 }

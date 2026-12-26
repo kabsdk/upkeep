@@ -50,7 +50,7 @@ func (n *sealedNet) start(me string, members []string, list ...*keys.Key) *Membe
 	return m
 }
 
-// pass delivers what was sent, and what comes of it. It gives why some of it wasn't taken.
+// pass delivers what was sent, and what comes of it. It gives why some of it was not taken.
 func (n *sealedNet) pass() error {
 	errs := n.errs
 	n.errs = nil

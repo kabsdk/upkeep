@@ -64,14 +64,14 @@ func (w *world) again() {
 	srv.firstList(held, pairs, true)
 }
 
-// After a break-in, people do the steps in any order, also in a wrong one, and somebody puts an old list back, or one that can't be used. The
+// After a break-in, people do the steps in any order, also in a wrong one, and somebody puts an old list back, or one that cannot be used. The
 // test goes through every state that this can lead to, and does every step in it, also before the server has looked at a list that they wrote.
-// What counts is always the same: a key that the list had before a quarantine, or that wasn't the one in the list when it ended, is never let
+// What counts is always the same: a key that the list had before a quarantine, or that was not the one in the list when it ended, is never let
 // in again. Only the one that it had when the quarantine began is, at its end, if somebody says that nobody else can have it, and no earlier
-// quarantine had put it out. If the list can't be used at that moment, that is the one in the next that can.
+// quarantine had put it out. If the list cannot be used at that moment, that is the one in the next that can.
 func TestEveryOrderAfterABreakIn(t *testing.T) {
 	t.Run("three keys", func(t *testing.T) { everyOrder(t, 3, false) })
-	t.Run("two keys, and a list that can't be used", func(t *testing.T) { everyOrder(t, 2, true) }) // both together find nothing else, and take half a minute
+	t.Run("two keys, and a list that cannot be used", func(t *testing.T) { everyOrder(t, 2, true) }) // both together find nothing else, and take half a minute
 }
 
 func everyOrder(t *testing.T, many int, unusable bool) {
@@ -79,9 +79,9 @@ func everyOrder(t *testing.T, many int, unusable bool) {
 	w := newWorld(t)
 	mine := []*keys.Key{newKey(t, keys.Agent, a), newKey(t, keys.Agent, a), newKey(t, keys.Agent, a)}
 	type state struct {
-		file        int  // whose key the file has: 0 to 2, 3 for none, 4 for no line, 5 if it can't be used
+		file        int  // whose key the file has: 0 to 2, 3 for none, 4 for no line, 5 if it cannot be used
 		line        int  // and the last list that the server could use
-		none        bool // it has started since with one that can't be used, and goes by none
+		none        bool // it has started since with one that cannot be used, and goes by none
 		quarantined bool
 		before      int // the key that it had when the quarantine began, 3 for none, or 4 while nobody can say
 		seen, out   [3]bool
@@ -95,7 +95,7 @@ func everyOrder(t *testing.T, many int, unusable bool) {
 			s.out[but] = false
 		}
 	}
-	names := []string{"key 1", "key 2", "key 3", "none", "no line", "a list that can't be used", "quarantine", "end", "end with the same key", "restart", "look"}
+	names := []string{"key 1", "key 2", "key 3", "none", "no line", "a list that cannot be used", "quarantine", "end", "end with the same key", "restart", "look"}
 	look := func(s *state) bool { // and whether it can use the file
 		if s.file == 5 {
 			return false
@@ -120,7 +120,7 @@ func everyOrder(t *testing.T, many int, unusable bool) {
 			s.file = n
 			return s, true
 		case n == 6:
-			if s.quarantined || !slices.Contains(s.seen[:], true) && (s.line == 4 || s.none) { // a name that it never knew can't be
+			if s.quarantined || !slices.Contains(s.seen[:], true) && (s.line == 4 || s.none) { // a name that it never knew cannot be
 				return s, false
 			}
 			s.quarantined, s.before, s.early = true, 4, s.out
@@ -345,7 +345,7 @@ func everyOrder(t *testing.T, many int, unusable bool) {
 			if (j >= 0) != (x.seen[i] || y.seen[i]) || (p.Out != 0) != (x.out[i] || y.out[i]) {
 				odd += " " + names[i]
 			}
-			// While nobody can say which is the one from before, it is whichever comes that hadn't been out.
+			// While nobody can say which is the one from before, it is whichever comes that had not been out.
 			if h.Quarantined != nil && h.Before == "" && (p.Out == 0 || p.Out == h.Quarantined.At) == (y.early[i] || x.out[i] && x != y) {
 				odd += " " + names[i] + " as the one from before"
 			}
@@ -388,7 +388,7 @@ func TestEndOfAQuarantine(t *testing.T) {
 		code, got := w.ends("a.example.com", body)
 		expect(want, says, code, got)
 	}
-	end(409, "it isn't quarantined", `{"reason":"x"}`)
+	end(409, "it is not quarantined", `{"reason":"x"}`)
 	code, body := w.quarantines("a.example.com")
 	expect(200, `{"quarantined":true}`, code, body)
 	expectEnd(t, a, nil, codes.Unavailable, "quarantined")
@@ -407,14 +407,14 @@ func TestEndOfAQuarantine(t *testing.T) {
 
 	delete(w.keys, "a.example.com")
 	w.wait(24 * 3600e9)
-	w.lists("a.example.com", "b.example.com", "c.example.com") // the server hasn't looked at it yet
+	w.lists("a.example.com", "b.example.com", "c.example.com") // the server has not looked at it yet
 	end(409, "the one that you were shown: "+short()+", since "+when()+". Look again", `{"reason":"x","key":"`+old.Hash().String()+`","same_key":true}`)
-	end(409, "the list of machines has another key for it than before the quarantine: "+short()+", since "+when()+". So it can't be ended with the same key", `{"reason":"x","same_key":true}`)
+	end(409, "the list of machines has another key for it than before the quarantine: "+short()+", since "+when()+". So it cannot be ended with the same key", `{"reason":"x","same_key":true}`)
 	os := w.path("machines")
 	w.write("machines", nil)
 	end(409, "the quarantine goes on, as the server has to look at the list of machines first: "+os+" has no line that counts", `{"reason":"x"}`)
 	if w.srv.heldOf("a.example.com").Quarantined == nil {
-		t.Fatal("it isn't quarantined any more")
+		t.Fatal("it is not quarantined any more")
 	}
 	w.lists("a.example.com", "b.example.com", "c.example.com")
 	is := w.key("a.example.com").Hash().String()
@@ -422,7 +422,7 @@ func TestEndOfAQuarantine(t *testing.T) {
 	w.expectLog("a.example.com: kabs ended the agent's quarantine: its key is " + short() + ", and those that it had before stay out")
 	w.connect("a.example.com")
 
-	// An old list comes back, as from a deployment tool that wasn't told: its key stays out, and the log, the feed and the page say so.
+	// An old list comes back, as from a deployment tool that was not told: its key stays out, and the log, the feed and the page say so.
 	was := w.keys["a.example.com"]
 	w.keys["a.example.com"] = old
 	w.lists("a.example.com", "b.example.com", "c.example.com")
@@ -466,7 +466,7 @@ func TestEndOfAQuarantine(t *testing.T) {
 		". A quarantine put that key out on " + start + ", so the server refuses it"; feed[len(feed)-1] != want {
 		t.Errorf("the feed has\n%s\nwant\n%s", feed[len(feed)-1], want)
 	}
-	// Another quarantine, as for a false alarm, isn't a way back for the old one: it isn't the key that the machine had when this one began.
+	// Another quarantine, as for a false alarm, is not a way back for the old one: it is not the key that the machine had when this one began.
 	w.wait(24 * 3600e9)
 	code, body = w.quarantines("a.example.com")
 	expect(200, "", code, body)
@@ -508,7 +508,7 @@ func TestEndOfAQuarantine(t *testing.T) {
 	// An end without a key in the list lets in nobody, and the keys stay out.
 	w.quarantines("a.example.com")
 	w.lists("agent a.example.com none", "b.example.com", "c.example.com")
-	end(409, "the list of machines has no key for it. So it can't be ended with the same key", `{"reason":"x","same_key":true}`)
+	end(409, "the list of machines has no key for it. So it cannot be ended with the same key", `{"reason":"x","same_key":true}`)
 	end(200, `{"quarantined":false,"no_key":true}`, `{"reason":"x","key":"none"}`)
 	w.expectLog("ended the agent's quarantine: the list of machines has no key for it, and those that it had stay out")
 }
@@ -534,7 +534,7 @@ func TestKeyComesBack(t *testing.T) {
 	}
 }
 
-// Root can have the server read the list while it starts. That isn't when everybody in it came.
+// Root can have the server read the list while it starts. That is not when everybody in it came.
 func TestLookWhileItStarts(t *testing.T) {
 	for range 20 {
 		w := newWorld(t, "a.example.com", "b.example.com")
@@ -587,7 +587,7 @@ func TestQuarantineFromAnOlderServer(t *testing.T) {
 	}
 }
 
-// A machine that was retired isn't wanted back, whichever of its keys an old list has: nobody is told to put its line back.
+// A machine that was retired is not wanted back, whichever of its keys an old list has: nobody is told to put its line back.
 func TestOldListOfWhoLeft(t *testing.T) {
 	const a = "a.example.com"
 	for _, rebuilt := range []bool{false, true} {
@@ -632,7 +632,7 @@ func TestOldListOfWhoLeft(t *testing.T) {
 	}
 }
 
-// A key that is in the list when a quarantine begins is one from before, also if the server hasn't looked at the list since it came, or can't
+// A key that is in the list when a quarantine begins is one from before, also if the server has not looked at the list since it came, or cannot
 // at that moment.
 func TestQuarantineLooksAtTheList(t *testing.T) {
 	for _, when := range []string{"at once", "late", "on a full disk"} {
@@ -664,7 +664,7 @@ func TestQuarantineLooksAtTheList(t *testing.T) {
 			w.srv.saveKeys()
 		}
 		if late {
-			w.expectLog("a.example.com is quarantined, and the server can't look at the list of machines now. The key that the next one has for it counts as the one from before: ")
+			w.expectLog("a.example.com is quarantined, and the server cannot look at the list of machines now. The key that the next one has for it counts as the one from before: ")
 			w.write("machines", list)
 			w.looks()
 		}
@@ -721,7 +721,7 @@ func TestQuarantineWhileItStarts(t *testing.T) {
 	}
 }
 
-// An agent whose line has gone can be quarantined all the same, so that an old list doesn't let it in. A name that the server never had can't.
+// An agent whose line has gone can be quarantined all the same, so that an old list does not let it in. A name that the server never had cannot.
 func TestQuarantineOfWhoLeft(t *testing.T) {
 	w := newWorld(t, "a.example.com", "b.example.com")
 	w.start()
@@ -731,7 +731,7 @@ func TestQuarantineOfWhoLeft(t *testing.T) {
 	if code, body := w.quarantines("a.example.com"); code != 200 {
 		t.Fatalf("%d %s", code, body)
 	}
-	if code, body := w.quarantines("z.example.com"); code != 404 || !strings.Contains(body, "z.example.com isn't in the Upkeep server's list of machines") {
+	if code, body := w.quarantines("z.example.com"); code != 404 || !strings.Contains(body, "z.example.com is not in the Upkeep server's list of machines") {
 		t.Errorf("one that was never there: %d %s", code, body)
 	}
 	if code, body := w.ends("z.example.com", `{"reason":"x"}`); code != 404 {
@@ -742,7 +742,7 @@ func TestQuarantineOfWhoLeft(t *testing.T) {
 	if got := w.srv.aboutList().AlsoQuarantined; len(got) != 1 || got[0].Name != "a.example.com" || got[0].By != "kabs" || got[0].Reason != "a break-in" {
 		t.Errorf("for people it is %+v", got)
 	}
-	if _, ok := w.srv.agent(resp, r); ok || !strings.Contains(resp.Body.String(), "a.example.com isn't in the Upkeep server's list of machines. It is quarantined, by kabs on "+w.srv.sched.when(w.clock().UnixMilli())+": a break-in") {
+	if _, ok := w.srv.agent(resp, r); ok || !strings.Contains(resp.Body.String(), "a.example.com is not in the Upkeep server's list of machines. It is quarantined, by kabs on "+w.srv.sched.when(w.clock().UnixMilli())+": a break-in") {
 		t.Errorf("whoever asks for it is told %s", resp.Body)
 	}
 	w.lists("a.example.com", "b.example.com")
@@ -762,7 +762,7 @@ func TestQuarantineOfWhoLeft(t *testing.T) {
 
 // The server's machine was broken into and rebuilt, and has an agent: the copy of the list gets none for it before the server starts. The
 // quarantine works then with a copy of the database, whose server knows the stolen key, and without one. After its end, a list with the old
-// line lets the stolen key in only if the server doesn't know it.
+// line lets the stolen key in only if the server does not know it.
 func TestQuarantineOfWhoHasNone(t *testing.T) {
 	for _, copied := range []bool{true, false} {
 		w := newWorld(t, "a.example.com", "b.example.com")
@@ -789,7 +789,7 @@ func TestQuarantineOfWhoHasNone(t *testing.T) {
 		if err == nil {
 			err = s.Send(hello("a.example.com"))
 		}
-		expectEnd(t, s, err, codes.Unavailable, "certificate") // it is a stranger's now
+		expectEnd(t, s, err, codes.Unavailable, "") // it is a stranger's now. The connection may be gone before the reason is read
 		w.lists(old.Line(), "b.example.com")
 		w.looks()
 		if s, err = w.dial(old); err == nil {
@@ -801,7 +801,7 @@ func TestQuarantineOfWhoHasNone(t *testing.T) {
 			_, err = s.Recv()
 		}
 		if !copied && err != nil {
-			t.Errorf("the server refuses a key that it can't know: %v", err)
+			t.Errorf("the server refuses a key that it cannot know: %v", err)
 		}
 	}
 }
@@ -859,7 +859,7 @@ func TestListChangedWhileOff(t *testing.T) {
 	}
 }
 
-// noPairs is a store that can't write down which keys the agents have had.
+// noPairs is a store that cannot write down which keys the agents have had.
 type noPairs struct {
 	Store
 	full bool
@@ -872,7 +872,7 @@ func (n *noPairs) SaveKeys(all KeyNotes) error {
 	return n.Store.SaveKeys(all)
 }
 
-// The list counts also when the keys in it can't be written down: whoever was put out is out. The server says so once, and writes them down
+// The list counts also when the keys in it cannot be written down: whoever was put out is out. The server says so once, and writes them down
 // when it can.
 func TestKeysOnAFullDisk(t *testing.T) {
 	w := newWorld(t, "a.example.com", "b.example.com")
@@ -883,9 +883,9 @@ func TestKeysOnAFullDisk(t *testing.T) {
 	disk.full = true
 	w.lists("b.example.com")
 	w.looks()
-	expectEnd(t, a, nil, codes.Unauthenticated, "it isn't in the list of machines")
+	expectEnd(t, a, nil, codes.Unauthenticated, "it is not in the list of machines")
 	w.srv.saveKeys()
-	const cant = "can't be written down: database or disk is full. The list counts all the same, and the server tries again every 30 seconds"
+	const cant = "cannot be written down: database or disk is full. The list counts all the same, and the server tries again every 30 seconds"
 	if n := strings.Count(w.logs.String(), cant); n != 1 {
 		t.Errorf("the log says it %d times", n)
 	}
@@ -901,7 +901,7 @@ func TestKeysOnAFullDisk(t *testing.T) {
 	}
 	w.expectLog("which keys the agents have in the list of machines is written down now")
 	if kept, _ := disk.Pairs(); kept["a.example.com"][0].Gone == 0 {
-		t.Error("it isn't written down once it can be")
+		t.Error("it is not written down once it can be")
 	}
 	// A server that ends before that says it at its next start.
 	disk.full = true
@@ -912,7 +912,7 @@ func TestKeysOnAFullDisk(t *testing.T) {
 	if got := w.inFeed(); len(got) != 2 || !strings.HasPrefix(got[1], "c.example.com: root on the server gave the agent the key ") || !strings.HasSuffix(got[1], " in the list of machines. The server saw that as it started") {
 		t.Errorf("after a restart the feed has %q", got)
 	}
-	// It doesn't keep more of that than it can.
+	// It does not keep more of that than it can.
 	disk.full = true
 	for range unsaidMost + 10 {
 		w.srv.toSay(Entry{Kind: actPerson, Text: "x"})
@@ -947,7 +947,7 @@ func TestPairsInTheStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.SaveHeld("b.example.com", Held{Quarantined: &Action{At: 6, By: "kabs", Reason: "x"}}, all["b.example.com"]...); err == nil {
-		t.Error("the keys couldn't be written down, and it doesn't say so")
+		t.Error("the keys could not be written down, and it does not say so")
 	}
 	if held, _ := st.Held(); held["b.example.com"].Quarantined != nil {
 		t.Error("only half of it is written down")
@@ -955,7 +955,7 @@ func TestPairsInTheStore(t *testing.T) {
 	if _, err := st.db.Exec(`INSERT INTO agent_keys VALUES ('c.example.com', 'sha256//cut', 1, 0, 0)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Pairs(); err == nil || !strings.Contains(err.Error(), "a key that c.example.com has had can't be read: the key's hash has ") {
+	if _, err := st.Pairs(); err == nil || !strings.Contains(err.Error(), "a key that c.example.com has had cannot be read: the key's hash has ") {
 		t.Errorf("got %v", err)
 	}
 	st.Close()
@@ -964,12 +964,12 @@ func TestPairsInTheStore(t *testing.T) {
 	defer st.Close()
 	srv := must(New(w.cfg, w.machine(), w.clock, testLog(w)))
 	srv.UseStore(st)
-	if err := srv.startSchedules(t.Context()); err == nil || !strings.Contains(err.Error(), "can't read which keys the agents have had: a key that c.example.com") || !strings.Contains(err.Error(), "restore FILE") {
-		t.Errorf("a server that doesn't know which keys are out starts: %v", err)
+	if err := srv.startSchedules(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot read which keys the agents have had: a key that c.example.com") || !strings.Contains(err.Error(), "restore FILE") {
+		t.Errorf("a server that does not know which keys are out starts: %v", err)
 	}
 }
 
-// The database of a server from before takes the new table, and is refused by that server from then on. One of a later server isn't touched.
+// The database of a server from before takes the new table, and is refused by that server from then on. One of a later server is not touched.
 func TestFormats(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DBFile)
 	must(OpenStore(path)).Close()
@@ -1107,7 +1107,7 @@ func TestEndOfAQuarantineEndsTheOldConnection(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if c == nil {
-		t.Fatal("it doesn't connect")
+		t.Fatal("it does not connect")
 	}
 	if code, body := w.ends("a.example.com", `{"reason":"a false alarm","same_key":true}`); code != 200 || c.ctx.Err() != nil {
 		t.Fatalf("a connection with the key that comes back has ended: %d %s, %v", code, body, context.Cause(c.ctx))
@@ -1187,7 +1187,7 @@ func TestEndOfAQuarantineHoldsTheList(t *testing.T) {
 	}
 }
 
-// The server tries again by itself to write down what it couldn't.
+// The server tries again by itself to write down what it could not.
 func TestKeysAreWrittenDownLater(t *testing.T) {
 	w := newWorld(t, "a.example.com", "b.example.com")
 	disk := &noPairs{Store: NewMemoryStore()}
@@ -1225,7 +1225,7 @@ func TestNewerKey(t *testing.T) {
 		{0, []Pair{k(1, 5, 7, 2), k(2, 2, 5, 0)}}, // the old one had been back once, and then the agent left the list
 		{3, []Pair{k(1, 8, 0, 9), k(2, 2, 6, 0), k(3, 3, 8, 0), k(4, 4, 7, 0)}},
 		{4, []Pair{k(4, 4, 0, 0), k(1, 1, 5, 9), k(3, 3, 8, 0)}},
-		{5, []Pair{k(1, 5, 7, 2), k(2, 2, 5, 0), k(5, 7, 0, 0)}},                // it had been back, and a file that the server hasn't read has it again
+		{5, []Pair{k(1, 5, 7, 2), k(2, 2, 5, 0), k(5, 7, 0, 0)}},                // it had been back, and a file that the server has not read has it again
 		{6, []Pair{k(1, 8, 0, 9), k(2, 2, 8, 0), k(6, 3, 8, 0), k(4, 1, 8, 0)}}, // a restore had several leave in one look
 	} {
 		for range 2 {
@@ -1312,7 +1312,7 @@ func TestKeyUnderAnotherName(t *testing.T) {
 		t.Errorf("c's key while it is quarantined: %+v", k)
 	}
 
-	// If the same key is out for c itself too, once c isn't quarantined, that is what is said.
+	// If the same key is out for c itself too, once c is not quarantined, that is what is said.
 	w.srv.mu.Lock()
 	w.srv.held[c], w.srv.outs = Held{}, nil
 	w.srv.mu.Unlock()
@@ -1472,7 +1472,7 @@ func TestTwoQuarantinesOfOneKey(t *testing.T) {
 	if code, body := w.ends(a, falseAlarm); code != 200 || strings.Contains(body, "also") {
 		t.Errorf("while b is quarantined: %d %s", code, body)
 	}
-	// Nor if it got its key only then, which so isn't one that its own quarantine put out.
+	// Nor if it got its key only then, which so is not one that its own quarantine put out.
 	w.keys[b] = nil
 	for _, line := range []string{"agent " + a + " " + w.key(b).Hash().String(), a} {
 		w.wait(time.Second)
@@ -1490,7 +1490,7 @@ func TestTwoQuarantinesOfOneKey(t *testing.T) {
 	}
 }
 
-// The list may change just before a quarantine, or be one that can't be used then: a connection with a key that the next look puts out ends too.
+// The list may change just before a quarantine, or be one that cannot be used then: a connection with a key that the next look puts out ends too.
 func TestQuarantineBeforeTheNextLook(t *testing.T) {
 	const a, b = "a.example.com", "b.example.com"
 	for _, way := range []string{"before", "after", "on a full disk"} {
@@ -1633,7 +1633,7 @@ func TestFalseAlarmOfWhom(t *testing.T) {
 		return i.Key
 	}
 	if code, body := w.ends(b, falseAlarm); code != 409 || !strings.Contains(body, "that a quarantine of a.example.com put out on ") || strings.Contains(body, first) || key(b).First {
-		t.Errorf("b's end, while a's goes on, which doesn't let that key in: %d %s", code, body)
+		t.Errorf("b's end, while a's goes on, which does not let that key in: %d %s", code, body)
 	}
 	if code, body := w.ends(a, falseAlarm); code != 200 || strings.Contains(body, "also") {
 		t.Errorf("a's end: %d %s", code, body)

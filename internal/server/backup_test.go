@@ -61,7 +61,7 @@ func TestBackupAndRestore(t *testing.T) {
 	st.Close()
 	for i, bad := range []string{"", "not a database at all, but long enough to be one", string(copied.Bytes()[:copied.Len()/2])} {
 		if _, err := Restore(dir, strings.NewReader(bad)); err == nil {
-			t.Errorf("copy %d, which isn't one, was restored", i)
+			t.Errorf("copy %d, which is not one, was restored", i)
 		}
 	}
 	// The server was killed: its log is still beside the database, and must not be written into the restored one.
@@ -93,7 +93,7 @@ func TestBackupAndRestore(t *testing.T) {
 		st.Close()
 	}
 
-	// One that is broken is replaced too, and kept; and one that isn't there is made.
+	// One that is broken is replaced too, and kept; and one that is not there is made.
 	if err := os.WriteFile(filepath.Join(dir, DBFile), []byte("broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}

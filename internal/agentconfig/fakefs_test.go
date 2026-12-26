@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// fakeFS is a file system for tests: paths to entries. Directories that aren't listed don't exist.
+// fakeFS is a file system for tests: paths to entries. Directories that are not listed do not exist.
 type fakeFS map[string]fakeEntry
 
 type fakeEntry struct {

@@ -9,10 +9,10 @@ import (
 	"sync"
 )
 
-// places is a listener that has only so many connections at once. Of them, at most half haven't shown who they are yet: on
+// places is a listener that has only so many connections at once. Of them, at most half have not shown who they are yet: on
 // the agents' port a finished handshake with a key that the server takes, on the people port a token or a session. Of those, at most half are
-// from one address. A connection that would be one too many doesn't wait behind them, and isn't refused: the oldest that
-// hasn't shown who it is goes, of its address or of all, as that one has had the longest time to. So whoever only reaches a
+// from one address. A connection that would be one too many does not wait behind them, and is not refused: the oldest that
+// has not shown who it is goes, of its address or of all, as that one has had the longest time to. So whoever only reaches a
 // port takes no place for longer than it takes the next agent or person to come (decision 39). Only when every place is
 // taken by one that has shown who it is does a new connection wait, as with netutil.LimitListener.
 type places struct {
@@ -22,14 +22,14 @@ type places struct {
 	// called with the lock held.
 	closed func(from string)
 	waits  func()
-	// How many connections of one caller keep their place, or 0 for any number: whoever has more can't take all of them. The others are
-	// like those of somebody who hasn't shown who they are, but don't count as asking.
+	// How many connections of one caller keep their place, or 0 for any number: whoever has more cannot take all of them. The others are
+	// like those of somebody who has not shown who they are, but do not count as asking.
 	each int
 
 	mu     sync.Mutex
 	room   *sync.Cond // a place was given back, or the listener closed
 	all    int
-	asking []*placed // those that haven't shown who they are, the oldest first
+	asking []*placed // those that have not shown who they are, the oldest first
 	extra  []*placed // those of a caller that has each of them already, the oldest first
 	kept   map[string]int
 	done   bool
@@ -116,7 +116,7 @@ func (p *places) Accept() (net.Conn, error) {
 	return c, nil
 }
 
-// oldest is the oldest connection that hasn't shown who it is, from this address or from any. p.mu is held.
+// oldest is the oldest connection that has not shown who it is, from this address or from any. p.mu is held.
 func (p *places) oldest(from string) *placed {
 	for _, a := range p.asking {
 		if from == "" || a.from == from {
@@ -148,7 +148,7 @@ func (p *places) forget(c *placed) {
 	p.room.Signal()
 }
 
-// unasked takes a connection out of those that don't keep their place. p.mu is held.
+// unasked takes a connection out of those that do not keep their place. p.mu is held.
 func (p *places) unasked(c *placed) {
 	is := func(a *placed) bool { return a == c }
 	p.asking, p.extra = slices.DeleteFunc(p.asking, is), slices.DeleteFunc(p.extra, is)
@@ -220,5 +220,5 @@ func hostOf(from string) string {
 	return ip.String()
 }
 
-// errPlace is why the listener closed a connection that hadn't shown who it was.
-var errPlace = errors.New("it hadn't shown who it is yet, or whoever it is has many others, and its place was needed for a newer connection")
+// errPlace is why the listener closed a connection that had not shown who it was.
+var errPlace = errors.New("it had not shown who it is yet, or whoever it is has many others, and its place was needed for a newer connection")

@@ -21,7 +21,7 @@ import (
 type NowTurn struct {
 	Agent string `json:"agent"`
 	Group string `json:"group,omitempty"`
-	// runs; may, where the server doesn't know enough; skipped or refused, and then nothing runs; or no lease: its run starts, and ends
+	// runs; may, where the server does not know enough; skipped or refused, and then nothing runs; or no lease: its run starts, and ends
 	// at the first step that needs the lease, unless it gets that within a minute.
 	Turn string `json:"turn"`
 	// What is in the way: unlisted, paused, quarantined, away, no job, root only, busy, blocked, by hand, lease, window, too soon, many
@@ -124,11 +124,11 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 	}
 	switch {
 	case j.Lease && st == nil:
-		return is(turnMay, "state unknown", "may be blocked, which the server doesn't know")
+		return is(turnMay, "state unknown", "may be blocked, which the server does not know")
 	case j.RemoteWindow != "" && zone == nil:
-		return is(turnMay, "zone unknown", "may refuse it: remote_limit lets the server start it only in %s, and the server doesn't know the machine's clock", j.RemoteWindow)
+		return is(turnMay, "zone unknown", "may refuse it: remote_limit lets the server start it only in %s, and the server does not know the machine's clock", j.RemoteWindow)
 	case every.Duration > 0 && !said:
-		return is(turnMay, "interval unknown", "may be too soon: remote_limit.min_interval is %s, and the server doesn't know since when, as an agent older than it doesn't say that", every)
+		return is(turnMay, "interval unknown", "may be too soon: remote_limit.min_interval is %s, and the server does not know since when, as an agent older than it does not say that", every)
 	}
 	return t, nil
 }
@@ -148,12 +148,12 @@ func (k ahead) noLease(agent string, c *AgentConfig) (text, why string) {
 		case k.quarantined[m]:
 			is = "is quarantined"
 		case !k.s.connected(m):
-			is = "isn't connected"
+			is = "is not connected"
 		case st != nil && st.lease != nil && st.lease.Held && len(st.blocked) > 0:
 			is = "is blocked"
 		case st != nil && st.lease != nil && st.lease.Held && byHand(st.lease):
 			is = "has it, for root to work there by hand"
-		case st != nil && st.lease != nil && st.lease.Held: // it says no at once, and who asks for the lease doesn't wait
+		case st != nil && st.lease != nil && st.lease.Held: // it says no at once, and who asks for the lease does not wait
 			is = "has it for " + titleOf(st.lease.Run)
 		}
 		if is != "" {
@@ -216,7 +216,7 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 	for _, a := range agents {
 		t, err := k.turn(r.Context(), a, sc.Job)
 		if err != nil {
-			fail(w, http.StatusInternalServerError, "the agents' runs can't be read: "+err.Error())
+			fail(w, http.StatusInternalServerError, "the agents' runs cannot be read: "+err.Error())
 			return
 		}
 		t.Group = group[a]
@@ -233,7 +233,7 @@ func offOf(paused *Pause, blocked *Block) string {
 	return pick(paused != nil, "paused", pick(blocked != nil, "blocked", ""))
 }
 
-// outside says what of the schedule's own time t isn't in: days, or window; or nothing. One that starts at an exact time has only days.
+// outside says what of the schedule's own time t is not in: days, or window; or nothing. One that starts at an exact time has only days.
 func (sc Schedule) outside(t time.Time, loc *time.Location) string {
 	in := func(sc Schedule) bool {
 		start, until := sc.last(t, loc)
@@ -263,7 +263,7 @@ type ComingStart struct {
 	Agents   int    `json:"agents"`
 	Usually  int64  `json:"usually,omitempty"` // how long it takes, in milliseconds, by past runs, if each of its agents has one
 	Off      string `json:"off,omitempty"`     // paused, frozen, blocked or skipped: it starts nothing then
-	By       string `json:"by,omitempty"`      // who asked for this one, which isn't one of the schedule's own
+	By       string `json:"by,omitempty"`      // who asked for this one, which is not one of the schedule's own
 	// By past runs the last agents may not get their turn before the window closes, as the editor warns: and then how long it takes at most.
 	Late bool  `json:"late,omitempty"`
 	Most int64 `json:"most,omitempty"`
@@ -280,7 +280,7 @@ type Overlap struct {
 	Run        int64    `json:"run,omitempty"` // the number of the one that goes on now
 	Agents     []string `json:"agents,omitempty"`
 	MoreAgents int      `json:"more_agents,omitempty"`
-	Groups     []string `json:"groups,omitempty"` // whose lease both need, on agents that aren't the same: only one has it at a time
+	Groups     []string `json:"groups,omitempty"` // whose lease both need, on agents that are not the same: only one has it at a time
 	MoreGroups int      `json:"more_groups,omitempty"`
 }
 
@@ -331,7 +331,7 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 		case ctx.Err() != nil:
 			fail(w, http.StatusServiceUnavailable, "with so many schedules and agents it takes the server too long")
 		case err != nil:
-			fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
+			fail(w, http.StatusInternalServerError, "the runs cannot be read: "+err.Error())
 		}
 		return ctx.Err() == nil && err == nil
 	}
@@ -443,7 +443,7 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 	reply(w, http.StatusOK, ComingAnswer{TimeZone: s.zone, Days: comingDays, Starts: all})
 }
 
-// goingRun is a schedule's run that goes on now, with the agents that haven't ended in it, and how long it usually takes.
+// goingRun is a schedule's run that goes on now, with the agents that have not ended in it, and how long it usually takes.
 type goingRun struct {
 	schedule          string
 	n, since, usually int64

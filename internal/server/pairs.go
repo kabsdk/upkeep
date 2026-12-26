@@ -92,7 +92,7 @@ func (st *SQLStore) Pairs() (map[string][]Pair, error) {
 	})
 }
 
-// readPairs gives each row of the table to one, with why it can't be understood, until one returns an error.
+// readPairs gives each row of the table to one, with why it cannot be understood, until one returns an error.
 func readPairs(db *sql.DB, one func(agent string, p Pair, err error) error) error {
 	rows, err := db.Query(`SELECT agent, key, since, gone, out FROM agent_keys ORDER BY agent, since, key`)
 	if err != nil {
@@ -107,7 +107,7 @@ func readPairs(db *sql.DB, one func(agent string, p Pair, err error) error) erro
 			p.Key, err = keys.ParseHash(key)
 		}
 		if err != nil {
-			err = fmt.Errorf("a key that %s has had can't be read: %w", short(agent), err)
+			err = fmt.Errorf("a key that %s has had cannot be read: %w", short(agent), err)
 		}
 		if err := one(agent, p, err); err != nil {
 			return err
@@ -128,7 +128,7 @@ func putOutOf(agent string, pairs []Pair, had map[keys.Hash]int) (all []setup.Pu
 }
 
 // newerThan is the key that belongs in the list in place of p, which is out: the one that the list lost in the same look that brought p back,
-// or, if p isn't in the list that the server knows, the one that it has. If there is none, the agent had left the list meanwhile, or never had
+// or, if p is not in the list that the server knows, the one that it has. If there is none, the agent had left the list meanwhile, or never had
 // another. After a restore several may have left in one look: then it is the one that came last. One that another agent has had too may have been
 // the mistake, so it is never named: with another key the machine gets in, whatever happened.
 func newerThan(p Pair, pairs []Pair, had map[keys.Hash]int) *setup.Newer {
@@ -164,7 +164,7 @@ func outOfAll(pairs map[string][]Pair, held map[string]Held) (all []setup.PutOut
 }
 
 // knownOf is what root's commands hear of the keys.
-// roster is the list that the server goes by, or nil if it doesn't run or never could use one.
+// roster is the list that the server goes by, or nil if it does not run or never could use one.
 func knownOf(r *roster, pairs map[string][]Pair, held map[string]Held) setup.Known {
 	is := setup.Known{Agents: inLast(pairs), Out: outOfAll(pairs, held)}
 	if r != nil {
@@ -208,7 +208,7 @@ func LastKnown(dir string) (is setup.Known, err error) {
 		if err == nil {
 			all[agent] = append(all[agent], p)
 		}
-		return nil // whoever can't be read is missing here, and the server says so when it starts
+		return nil // whoever cannot be read is missing here, and the server says so when it starts
 	})
 	return knownOf(nil, all, held), err
 }
@@ -312,7 +312,7 @@ func (s *Server) newer(agent string, key keys.Hash) *setup.Newer {
 	return nil
 }
 
-// outOf is what the server knows of an agent's key that is put out, or nil if it isn't, or if the agent is quarantined: that comes first, and
+// outOf is what the server knows of an agent's key that is put out, or nil if it is not, or if the agent is quarantined: that comes first, and
 // ends some day. s.mu is held.
 func (s *Server) outOf(agent string, key keys.Hash) *setup.PutOut {
 	if s.held[agent].Quarantined != nil {
@@ -437,8 +437,8 @@ func (s *Server) toSay(e Entry) {
 // unsaidMost is more than one list can change.
 const unsaidMost = 25_000
 
-// saveKeys writes down what isn't yet of the keys that the agents have had, and of what the feed is to say of them. The list counts also when
-// that can't be: watch tries again.
+// saveKeys writes down what is not yet of the keys that the agents have had, and of what the feed is to say of them. The list counts also when
+// that cannot be: watch tries again.
 func (s *Server) saveKeys() {
 	s.holding.Lock()
 	defer s.holding.Unlock()
@@ -470,7 +470,7 @@ func (s *Server) noteKeys() {
 	s.mu.Unlock()
 	switch {
 	case err != nil && !was:
-		s.log.Error("which keys the agents have in the list of machines can't be written down: "+err.Error()+". The list counts all the same, and the server tries again every 30 seconds", "error", err)
+		s.log.Error("which keys the agents have in the list of machines cannot be written down: "+err.Error()+". The list counts all the same, and the server tries again every 30 seconds", "error", err)
 	case err == nil && was:
 		s.log.Info("which keys the agents have in the list of machines is written down now")
 	}

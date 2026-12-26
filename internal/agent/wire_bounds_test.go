@@ -29,7 +29,7 @@ func TestWireSilentPeer(t *testing.T) {
 	}
 	g := dialWire(t, w.path)
 	if g.read().Settings == nil {
-		t.Error("the next one doesn't get the settings")
+		t.Error("the next one does not get the settings")
 	}
 }
 

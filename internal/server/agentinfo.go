@@ -109,8 +109,8 @@ var (
 	zoneName   = regexp.MustCompile(`^[A-Za-z0-9_+/-]{0,64}$`) // Europe/Copenhagen, Etc/GMT+1, CET or +04, never a path
 )
 
-// agentConfig reads what a Hello says of the agent's config, or says why it can't. An older agent says nothing, and one
-// with too many jobs or members only that: nil, and no error. A time zone that the server can't use is left out, as
+// agentConfig reads what a Hello says of the agent's config, or says why it cannot. An older agent says nothing, and one
+// with too many jobs or members only that: nil, and no error. A time zone that the server cannot use is left out, as
 // unknown, and the rest kept.
 func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*AgentConfig, error) {
 	if c == nil || c.GetTooMany() {
@@ -120,7 +120,7 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		Heard: now.UnixMilli(), FileSHA256: configHash(c.GetFileSha256())}
 	switch {
 	case out.Group != "" && !groupName.MatchString(out.Group):
-		return nil, fmt.Errorf("a group whose name isn't one: %q", short(out.Group))
+		return nil, fmt.Errorf("a group whose name is not one: %q", short(out.Group))
 	case out.Group == "" && len(out.Members) > 0, out.Group != "" && len(out.Members) < 2:
 		return nil, errors.New("a group with fewer than two members, or members without a group")
 	case len(out.Members) > maxMembers:
@@ -129,11 +129,11 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		return nil, fmt.Errorf("more than %d jobs", maxJobs)
 	}
 	if !zoneName.MatchString(out.TimeZone) || strings.HasPrefix(out.TimeZone, "/") {
-		out.TimeZone = "" // unknown: the warnings then can't compare its clock
+		out.TimeZone = "" // unknown: the warnings then cannot compare its clock
 	}
 	for _, m := range out.Members {
 		if !printable(m, maxNameLen) || m == "" {
-			return nil, fmt.Errorf("a member whose name isn't one: %q", short(m))
+			return nil, fmt.Errorf("a member whose name is not one: %q", short(m))
 		}
 	}
 	if len(slices.Compact(slices.Sorted(slices.Values(out.Members)))) != len(out.Members) {
@@ -145,17 +145,17 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		}
 		for _, k := range ks {
 			if _, err := keys.ParseHash(k); err != nil && k != "none" {
-				return nil, errors.New("a member's key that isn't one")
+				return nil, errors.New("a member's key that is not one")
 			}
 		}
 		out.MemberKeys = ks
 	}
 	bt, err := duration(c.GetBootTimeoutMs())
 	if err != nil || bt == 0 {
-		return nil, errors.New("a boot_timeout that isn't one")
+		return nil, errors.New("a boot_timeout that is not one")
 	}
 	if out.RebootWindow = c.GetRebootWindow(); out.RebootWindow != "" && !timeWindow.MatchString(out.RebootWindow) {
-		return nil, errors.New("a reboot_limit.window that isn't one")
+		return nil, errors.New("a reboot_limit.window that is not one")
 	}
 	out.BootTimeout = Duration(bt)
 	if f := c.GetFile(); len(f) <= link.MaxConfigFile {
@@ -174,11 +174,11 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		mi, err := duration(j.GetRemoteMinIntervalMs())
 		switch {
 		case !jobName.MatchString(j.GetName()):
-			return nil, fmt.Errorf("a job whose name isn't one: %q", short(j.GetName()))
+			return nil, fmt.Errorf("a job whose name is not one: %q", short(j.GetName()))
 		case j.GetRemoteWindow() != "" && !timeWindow.MatchString(j.GetRemoteWindow()):
-			return nil, fmt.Errorf("job %s: a remote_limit.window that isn't one", j.GetName())
+			return nil, fmt.Errorf("job %s: a remote_limit.window that is not one", j.GetName())
 		case err != nil:
-			return nil, fmt.Errorf("job %s: a remote_limit.min_interval that isn't one", j.GetName())
+			return nil, fmt.Errorf("job %s: a remote_limit.min_interval that is not one", j.GetName())
 		case out.job(j.GetName()) != nil:
 			return nil, fmt.Errorf("job %s twice", j.GetName())
 		}
@@ -190,11 +190,11 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		for _, st := range j.GetSteps() {
 			switch r := st.GetReboot(); {
 			case !stepName.MatchString(st.GetName()):
-				return nil, fmt.Errorf("job %s: a step whose name isn't one: %q", job.Name, short(st.GetName()))
+				return nil, fmt.Errorf("job %s: a step whose name is not one: %q", job.Name, short(st.GetName()))
 			case slices.ContainsFunc(job.Steps, func(o JobStep) bool { return o.Name == st.GetName() }):
 				return nil, fmt.Errorf("job %s: step %s twice", job.Name, st.GetName())
 			case r != "" && r != string(agentconfig.RebootIfRequested) && r != string(agentconfig.RebootAlways):
-				return nil, fmt.Errorf("job %s: step %s reboots in a way that this server doesn't know", job.Name, st.GetName())
+				return nil, fmt.Errorf("job %s: step %s reboots in a way that this server does not know", job.Name, st.GetName())
 			}
 			job.Steps = append(job.Steps, JobStep{Name: st.GetName(), Lease: st.GetLease(), Reboot: st.GetReboot(), NoReturn: st.GetNoReturn()})
 		}
@@ -231,10 +231,10 @@ func printable(s string, n int) bool {
 	return true
 }
 
-// heard keeps what an agent's Hello said of its config. One that it can't read is dropped with a warning, and the stream
+// heard keeps what an agent's Hello said of its config. One that it cannot read is dropped with a warning, and the stream
 // goes on: the lease runs through it, and the schedules can do without.
 //
-// It also keeps why the server has nothing of an agent's config, when it hasn't, and whether the agent marks the runs of
+// It also keeps why the server has nothing of an agent's config, when it has nothing, and whether the agent marks the runs of
 // upkeep-agent unblock, which only an agent that says something of its config does.
 func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	pc := hello.GetConfig()
@@ -243,16 +243,16 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	switch {
 	case err != nil:
 	case pc == nil:
-		why = fmt.Sprintf("its version, %s, doesn't say what its config is", short(hello.GetVersion()))
+		why = fmt.Sprintf("its version, %s, does not say what its config is", short(hello.GetVersion()))
 	case pc.GetTooMany():
-		why = fmt.Sprintf("it has more than %d jobs or members, or %d steps, and doesn't tell the server of them", maxJobs, maxSteps)
+		why = fmt.Sprintf("it has more than %d jobs or members, or %d steps, and does not tell the server of them", maxJobs, maxSteps)
 	case c.Group != "" && !slices.Contains(c.Members, name):
-		err = fmt.Errorf("it says that it is in group %s, and isn't among its members", c.Group)
+		err = fmt.Errorf("it says that it is in group %s, and is not among its members", c.Group)
 	}
 	if err != nil {
-		why = "what it said of its config can't be used: " + err.Error()
+		why = "what it said of its config cannot be used: " + err.Error()
 		if s.agentSays(name, aboutStream) {
-			s.log.Warn(fmt.Sprintf("%s's Hello says something of its config that the server can't use, so its schedules go without it: %v",
+			s.log.Warn(fmt.Sprintf("%s's Hello says something of its config that the server cannot use, so its schedules go without it: %v",
 				name, err), "agent", name)
 		}
 		c = nil
@@ -272,7 +272,7 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	s.mu.Unlock()
 	s.keepVersion(name, pc)
 	if err := s.store.SaveConfig(name, c); err != nil && s.agentSays(name, aboutStream) {
-		s.log.Warn(fmt.Sprintf("can't keep %s's config on the disk; the server knows it until it stops", name), "agent", name,
+		s.log.Warn(fmt.Sprintf("cannot keep %s's config on the disk; the server knows it until it stops", name), "agent", name,
 			"error", err)
 	}
 }
@@ -286,5 +286,5 @@ func (s *Server) configOf(name string) (*AgentConfig, string) {
 
 // noConfig is what the server says when it has nothing of an agent's config, and why, if it knows.
 func noConfig(name, why string) string {
-	return fmt.Sprintf("the server has nothing of %s's config: %s", name, cmp.Or(why, "it hasn't connected since the server started keeping that"))
+	return fmt.Sprintf("the server has nothing of %s's config: %s", name, cmp.Or(why, "it has not connected since the server started keeping that"))
 }

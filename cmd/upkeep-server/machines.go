@@ -32,10 +32,10 @@ var thisMachine = func() (setup.Machine, error) {
 	m.Files = checking()
 	m.Reread = func() error { return askServer(a.uid, http.MethodPost, server.ListPath, &struct{}{}) }
 	m.Knows = func() (is setup.Known, err error) {
-		if err = askServer(a.uid, http.MethodGet, server.KnowsPath, &is); err != nil { // it doesn't run, or is starting, or can't
+		if err = askServer(a.uid, http.MethodGet, server.KnowsPath, &is); err != nil { // it does not run, or is starting, or cannot
 			why := err
 			if is, err = lastKnown(); err != nil {
-				err = fmt.Errorf("%w. The Upkeep server can't be asked either: %w", err, why)
+				err = fmt.Errorf("%w. The Upkeep server cannot be asked either: %w", err, why)
 			}
 		}
 		for i := range is.Agents {
@@ -48,7 +48,7 @@ var thisMachine = func() (setup.Machine, error) {
 
 const rereadWithin = 30 * time.Second
 
-var errSilent = errors.New("it doesn't answer. See systemctl status upkeep-server: it may be starting, or can't")
+var errSilent = errors.New("it does not answer. See systemctl status upkeep-server: it may be starting, or cannot start")
 
 // lastKnown is what the server's database has of the keys.
 func lastKnown() (is setup.Known, err error) {
@@ -105,9 +105,9 @@ func askServer(uid uint32, method, path string, is any) error {
 	req.Header.Set(server.LoginHeader, login)
 	resp, err := c.Do(req)
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("it didn't answer within %s. It may still be at a long list, and its log says what it takes", rereadWithin)
+		return fmt.Errorf("it did not answer within %s. It may still be at a long list, and its log says what it takes", rereadWithin)
 	} else if err != nil {
-		return errors.Unwrap(err) // without the address that isn't one
+		return errors.Unwrap(err) // without the address that is not one
 	}
 	defer resp.Body.Close()
 	body := io.LimitReader(resp.Body, mostSaid)

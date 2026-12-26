@@ -114,7 +114,7 @@ func TestRootAsksTheServerHere(t *testing.T) {
 		t.Errorf("another user's socket: %s", out)
 	}
 	serversUser = func() (string, error) { return "", errors.New("no such user") }
-	if out := try(t, 1, "agents"); !strings.Contains(out, "can't tell whether the Upkeep server answers at "+socket+": no such user") {
+	if out := try(t, 1, "agents"); !strings.Contains(out, "cannot tell whether the Upkeep server answers at "+socket+": no such user") {
 		t.Errorf("without the server's user: %s", out)
 	}
 	if len(*got) != n {
@@ -146,7 +146,7 @@ func TestRootIsntTheTokensStandIn(t *testing.T) {
 			t.Errorf("without HOME: %s", out)
 		}
 		account = func() (*user.User, error) { return nil, errors.New("no such user") }
-		if out := try(t, 2, "agents"); !strings.Contains(out, "HOME isn't set, and this account has no directory in /etc/passwd: say in HOME where") {
+		if out := try(t, 2, "agents"); !strings.Contains(out, "HOME is not set, and this account has no directory in /etc/passwd: say in HOME where") {
 			t.Errorf("without HOME and without an account: %s", out)
 		}
 	}
@@ -164,7 +164,7 @@ func TestRootIsntTheTokensStandIn(t *testing.T) {
 	if err := keep(home("session"), session{Server: "https://upkeep01.infra.example.com:9443", Token: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	const says = "upkeepctl: this asks the server on this machine, as root. Your sign-in to https://upkeep01.infra.example.com:9443 isn't used\n"
+	const says = "upkeepctl: this asks the server on this machine, as root. Your sign-in to https://upkeep01.infra.example.com:9443 is not used\n"
 	if out := try(t, 0, "agents"); strings.Contains(out, says) {
 		t.Errorf("in a script: %s", out)
 	}
@@ -174,7 +174,7 @@ func TestRootIsntTheTokensStandIn(t *testing.T) {
 	}
 }
 
-// sudo knows the name of somebody who isn't in /etc/passwd. What it says counts only for the user who logged in.
+// sudo knows the name of somebody who is not in /etc/passwd. What it says counts only for the user who logged in.
 func TestSudosName(t *testing.T) {
 	for _, c := range []struct{ login, id, name, want string }{
 		{"uid 4711", "4711", "ann@example.com", "ann@example.com"},
@@ -192,7 +192,7 @@ func TestSudosName(t *testing.T) {
 	}
 }
 
-// Whoever has the server's process can't use up this machine's memory.
+// Whoever has the server's process cannot use up this machine's memory.
 func TestAnswerTooLong(t *testing.T) {
 	r := &atMost{io.NopCloser(strings.NewReader("12345")), 5}
 	if b, err := io.ReadAll(r); string(b) != "12345" || err != nil {
@@ -248,7 +248,7 @@ func TestAnswerOfManyValues(t *testing.T) {
 		}
 	}
 	if count([]byte(`{"agents":[}]}`)) == nil {
-		t.Error("what can't be counted to its end is read")
+		t.Error("what cannot be counted to its end is read")
 	}
 	var n struct{ N int64 }
 	if err := decode(strings.NewReader(`{"n":9007199254740993}`), &n); err != nil || n.N != 9007199254740993 {
@@ -306,7 +306,7 @@ func TestFollowIsNotCut(t *testing.T) {
 	}
 }
 
-// The server can't see who logged in, so upkeepctl tells it.
+// The server cannot see who logged in, so upkeepctl tells it.
 func TestRootSaysWhoLoggedIn(t *testing.T) {
 	got := onServer(t)
 	c, err := newRootClient()
@@ -322,7 +322,7 @@ func TestRootSaysWhoLoggedIn(t *testing.T) {
 	}
 }
 
-// Whoever has just restarted the server and asks it gets their answer: the socket isn't there yet, or is the old one and nobody listens.
+// Whoever has just restarted the server and asks it gets their answer: the socket is not there yet, or is the old one and nobody listens.
 func TestServerIsJustStarting(t *testing.T) {
 	for _, old := range []bool{false, true} {
 		onServer(t)
@@ -371,7 +371,7 @@ func TestIsTerminal(t *testing.T) {
 		}
 	}
 	if isTerminal(new(strings.Builder)) {
-		t.Error("what isn't a file is a terminal")
+		t.Error("what is not a file is a terminal")
 	}
 }
 
@@ -457,7 +457,7 @@ func TestWithoutAnAddress(t *testing.T) {
 		t.Errorf("without a socket: %s", out)
 	}
 	os.WriteFile(socket, nil, 0o600)
-	if out := try(t, 1, "agents"); !strings.Contains(out, socket+" isn't the Upkeep server's socket, and is in its place: look what it is, remove it") {
+	if out := try(t, 1, "agents"); !strings.Contains(out, socket+" is not the Upkeep server's socket, and is in its place: look what it is, remove it") {
 		t.Errorf("a file in its place: %s", out)
 	}
 	if len(*got) > 0 {
@@ -471,12 +471,12 @@ func TestWithoutAnAddress(t *testing.T) {
 	old.SetUnlinkOnClose(false)
 	old.Close()
 	socket = here + ".old"
-	if out := try(t, 1, "agents"); out != "upkeepctl: the Upkeep server on this machine doesn't run, or is just starting. See sudo systemctl status upkeep-server\n" {
+	if out := try(t, 1, "agents"); out != "upkeepctl: the Upkeep server on this machine does not run, or is just starting. See sudo systemctl status upkeep-server\n" {
 		t.Errorf("a server that has stopped: %s", out)
 	}
 }
 
-// The usual API token is for the usual server, and isn't sent to another one that UPKEEP_SERVER names.
+// The usual API token is for the usual server, and is not sent to another one that UPKEEP_SERVER names.
 func TestTokenIsForItsServer(t *testing.T) {
 	var sent []string
 	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -523,11 +523,11 @@ func TestForUpkeep(t *testing.T) {
 	for args, want := range map[string]string{
 		"status":                          "upkeepctl status: upkeepctl agents has the status of each machine. On the machine itself, root asks the agent: sudo upkeep-agent status\n",
 		"status app01":                    "upkeepctl status: upkeepctl agents has the status of each machine. On the machine itself, root asks the agent: sudo upkeep-agent status\n",
-		"unblock":                         "upkeepctl unblock: the Upkeep server can't do this. On the machine itself, root asks the agent: sudo upkeep-agent unblock\n",
-		"lease take":                      "upkeepctl lease: the Upkeep server can't do this. On the machine itself, root asks the agent: sudo upkeep-agent lease take\n",
-		"unblock app01":                   "upkeepctl unblock: the Upkeep server can't do this. On the machine itself, root asks the agent: sudo upkeep-agent unblock\n",
-		"run patch --ignore-reboot-limit": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",
-		"run --ignore-reboot-limit app01 patch --reason x": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",
+		"unblock":                         "upkeepctl unblock: the Upkeep server cannot do this. On the machine itself, root asks the agent: sudo upkeep-agent unblock\n",
+		"lease take":                      "upkeepctl lease: the Upkeep server cannot do this. On the machine itself, root asks the agent: sudo upkeep-agent lease take\n",
+		"unblock app01":                   "upkeepctl unblock: the Upkeep server cannot do this. On the machine itself, root asks the agent: sudo upkeep-agent unblock\n",
+		"run patch --ignore-reboot-limit": "upkeepctl run: the Upkeep server cannot go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",
+		"run --ignore-reboot-limit app01 patch --reason x": "upkeepctl run: the Upkeep server cannot go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",
 		"run patch":                           "upkeepctl run: takes AGENT and JOB. On the machine itself, root asks the agent: sudo upkeep-agent run patch\n",
 		"check-config /etc/upkeep/agent.yaml": "upkeepctl check-config: each machine does this for itself. On an agent's machine: sudo upkeep-agent check-config. On the server's: sudo upkeep-server check-config\n",
 		"register --server upkeep01 none":     "upkeepctl register: an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the server's, sudo upkeep-server key prints that command\n",

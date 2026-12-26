@@ -48,7 +48,7 @@ type Status struct {
 	Changed string `json:"changed,omitempty"`
 	// Server is how it is with the stream to the Upkeep server.
 	Server *Connection `json:"server,omitempty"`
-	// NoMetrics is why the agent can't write its metrics; empty if it can.
+	// NoMetrics is why the agent cannot write its metrics; empty if it can.
 	NoMetrics string `json:"no_metrics,omitempty"`
 }
 
@@ -58,7 +58,7 @@ type hub struct {
 	watchers []*watcher
 	last     []Message // of the last run, for somebody who comes later; without the oldest if there are too many
 	size     int       // of last
-	lost     int       // how many of its lines of output aren't in last any more
+	lost     int       // how many of its lines of output are not in last any more
 	changed  func()    // after each event; set before the engine runs
 }
 
@@ -68,7 +68,7 @@ const maxWaiting = 4 << 20
 // cost is what a message takes of that, more or less.
 func (m Message) cost() int { return len(m.Text) + 200 }
 
-// watcher is somebody who watches, with what they haven't got yet.
+// watcher is somebody who watches, with what they have not got yet.
 type watcher struct {
 	hub     *hub
 	more    chan struct{} // holds one: there is something in queue

@@ -105,7 +105,7 @@ func testRun(c *agentconfig.Config, job string) *Run {
 
 var start = time.Date(2026, 12, 16, 2, 0, 0, 0, time.UTC)
 
-// Exits that aren't an exit code.
+// Exits that are not an exit code.
 const (
 	timedOut = -1
 	killed   = -2
@@ -119,7 +119,7 @@ func exit(code int) runner.Exit {
 	case killed:
 		return runner.Exit{Code: -1, Note: "killed by SIGKILL"}
 	case never:
-		return runner.Exit{Code: -1, Note: "it doesn't exist", NeverStarted: true}
+		return runner.Exit{Code: -1, Note: "it does not exist", NeverStarted: true}
 	}
 	return runner.Exit{Exited: true, Code: code}
 }
@@ -142,7 +142,7 @@ func (s *simulation) run(t *testing.T, r *Run) {
 		a := r.next(s.now)
 		r.due(s.now)
 		if err := r.usable(r.ID); err != nil {
-			t.Fatalf("it can't be read back: %v: %+v", err, r)
+			t.Fatalf("it cannot be read back: %v: %+v", err, r)
 		}
 		r.begun = r.Running
 		at := "wait"
@@ -203,7 +203,7 @@ func (s *simulation) run(t *testing.T, r *Run) {
 		}
 		r.ended(exit(code), s.now)
 	}
-	t.Fatal("the run doesn't end")
+	t.Fatal("the run does not end")
 }
 
 func TestRun(t *testing.T) {
@@ -258,7 +258,7 @@ func TestRun(t *testing.T) {
 		{"nothing to do, after it", "k3s", exits{"uncordon": {11}}, "", "", "pre-check drain patch patch uncordon=11 post-check", Succeeded, ""},
 		{"not now, after it", "k3s", exits{"uncordon": {12, 12}}, "", "", "pre-check drain patch patch uncordon=12 30s uncordon=12", Blocked,
 			"step uncordon, try 2 in 32s: command 06, /uncordon: exit code 12 (not now), but the run is past its point of no return, step patch"},
-		{"nothing to do isn't healthy", "patch", exits{"post-check": {11}}, "", "", "pre-check pre-check patch post-check=11 30s post-check", Succeeded, ""},
+		{"nothing to do is not healthy", "patch", exits{"post-check": {11}}, "", "", "pre-check pre-check patch post-check=11 30s post-check", Succeeded, ""},
 		{"nor in a job without a point of no return", "move", exits{"post-check": {11}}, "", "", "away look back post-check=11 30s post-check", Succeeded, ""},
 		{"nor is not now", "move", exits{"post-check": {12}}, "", "", "away look back post-check=12 30s post-check", Succeeded, ""},
 		{"nor is not now, until its tries are used up", "move", exits{"post-check": {12, 12}}, "", "", "away look back post-check=12 30s post-check=12", Blocked,
@@ -285,38 +285,38 @@ func TestRun(t *testing.T) {
 
 		// A command that never started has changed nothing. Until the point of no return has begun, what was done is put back.
 		{"the patch never starts", "pg", exits{"patch": {never}}, "", "", "pre-check failover failover check patch=-3 failback post-check", Failed,
-			"step patch: command 05, /patch: it doesn't exist; the step has changed nothing"},
+			"step patch: command 05, /patch: it does not exist; the step has changed nothing"},
 		{"nor at any try", "k3s", exits{"patch": {never, never, never, never, never, never}}, "", "",
 			"pre-check drain patch=-3 1m0s patch=-3 1m0s patch=-3 1m0s patch=-3 1m0s patch=-3 uncordon post-check", Failed,
-			"step patch, try 5 in 4m5s: command 07, /patch 1: it doesn't exist; the step has changed nothing"},
+			"step patch, try 5 in 4m5s: command 07, /patch 1: it does not exist; the step has changed nothing"},
 		{"it says not now at its second try, which is its first command", "k3s", exits{"patch": {never, 12}}, "", "", "pre-check drain patch=-3 1m0s patch=12 uncordon post-check", Deferred,
 			"step patch, try 2 in 1m2s: command 04, /patch 1: exit code 12 (not now)"},
 		{"it starts at its second try", "k3s", exits{"patch": {never}}, "", "", "pre-check drain patch=-3 1m0s patch patch uncordon post-check", Succeeded, ""},
 		{"it ran, and then never starts again", "k3s", exits{"patch": {1, never, never, never, never, never}}, "", "",
-			"pre-check drain patch=1 1m0s patch=-3 1m0s patch=-3 1m0s patch=-3 1m0s patch=-3", Blocked, "step patch, try 5 in 4m5s: command 07, /patch 1: it doesn't exist"},
+			"pre-check drain patch=1 1m0s patch=-3 1m0s patch=-3 1m0s patch=-3 1m0s patch=-3", Blocked, "step patch, try 5 in 4m5s: command 07, /patch 1: it does not exist"},
 		{"its second command never starts", "k3s", exits{"patch": {0, never, 0, never, 0, never, 0, never, 0, never, 0, never}}, "", "",
 			"pre-check drain patch patch=-3 1m0s patch patch=-3 1m0s patch patch=-3 1m0s patch patch=-3 1m0s patch patch=-3", Blocked,
-			"step patch, try 5 in 4m10s: command 12, /patch 2: it doesn't exist"},
+			"step patch, try 5 in 4m10s: command 12, /patch 2: it does not exist"},
 		{"a step with an undo never starts", "pg", exits{"failover": {never}}, "", "", "pre-check failover=-3 post-check", Failed,
-			"step failover: command 02, /failover 1: it doesn't exist; the step has changed nothing"},
+			"step failover: command 02, /failover 1: it does not exist; the step has changed nothing"},
 		{"half of a step with an undo never starts", "pg", exits{"failover": {0, never}}, "", "", "pre-check failover failover=-3", Blocked,
-			"step failover: command 03, /failover 2: it doesn't exist"},
+			"step failover: command 03, /failover 2: it does not exist"},
 		{"a check before the point of no return never starts", "pg", exits{"check": {never}}, "", "", "pre-check failover failover check=-3 failback post-check", Failed,
-			"step check: command 04, /check: it doesn't exist; the step has changed nothing"},
+			"step check: command 04, /check: it does not exist; the step has changed nothing"},
 		{"a step after it never starts", "pg", exits{"failback": {never, never}}, "", "", "pre-check failover failover check patch failback=-3 30s failback=-3", Blocked,
-			"step failback, try 2 in 32s: command 07, /failback: it doesn't exist"},
+			"step failback, try 2 in 32s: command 07, /failback: it does not exist"},
 		{"the closing check never starts", "patch", exits{"post-check": {never, never, never, never}}, "", "",
-			"pre-check pre-check patch post-check=-3 30s post-check=-3 30s post-check=-3 30s post-check=-3", Blocked, "step post-check, try 4 in 1m34s: command 07, /post-check: it doesn't exist"},
+			"pre-check pre-check patch post-check=-3 30s post-check=-3 30s post-check=-3 30s post-check=-3", Blocked, "step post-check, try 4 in 1m34s: command 07, /post-check: it does not exist"},
 		{"nothing was changed, and the closing check fails", "pg", exits{"patch": {never}, "post-check": {1, 1}}, "", "",
 			"pre-check failover failover check patch=-3 failback post-check=1 30s post-check=1", Blocked,
-			"step patch: command 05, /patch: it doesn't exist; the step has changed nothing; then step post-check, try 2 in 32s: command 08, /post-check: exit code 1"},
+			"step patch: command 05, /patch: it does not exist; the step has changed nothing; then step post-check, try 2 in 32s: command 08, /post-check: exit code 1"},
 		{"what puts things back never starts", "pg", exits{"check": {12}, "failback": {never, never}}, "", "", "pre-check failover failover check=12 failback=-3 30s failback=-3", Blocked,
-			"step check: command 04, /check: exit code 12 (not now); then step failback, try 2 in 32s: command 06, /failback: it doesn't exist"},
+			"step check: command 04, /check: exit code 12 (not now); then step failback, try 2 in 32s: command 06, /failback: it does not exist"},
 		{"nor in a job without such a point", "move", exits{"look": {12}, "back": {never, never}}, "", "", "away look=12 back=-3 30s back=-3", Blocked,
-			"step look: command 02, /look: exit code 12 (not now); then step back, try 2 in 32s: command 04, /back: it doesn't exist"},
+			"step look: command 02, /look: exit code 12 (not now); then step back, try 2 in 32s: command 04, /back: it does not exist"},
 		{"a step of a job without such a point never starts", "move", exits{"look": {never}}, "", "", "away look=-3 back post-check", Failed,
-			"step look: command 02, /look: it doesn't exist; the step has changed nothing"},
-		{"without the lease", "quiet", exits{"hold": {never}}, "", "", "silence hold=-3 unsilence", Failed, "step hold: command 02, /hold: it doesn't exist"},
+			"step look: command 02, /look: it does not exist; the step has changed nothing"},
+		{"without the lease", "quiet", exits{"hold": {never}}, "", "", "silence hold=-3 unsilence", Failed, "step hold: command 02, /hold: it does not exist"},
 
 		// Tries and timeouts. A try starts at most `for` after the step began.
 		{"the last try passes", "patch", exits{"post-check": {1, 1, 1}}, "", "", "pre-check pre-check patch post-check=1 30s post-check=1 30s post-check=1 30s post-check", Succeeded, ""},
@@ -334,7 +334,7 @@ func TestRun(t *testing.T) {
 		{"and its try fails, but not its last", "k3s", exits{"drain": {1}}, "drain", "", "pre-check drain=1 uncordon post-check", Aborted, "aborted by root"},
 		{"while it waits for its next try", "k3s", exits{"drain": {1}}, "wait", "", "pre-check drain=1 uncordon post-check", Aborted, "aborted by root"},
 		{"while the patch, which never started, waits for its next try", "k3s", exits{"patch": {never}}, "wait", "", "pre-check drain patch=-3 uncordon post-check", Aborted, "aborted by root"},
-		{"an undo step finishes its try, and isn't run again", "move", nil, "back", "", "away look back post-check", Aborted, "aborted by root"},
+		{"an undo step finishes its try, and is not run again", "move", nil, "back", "", "away look back post-check", Aborted, "aborted by root"},
 		{"the closing check, before any change", "move", nil, "post-check", "", "away look back post-check stopped post-check", Aborted, "aborted by root"},
 		{"an undo step fails", "pg", exits{"failback": {1, 1}}, "check", "", "pre-check failover failover check stopped failback=1 30s failback=1", Blocked,
 			"aborted by root; then step failback, try 2 in 32s: command 06, /failback: exit code 1"},
@@ -377,7 +377,7 @@ func TestRun(t *testing.T) {
 	}
 }
 
-// Whether a run may have changed the machine, which its result alone doesn't say.
+// Whether a run may have changed the machine, which its result alone does not say.
 func TestChanged(t *testing.T) {
 	type exits = map[string][]int
 	for _, tc := range []struct {
@@ -385,7 +385,7 @@ func TestChanged(t *testing.T) {
 		job   string
 		exits exits
 		limit bool // the reboot limit says no
-		waits bool // a reboot that an earlier run asked for hasn't happened
+		waits bool // a reboot that an earlier run asked for has not happened
 		want  Result
 		is    bool
 	}{
@@ -402,7 +402,7 @@ func TestChanged(t *testing.T) {
 		{"it skipped its reboot", "reboot", nil, true, false, RebootPending, false},
 		{"it skipped its reboot, and patched", "first", exits{"pre-check": {10}}, true, false, RebootPending, true},
 		{"it moved the primary and put it back", "move", nil, false, false, Succeeded, false},
-		{"it couldn't put the primary back", "move", exits{"back": {1, 1, 1, 1}}, false, false, Blocked, true},
+		{"it could not put the primary back", "move", exits{"back": {1, 1, 1, 1}}, false, false, Blocked, true},
 		{"drained, and the patch says not now", "k3s", exits{"patch": {12}}, false, false, Deferred, false},
 		{"drained, nothing to do, and the uncordon fails", "k3s", exits{"patch": {11}, "uncordon": {1, 1, 1, 1}}, false, false, Blocked, true},
 		{"drained, the patch says not now, and the uncordon fails", "k3s", exits{"patch": {12}, "uncordon": {1, 1, 1, 1}}, false, false, Blocked, true},
@@ -567,7 +567,7 @@ func TestLate(t *testing.T) {
 	t.Run("a step fails while the agent is away for longer than its retry", func(t *testing.T) {
 		p := drain(t)
 		p.ends(1, 10*time.Minute)
-		turnsBack(p, "9m in all"+agentAway) // the wait for its next try isn't standing still
+		turnsBack(p, "9m in all"+agentAway) // the wait for its next try is not standing still
 		if rec := p.Steps[1]; rec.Ended.Sub(rec.Started) < 10*time.Minute || rec.Failed || rec.Note != "command 02, /drain: exit code 1" {
 			t.Errorf("%+v", rec)
 		}
@@ -616,7 +616,7 @@ func TestLate(t *testing.T) {
 		p.ends(0, 0)
 		p.starts("post-check", run)
 		p.ends(0, 0)
-		if p.Result != Deferred || p.Why != "step patch: command 03, /patch 1: it doesn't exist; then held up for 9m in all"+stoodStill+", and it was too late for another try" {
+		if p.Result != Deferred || p.Why != "step patch: command 03, /patch 1: it does not exist; then held up for 9m in all"+stoodStill+", and it was too late for another try" {
 			t.Errorf("%s: %s", p.Result, p.Why)
 		}
 	})
@@ -655,7 +655,7 @@ func TestLate(t *testing.T) {
 			t.Errorf("%s: %s", p.Result, p.Why)
 		}
 	})
-	t.Run("the time that an earlier step lost isn't this one's", func(t *testing.T) {
+	t.Run("the time that an earlier step lost is not this one's", func(t *testing.T) {
 		p := play(t, "k3s")
 		p.starts("pre-check", run)
 		p.ends(0, 4*time.Minute)
@@ -737,7 +737,7 @@ func TestLate(t *testing.T) {
 		p.starts("look", run)
 		p.ends(0, 0)
 		p.starts("back", run)
-		p.ends(1, 10*time.Minute) // it keeps its time, so it can't miss a try
+		p.ends(1, 10*time.Minute) // it keeps its time, so it cannot miss a try
 		p.starts("back", run)
 		p.ends(1, 0)
 		if p.Result != Blocked {
@@ -858,17 +858,17 @@ func TestLate(t *testing.T) {
 	})
 }
 
-// A run that was held up for long before its point of no return doesn't go on (decision 28).
+// A run that was held up for long before its point of no return does not go on (decision 28).
 func TestHeldUp(t *testing.T) {
 	const run = time.Hour
 	long, short := maxHeldUp+time.Second, maxHeldUp-time.Second
 	deferred := func(p *player, d, step string) {
 		p.Helper()
-		why := "held up for " + d + "; its checks are old by now, so step " + step + " isn't started until the job runs again"
+		why := "held up for " + d + "; its checks are old by now, so step " + step + " is not started until the job runs again"
 		for p.next(p.now); p.Result == ""; p.next(p.now) {
 			p.due(p.now)
 			p.begun = true
-			p.ends(0, 24*time.Hour) // from here on it doesn't matter how long it takes
+			p.ends(0, 24*time.Hour) // from here on it does not matter how long it takes
 		}
 		if p.Result != Deferred || p.Why != why || p.Held {
 			p.Errorf("%s: %s\nwant %s", p.Result, p.Why, why)
@@ -909,7 +909,7 @@ func TestHeldUp(t *testing.T) {
 		}
 		p.now = p.now.Add(long)
 		p.back = p.now
-		if p.next(p.now); p.Result != Deferred || p.Why != "held up for 15m1s in all"+agentAway+"; it had run nothing yet, and isn't started this late" {
+		if p.next(p.now); p.Result != Deferred || p.Why != "held up for 15m1s in all"+agentAway+"; it had run nothing yet, and is not started this late" {
 			t.Errorf("%s: %s", p.Result, p.Why)
 		}
 		p = play(t, "backup")
@@ -954,7 +954,7 @@ func TestHeldUp(t *testing.T) {
 		p := play(t, "k3s", "pre-check")
 		p.starts("drain", run)
 		p.ends(1, 0)
-		p.waits(time.Minute) // which isn't standing still
+		p.waits(time.Minute) // which is not standing still
 		p.now = p.now.Add(time.Minute + long)
 		p.next(p.now)
 		p.due(p.now)
@@ -982,7 +982,7 @@ func TestHeldUp(t *testing.T) {
 		p.starts("failover", run-time.Second)
 		p.ends(0, 0)
 		deferred(p, "15m1s in all"+agentAway, "patch")
-		if p.Command != 5 || p.Steps[2].Commands != 0 { // check, the next step, hasn't run
+		if p.Command != 5 || p.Steps[2].Commands != 0 { // check, the next step, has not run
 			t.Errorf("%d commands: %+v", p.Command, p.Steps)
 		}
 	})
@@ -1014,14 +1014,14 @@ func TestHeldUp(t *testing.T) {
 		p.due(p.now)
 		deferred(p, "16m in all because the agent was away and the machine stood still", "patch")
 	})
-	t.Run("a step couldn't be started, soon after the agent went away", func(t *testing.T) {
+	t.Run("a step could not be started, soon after the agent went away", func(t *testing.T) {
 		p := play(t, "k3s", "pre-check")
 		p.Plan.Steps[1].For = 2 * time.Hour
 		p.starts("drain", run)
 		at := p.now.Add(time.Second)
 		p.now = p.now.Add(10 * time.Minute)
 		p.back = p.now
-		p.ended(runner.Exit{Code: -1, Note: "couldn't be started", NeverStarted: true, At: at}, p.now)
+		p.ended(runner.Exit{Code: -1, Note: "could not be started", NeverStarted: true, At: at}, p.now)
 		p.starts("drain", run)
 		if p.Away != 9*time.Minute-time.Second {
 			t.Errorf("away for %s", p.Away)
@@ -1045,7 +1045,7 @@ func TestHeldUp(t *testing.T) {
 		p.starts("pre-check", run)
 		p.ends(0, 8*time.Minute)
 		p.next(p.now)
-		p.back = time.Time{}                                             // the agent's own clock isn't set back
+		p.back = time.Time{}                                             // the agent's own clock is not set back
 		for _, d := range []time.Duration{-time.Hour, 8 * time.Minute} { // each time it tries to write the run down
 			p.now = p.now.Add(d)
 			p.due(p.now)
@@ -1106,8 +1106,8 @@ func TestHeldUp(t *testing.T) {
 }
 
 // Thousands of runs in which anything goes wrong at any time. Whatever happens, what is written down can be read back, no
-// step on the way forward runs in a group with a lease that the run hasn't got, the lease is only given back after a
-// closing check that passed, and the machine isn't patched after the run stood still for too long. It reboots only if a step
+// step on the way forward runs in a group with a lease that the run has not got, the lease is only given back after a
+// closing check that passed, and the machine is not patched after the run stood still for too long. It reboots only if a step
 // asked for that and the reboot limit allows it, and not for ever, and a reboot that is still needed is never left unsaid.
 func TestRandomRuns(t *testing.T) {
 	c := testConfig(t, rebootFirst, steady)
@@ -1130,7 +1130,7 @@ func TestRandomRuns(t *testing.T) {
 		var got time.Time       // when it got past the guard of the lease, since the agent started
 		again := 0              // how often the machine should have rebooted and has the same boot ID
 		unsure := false         // it went on after a boot, and nobody has said that it still has the lease
-		asked := false          // it has booted in a group, and hasn't asked for the lease again
+		asked := false          // it has booted in a group, and has not asked for the lease again
 		leased := false         // it has run a command with the lease
 		closed := false         // the last one was a closing check that passed
 		inARow := 0             // how many times the closing check has passed since it last failed
@@ -1152,7 +1152,7 @@ func TestRandomRuns(t *testing.T) {
 			}
 			return d
 		}
-		// stands counts it. Moments don't count: see late.
+		// stands counts it. Moments do not count: see late.
 		stands := func(d time.Duration) {
 			if d >= retryDisk/2 {
 				stood += d
@@ -1160,7 +1160,7 @@ func TestRandomRuns(t *testing.T) {
 		}
 		readable := func() {
 			if err := r.usable(r.ID); err != nil {
-				fail("it can't be read back: %v: %+v", err, r)
+				fail("it cannot be read back: %v: %+v", err, r)
 			}
 		}
 		// restart is what is left of the run when the agent comes back.
@@ -1198,7 +1198,7 @@ func TestRandomRuns(t *testing.T) {
 		}
 		for steps := 0; ; steps++ {
 			if steps > 2000 {
-				fail("it doesn't end")
+				fail("it does not end")
 			}
 			limited = one(3)
 			a := r.next(now)
@@ -1214,7 +1214,7 @@ func TestRandomRuns(t *testing.T) {
 				case one(10):
 					restart(false)
 					stands(took)
-				case one(10): // it can't always be aborted, such as after its point of no return
+				case one(10): // it cannot always be aborted, such as after its point of no return
 					if _, err := r.abort("root", now); err == nil && r.Confirm == "" {
 						readable()
 						if one(2) {
@@ -1265,7 +1265,7 @@ func TestRandomRuns(t *testing.T) {
 				}
 				continue
 			}
-			if one(20) { // its files can't be made
+			if one(20) { // its files cannot be made
 				now = now.Add(retryDisk)
 				stands(retryDisk)
 				if one(3) && !r.atReboot() {
@@ -1281,7 +1281,7 @@ func TestRandomRuns(t *testing.T) {
 				case r.RebootBy == "" && r.Pending == nil:
 					fail("it reboots, and no step asked for that")
 				case limited && !r.IgnoreLimit:
-					fail("it reboots, and the limit doesn't allow it")
+					fail("it reboots, and the limit does not allow it")
 				case group && !leased && now.Sub(got) > fresh || asked:
 					fail("it reboots in a group, without its lease, or with old checks")
 				case again >= maxReboots:
@@ -1301,7 +1301,7 @@ func TestRandomRuns(t *testing.T) {
 					readable()
 					continue
 				}
-				if one(8) { // it isn't as if the reboot had begun
+				if one(8) { // it is not as if the reboot had begun
 					leased, patched = before[0], before[1]
 					again++
 					restart(false)
@@ -1398,13 +1398,13 @@ func TestAbortBeforeTheStart(t *testing.T) {
 		want  string
 	}{
 		{"k3s", 0, ""},
-		{"k3s", 1, "pre-check post-check"}, // drain hasn't run, so there is nothing to put back
+		{"k3s", 1, "pre-check post-check"}, // drain has not run, so there is nothing to put back
 		{"pg", 2, "pre-check failover failover failback post-check"}, // a step with an undo finishes its try
-		{"pg", 3, "pre-check failover failover failback post-check"}, // check hasn't run
+		{"pg", 3, "pre-check failover failover failback post-check"}, // check has not run
 		{"move", 2, "away look back post-check"},                     // neither has back, in its own place
-		{"quiet", 1, "silence unsilence"},                            // hold hasn't run
+		{"quiet", 1, "silence unsilence"},                            // hold has not run
 		{"patch", 1, "pre-check"},                                    // in the middle of a step without an undo
-		{"patch", 2, "pre-check pre-check post-check"},               // patch, the point of no return, hasn't run
+		{"patch", 2, "pre-check pre-check post-check"},               // patch, the point of no return, has not run
 		{"pg", 4, "pre-check failover failover check failback post-check"},
 		{"backup", 1, "dump"},
 	} {
@@ -1452,7 +1452,7 @@ func TestRebootedBeforeTheStart(t *testing.T) {
 		as    Result
 	}{
 		{"quiet", 0, "", Failed},
-		{"quiet", 1, "silence unsilence", Failed}, // hold hasn't run
+		{"quiet", 1, "silence unsilence", Failed}, // hold has not run
 		{"k3s", 1, "pre-check", Blocked},          // it has the lease
 	} {
 		t.Run(fmt.Sprintf("%s after %d", tc.job, tc.after), func(t *testing.T) {
@@ -1477,7 +1477,7 @@ func TestRebootedBeforeTheStart(t *testing.T) {
 	}
 }
 
-// An undo step may have one of its own. It ran, and then can't be started to put things back: what it did before is
+// An undo step may have one of its own. It ran, and then cannot be started to put things back: what it did before is
 // still put back.
 func TestUndoOfAnUndo(t *testing.T) {
 	r := testRun(testConfig(t), "backup")

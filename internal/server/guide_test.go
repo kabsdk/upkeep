@@ -49,7 +49,7 @@ func TestGuideFailedNight(t *testing.T) {
 		}
 		time.Sleep(24 * time.Hour)
 		w.expect("app", 2, "a running, b waiting")
-		f.end(t, "a.example.com", "patch-2", "nothing to do") // the fleet didn't count the one by hand
+		f.end(t, "a.example.com", "patch-2", "nothing to do") // the fleet did not count the one by hand
 		w.expect("app", 2, "a nothing to do, b running")
 	})
 	guidetest.Same(t, got, want)

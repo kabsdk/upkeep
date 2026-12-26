@@ -40,8 +40,8 @@ func Server(config string, uid uint32) Machine {
 // Identity is who this machine is, and whom it believes, as its two files say.
 type Identity struct {
 	Key  *keys.Key      // nil if there is none that can be used
-	List *machines.List // with nobody in it if the file can't be read
-	// Why there is no key, and why the list couldn't be read, or nil. That there is no list says ErrNotExist of agentconfig's.
+	List *machines.List // with nobody in it if the file cannot be read
+	// Why there is no key, and why the list could not be read, or nil. That there is no list says ErrNotExist of agentconfig's.
 	KeyWhy, ListWhy error
 	// The server's key is gone, or was never made here, and there are or were agents that may know this server by it.
 	keyLost bool
@@ -72,7 +72,7 @@ func (m Machine) Identity(name string) Identity {
 		if err == nil && len(known.Agents) == 0 {
 			return id
 		} else if err != nil {
-			may = "this can't tell whether agents know this server by a key that it had: " + err.Error()
+			may = "this cannot tell whether agents know this server by a key that it had: " + err.Error()
 		}
 	}
 	id.keyLost, id.KeyWhy = true, fmt.Errorf("there is no %[1]s, and %[2]s. Put the copy of that key back: "+
@@ -90,7 +90,7 @@ func (m Machine) ReadList() ([]byte, error) {
 	return data, err
 }
 
-// unread is why the list can't be read, or empty if it can be or isn't there: then whoever is looked for in it is missing, which says more.
+// unread is why the list cannot be read, or empty if it can be or is not there: then whoever is looked for in it is missing, which says more.
 func (id Identity) unread() string {
 	if id.ListWhy == nil || errors.Is(id.ListWhy, agentconfig.ErrNotExist) {
 		return ""
@@ -142,7 +142,7 @@ func uses(l *machines.List, server string, others []string) string {
 	return strings.Join(all, "\n")
 }
 
-// NoServer says why the agent can't tell the Upkeep server of that name from anybody else, or nothing if it can.
+// NoServer says why the agent cannot tell the Upkeep server of that name from anybody else, or nothing if it can.
 func (id Identity) NoServer(name string) string {
 	switch {
 	case id.unread() != "":
@@ -153,7 +153,7 @@ func (id Identity) NoServer(name string) string {
 	return ""
 }
 
-// NoMembers says why the others in the agent's group can't all be asked for the lease, or nothing if they can.
+// NoMembers says why the others in the agent's group cannot all be asked for the lease, or nothing if they can.
 func (id Identity) NoMembers(others []string) (all []string) {
 	if len(others) > 0 && id.unread() != "" {
 		return []string{id.unread()}

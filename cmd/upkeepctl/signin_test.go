@@ -23,7 +23,7 @@ func TestSignIn(t *testing.T) {
 			json.NewDecoder(r.Body).Decode(&b)
 			if who != "" || b["code"] != "7k2m-0qxr-v9td" {
 				w.WriteHeader(http.StatusForbidden)
-				w.Write([]byte(`{"error":"the code isn't good"}`))
+				w.Write([]byte(`{"error":"the code is not good"}`))
 				return
 			}
 			w.Write([]byte(`{"token":"mine","name":"kabs","role":"operator","until":1798000000000}`))
@@ -65,7 +65,7 @@ func TestSignIn(t *testing.T) {
 	if out := do(2, "", "agents"); !strings.Contains(out, "sign in with upkeepctl sign-in") {
 		t.Errorf("without a token or a sign-in: %s", out)
 	}
-	if out := do(1, "wrong\n", "sign-in"); !strings.Contains(out, "the code isn't good") {
+	if out := do(1, "wrong\n", "sign-in"); !strings.Contains(out, "the code is not good") {
 		t.Errorf("a wrong code: %s", out)
 	}
 	if out := do(1, "\n", "sign-in"); !strings.Contains(out, "On "+srv.URL+" choose Command line") {
@@ -78,7 +78,7 @@ func TestSignIn(t *testing.T) {
 	for _, other := range []string{"https://sso.example.com/sign-in?client_id=upkeep", "http://upkeep.example.com/sign-in?moved=1", "https://x%C2%9B31m/sign-in?moved=1"} {
 		page = other
 		if out := do(1, "\n", "sign-in"); !strings.Contains(out, "On "+srv.URL+" choose Command line") {
-			t.Errorf("%s isn't the page: %s", other, out)
+			t.Errorf("%s is not the page: %s", other, out)
 		}
 	}
 	page = "none"
@@ -126,7 +126,7 @@ func TestSignIn(t *testing.T) {
 	}
 	t.Setenv("UPKEEP_SERVER", srv.line)
 	good = false
-	if out := do(1, "", "agents"); !strings.Contains(out, "you aren't signed in any more: run upkeepctl sign-in again") {
+	if out := do(1, "", "agents"); !strings.Contains(out, "you are not signed in any more: run upkeepctl sign-in again") {
 		t.Errorf("after it ended: %s", out)
 	}
 	good = true
@@ -139,7 +139,7 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("signed out: %s", out)
 	}
 	os.WriteFile(file, []byte("half"), 0o600)
-	if out := do(2, "", "agents"); !strings.Contains(out, file+" isn't what upkeepctl sign-in wrote") {
+	if out := do(2, "", "agents"); !strings.Contains(out, file+" is not what upkeepctl sign-in wrote") {
 		t.Errorf("a broken file: %s", out)
 	}
 	os.Remove(file)
@@ -168,7 +168,7 @@ func TestNoRedirect(t *testing.T) {
 	for _, status = range []int{301, 302, 303, 307, 308} {
 		for _, args := range [][]string{{"agents"}, {"sign-in"}} {
 			var out bytes.Buffer
-			if code := runWith(args, strings.NewReader("7k2m-0qxr-v9td\n"), &out, &out); code == 0 || !strings.Contains(out.String(), srv.URL+` sends upkeepctl on to "`+other.URL+`/x", and it doesn't go there`) || !strings.Contains(out.String(), "Set UPKEEP_SERVER") {
+			if code := runWith(args, strings.NewReader("7k2m-0qxr-v9td\n"), &out, &out); code == 0 || !strings.Contains(out.String(), srv.URL+` sends upkeepctl on to "`+other.URL+`/x", and it does not go there`) || !strings.Contains(out.String(), "Set UPKEEP_SERVER") {
 				t.Errorf("%d, %v: exit %d: %s", status, args, code, &out)
 			}
 		}

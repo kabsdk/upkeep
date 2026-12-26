@@ -19,7 +19,7 @@ func lab() known {
 }
 
 // A document is refused with every problem at its schedule, and what was left out is filled in: at_once, and
-// stop_on_failure by whether the job needs the lease on any of the agents, or one hasn't said.
+// stop_on_failure by whether the job needs the lease on any of the agents, or one has not said.
 func TestCheckSchedules(t *testing.T) {
 	k := lab()
 	good := []Schedule{
@@ -49,18 +49,18 @@ func TestCheckSchedules(t *testing.T) {
 	}
 	_, problems = k.check(bad)
 	want := []string{
-		`schedule 1 (Lb): name "Lb" isn't one`,
+		`schedule 1 (Lb): name "Lb" is not one`,
 		"schedule 2 (x): targets has group ldap, and no agent has said that it is in group ldap",
-		"schedule 2 (x): targets has e.example.com, which isn't in the Upkeep server's list of machines",
+		"schedule 2 (x): targets has e.example.com, which is not in the Upkeep server's list of machines",
 		"schedule 2 (x): targets has c.example.com twice",
 		`schedule 2 (x): at is "2:00"`,
 		"schedule 3 (x): another schedule has the name x",
-		`schedule 3 (x): job "" isn't a job's name`,
+		`schedule 3 (x): job "" is not a job's name`,
 		"schedule 3 (x): targets has to list from 1 to 500",
 		`schedule 3 (x): days has "monday"`,
 		`schedule 3 (x): days has "mon"`,
 		"schedule 3 (x): it needs either at",
-		`schedule 4 (y): targets has "group:LB", which isn't a group's name`,
+		`schedule 4 (y): targets has "group:LB", which is not a group's name`,
 		"schedule 4 (y): window 02:00-02:00 starts when it ends",
 		"schedule 4 (y): at_once is -1",
 		`schedule 4 (y): wait is "a while"`,
@@ -76,9 +76,9 @@ func TestCheckSchedules(t *testing.T) {
 		}
 	}
 
-	// Members that don't agree on who is in their group: the group can't be used.
+	// Members that do not agree on who is in their group: the group cannot be used.
 	k.configs["b.example.com"] = &AgentConfig{Group: "lb", Members: []string{"b.example.com", "a.example.com"}}
-	if _, problems := k.check(good[:1]); len(problems) != 1 || !strings.Contains(problems[0], "don't agree on who is in it") {
+	if _, problems := k.check(good[:1]); len(problems) != 1 || !strings.Contains(problems[0], "do not agree on who is in it") {
 		t.Errorf("disagreeing members: %v", problems)
 	}
 }
@@ -120,7 +120,7 @@ func TestNext(t *testing.T) {
 		{Schedule{At: "02:00", Days: []string{"sat"}}, "2026-12-19 03:00", "2026-12-26 02:00", ""},
 		{Schedule{Window: "22:00-02:00"}, "2026-12-19 21:00", "2026-12-19 22:00", "2026-12-20 02:00"},
 		{Schedule{Window: "01:00-05:00", Days: []string{"sun"}}, "2026-12-19 21:00", "2026-12-20 01:00", "2026-12-20 05:00"},
-		// 28 March 2027: 02:00-03:00 doesn't happen in Copenhagen, and 02:30 is right after the gap.
+		// 28 March 2027: 02:00-03:00 does not happen in Copenhagen, and 02:30 is right after the gap.
 		{Schedule{At: "02:30"}, "2027-03-27 12:00", "2027-03-28 03:00", ""},
 		{Schedule{Window: "01:30-02:30"}, "2027-03-27 12:00", "2027-03-28 01:30", "2027-03-28 03:00"},
 		{Schedule{Window: "02:10-02:40"}, "2027-03-27 12:00", "2027-03-28 03:00", "2027-03-28 03:00"}, // it is missed
@@ -197,7 +197,7 @@ func TestWarnings(t *testing.T) {
 			"by the machine's clock, 05:30 in Etc/UTC",
 		"schedule lb: b.example.com lets the server start patch no sooner than 24h0m0s after its last run began, and the " +
 			"schedule starts it every 24h0m0s, so it will refuse some of them",
-		"schedule lb: d.example.com hasn't said what jobs it has yet",
+		"schedule lb: d.example.com has not said what jobs it has yet",
 	} {
 		if !strings.Contains(w, want) {
 			t.Errorf("no %q in:\n%s", want, w)
@@ -207,7 +207,7 @@ func TestWarnings(t *testing.T) {
 		t.Errorf("warned of c:\n%s", w)
 	}
 
-	// A window that crosses midnight, inside the agent's and past it; a job that only root starts; one that isn't there.
+	// A window that crosses midnight, inside the agent's and past it; a job that only root starts; one that is not there.
 	if w := warn(Schedule{Name: "b", Job: "backup", Targets: []string{"c.example.com"}, Window: "23:00-01:00"}); w != "" {
 		t.Errorf("warned:\n%s", w)
 	}
@@ -235,7 +235,7 @@ func TestWarnings(t *testing.T) {
 		Schedule{Name: "b", Job: "backup", Targets: []string{"c.example.com"}, At: "22:00"})
 	for _, want := range []string{
 		"schedule lb: a.example.com may refuse patch at 02:00-04:00: its remote_limit opens at 01:00 by the machine's clock in " +
-			"Etc/UTC, as the schedule starts, and a clock a moment behind the server's isn't there yet; start it a minute or more later",
+			"Etc/UTC, as the schedule starts, and a clock a moment behind the server's is not there yet; start it a minute or more later",
 		"schedule b: c.example.com may refuse backup at 22:00: its remote_limit opens at 22:00 by the machine's clock, as",
 	} {
 		if !strings.Contains(w, want) {
@@ -284,11 +284,11 @@ func TestMembersAgree(t *testing.T) {
 		t.Errorf("web: %q", why)
 	}
 	k.configs["d.example.com"] = &AgentConfig{Group: "web", Members: []string{"d.example.com", "e.example.com"}}
-	k.said = map[string]string{"e.example.com": "its version, v0.9, doesn't say what its config is"}
+	k.said = map[string]string{"e.example.com": "its version, v0.9, does not say what its config is"}
 	was := k.listed
 	k.listed = func(a string) bool { return a == "e.example.com" || was(a) }
 	if _, why := k.members("web"); why != "group web has e.example.com, and the server has nothing of its config: its version, "+
-		"v0.9, doesn't say what its config is" {
+		"v0.9, does not say what its config is" {
 		t.Errorf("web: %q", why)
 	}
 	if _, problems := k.check([]Schedule{{Name: "web", Job: "patch", Targets: []string{"group:web"}, At: "02:00"}}); len(problems) != 1 ||

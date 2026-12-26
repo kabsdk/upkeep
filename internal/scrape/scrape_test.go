@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	upText   = "# HELP upkeep_agent_up 1 if the agent wrote its metrics in the last 90 seconds, and 0 if it didn't: then there are no others here.\n# TYPE upkeep_agent_up gauge\nupkeep_agent_up "
+	upText   = "# HELP upkeep_agent_up 1 if the agent wrote its metrics in the last 90 seconds, and 0 if it did not: then there are no others here.\n# TYPE upkeep_agent_up gauge\nupkeep_agent_up "
 	someText = "upkeep_agent_info{agent=\"web01.example.com\"} 1\n"
 )
 
@@ -84,7 +84,7 @@ func TestAnswerSamples(t *testing.T) {
 	}
 }
 
-// Whatever is wrong with the file, the answer is that the agent isn't up, and nothing that it said before.
+// Whatever is wrong with the file, the answer is that the agent is not up, and nothing that it said before.
 func TestNotUp(t *testing.T) {
 	now := time.Now()
 	aged := func(age time.Duration) func(*testing.T, string) {
@@ -111,18 +111,18 @@ func TestNotUp(t *testing.T) {
 	}{
 		{"new", aged(0), ""},
 		{"89 seconds old", aged(89 * time.Second), ""},
-		{"91 seconds old", aged(91 * time.Second), "wasn't written in the last 90 seconds"},
+		{"91 seconds old", aged(91 * time.Second), "was not written in the last 90 seconds"},
 		{"the clock was set back a little", aged(-80 * time.Second), ""},
-		{"the clock was set back", aged(-time.Hour), "wasn't written in the last 90 seconds"},
-		{"missing", replace(func(string) error { return nil }), "isn't there: it hasn't written it since the machine started"},
+		{"the clock was set back", aged(-time.Hour), "was not written in the last 90 seconds"},
+		{"missing", replace(func(string) error { return nil }), "is not there: it has not written it since the machine started"},
 		{"a link", replace(func(p string) error {
 			if err := os.WriteFile(p+".other", []byte("secret 1\n"), 0o600); err != nil {
 				return err
 			}
 			return os.Symlink(p+".other", p)
 		}), "too many levels of symbolic links"},
-		{"a pipe", replace(func(p string) error { return syscall.Mkfifo(p, 0o600) }), "isn't a file"},
-		{"a directory", replace(func(p string) error { return os.Mkdir(p, 0o700) }), "isn't a file"},
+		{"a pipe", replace(func(p string) error { return syscall.Mkfifo(p, 0o600) }), "is not a file"},
+		{"a directory", replace(func(p string) error { return os.Mkdir(p, 0o700) }), "is not a file"},
 		{"too large", func(t *testing.T, p string) {
 			if err := os.Truncate(p, maxSize+1); err != nil {
 				t.Fatal(err)

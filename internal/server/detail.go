@@ -21,7 +21,7 @@ type StepRun struct {
 }
 
 // The most events of a run that its steps are made of, and the most steps: more than any real run has, and few enough
-// that one agent's runs can't keep the server busy whenever somebody looks at a page.
+// that one agent's runs cannot keep the server busy whenever somebody looks at a page.
 const (
 	maxRunEvents = 5000
 	maxRunSteps  = 256

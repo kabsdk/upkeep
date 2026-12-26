@@ -9,7 +9,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
-// A signature that the same key made for another purpose isn't one of a lease message, and one of a lease message is good for nothing
+// A signature that the same key made for another purpose is not one of a lease message, and one of a lease message is good for nothing
 // else: the key signs the agent's connection too.
 func TestSignedForSomethingElse(t *testing.T) {
 	one, two := newKey(t, "ldap01.example.com"), newKey(t, "ldap02.example.com")

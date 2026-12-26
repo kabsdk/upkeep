@@ -39,7 +39,7 @@ func (p place) String() string {
 	return fmt.Sprintf("%d.%d.%d", p.at, p.of, p.id)
 }
 
-// The times that parsePlace takes. latestTime is far beyond any that means something, and far from where one can't count on. One
+// The times that parsePlace takes. latestTime is far beyond any that means something, and far from where one cannot count on. One
 // before earliestTime, in 2001, is a mistake, such as seconds, 20261217 or 17.2.2026. Only a run may have it, as that goes by its
 // machine's clock.
 const (
@@ -118,9 +118,9 @@ func (q RunQuery) placeOf(r RunInfo) place {
 // runEnd is when a run ended, or began if it goes on, as the index runs_over has it.
 const runEnd = `coalesce(nullif(ended, 0), started)`
 
-// notPassed are the runs that didn't end well, or go on. apart are those with a line of their own in the feed: one that stands under a schedule's
+// notPassed are the runs that did not end well, or go on. apart are those with a line of their own in the feed: one that stands under a schedule's
 // run has it back once the agent says that the run blocks it after all. SQLite takes the indexes of these only for the same words, and apart is
-// put so that it doesn't take that one's for notPassed.
+// put so that it does not take that one's for notPassed.
 const (
 	good      = `('succeeded', 'nothing to do', 'reboot pending')`
 	notPassed = `result NOT IN ` + good
@@ -136,7 +136,7 @@ func anys(all []string) (some []any) {
 	return some
 }
 
-// endedAs is the condition in SQL that something ended with one of these results. "unknown" is each that this server doesn't know,
+// endedAs is the condition in SQL that something ended with one of these results. "unknown" is each that this server does not know,
 // such as a newer agent's.
 func endedAs(result string, asked []string) (string, []any) {
 	is, args := result+` IN (`+marks(len(asked))+`)`, anys(asked)
@@ -281,7 +281,7 @@ type list struct {
 }
 
 // gather puts together what comes after a place, at most limit. Of one agent it takes at most ofOne of a kind in 24 hours, so that
-// the many of one don't hide that another's failed, and an agent that doesn't do so many is all there. What it leaves out at the very
+// the many of one do not hide that another's failed, and an agent that does not do so many is all there. What it leaves out at the very
 // end comes after all, as there is nothing behind it to hide. The hours count back from the first thing, and not by the calendar: around
 // midnight an agent would have two shares.
 func gather(sources []source, after place, limit, ofOne int) (l list, err error) {

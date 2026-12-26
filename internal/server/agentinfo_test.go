@@ -45,7 +45,7 @@ func TestAgentConfig(t *testing.T) {
 	if c, err := agentConfig(c1, "", now); err != nil || !slices.Equal(c.MemberKeys, c1.MemberKeys) {
 		t.Errorf("the members' keys: %+v, %v", c, err)
 	}
-	// The file and the checks are only shown: what a page can't show is a ?, and what is too long is left out.
+	// The file and the checks are only shown: what a page cannot show is a ?, and what is too long is left out.
 	c2 := goodConfig()
 	c2.File, c2.PeerCheck, c2.SharedCheck = "version: 1\n# \u202eæ\x1b[0m\n", []string{"/x/tcp {member}"}, []string{"/x/https\n"}
 	if c, err := agentConfig(c2, "", now); err != nil || c.File != "version: 1\n# ?æ?[0m\n" || !slices.Equal(c.PeerCheck, c2.PeerCheck) || len(c.SharedCheck) != 1 {
@@ -64,23 +64,23 @@ func TestAgentConfig(t *testing.T) {
 		t.Errorf("an agent without a group: %v", err)
 	}
 	for want, change := range map[string]func(c *upkeepv1.AgentConfig){
-		"a group whose name isn't one":         func(c *upkeepv1.AgentConfig) { c.Group = "LB" },
-		"fewer than two members":               func(c *upkeepv1.AgentConfig) { c.Members = c.Members[:1] },
-		"members without a group":              func(c *upkeepv1.AgentConfig) { c.Group = "" },
-		"a member listed twice":                func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b", "a"} },
-		"not one key for each member":          func(c *upkeepv1.AgentConfig) { c.MemberKeys = []string{"none"} },
-		"a member's key that isn't one":        func(c *upkeepv1.AgentConfig) { c.MemberKeys = []string{"none", "<b>"} },
-		"a member whose name isn't one":        func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b\n"} },
-		"more than 256 members":                func(c *upkeepv1.AgentConfig) { c.Members = make([]string, 257) },
-		"a boot_timeout that isn't one":        func(c *upkeepv1.AgentConfig) { c.BootTimeoutMs = 0 },
-		"a reboot_limit.window that isn't one": func(c *upkeepv1.AgentConfig) { c.RebootWindow = "02:00-05:00\n" },
-		"a job whose name isn't one":           func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "Find" },
-		"job patch twice":                      func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "patch" },
-		"job patch: a remote_limit.window":     func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteWindow = "1:00-5:00" },
-		"job patch: a remote_limit.min_inter":  func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteMinIntervalMs = -1 },
-		"job patch: a step whose name isn't":   func(c *upkeepv1.AgentConfig) { c.Jobs[0].Steps[0].Name = "<b>" },
-		"job patch: step patch twice":          func(c *upkeepv1.AgentConfig) { c.Jobs[0].Steps[0].Name = "patch" },
-		"job patch: step reboot reboots in a ": func(c *upkeepv1.AgentConfig) { c.Jobs[0].Steps[2].Reboot = "now" },
+		"a group whose name is not one":         func(c *upkeepv1.AgentConfig) { c.Group = "LB" },
+		"fewer than two members":                func(c *upkeepv1.AgentConfig) { c.Members = c.Members[:1] },
+		"members without a group":               func(c *upkeepv1.AgentConfig) { c.Group = "" },
+		"a member listed twice":                 func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b", "a"} },
+		"not one key for each member":           func(c *upkeepv1.AgentConfig) { c.MemberKeys = []string{"none"} },
+		"a member's key that is not one":        func(c *upkeepv1.AgentConfig) { c.MemberKeys = []string{"none", "<b>"} },
+		"a member whose name is not one":        func(c *upkeepv1.AgentConfig) { c.Members = []string{"a", "b\n"} },
+		"more than 256 members":                 func(c *upkeepv1.AgentConfig) { c.Members = make([]string, 257) },
+		"a boot_timeout that is not one":        func(c *upkeepv1.AgentConfig) { c.BootTimeoutMs = 0 },
+		"a reboot_limit.window that is not one": func(c *upkeepv1.AgentConfig) { c.RebootWindow = "02:00-05:00\n" },
+		"a job whose name is not one":           func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "Find" },
+		"job patch twice":                       func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "patch" },
+		"job patch: a remote_limit.window":      func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteWindow = "1:00-5:00" },
+		"job patch: a remote_limit.min_inter":   func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteMinIntervalMs = -1 },
+		"job patch: a step whose name is not":   func(c *upkeepv1.AgentConfig) { c.Jobs[0].Steps[0].Name = "<b>" },
+		"job patch: step patch twice":           func(c *upkeepv1.AgentConfig) { c.Jobs[0].Steps[0].Name = "patch" },
+		"job patch: step reboot reboots in a ":  func(c *upkeepv1.AgentConfig) { c.Jobs[0].Steps[2].Reboot = "now" },
 		"more than 1024 steps": func(c *upkeepv1.AgentConfig) {
 			for i := range 1022 {
 				c.Jobs[1].Steps = append(c.Jobs[1].Steps, &upkeepv1.JobStep{Name: fmt.Sprint("s", i)})
@@ -98,7 +98,7 @@ func TestAgentConfig(t *testing.T) {
 			t.Errorf("%s: %v, %v", want, got, err)
 		}
 	}
-	// A time zone that can't be one is left out, as unknown, and the rest is kept.
+	// A time zone that cannot be one is left out, as unknown, and the rest is kept.
 	for _, tz := range []string{"../x", "/etc/passwd", "CET-1CEST,M3.5.0", strings.Repeat("A", 65)} {
 		c := goodConfig()
 		c.TimeZone = tz
@@ -106,7 +106,7 @@ func TestAgentConfig(t *testing.T) {
 			t.Errorf("time zone %q: %+v, %v", tz, got, err)
 		}
 	}
-	// A number of milliseconds that a time.Duration can't hold isn't taken for a short one; a long one is taken.
+	// A number of milliseconds that a time.Duration cannot hold is not taken for a short one; a long one is taken.
 	long := goodConfig()
 	long.BootTimeoutMs, long.Jobs[0].RemoteMinIntervalMs = 400*24*3600000, 400*24*3600000
 	if got, err := agentConfig(long, "", now); err != nil || time.Duration(got.BootTimeout) != 400*24*time.Hour {
@@ -121,8 +121,8 @@ func TestAgentConfig(t *testing.T) {
 	}
 }
 
-// The server keeps what an agent said, and forgets it when the agent says nothing or something it can't take, such as a
-// group that it isn't in itself.
+// The server keeps what an agent said, and forgets it when the agent says nothing or something it cannot take, such as a
+// group that it is not in itself.
 func TestHeard(t *testing.T) {
 	var logs bytes.Buffer
 	s := &Server{log: slog.New(slog.NewTextHandler(&logs, nil)), now: time.Now, configs: map[string]*AgentConfig{}, said: map[string]string{},
@@ -135,13 +135,13 @@ func TestHeard(t *testing.T) {
 		t.Error("not kept in the store")
 	}
 	s.heard("c.example.com", &upkeepv1.Hello{Config: goodConfig()})
-	if c, why := s.configOf("c.example.com"); c != nil || !strings.Contains(why, "in group lb, and isn't among its members") ||
-		!strings.Contains(logs.String(), "in group lb, and isn't among its members") {
+	if c, why := s.configOf("c.example.com"); c != nil || !strings.Contains(why, "in group lb, and is not among its members") ||
+		!strings.Contains(logs.String(), "in group lb, and is not among its members") {
 		t.Errorf("a config of a group without the agent was kept:\n%s", logs.String())
 	}
 	s.heard("a.example.com", &upkeepv1.Hello{Version: "v0.9"})
 	c, why := s.configOf("a.example.com")
-	if got, _ := s.store.Configs(); c != nil || got["a.example.com"] != nil || why != "its version, v0.9, doesn't say what its config is" ||
+	if got, _ := s.store.Configs(); c != nil || got["a.example.com"] != nil || why != "its version, v0.9, does not say what its config is" ||
 		s.marks["a.example.com"] {
 		t.Errorf("what an agent that now says nothing said before was kept, or why not: %q", why)
 	}

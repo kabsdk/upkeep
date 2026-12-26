@@ -3,7 +3,7 @@
 // Opening one is internal/lease's.
 package sealed
 
-// Message is a lease message as it travels. Whatever passes it on can keep it, double it or lose it, and can't change it.
+// Message is a lease message as it travels. Whatever passes it on can keep it, double it or lose it, and cannot change it.
 type Message struct {
 	Body []byte `json:"body"` // what it says, as JSON
 	Key  []byte `json:"key"`  // the sender's public key

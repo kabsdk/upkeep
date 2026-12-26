@@ -21,9 +21,9 @@
 # `upkeep-agent check-config` checks the file; run it as root. The deployment
 # runs it on every new version before putting it in place, and again on every
 # run, and
-# the agent refuses a config it can't use: an unknown key, a key with no
-# value, a value that doesn't parse, a command written as a string, a job that
-# makes no sense, a file that isn't root's. Everything left out below has the
+# the agent refuses a config it cannot use: an unknown key, a key with no
+# value, a value that does not parse, a command written as a string, a job that
+# makes no sense, a file that is not root's. Everything left out below has the
 # default shown.
 #
 # Exit codes every step's commands may use:
@@ -43,9 +43,9 @@
 # are followed, and checked the same way. A script's #! interpreter is checked
 # too, a file that the #! line gives it, and for #!/usr/bin/env, the program env
 # finds and every directory it looks in on the way. Every directory on the
-# commands' PATH must be root's alone. A command's program can't be a shell, an
+# commands' PATH must be root's alone. A command's program cannot be a shell, an
 # interpreter such as python3, or a program that starts another one, such as env
-# or sudo: the agent couldn't check what they run. Name the script itself.
+# or sudo: the agent could not check what they run. Name the script itself.
 # check-config warns about an argument that is a file which others than root can
 # write.
 
@@ -57,9 +57,9 @@ version: 1
 agent_name: app01.infra.example.com
 
 # The Upkeep server to dial. The agent keeps one gRPC stream open to it, and
-# takes nothing from a machine whose key /etc/upkeep/machines doesn't give this
+# takes nothing from a machine whose key /etc/upkeep/machines does not give this
 # name. Without that line, or without /etc/upkeep/agent.key, the config is still
-# accepted, with a warning: the agent runs local jobs, but isn't connected.
+# accepted, with a warning: the agent runs local jobs, but is not connected.
 # `sudo upkeep-agent key` makes the key, and says what comes next.
 upkeep_server:
   name: upkeep01.infra.example.com
@@ -92,7 +92,7 @@ checks: &checks
 #   run      one command, or a list of commands that run in order; or
 #   reboot   always, or if_requested: when an earlier step exited 10. The agent
 #            reboots by itself, within reboot_limit, and carries on afterwards.
-#            If it can't reboot now, only the reboot is skipped.
+#            If it cannot reboot now, only the reboot is skipped.
 #
 # And, if you need them:
 #   lease: true   The machine may be down or half changed in this step, or the
@@ -146,7 +146,7 @@ checks: &checks
 #                 When the Upkeep server may start the job: in this window, in
 #                 the machine's local time, and no sooner than this after the
 #                 job's last run began, whoever started it. A run that said 11
-#                 or 12 before its first step with the lease doesn't count. For
+#                 or 12 before its first step with the lease does not count. For
 #                 a job that runs every night, take no more than 24 hours less
 #                 the window. Left out, the server can start it at any time,
 #                 and so can whoever breaks into it, ten times an hour: of the
@@ -174,7 +174,7 @@ jobs:
 
 # How soon this machine may reboot again, and how long it may take. Root can
 # ignore the limit for one run, with `upkeep-agent run <job> --ignore-reboot-limit`.
-# The Upkeep server can't.
+# The Upkeep server cannot.
 reboot_limit:
   min_uptime: 2h                      # refuse a reboot sooner than this after boot; 0 for none
   window: ""                          # or "02:00-05:00" local time: reboot only inside it
@@ -203,8 +203,8 @@ runs:
 # hash with every lease message. If the members' hashes differ, they say no to
 # each other, and no member goes down until they agree.
 #
-# Put machines in one group that mustn't be down together, whatever runs on
-# them. A check that looks whether another machine is down isn't enough: two
+# Put machines in one group that must not be down together, whatever runs on
+# them. A check that looks whether another machine is down is not enough: two
 # can look at the same moment, and both go down. A member goes down only when every other one has said yes to it. So one
 # that is gone for good has to be taken out here, on the others. In a group of
 # two, leave the whole block out of the one that is left. If it had the lease,
@@ -236,7 +236,7 @@ group:
 # reboot that the machine still needs; in lease.json what it knows about its
 # group's lease; and the runs. To have them on another disk, mount it there. On a
 # machine that has run jobs, stop the agent and copy the files to the disk first:
-# with an empty directory, it doesn't know that it is blocked.
+# with an empty directory, it does not know that it is blocked.
 # The directory must be root's and writable by root only. The job log, every
 # job this agent ran and who asked, goes to the systemd journal:
 # journalctl -t upkeep-agent _UID=0.

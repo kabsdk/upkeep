@@ -1,10 +1,10 @@
 #!/bin/sh
-# After upkeep-agent is installed or upgraded, by rpm and by dpkg. A new agent isn't started: it has no config yet. One
+# After upkeep-agent is installed or upgraded, by rpm and by dpkg. A new agent is not started: it has no config yet. One
 # that runs is restarted, with upkeep-connect, as the two must be one version (decision 47). The commands of a job that
 # is running carry on meanwhile, also when that job is what upgrades the agent.
-systemd-sysusers upkeep-agent.conf || echo "upkeep-agent: the users upkeep-connect and upkeep-metrics couldn't be made: the agent can't connect" \
+systemd-sysusers upkeep-agent.conf || echo "upkeep-agent: the users upkeep-connect and upkeep-metrics could not be made: the agent cannot connect" \
 	"without the first, and Prometheus gets no metrics without the other" >&2
-[ -d /run/systemd/system ] || exit 0 # systemd doesn't run here, as in an image that is being built
+[ -d /run/systemd/system ] || exit 0 # systemd does not run here, as in an image that is being built
 systemctl daemon-reload || :
 others= metrics=
 for unit in upkeep-agent.service upkeep-connect.service upkeep-metrics.service; do
@@ -14,7 +14,7 @@ for unit in upkeep-agent.service upkeep-connect.service upkeep-metrics.service; 
 	*"path=/usr/bin/upkeep-connect ;"*) # where it was in 0.1.0
 		# shellcheck disable=SC2046 # one file each
 		files=$(grep -ls /usr/bin/upkeep-connect /dev/null "$path" $(systemctl show -p DropInPaths --value $unit) | tr '\n' ' ')
-		echo "upkeep-agent: this agent can't connect: ${files:-$unit }starts /usr/bin/upkeep-connect, which is" \
+		echo "upkeep-agent: this agent cannot connect: ${files:-$unit }starts /usr/bin/upkeep-connect, which is" \
 			"/usr/libexec/upkeep-agent/upkeep-connect now. Change or delete that, and then:" \
 			"sudo systemctl daemon-reload && sudo systemctl restart upkeep-agent upkeep-connect" >&2
 		continue
@@ -43,14 +43,14 @@ else
 	systemctl try-restart upkeep-metrics.service || :
 fi
 case "$(systemctl is-active upkeep-agent.service)" in
-active | activating) ;; # also one that can't run now, and is started again and again
+active | activating) ;; # also one that cannot run now, and is started again and again
 *) exit 0 ;;
 esac
-# upkeep-connect by name too: an older unit of it isn't PartOf= the agent's.
+# upkeep-connect by name too: an older unit of it is not PartOf= the agent's.
 systemctl restart upkeep-agent.service upkeep-connect.service || :
 if ! systemctl is-active -q upkeep-agent.service; then
-	echo "upkeep-agent: the agent doesn't run. Once what is wrong is repaired, it starts by itself:" >&2
-	if why=$(upkeep-agent check-config 2>&1); then # it isn't the config
+	echo "upkeep-agent: the agent does not run. Once what is wrong is repaired, it starts by itself:" >&2
+	if why=$(upkeep-agent check-config 2>&1); then # it is not the config
 		why=$(journalctl -t upkeep-agent _UID=0 -n 5 -o cat --no-pager)
 	fi
 	printf '%s\n' "$why" >&2 # as it is: the echo of Debian's sh would read codes such as \n in it

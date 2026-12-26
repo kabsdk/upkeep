@@ -110,7 +110,7 @@ func TestRootsSocket(t *testing.T) {
 	}
 	for _, path := range []string{"/", "/agents", "/sign-in", "/page.js"} {
 		if status, _ := r.ask("GET", path, "ann", ""); status != 404 {
-			t.Errorf("%s: %d, and the page isn't there", path, status)
+			t.Errorf("%s: %d, and the page is not there", path, status)
 		}
 	}
 	if status, body := r.ask("POST", "/api/v1/agents/"+a+"/quarantine", "ann", `{"reason": ""}`); status != 400 || !strings.Contains(body, "every action needs a reason") {
@@ -144,7 +144,7 @@ func TestRootsSocketWithoutItsDirectory(t *testing.T) {
 	}
 }
 
-// Whoever isn't root is heard by nobody there, whatever they send.
+// Whoever is not root is heard by nobody there, whatever they send.
 func TestRootsSocketIsForRoot(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	w.start()
@@ -157,12 +157,12 @@ func TestRootsSocketIsForRoot(t *testing.T) {
 	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	io.WriteString(conn, "GET /api/v1/me HTTP/1.1\r\nHost: upkeep-server\r\nUpkeep-Login: ann\r\n\r\n")
 	if b, err := io.ReadAll(conn); len(b) > 0 || errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("somebody who isn't root was told %q, and then %v", b, err)
+		t.Errorf("somebody who is not root was told %q, and then %v", b, err)
 	}
 	w.expectLog(`msg="root's socket refused a connection: only root may ask there" uid=`)
 }
 
-// Whoever the kernel doesn't name isn't root.
+// Whoever the kernel does not name is not root.
 func TestNobodyIsNotRoot(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	w.start()
@@ -182,7 +182,7 @@ func TestNobodyIsNotRoot(t *testing.T) {
 	if c, err := (rootOnly{l, w.srv, unknown}).Accept(); !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Errorf("let in: %v, %v", c, err)
 	}
-	w.expectLog(`msg="root's socket refused a connection: can't tell whose it is" error="no such option"`)
+	w.expectLog(`msg="root's socket refused a connection: cannot tell whose it is" error="no such option"`)
 }
 
 // The header that root's upkeepctl sends counts nowhere else.

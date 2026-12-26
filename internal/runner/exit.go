@@ -19,7 +19,7 @@ type Exit struct {
 	At     time.Time // when it ended; zero if nobody saw it
 
 	// NeverStarted is true when it is certain that the program never ran and never will, so it has changed nothing. Note
-	// says why. A command whose name or number was taken isn't one: the other may be the same command, of a run that the
+	// says why. A command whose name or number was taken is not one: the other may be the same command, of a run that the
 	// agent has forgotten.
 	NeverStarted bool
 }
@@ -42,14 +42,14 @@ const NoteTimedOut = "timed out"
 
 const (
 	noteStopped = "stopped before it was done: by an abort, with systemctl, or because the machine was shutting down"
-	noteCutOff  = "cut off: the machine went down under it, or the disk was full and its end couldn't be written down; " +
+	noteCutOff  = "cut off: the machine went down under it, or the disk was full and its end could not be written down; " +
 		"if it was the disk, journalctl -t upkeep-agent _UID=0 says so"
-	noteNeverStarted = "never started: the agent or the machine went down first, or systemd couldn't run upkeep-agent, " +
+	noteNeverStarted = "never started: the agent or the machine went down first, or systemd could not run upkeep-agent, " +
 		"and then its journal says why"
 )
 
 // never is the end of a command whose unit is gone, and whose argv still waits. It takes the argv away, so that the
-// command can't start any more, not even if systemd was asked twice, and notes the end for whoever asks later. It says
+// command cannot start any more, not even if systemd was asked twice, and notes the end for whoever asks later. It says
 // false if the command has started after all, or, with an error, if it could still.
 func never(base, why string) (Exit, bool, error) {
 	if ok, err := withdraw(base); !ok {
@@ -80,7 +80,7 @@ func (rec record) exit() (Exit, error) {
 	case rec.Result == resultNever:
 		e.Note, e.NeverStarted = rec.Error, true
 	case rec.Error != "":
-		e.Note, e.NeverStarted = "couldn't be started: "+rec.Error, rec.Result != resultTaken
+		e.Note, e.NeverStarted = "could not be started: "+rec.Error, rec.Result != resultTaken
 	case rec.Result == "oom-kill":
 		e.Note = "out of memory: the kernel killed one of its processes"
 	case rec.Stopped:
@@ -88,18 +88,18 @@ func (rec record) exit() (Exit, error) {
 	case rec.Result == "timeout" && !rec.Done:
 		e.Note = NoteTimedOut
 	case rec.Code == "":
-		e.Note = "systemd couldn't start it: " + rec.Result
+		e.Note = "systemd could not start it: " + rec.Result
 	case rec.Code == "killed" || rec.Code == "dumped":
 		e.Note = "killed by SIG" + rec.Status
 	case rec.Code == "exited":
 		code, err := strconv.Atoi(rec.Status)
 		if err != nil || code < 0 || code > 255 {
-			return e, fmt.Errorf("%q isn't an exit code", rec.Status)
+			return e, fmt.Errorf("%q is not an exit code", rec.Status)
 		}
 		switch {
 		case rec.Result == "success" && good(code), rec.Result == "exit-code" && code != 0:
 		case rec.Result == "timeout" && good(code):
-			e.Note = "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"
+			e.Note = "it left a process behind that did not stop for SIGTERM, and was killed 30 seconds later"
 		default:
 			return e, fmt.Errorf("systemd says %s, with exit code %d", rec.Result, code)
 		}

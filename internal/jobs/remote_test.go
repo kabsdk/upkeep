@@ -55,14 +55,14 @@ func TestStartRemote(t *testing.T) {
 
 		remote("at-night")
 		time.Sleep(6 * time.Hour)
-		no("at-night", "the config doesn't let the Upkeep server start at-night now: it is 06:00 by this machine's clock, and remote_limit.window is 22:00-06:00. "+
+		no("at-night", "the config does not let the Upkeep server start at-night now: it is 06:00 by this machine's clock, and remote_limit.window is 22:00-06:00. "+
 			"Root on this machine can: sudo upkeep-agent run at-night")
 		m.start("at-night")
 		m.Wait()
 		time.Sleep(16 * time.Hour)
 		remote("at-night")
 
-		// A run that said not now doesn't count, and neither does one that never ran a command.
+		// A run that said not now does not count, and neither does one that never ran a command.
 		m.cmds.set(func(f *fakeCommands) { f.exits["pre-check"] = []int{12} })
 		if r := m.read(remote("limited")); r.Result != Deferred {
 			t.Errorf("%s", r.Result)
@@ -91,12 +91,12 @@ func TestStartRemote(t *testing.T) {
 		time.Sleep(14 * time.Hour)
 		id = remote("limited")
 
-		// What can't be read may have changed the machine a moment ago.
+		// What cannot be read may have changed the machine a moment ago.
 		time.Sleep(48 * time.Hour)
 		if err := os.WriteFile(m.runFile(id), []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		no("limited", "the agent can't tell when the job ran last")
+		no("limited", "the agent cannot tell when the job ran last")
 		m.start("limited")
 	})
 }
@@ -144,7 +144,7 @@ func TestAgain(t *testing.T) {
 		time.Sleep(20 * time.Hour)
 		is("once it may", first)
 
-		// The ten starts of the hour hold up each job that needs the lease, and one that doesn't has its own.
+		// The ten starts of the hour hold up each job that needs the lease, and one that does not has its own.
 		var starts []time.Time
 		for range 10 {
 			starts = append(starts, time.Now())
@@ -169,7 +169,7 @@ func TestAgain(t *testing.T) {
 		time.Sleep(time.Hour)
 		is("an hour later", first)
 
-		// One of which the agent can't tell when it ran isn't there, which says so.
+		// One of which the agent cannot tell when it ran is not there, which says so.
 		if err := os.WriteFile(m.runFile(id), []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -263,7 +263,7 @@ func TestBlockedBeforeTheLimit(t *testing.T) {
 	})
 }
 
-// The closing check of a job that blocked the agent isn't a run of the job.
+// The closing check of a job that blocked the agent is not a run of the job.
 func TestUnblockDoesNotCount(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -300,7 +300,7 @@ func TestRemoteWindowZone(t *testing.T) {
 }
 
 // The server can start no more than ten runs an hour of the jobs that need the lease, of all of them together and also of
-// one with a min_interval. Each other job has ten of its own. Root can, and what root starts isn't counted.
+// one with a min_interval. Each other job has ten of its own. Root can, and what root starts is not counted.
 func TestTenAnHour(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -331,7 +331,7 @@ func TestTenAnHour(t *testing.T) {
 			time.Sleep(time.Minute)
 		}
 		for _, job := range []string{"patch", "by-day", "limited"} {
-			refuses(t, remote(job), job+" isn't started: the Upkeep server started 10 runs of the jobs that need the lease in the last hour, and the agent takes no more than "+
+			refuses(t, remote(job), job+" is not started: the Upkeep server started 10 runs of the jobs that need the lease in the last hour, and the agent takes no more than "+
 				"10 an hour from it, so not before "+first.Add(time.Hour).UTC().Format(time.DateTime)+" UTC by this machine's clock. No setting changes that. "+
 				"If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep-agent run "+job)
 		}
@@ -350,7 +350,7 @@ func TestTenAnHour(t *testing.T) {
 	})
 }
 
-// A run that can't be read doesn't keep the server from the other jobs any more: the count isn't read from the runs.
+// A run that cannot be read does not keep the server from the other jobs any more: the count is not read from the runs.
 func TestTenAnHourUnreadable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)

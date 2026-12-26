@@ -128,7 +128,7 @@ func TestOldFacts(t *testing.T) {
 }
 
 // A run whose machine's clock was two hours ahead is no later than the ones after it. The store knows it by when it heard of the run, and
-// one of a server that hadn't noted that yet finds the same.
+// one of a server that had not noted that yet finds the same.
 func TestOldFactsOfAWrongClock(t *testing.T) {
 	const a = "a.example.com"
 	path := filepath.Join(t.TempDir(), "upkeep.db")
@@ -349,7 +349,7 @@ func TestFactRunsChange(t *testing.T) {
 	}
 }
 
-// What an agent wouldn't send as a fact isn't kept, and the rest is.
+// What an agent would not send as a fact is not kept, and the rest is.
 func TestTidyFacts(t *testing.T) {
 	m := reported(1, "patch", "a=1", "B=2", "=3", "c=\x1b[31m", "d="+strings.Repeat("x", maxFactValue+1), "e=x\xff", "f=two\nlines", "g=")
 	m.GetEvent().Facts = append(m.GetEvent().Facts, nil)
@@ -374,15 +374,15 @@ func TestFactsAPI(t *testing.T) {
 	}{
 		{"/api/v1/agents/a.example.com/facts", 200, `{"facts":[{"job":"patch","key":"pending","value":"0","run":"patch-1","step":"patch","at":20}]}`},
 		{"/api/v1/agents/b.example.com/facts", 200, `{"facts":[]}`},
-		{"/api/v1/agents/c.example.com/facts", 404, `isn't in the Upkeep server's list`},
+		{"/api/v1/agents/c.example.com/facts", 404, `is not in the Upkeep server's list`},
 		{"/api/v1/agents/a.example.com/runs/patch-1/facts", 200, `{"facts":[{"key":"pending","before":{"value":"9","step":"pre-check"},"after":{"value":"0","step":"patch"}}]}`},
 		{"/api/v1/agents/a.example.com/runs/patch-2/facts", 404, `has no run patch-2 of a.example.com`},
 		{"/api/v1/facts", 200, `{"agents":{"a.example.com":{"patch":{"pending":"0"}}},"from":{"a.example.com":{"patch":{"pending":{"run":"patch-1","at":20}}}}}`},
 		{"/api/v1/agents/a.example.com/jobs/patch/facts/pending", 200, `{"values":[{"run":"patch-1","started":11,"before":{"value":"9","step":"pre-check"},"after":{"value":"0","step":"patch"}}]}`},
 		{"/api/v1/agents/b.example.com/jobs/patch/facts/pending", 200, `{"values":[]}`},
-		{"/api/v1/agents/c.example.com/jobs/patch/facts/pending", 404, `isn't in the Upkeep server's list`},
-		{"/api/v1/agents/a.example.com/jobs/Patch/facts/pending", 400, `\"Patch\" isn't a job's name`},
-		{"/api/v1/agents/a.example.com/jobs/patch/facts/Pending", 400, `\"Pending\" isn't a fact's`},
+		{"/api/v1/agents/c.example.com/jobs/patch/facts/pending", 404, `is not in the Upkeep server's list`},
+		{"/api/v1/agents/a.example.com/jobs/Patch/facts/pending", 400, `\"Patch\" is not a job's name`},
+		{"/api/v1/agents/a.example.com/jobs/patch/facts/Pending", 400, `\"Pending\" is not a fact's`},
 		{"/api/v1/agents/a.example.com/jobs/patch/facts/pending?before=x", 400, `before is what an earlier answer said as more`},
 	} {
 		resp, body := pp.get("GET", c.path, "op-token-of-at-least-32-characters")
@@ -395,7 +395,7 @@ func TestFactsAPI(t *testing.T) {
 	}
 	pp.srv.store.Add("a.example.com", "patch-2", 1, []*upkeepv1.RunMsg{event(30, "started", ""), event(31, "done", "succeeded")}, "")
 	if _, body := pp.get("GET", "/api/v1/facts", "op-token-of-at-least-32-characters"); !strings.Contains(body, `"pending":{"run":"patch-1","at":20,"old":true}`) {
-		t.Errorf("a fact that isn't reported any more: %s", body)
+		t.Errorf("a fact that is not reported any more: %s", body)
 	}
 }
 
@@ -427,13 +427,13 @@ func TestFindOutput(t *testing.T) {
 		if found, _ := s.FindOutput(t.Context(), "openssl", 1); len(found.Runs) != 1 || found.Runs[0].Text != "Upgrading : OpenSSL-libs-3.2.200 50% done" || found.Runs[0].Job != "patch" {
 			t.Errorf("%T: %+v", s, found)
 		}
-		// The runs of one agent don't hide another's.
+		// The runs of one agent do not hide another's.
 		s.Add("b.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), line(1, 1, "openssl, long ago")}, "")
 		if found, _ := s.FindOutput(t.Context(), "openssl", 8); len(found.Runs) != foundOfOne+1 || found.Runs[foundOfOne].Agent != "b.example.com" {
 			t.Errorf("%T: %+v", s, found)
 		}
 	}
-	// When the time is up, it says so, and that isn't an error. Here it hasn't looked in any run yet.
+	// When the time is up, it says so, and that is not an error. Here it has not looked in any run yet.
 	st := bothStores(t)[0].(*SQLStore)
 	st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(7, "started", "")}, "")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -446,7 +446,7 @@ func TestFindOutput(t *testing.T) {
 	}
 }
 
-// The search reads through a connection that can't write.
+// The search reads through a connection that cannot write.
 func TestLookOnly(t *testing.T) {
 	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
 	if err != nil {

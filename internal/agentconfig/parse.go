@@ -34,8 +34,8 @@ func parseError(msg string, a ...any) *ParseError {
 	return &ParseError{Problems: []Problem{{Msg: fmt.Sprintf(msg, a...)}}}
 }
 
-// Parse reads a config from data and fills in the defaults. It fails, with a *ParseError, on anything it can't read
-// exactly: an unknown or duplicate key, a key with no value, a second document, a value of the wrong kind. It doesn't
+// Parse reads a config from data and fills in the defaults. It fails, with a *ParseError, on anything it cannot read
+// exactly: an unknown or duplicate key, a key with no value, a second document, a value of the wrong kind. It does not
 // check what the values mean; Check does.
 func Parse(data []byte) (*Config, error) {
 	if len(data) > MaxSize {
@@ -78,8 +78,8 @@ func Parse(data []byte) (*Config, error) {
 	return &c, nil
 }
 
-// notWalked starts the message of a problem the walk should have found and didn't. FuzzParse looks for it.
-const notWalked = "the config can't be decoded: "
+// notWalked starts the message of a problem the walk should have found and did not. FuzzParse looks for it.
+const notWalked = "the config cannot be decoded: "
 
 // walker checks a YAML tree against the Go type it is decoded into, and notes every problem at its field: the path
 // it walked to get there.
@@ -112,7 +112,7 @@ var (
 	stepsType    = reflect.TypeFor[[]*Step]()
 )
 
-// required are the keys a config can't leave out, with an example of each.
+// required are the keys a config cannot leave out, with an example of each.
 var required = map[string]string{
 	"version":            "1",
 	"agent_name":         "ldap01.infra.example.com",
@@ -295,7 +295,7 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 	}
 }
 
-// pairs lists a mapping's keys and values, with those of its merge keys (<<) that it doesn't give itself, as YAML
+// pairs lists a mapping's keys and values, with those of its merge keys (<<) that it does not give itself, as YAML
 // merges them. A key given twice here is a problem; given again through a merge, it is overridden.
 func (w *walker) pairs(n *yaml.Node, path string, at use, given map[string]int) [][2]*yaml.Node {
 	var out, merged [][2]*yaml.Node
@@ -326,11 +326,11 @@ func (w *walker) pairs(n *yaml.Node, path string, at use, given map[string]int) 
 			continue
 		case k.ShortTag() != "!!str":
 			if path == "" {
-				w.add(path, at, k, "a key that isn't text; the keys here are "+strings.Join(keysAt(path), ", "))
+				w.add(path, at, k, "a key that is not text; the keys here are "+strings.Join(keysAt(path), ", "))
 				continue
 			}
-			// The decoder doesn't take such a key for the same one as its text, so what overrides what would be another than here.
-			w.add(join(path, k.Value), at, k, fmt.Sprintf("YAML doesn't read the key %s as text, but as %s; quote it: %q", k.Value, got(k.ShortTag(), k.Value), k.Value))
+			// The decoder does not take such a key for the same one as its text, so what overrides what would be another than here.
+			w.add(join(path, k.Value), at, k, fmt.Sprintf("YAML does not read the key %s as text, but as %s; quote it: %q", k.Value, got(k.ShortTag(), k.Value), k.Value))
 			continue
 		}
 		if first, ok := given[k.Value]; ok {
@@ -401,7 +401,7 @@ func (w *walker) leaf(n *yaml.Node, t reflect.Type, path string, at use) {
 		if c := cannot.FindStringSubmatch(msg); c != nil {
 			msg = "expected " + wanted(c[3]) + ", got " + got(c[1], c[2]) + hint(c[1], c[2], c[3])
 		} else if strings.HasPrefix(msg, "cannot unmarshal ") { // the tag, which is a problem already
-			msg = "isn't what belongs there"
+			msg = "is not what belongs there"
 		}
 		w.add(path, at, n, msg)
 	}
@@ -544,7 +544,7 @@ func syntaxProblem(err error, data []byte) Problem {
 				return Problem{Msg: fmt.Sprintf("line %d has a tab; indent with spaces, never tabs", i)}
 			}
 		}
-		return Problem{Msg: fmt.Sprintf("the YAML can't be read on line %d: %s", n, m[2])}
+		return Problem{Msg: fmt.Sprintf("the YAML cannot be read on line %d: %s", n, m[2])}
 	}
 	if a := unknownAnchor.FindStringSubmatch(msg); a != nil {
 		alias := regexp.MustCompile(`\*` + regexp.QuoteMeta(a[1]) + `($|[\s,\]}])`)
@@ -556,7 +556,7 @@ func syntaxProblem(err error, data []byte) Problem {
 			}
 		}
 	}
-	return Problem{Msg: "the YAML can't be read: " + NoAlias(msg)}
+	return Problem{Msg: "the YAML cannot be read: " + NoAlias(msg)}
 }
 
 // NoAlias is an error of the YAML library's without the name of an alias: it may be a password that begins with *.

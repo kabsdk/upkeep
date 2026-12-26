@@ -111,13 +111,13 @@ func TestStartsWithoutTheLease(t *testing.T) {
 		}
 		seq++
 		a := m.Requested(seq, m.boot, "harmless", "kabs")
-		if want := "harmless isn't started: the Upkeep server started it 10 times in the last hour"; !strings.Contains(a.Refused, want) || !strings.Contains(a.Refused, "Root on this machine can: sudo upkeep-agent run harmless") {
+		if want := "harmless is not started: the Upkeep server started it 10 times in the last hour"; !strings.Contains(a.Refused, want) || !strings.Contains(a.Refused, "Root on this machine can: sudo upkeep-agent run harmless") {
 			t.Errorf("refused with %q, want %q", a.Refused, want)
 		}
 		m.Wait()
 		for _, job := range []string{"other", "patch"} {
 			if started := m.asks(&seq, job, 1); started != 1 {
-				t.Errorf("%s isn't started after ten runs of another job", job)
+				t.Errorf("%s is not started after ten runs of another job", job)
 			}
 		}
 		// Root is never bound, and what root starts takes nothing from the server: a timer on the machine may run it every minute.
@@ -130,7 +130,7 @@ func TestStartsWithoutTheLease(t *testing.T) {
 		}
 		time.Sleep(time.Hour)
 		if started := m.asks(&seq, "harmless", 1); started != 1 {
-			t.Error("harmless isn't started an hour later")
+			t.Error("harmless is not started an hour later")
 		}
 	})
 }
@@ -178,7 +178,7 @@ func TestStartsAreKept(t *testing.T) {
 		m.up()
 		seq = 0 // the agent has forgotten the requests too
 		if started := m.asks(&seq, "reboot", 1); started != 1 {
-			t.Error("a machine without agent.json doesn't start anew")
+			t.Error("a machine without agent.json does not start anew")
 		}
 	})
 }
@@ -222,7 +222,7 @@ func TestStartsDoNotCountRefusals(t *testing.T) {
 	})
 }
 
-// While agent.json can't be written, the server gets no run: the request isn't refused for good, and what it leaves on the
+// While agent.json cannot be written, the server gets no run: the request is not refused for good, and what it leaves on the
 // disk is an empty run that never began. That was so before the count, which is in the same write.
 func TestStartsWhileTheAgentsFileCannotBeWritten(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -248,7 +248,7 @@ func TestStartsWhileTheAgentsFileCannotBeWritten(t *testing.T) {
 }
 
 // Ten an hour are ten, however many runs come in between that had nothing to do before the lease: those count too, so
-// there can't be a hundred of them to push the others out of sight. This is area 1's TestArea1TenAnHourAfterManyRuns.
+// there cannot be a hundred of them to push the others out of sight. This is area 1's TestArea1TenAnHourAfterManyRuns.
 func TestStartsAfterManyRunsWithNothingToDo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -283,7 +283,7 @@ func TestStartsAfterManyRunsWithNothingToDo(t *testing.T) {
 	})
 }
 
-// A time zone that can't be read refuses what it refused before the count: a job with a remote_limit, which needs the
+// A time zone that cannot be read refuses what it refused before the count: a job with a remote_limit, which needs the
 // machine's local time, and a job that needs the lease. No other job is refused for it.
 func TestStartsWhenTheZoneCannotBeRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -296,7 +296,7 @@ func TestStartsWhenTheZoneCannotBeRead(t *testing.T) {
 		defer func() { m.down() }()
 		for _, job := range []string{"patch", "limited", "at-night"} {
 			_, err := m.StartRemote(job, "the schedule nightly", here)
-			refuses(t, err, "the agent can't tell the machine's local time: ")
+			refuses(t, err, "the agent cannot tell the machine's local time: ")
 		}
 		if _, err := m.StartRemote("backup", "the schedule nightly", here); err != nil {
 			t.Errorf("a job without the lease and without a remote_limit: %v", err)
@@ -317,7 +317,7 @@ func TestStartsAfterTheClockWasSetBack(t *testing.T) {
 			t.Fatalf("%d started", started)
 		}
 		m.down()
-		// As if the clock had been a year ahead then: synctest's own clock can't be set back.
+		// As if the clock had been a year ahead then: synctest's own clock cannot be set back.
 		var a agentState
 		if err := durable.ReadJSON(m.agentFile(), &a); err != nil {
 			t.Fatal(err)
@@ -330,10 +330,10 @@ func TestStartsAfterTheClockWasSetBack(t *testing.T) {
 		}
 		m.up()
 		if started := m.asks(&seq, "backup", 1); started != 0 {
-			t.Error("starts that the clock puts in the future don't count, so each time the clock is set back, the server has ten more")
+			t.Error("starts that the clock puts in the future do not count, so each time the clock is set back, the server has ten more")
 		}
 		time.Sleep(30 * time.Minute)
-		m.down() // what it took them for is written down: a restart doesn't begin the hour again
+		m.down() // what it took them for is written down: a restart does not begin the hour again
 		m.up()
 		time.Sleep(30*time.Minute + time.Second)
 		if started := m.asks(&seq, "backup", 1); started != 1 {
@@ -343,7 +343,7 @@ func TestStartsAfterTheClockWasSetBack(t *testing.T) {
 }
 
 // If what the agent kept of a job's last run is gone, agent.json still says that there was one, and when it began. The agent
-// can't tell whether that run counts for min_interval, and takes it that it does: the server waits, and may start the job
+// cannot tell whether that run counts for min_interval, and takes it that it does: the server waits, and may start the job
 // when the interval is over, without anybody's help. This is area 2's TestArea2LastRunMissing.
 func TestLastRunGone(t *testing.T) {
 	for name, lose := range map[string]func(*machine, runner.RunID) error{
@@ -389,8 +389,8 @@ func TestLastRunGone(t *testing.T) {
 	}
 }
 
-// A run that said "not now" and is still there doesn't count, as before: a schedule can try again the same night. And an
-// agent.json of an older version, which doesn't say when the last run began, changes nothing.
+// A run that said "not now" and is still there does not count, as before: a schedule can try again the same night. And an
+// agent.json of an older version, which does not say when the last run began, changes nothing.
 func TestLastRunGoneNotThese(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -425,7 +425,7 @@ func TestLastRunGoneNotThese(t *testing.T) {
 }
 
 // If agent.json is gone, and so is the run.json of a run that has started a command, nobody knows how far that run came:
-// the agent is blocked, as for a run.json that it can't read, and doesn't take the folder for one that isn't a run's. This
+// the agent is blocked, as for a run.json that it cannot read, and does not take the folder for one that is not a run's. This
 // is area 2's TestArea2BothFilesGone.
 func TestBothFilesGone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -441,7 +441,7 @@ func TestBothFilesGone(t *testing.T) {
 		defer m.down()
 		m.Wait() // for its last command
 		_, err := m.Start("patch", "root", false, here)
-		refuses(t, err, "agent.json is gone, and this run can't be read: its run.json is gone, and it has started commands")
+		refuses(t, err, "agent.json is gone, and this run cannot be read: its run.json is gone, and it has started commands")
 		m.Wait()
 	})
 }

@@ -23,7 +23,7 @@ func Listen(path string, mode fs.FileMode, gid int) (*net.UnixListener, error) {
 	case err != nil:
 		return nil, err
 	case fi.Mode().Type() != fs.ModeSocket:
-		return nil, fmt.Errorf("%s is there already, and isn't a socket", path)
+		return nil, fmt.Errorf("%s is there already, and is not a socket", path)
 	default:
 		if err := os.Remove(path); err != nil {
 			return nil, err
@@ -57,7 +57,7 @@ func Peer(conn *net.UnixConn) (*syscall.Ucred, error) {
 }
 
 // Login is the user who logged in and has this process, also after sudo: the kernel keeps their user ID with it. It is "" without a
-// login, as for a service, and on a kernel that doesn't keep it. process is a process ID, or "self".
+// login, as for a service, and on a kernel that does not keep it. process is a process ID, or "self".
 func Login(process string) (string, error) {
 	id, err := os.ReadFile("/proc/" + process + "/loginuid")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -75,7 +75,7 @@ func named(login string) string {
 	if u, err := user.LookupId(login); err == nil && Shown(u.Username) {
 		return u.Username
 	}
-	return Number + login // such as somebody who isn't in /etc/passwd, which is all that a static program can read
+	return Number + login // such as somebody who is not in /etc/passwd, which is all that a static program can read
 }
 
 // Number is what a user ID without a name begins with.

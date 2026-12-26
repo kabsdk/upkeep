@@ -2,7 +2,7 @@
 // The made-up API of the UI demo (decision 64). The page beside this file is the Upkeep server's own, and everything it asks
 // with fetch is answered here, by machines, runs and schedules that exist nowhere else. The answers have the fields, words
 // and limits of internal/server, and a run says what an agent says (internal/jobs). What the page never asks, such as
-// each=0, isn't refused as the server refuses it, and neither is asking for more changes a minute than a person can. It draws
+// each=0, is not refused as the server refuses it, and neither is asking for more changes a minute than a person can. It draws
 // only its own controls, which break the machines.
 
 (() => {
@@ -142,7 +142,7 @@ for (const [hosts, kind, group, more] of [
       connected: false, went: 0, outbox: [], runs: [], facts: {}, // for the server: since when it is away, what it still has to hand in, and what it has said, the latest run last
       kernel: 10, installed: 10, pending: [], looked: 0, booted: 0, // its packages
       trouble: {}, // what is wrong with it, for its scripts to find
-      noted: {}, // the leases of the other members that it has said yes to and hasn't heard are over, by member
+      noted: {}, // the leases of the other members that it has said yes to and has not heard are over, by member
       ...more,
     });
   }
@@ -198,7 +198,7 @@ function yaml(a) {
   return lines.join("\n") + "\n";
 }
 
-// The versions that a config had before: until how many days ago, and what each had otherwise. Before SAYS days ago the agents were of a version that doesn't say with which one
+// The versions that a config had before: until how many days ago, and what each had otherwise. Before SAYS days ago the agents were of a version that does not say with which one
 // a run begins.
 const SAYS = 50, WERE = { backup01: [[4, "timeout: 2m\n        retry: {every: 30s, for: 1h}", "timeout: 1m\n        retry: {every: 30s, for: 1h}"], [10, "for: 1h", "for: 2h"]] };
 const configAt = (a, t) => (t < START - SAYS * DAY ? undefined : (WERE[a.name.split(".")[0]] || []).reduce((f, [days, is, was]) => (t < START - days * DAY ? f.replace(is, was) : f), yaml(a)));
@@ -315,9 +315,9 @@ const PODS = {
 const CEPH = "Ceph cluster 5d3c0e8a-41c7-11ef-9b6e-525400c3a1f2";
 const others = (a) => [...AGENTS.values()].filter((o) => o.group === a.group && o !== a);
 const well = (a) => !a.down && !a.cut && !a.away && !a.blocked.length; // away: its owner's steps took it out of service
-const reach = (m, there) => (m.a.cut || there?.cut ? "No route to host" : there && !well(there) ? "Connection refused" : ""); // why one machine can't connect to another
+const reach = (m, there) => (m.a.cut || there?.cut ? "No route to host" : there && !well(there) ? "Connection refused" : ""); // why one machine cannot connect to another
 
-// A script gets its machine as m, with m.out to print lines, m.fact to report a fact and m.no to print why it doesn't pass, and
+// A script gets its machine as m, with m.out to print lines, m.fact to report a fact and m.no to print why it does not pass, and
 // then its arguments. It gives its exit code, or nothing for 0.
 const SCRIPTS = {
   *"unit-active"(m, unit) {
@@ -542,7 +542,7 @@ function ask(a, job, by) {
   }
   const leased = needs(a, job), began = startedOn(a, job), again = tooMany(a, job);
   if (again) {
-    return { refused: `${job} isn't started: the Upkeep server started ${leased ? `${began.length} runs of the jobs that need the lease` : `it ${began.length} times`} in the last hour, and the agent takes no more than ${MOST} an hour from it, `
+    return { refused: `${job} is not started: the Upkeep server started ${leased ? `${began.length} runs of the jobs that need the lease` : `it ${began.length} times`} in the last hour, and the agent takes no more than ${MOST} an hour from it, `
       + `so not before ${stamp(again)} by this machine's clock. No setting changes that. If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep-agent run ${job}` };
   }
   return { run: starting(a, job, "the Upkeep server, for " + by) };
@@ -626,39 +626,39 @@ function* carryOut(a, r, unblocks) {
     return { code, line: `${line}: exit code ${code}${{ 11: " (nothing to do)", 12: " (not now)" }[code] || ""}` };
   }
 
-  // The other members, and the service as its clients see it: why one of them isn't well, or "".
+  // The other members, and the service as its clients see it: why one of them is not well, or "".
   function* checks(both) {
     for (const [what, argv] of [...others(a).flatMap((o) => peer.map((c) => [`the peer check of ${o.name}`, c.map((x) => x.replace("{peer}", o.name))])),
       ...(both ? shared.map((c) => ["the shared check", c]) : [])]) {
       const c = yield* command(argv, what);
-      if (c.code) return `${what} didn't pass: ${c.line}`;
+      if (c.code) return `${what} did not pass: ${c.line}`;
     }
     return "";
   }
 
   // The lease. What the members say to each other goes through the Upkeep server.
   const mute = () => others(a).filter((o) => !talks(a, o)).map((o) => o.name), EVERY = ". Nobody gets the lease until every member answers";
-  // What the other members answer: why one of them says no, and what those say that haven't heard that a third one's lease is over.
+  // What the other members answer: why one of them says no, and what those say that have not heard that a third one's lease is over.
   function answers() {
     const no = [], third = [], place = (o) => g.members.indexOf(o.name);
     for (const o of others(a).filter((x) => talks(a, x))) {
       const has = o.lease, [of] = Object.values(o.noted).filter((l) => l.agent !== a.name);
-      if (o.edited !== a.edited) no.push(`the group block in the config of ${o.name}, or the key of a member in its list of machines, isn't the same as here. \`upkeep-agent check-config\` shows one hash of both, to compare; an agent uses new ones once it has been restarted`);
+      if (o.edited !== a.edited) no.push(`the group block in the config of ${o.name}, or the key of a member in its list of machines, is not the same as here. \`upkeep-agent check-config\` shows one hash of both, to compare; an agent uses new ones once it has been restarted`);
       else if (has?.held) no.push(`${o.name} has it since ${stamp(has.since)}, for ${title(has.run)}, asked for by ${has.by}`);
       else if (has && place(o) < place(a)) no.push(`${o.name} asks for it too, for ${title(has.run)}, and comes first in the group's members`);
-      else if (!has && of) third.push(`${o.name} hasn't heard whether the lease that ${of.agent} got for ${title(of.run)} is over`);
+      else if (!has && of) third.push(`${o.name} has not heard whether the lease that ${of.agent} got for ${title(of.run)} is over`);
     }
     return { no: no[0], third };
   }
   // What it waits for, and what to do about that.
   function waits(names, third) {
     const noted = names.map((n) => a.noted[n]).filter(Boolean);
-    return [names.length && `${names.join(" and ")} didn't answer`, ...noted.map((l) => `this machine noted that ${l.agent} has the lease since ${stamp(l.since)}, for ${title(l.run)}, asked for by ${l.by}, and hasn't heard that it is over`), ...third].filter(Boolean).join("; ")
+    return [names.length && `${names.join(" and ")} did not answer`, ...noted.map((l) => `this machine noted that ${l.agent} has the lease since ${stamp(l.since)}, for ${title(l.run)}, asked for by ${l.by}, and has not heard that it is over`), ...third].filter(Boolean).join("; ")
       + (noted.length ? `${EVERY}. One that has the lease may be down in the middle of its run: bring it back, and see with upkeep-agent status on it whether its run goes on or it is blocked. Only if it will never come back, `
         + `run on this machine and on every other member that is left: ${noted.map((l) => "sudo upkeep-agent lease forget " + l.agent).join(", and ")}, and then take it out of the group's members`
         : names.length ? `${EVERY}: see whether each is up and its agent runs, and take one that is gone for good out of the group's members. One that is up may have an old key of this machine, or this machine an old one of its: sudo upkeep-agent lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep-agent key on each prints its line for the other` : "");
   }
-  // Why the run doesn't get the lease, or "".
+  // Why the run does not get the lease, or "".
   function* lease() {
     say("it asks the other members of the group for the lease");
     const mine = { agent: a.name, run: r.run, by: r.by, since: now(), held: false };
@@ -678,7 +678,7 @@ function* carryOut(a, r, unblocks) {
     hands(a, () => { r.leaseTaken = taken; });
     say("every other member says yes to the lease");
     const why = yield* checks(true);
-    return why && `isn't started, because ${why}`;
+    return why && `is not started, because ${why}`;
   }
   function over() {
     const had = a.lease;
@@ -725,7 +725,7 @@ function* carryOut(a, r, unblocks) {
     say(`step ${step.name}: the machine was back after ${took(away)}`, { step: step.name });
     if (!g) return;
     say(`it asks the other members of the group for the lease again, because the machine has booted or its group has changed. ${long
-      ? `It was away for long, or its clock is behind, so if one doesn't answer within ${took(BOOT_TIMEOUT)}, the agent is blocked` : "If one doesn't answer within 1m, the run goes on"}`);
+      ? `It was away for long, or its clock is behind, so if one does not answer within ${took(BOOT_TIMEOUT)}, the agent is blocked` : "If one does not answer within 1m, the run goes on"}`);
     yield between(0.3, 1.5);
     for (let waited = 0; mute().length && waited < (long ? BOOT_TIMEOUT / 1000 : 60); waited++) yield 1;
     const names = mute();
@@ -735,7 +735,7 @@ function* carryOut(a, r, unblocks) {
     }
     unsure = true;
     warned = step.name;
-    say(`step ${step.name}: warning: nobody knows whether the machine still has the lease: ${names.join(" and ")} didn't answer`, { step: step.name, bad: true });
+    say(`step ${step.name}: warning: nobody knows whether the machine still has the lease: ${names.join(" and ")} did not answer`, { step: step.name, bad: true });
   }
 
   // A step with its tries: how the run ends because of it, and why, or nothing if it passed. phase is what it is for, once the run ends early.
@@ -774,7 +774,7 @@ function* carryOut(a, r, unblocks) {
     }
   }
 
-  let end = null; // {as, why}, once the run doesn't end well
+  let end = null; // {as, why}, once the run does not end well
   try {
     if (unblocks) end = yield* carry(step, "closing check");
     else for (step of steps) {
@@ -940,7 +940,7 @@ function long(text) {
   return parts.length && parts.map(([p]) => p).join("") === rest ? parts.reduce((n, [, x, unit]) => n + x * UNITS[unit], 0) * (sign === "-" ? -1 : 1) : NaN;
 }
 // The server's own zone. make ui-test gives another one in the page's address, as ?zone=NAME, since the page is wider when it
-// isn't the browser's. The schedules stay in UTC: only the times go by it that a person gives, and that a text has.
+// is not the browser's. The schedules stay in UTC: only the times go by it that a person gives, and that a text has.
 let zone = new URLSearchParams(globalThis.location?.search).get("zone") || "UTC";
 try { new Intl.DateTimeFormat("en", { timeZone: zone }); } catch { zone = "UTC"; }
 const clockOf = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }), when = (t) => clockOf.format(t);
@@ -952,7 +952,7 @@ function clockTime(text) { // the clocks may change on that day, and then it may
 // The time that a person means by a text such as 2026-12-30 08:00 (ahead in internal/server/scheduler.go).
 function meant(field, text) {
   const t = /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(text) ? asUTC(text) : NaN;
-  if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 16).replace("T", " ") !== text) throw no(400, `${field}: ${cut(text)} isn't a time such as ${when(now() + DAY)}, by the server's clock, ${zone}`);
+  if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 16).replace("T", " ") !== text) throw no(400, `${field}: ${cut(text)} is not a time such as ${when(now() + DAY)}, by the server's clock, ${zone}`);
   const time = clockTime(text);
   if (time < 0) throw no(400, `${field}: the server's clock has no ${text}, as it goes forward then`);
   if (time <= now()) throw no(400, `${field}: ${text} has passed, by the server's clock, ${zone}`);
@@ -965,13 +965,13 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/, NAME = /^[a-z][a-z0-9-]{0,62}$/, quote
 function wrongWith(sc) {
   const wrong = [], { targets = [], days = [], at, window, at_once = 0, wait } = sc, [from, to] = (window || "").split("-");
   if (targets.length > 500 || days.length > 7) return [`it has ${targets.length} targets and ${days.length} days, and may have at most 500 and 7`];
-  if (!NAME.test(sc.name)) wrong.push(`name ${quoted(sc.name || "")} isn't one: a lower-case letter, then up to 62 lower-case letters, digits and hyphens`);
-  if (!NAME.test(sc.job)) wrong.push(`job ${quoted(sc.job || "")} isn't a job's name, such as patch`);
+  if (!NAME.test(sc.name)) wrong.push(`name ${quoted(sc.name || "")} is not one: a lower-case letter, then up to 62 lower-case letters, digits and hyphens`);
+  if (!NAME.test(sc.job)) wrong.push(`job ${quoted(sc.job || "")} is not a job's name, such as patch`);
   if (!targets.length) wrong.push("targets has to list from 1 to 500 agents and groups");
   for (const [i, t] of targets.entries()) {
     if (targets.indexOf(t) < i) wrong.push(`targets has ${cut(t)} twice`);
     if (t.startsWith("group:") && !called(t.slice(6))) wrong.push(`targets has group ${cut(t.slice(6))}, and ${nobody(cut(t.slice(6)))}`);
-    if (!t.startsWith("group:") && !AGENTS.has(t)) wrong.push(`targets has ${cut(t)}, which isn't in the Upkeep server's list of machines; a group is group:NAME`);
+    if (!t.startsWith("group:") && !AGENTS.has(t)) wrong.push(`targets has ${cut(t)}, which is not in the Upkeep server's list of machines; a group is group:NAME`);
   }
   for (const [i, d] of days.entries()) if (!DAYS.includes(d) || days.indexOf(d) < i) wrong.push(`days has ${quoted(d)}: each day once, as mon, tue, wed, thu, fri, sat or sun`);
   if (!at === !window) wrong.push("it needs either at, an exact time such as 02:00, or window, such as 01:00-05:00");
@@ -1000,7 +1000,7 @@ function left(failed, was, sc) {
   if (!sc.stop_on_failure) return { why: "it is set to continue if an agent fails" };
   if (sc.job !== was.job) return { why: `its job is ${sc.job} now` };
   const still = failed.filter((f) => agentsOf(sc).some((a) => a.name === f.agent));
-  return still.length ? { still } : { why: "the agents that failed aren't in it any more" };
+  return still.length ? { still } : { why: "the agents that failed are not in it any more" };
 }
 
 // The freezes of a change, without those that are over, which it says, and what is wrong with them (checkFreezes in internal/server/freeze.go).
@@ -1034,10 +1034,10 @@ function kept(old, freezes) {
 
 // save replaces the schedules and the freezes, for whoever by names, and says what changed, or what is wrong with them.
 const otherTimes = (was, sc) => was.at !== sc.at || was.window !== sc.window || daysOf(was) !== daysOf(sc);
-// What a change does, also to a start that somebody had a schedule skip and that it doesn't have any more, and to a run that they asked for: of a job that is another one now, or on a day that is frozen then.
+// What a change does, also to a start that somebody had a schedule skip and that it does not have any more, and to a run that they asked for: of a job that is another one now, or on a day that is frozen then.
 const changed = (old, list, freezes) => { const what = changedNow(old, list, freezes); return what.length ? [...what, ...overIn(doc.freezes)] : what; };
 const changedNow = (old, list, freezes) => [...changes(old, list), ...freezeChanges(doc.freezes.filter((f) => f.to >= dayOf(now())), freezes), ...old.flatMap((was) => {
-  const sc = list.find((s) => s.name === was.name), st = stateOf(was.name), { skipped: x, once: o } = st, run = o && `doesn't make the run on ${when(o.start)}, which ${o.by} had asked for`;
+  const sc = list.find((s) => s.name === was.name), st = stateOf(was.name), { skipped: x, once: o } = st, run = o && `does not make the run on ${when(o.start)}, which ${o.by} had asked for`;
   if (!sc) return o ? [`removed ${was.name}: ${run}`] : [];
   return [...(o && sc.job !== was.job ? [`changed ${sc.name}: ${run}, as its job is another one now`] : []), ...(otherTimes(was, sc) && unskips(st, sc) ? [`changed ${sc.name}: skips no start any more, as it has none on ${when(x.start)} now, which ${x.by} had it skip`] : []),
     ...(o && sc.job === was.job && !stopsOnce(st) && stopsOnce(st, freezes) ? [`changed ${sc.name}: ${run}, because of the freeze`] : []),
@@ -1112,8 +1112,8 @@ function trial(given, ofFreezes, name) {
   const { usually, at_most, last } = takes(sc);
   return { what, schedule: sc, next, unblocks: (was && blocked && left(blocked.failed, was, sc).why) || undefined, usually: usually || undefined, at_most: at_most || undefined, warnings: [...f.over, ...all.filter((w) => w.of === name).map((w) => w.text),
     ...agentsOf(sc).filter(held).map((a) => `${a.name} is ${held(a)}, and is skipped until ${!a.quarantined && a.paused.until ? when(a.paused.until) : "somebody ends that"}`),
-    ...(unskips(st, sc) ? [`${skipped.by} had it skip the start on ${when(skipped.start)}, which it doesn't have any more, so it skips none`] : []),
-    ...(was && st.once && was.job !== sc.job ? [`${st.once.by} asked for a run on ${when(st.once.start)}, of the job as it was: that isn't made then`] : was && st.once && was.targets.join() !== sc.targets.join() ? [`${st.once.by} asked for a run on ${when(st.once.start)}: that runs on these agents then too`] : []),
+    ...(unskips(st, sc) ? [`${skipped.by} had it skip the start on ${when(skipped.start)}, which it does not have any more, so it skips none`] : []),
+    ...(was && st.once && was.job !== sc.job ? [`${st.once.by} asked for a run on ${when(st.once.start)}, of the job as it was: that is not made then`] : was && st.once && was.targets.join() !== sc.targets.join() ? [`${st.once.by} asked for a run on ${when(st.once.start)}: that runs on these agents then too`] : []),
     ...(sc.window && last >= open(sc) ? ["going by past runs, it can last longer than the window, and the last agents may not get their turn"] : [])] };
 }
 const held = (a) => (a.quarantined ? "quarantined, by " + a.quarantined.by : a.paused ? "paused, by " + a.paused.by : "");
@@ -1131,7 +1131,7 @@ function nextStart(sc, after) {
 const covers = (p, t) => !!p && (!p.until || t < p.until), skips = (st, t) => st.skipped?.start === t;
 const unskips = (st, sc) => st.skipped?.start > now() && nextStart(sc, st.skipped.start - 1) !== st.skipped.start;
 const stopsOnce = ({ once, since, blocked }, freezes) => (!once ? undefined : since.paused ? "paused" : since.failed && blocked ? "blocked" : !since.frozen && freezeAt(once.start, freezes) ? "frozen" : undefined);
-// The first start from then on that is in no freeze and isn't skipped, and the next one that it makes as things are now.
+// The first start from then on that is in no freeze and is not skipped, and the next one that it makes as things are now.
 const past = (sc, t) => { let f; while (freezeAt(t) || skips(stateOf(sc.name), t)) { f ||= freezeAt(t); t = nextStart(sc, t); } return [t, f]; }; // the start, and the first freeze that it goes past
 const firstPast = (sc, from) => past(sc, nextStart(sc, from - 1)), will = (sc) => willPast(sc)[0];
 const willPast = (sc) => { const { paused: p, next } = stateOf(sc.name), [t, f] = p?.until && covers(p, next) ? firstPast(sc, p.until) : past(sc, next); return [t, freezeAt(now()) || f]; };
@@ -1169,7 +1169,7 @@ function due() {
       else if (!off) begin(sc, start);
       else {
         st.missed = { start, why: off };
-        if (!st.blocked) didnt(sc, start, `didn't start: ${off}`);
+        if (!st.blocked) didnt(sc, start, `did not start: ${off}`);
       }
     }
     ends(st, "had paused the schedule until now", { schedule: sc.name });
@@ -1180,7 +1180,7 @@ function due() {
     if (!off) begin(sc, undefined, once.by, once.reason, once.at);
     else {
       st.missed = { start: once.start, why: off, by: once.by };
-      didnt(sc, once.start, `didn't make the run that ${once.by} had asked for: ${off}`);
+      didnt(sc, once.start, `did not make the run that ${once.by} had asked for: ${off}`);
     }
   }
   if (freezeAt(now())) for (const g of Object.values(GOING)) drive(g);
@@ -1231,7 +1231,7 @@ function drive(g) {
   if (!active.size && !run.agents.some((x) => x.state === "waiting")) finish(g);
   happened();
 }
-const GONE = "it isn't connected to the Upkeep server";
+const GONE = "it is not connected to the Upkeep server";
 
 // An agent that is away for longer than its boot_timeout during its turn is lost for the schedule.
 function misses(a) {
@@ -1240,7 +1240,7 @@ function misses(a) {
     if (a.connected || a.went !== went || server.away) return;
     for (const g of Object.values(GOING)) {
       const turn = [...g.active.keys()].find((x) => x.agent === a.name && x.state === "running");
-      if (turn) ends(g, turn, "lost", `it hasn't been connected to the Upkeep server since ${new Date(went).toISOString().slice(11, 19)}, longer than its boot_timeout of ${goes(BOOT_TIMEOUT)}, while it ran ${turn.run}: ` +
+      if (turn) ends(g, turn, "lost", `it has not been connected to the Upkeep server since ${new Date(went).toISOString().slice(11, 19)}, longer than its boot_timeout of ${goes(BOOT_TIMEOUT)}, while it ran ${turn.run}: ` +
         "it may not be back from its reboot, or it may be cut off. Its run goes on on the machine, and when it succeeds there, the schedule goes on");
     }
   });
@@ -1460,9 +1460,9 @@ function turnNow(a, job) {
   if (!needed || !a.group) return is("runs");
   if (differ(a.group)) return is("no lease", "differs", `no lease: the members of group ${a.group} have different configs`);
   const o = others(a).find((x) => x.quarantined || !x.connected || x.lease?.held);
-  return o ? is("no lease", "member", `no lease while ${o.name} ${o.quarantined ? "is quarantined" : !o.connected ? "isn't connected" : o.blocked.length ? "is blocked" : "has it for " + title(o.lease.run)}`) : is("runs");
+  return o ? is("no lease", "member", `no lease while ${o.name} ${o.quarantined ? "is quarantined" : !o.connected ? "is not connected" : o.blocked.length ? "is blocked" : "has it for " + title(o.lease.run)}`) : is("runs");
 }
-// Which of the schedule's days or its window now isn't in.
+// Which of the schedule's days or its window now is not in.
 function outside(sc) {
   const day = (t) => !sc.days || sc.days.includes(DAYS[new Date(t).getUTCDay()]);
   if (!sc.window) return day(now()) ? undefined : "days";
@@ -1511,7 +1511,7 @@ function agentInfo(a) {
     key: a.key && { hash: a.key.hash, since: a.key.since, out: a.key.out, before: !!a.quarantined && a.key === a.before || undefined, newer: newerOf(a) }, no_key: a.keyless || undefined, refused: a.keyless && !a.down && !a.cut && !a.quarantined && !server.away ? { name: a.name, from: "192.0.2.22", why: NO_KEY, at: now() - ((now() - a.went) % 30_000), times: Math.min(120, 1 + Math.floor((now() - a.went) / 30_000)) } : undefined,
   };
 }
-// What the members of a group say of it, if they don't agree. One that is quarantined counts for nothing.
+// What the members of a group say of it, if they do not agree. One that is quarantined counts for nothing.
 function differ(name) {
   const of = GROUPS[name]?.members.map((m) => AGENTS.get(m)).filter((a) => !a.quarantined) || [];
   return of.some((a) => a.edited !== of[0].edited) ? of.map((a) => { const { members, peer, shared } = groupOf(a); return { agent: a.name, group: name, members, peer_check: argvs(peer), shared_check: argvs(shared) }; }) : undefined;
@@ -1577,7 +1577,7 @@ function find(q) {
 
 function known(name) {
   const a = AGENTS.get(name);
-  if (!a) throw no(404, `${name} isn't in the Upkeep server's list of machines`);
+  if (!a) throw no(404, `${name} is not in the Upkeep server's list of machines`);
   return a;
 }
 function knownRun(name, run) {
@@ -1587,7 +1587,7 @@ function knownRun(name, run) {
 }
 const RUN = /^[a-z][a-z0-9-]{0,62}-[1-9]\d{0,18}(\.[1-9]\d{0,8})?$/;
 function schedRuns(name) {
-  if (!NAME.test(name)) throw no(404, `${name} isn't a schedule's name`);
+  if (!NAME.test(name)) throw no(404, `${name} is not a schedule's name`);
   if (!SCHED_RUNS[name] && !doc.schedules.some((sc) => sc.name === name)) throw no(404, `there is no schedule ${name}, and it has no runs`);
   return SCHED_RUNS[name] || [];
 }
@@ -1602,12 +1602,12 @@ const YOU = "visitor", person = { role: "operator" }, ROLES = { viewer: 0, opera
 
 function jobIn(q) {
   const job = q.get("job");
-  if (job && !NAME.test(job)) throw no(400, `${quoted(job)} isn't a job's name`);
+  if (job && !NAME.test(job)) throw no(400, `${quoted(job)} is not a job's name`);
   return job;
 }
 
 // A new machine whose line nobody has given the server yet. It tries every 30 seconds.
-const aboutList = () => ({ refused: server.away ? undefined : [{ name: "chat03" + DOMAIN, from: "192.0.2.43", why: "it isn't in the list of machines", at: now() - ((now() - server.started) % 30e3), times: 120 }] });
+const aboutList = () => ({ refused: server.away ? undefined : [{ name: "chat03" + DOMAIN, from: "192.0.2.43", why: "it is not in the list of machines", at: now() - ((now() - server.started) % 30e3), times: 120 }] });
 
 // What the server answers to each GET: q is the query, and then what is in the path.
 const ANSWERS = {
@@ -1638,14 +1638,14 @@ const ANSWERS = {
   "/agents/{agent}/config": (q, name) => config(known(name)),
   "/agents/{agent}/facts": (q, name) => ({ facts: Object.values(known(name).facts).flatMap(Object.values).sort((a, b) => (a.job + " " + a.key < b.job + " " + b.key ? -1 : 1)).map((f) => ({ ...f, old: oldFact(known(name), f) })) }),
   "/agents/{agent}/jobs/{job}/facts/{key}": (q, name, job, key) => {
-    if (!/^[a-z][a-z0-9-]{0,62}$/.test(job) || !/^[a-z][a-z0-9_.]{0,63}$/.test(key)) throw no(400, `"${job}" isn't a job's name, or "${key}" isn't a fact's`);
+    if (!/^[a-z][a-z0-9-]{0,62}$/.test(job) || !/^[a-z][a-z0-9_.]{0,63}$/.test(key)) throw no(400, `"${job}" is not a job's name, or "${key}" is not a fact's`);
     const L = known(name).runs.filter((r) => r.job === job && r.facts[key]).sort((x, y) => orderOf(runPlace(x, x.started), runPlace(y, y.started))), value = (r) => (r.facts[key].after || r.facts[key].before).value;
     const { list, more } = part(L.map((r, i) => [runPlace(r, r.started), { run: r.run, started: r.started, ...r.facts[key], changed: (L[i + 1] && value(r) !== value(L[i + 1])) || undefined }]), q, 200);
     return { values: list, more };
   },
   "/agents/{agent}/runs": (q, name) => {
     const n = {}, job = jobIn(q), each = Number(q.get("each")), runs = known(name).runs.filter((r) => !job || r.job === job);
-    for (const x of ["before", "result", "number"]) if (each && q.has(x)) throw no(400, "each gives the latest runs of each job, so it doesn't go with " + x);
+    for (const x of ["before", "result", "number"]) if (each && q.has(x)) throw no(400, "each gives the latest runs of each job, so it does not go with " + x);
     return each ? { runs: latest(runs).filter((r) => (n[r.job] = (n[r.job] || 0) + 1) <= each).map(full) } : runsIn(runs, q, 200, Infinity, full);
   },
   "/agents/{agent}/runs/{run}": (q, name, run) => {
@@ -1683,14 +1683,14 @@ const ANSWERS = {
 };
 // What the server does for each change: who may, at least, and what it answers, with the body, and then what is in the path.
 const conflict = (text) => no(409, text);
-const unreached = (a) => no(503, a.quarantined ? `${a.name} is quarantined, by ${a.quarantined.by} on ${when(a.quarantined.at)}: ${a.quarantined.reason}. The server refuses it until an admin ends that` : `${a.name} isn't connected to the Upkeep server`);
+const unreached = (a) => no(503, a.quarantined ? `${a.name} is quarantined, by ${a.quarantined.by} on ${when(a.quarantined.at)}: ${a.quarantined.reason}. The server refuses it until an admin ends that` : `${a.name} is not connected to the Upkeep server`);
 function reasonOf(body) {
   const why = (body.reason || "").replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
   if (!why || new TextEncoder().encode(why).length > 1024) throw no(400, "every action needs a reason, for the audit log, of at most 1024 bytes");
   const all = [...why], i = all.findIndex((c) => !/[\t\u200c\u200d\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}]/u.test(c)), after = JSON.stringify(all.slice(Math.max(0, i - 20), i).join("")); // Shown in internal/text
   if (i >= 0) {
     throw no(400, "a reason is one line of text, and this one has " + (/[\n\r]/.test(all[i]) ? "a line break after " + after
-      : `a character that can't be shown, U+${all[i].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}, after ${after}; leave it out`));
+      : `a character that cannot be shown, U+${all[i].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}, after ${after}; leave it out`));
   }
   return why;
 }
@@ -1700,9 +1700,9 @@ function schedule(name) {
   return sc;
 }
 const already = (word, x) => conflict(`${x.by} ${word} it already, on ${when(x.at)}${untilT(x.until)}: ${x.reason}${word === "paused" ? "; resume it first to change that" : ""}`);
-// A time that is there and empty isn't one that was left out.
+// A time that is there and empty is not one that was left out.
 const timeOf = (body, field, like) => {
-  if (field in body && !body[field]) throw no(400, `the body isn't {"reason": "...", "${field}": "${like}"}, where ${field} may be left out: a time in it is empty: leave it out if you mean none`);
+  if (field in body && !body[field]) throw no(400, `the body is not {"reason": "...", "${field}": "${like}"}, where ${field} may be left out: a time in it is empty: leave it out if you mean none`);
   return body[field] ? meant(field, body[field]) : undefined;
 };
 const untilOf = (body) => timeOf(body, "until", "2026-12-30 08:00");
@@ -1710,7 +1710,7 @@ const untilOf = (body) => timeOf(body, "until", "2026-12-30 08:00");
 const hold = (word, begin, text) => (body, name) => {
   const a = known(name), reason = reasonOf(body), until = begin && word === "paused" ? untilOf(body) : undefined;
   if (begin && a[word]) throw already(word, a[word]);
-  if (!begin && !a[word]) throw conflict(`it isn't ${word}`);
+  if (!begin && !a[word]) throw conflict(`it is not ${word}`);
   a[word] = begin ? { at: now(), by: YOU, reason, until } : undefined;
   note({ kind: "person", text: text + untilT(until), by: YOU, reason, agent: name });
   wait();
@@ -1724,12 +1724,12 @@ const hold = (word, begin, text) => (body, name) => {
 // endQuarantine lets in the key that the list has now, and none that the agent had before, unless the person says that nobody else can have it.
 const endQuarantine = (body, name) => {
   const a = known(name), reason = reasonOf(body), k = a.key, since = k && `${brief(k)}, since ${when(k.since)}`;
-  if (!a.quarantined) throw conflict("it isn't quarantined");
+  if (!a.quarantined) throw conflict("it is not quarantined");
   if (body.key && body.key !== (k?.hash || "none")) throw conflict(`the list of machines has ${!k ? "no key for it any more" : (body.key === "none" ? "a key for it now: " : "another key for it now than the one that you were shown: ") + since}. Look again`);
   const newer = newerOf(a);
   if (newer && !(body.same_key && k === a.before)) throw conflict(`the list of machines has an old key for ${name} again, ${since}. Until ${when(newer.until)} it had ${brief({ hash: newer.key })}: put that line back, which sudo upkeep-agent key prints on that machine, and see what wrote the old one`);
   if (k?.out && k !== a.before) throw conflict(`the list of machines has an old key for ${name}, ${since}. It stays out. If the machine is gone for good, take its line out. Else the machine needs another key, and its new line has to be in the list. The guide has the steps, under "Somebody has broken into a machine"`);
-  if (body.same_key && !k?.out) throw conflict(`the list of machines ${k ? "has another key for it than before the quarantine: " + since : "has no key for it"}. So it can't be ended with the same key`);
+  if (body.same_key && !k?.out) throw conflict(`the list of machines ${k ? "has another key for it than before the quarantine: " + since : "has no key for it"}. So it cannot be ended with the same key`);
   if (k?.out && !body.same_key) throw conflict(`the list of machines still has the key that ${name} had before the quarantine: ${since}. Whoever may have taken it would be let in again. The machine needs another key first, and its new line has to be in the list. The guide has the steps, under "Somebody has broken into a machine"`);
   a.quarantined = a.before = undefined;
   if (k) k.out = undefined;
@@ -1750,7 +1750,7 @@ const withStart = (what) => (body, name) => {
 const DOES = {
   "POST /agents/{agent}/jobs/{job}/run": ["operator", (body, name, job) => {
     const a = known(name), reason = reasonOf(body);
-    if (!NAME.test(job)) throw no(404, `${job} isn't a job's name, such as patch`);
+    if (!NAME.test(job)) throw no(404, `${job} is not a job's name, such as patch`);
     if (!a.connected) throw unreached(a);
     const got = runNow(a.host, job, YOU, reason);
     if (got.refused) throw conflict(got.refused);
@@ -1758,7 +1758,7 @@ const DOES = {
   }],
   "POST /agents/{agent}/runs/{run}/abort": ["operator", (body, name, run) => {
     const a = known(name);
-    if (!RUN.test(run)) throw no(404, `${run} isn't a run's name, such as patch-15`);
+    if (!RUN.test(run)) throw no(404, `${run} is not a run's name, such as patch-15`);
     const reason = reasonOf(body);
     if (!a.connected) throw unreached(a);
     note({ kind: "person", text: "asked to abort a run", by: YOU, reason, agent: name, run });
@@ -1777,7 +1777,7 @@ const DOES = {
   }],
   "POST /schedules/{name}/resume": ["operator", (body, name) => {
     const reason = reasonOf(body), st = stateOf(schedule(name).name);
-    if (!st.paused) throw conflict(st.blocked ? `it isn't paused; it is blocked by the failure on ${failedOn(st)}, which resume --anyway ends` : "it isn't paused");
+    if (!st.paused) throw conflict(st.blocked ? `it is not paused; it is blocked by the failure on ${failedOn(st)}, which resume --anyway ends` : "it is not paused");
     st.paused = undefined;
     if (st.once) st.since.paused = false;
     note({ kind: "person", text: "resumed the schedule", by: YOU, reason, schedule: name });
@@ -1785,7 +1785,7 @@ const DOES = {
   }],
   "POST /schedules/{name}/resume-anyway": ["operator", (body, name) => {
     const reason = reasonOf(body), st = stateOf(schedule(name).name);
-    if (!st.blocked) throw conflict(st.paused ? "it isn't blocked; it is paused, which resume without --anyway ends" : "it isn't blocked");
+    if (!st.blocked) throw conflict(st.paused ? "it is not blocked; it is paused, which resume without --anyway ends" : "it is not blocked");
     resumeAnyway(name, YOU, reason);
     return { blocked: false };
   }],
@@ -1819,7 +1819,7 @@ const DOES = {
   })],
   "POST /schedules/{name}/skip/undo": ["operator", withStart((sc, st, start) => {
     if (start <= now()) throw conflict(when(start) + " has passed");
-    if (st.skipped?.start !== start) throw conflict("it doesn't skip its start on " + when(start));
+    if (st.skipped?.start !== start) throw conflict("it does not skip its start on " + when(start));
     st.skipped = undefined;
     return "undid the skip of the schedule's start on " + when(start);
   })],
@@ -1834,7 +1834,7 @@ const DOES = {
   }],
   "POST /schedules/{name}/runs/{n}/stop-waiting": ["operator", (body, name, n) => {
     const reason = reasonOf(body), g = going(name, n), of = [...g.active.keys()], names = of.map((t) => t.agent).sort().join(", ");
-    if (!g.run.stopped) throw conflict(`${srunT(name, n)} isn't stopped, so more of its agents may still start; stop it first`);
+    if (!g.run.stopped) throw conflict(`${srunT(name, n)} is not stopped, so more of its agents may still start; stop it first`);
     note({ kind: "person", text: `stopped waiting for ${names || "its agents"}`, by: YOU, reason, schedule: name, n: g.run.n });
     for (const turn of of) ends(g, turn, "lost", `${YOU} stopped waiting for it: its run goes on on the machine, and when it succeeds there, the schedule goes on`);
     return [202, { stopped: `the server no longer waits for ${names || "the agents that it asks"}: each is lost, which counts as a failure, and its run goes on on the machine` }];
@@ -1845,11 +1845,11 @@ const DOES = {
     const reason = reasonOf(body);
     if (body.revision !== doc.revision) throw Object.assign(conflict(`the schedules are at revision ${doc.revision}, and the change was made from ${body.revision}; read them again`), { more: { revision: doc.revision } });
     const { what, problems, over } = save(YOU, reason, body.schedules, body.freezes ?? null);
-    if (problems.length) throw Object.assign(no(400, "the schedules weren't changed: " + problems.join("; ")), { more: { problems } });
+    if (problems.length) throw Object.assign(no(400, "the schedules were not changed: " + problems.join("; ")), { more: { problems } });
     return { revision: doc.revision, what, warnings: [...over, ...warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`)] };
   }],
   "POST /schedules/check": ["viewer", (body) => {
-    if (!Array.isArray(body.schedules)) throw no(400, `the body isn't {"schedules": [...], "freezes": [...], "name": "..."} of at most ${1 << 20} bytes: it has no schedules, all of them: [] for none`);
+    if (!Array.isArray(body.schedules)) throw no(400, `the body is not {"schedules": [...], "freezes": [...], "name": "..."} of at most ${1 << 20} bytes: it has no schedules, all of them: [] for none`);
     return trial(body.schedules, body.freezes ?? null, body.name);
   }],
   "POST /sign-in/code": ["viewer", () => { throw no(501, "the demo has no sign-in, so there is no code for upkeepctl"); }],
@@ -1857,17 +1857,17 @@ const DOES = {
 function going(name, n) {
   const g = GOING[name];
   if (!g) schedule(name);
-  if (!g || g.run.n !== Number(n)) throw conflict(`${srunT(name, n)} doesn't go on`);
+  if (!g || g.run.n !== Number(n)) throw conflict(`${srunT(name, n)} does not go on`);
   return g;
 }
 const pattern = (path) => new RegExp(`^${path.replace(/\{\w+\}/g, "([^/]+)")}$`);
 const PATHS = [...Object.entries(ANSWERS).map(([path, f]) => ["GET", pattern(path), "viewer", f]), ...Object.entries(DOES).map(([k, [role, f]]) => { const [method, path] = k.split(" "); return [method, pattern(path), role, f]; })];
 
 // A run's messages, one JSON object a line. With follow the answer stays open until the run ends, or the page leaves it. A run
-// that isn't there is waited for, for 30 seconds, as its first messages may be on their way.
+// that is not there is waited for, for 30 seconds, as its first messages may be on their way.
 async function messages(name, run, q, signal) {
   known(name);
-  if (!RUN.test(run)) throw no(404, `${run} isn't a run's name, such as patch-15`);
+  if (!RUN.test(run)) throw no(404, `${run} is not a run's name, such as patch-15`);
   const follow = q.get("follow") === "1";
   for (let i = 0; follow && !runOf(known(name), run) && i < 300; i++) {
     await new Promise((go) => setTimeout(go, 100));
@@ -1939,14 +1939,14 @@ function happened() {
 
 // ---------- the demo's own controls ----------
 // Break something, at the top of the sidebar. Each control has its name with what comes of it, both as things are now, why it
-// can't be used now, and what it does, which gives the page that shows it.
+// cannot be used now, and what it does, which gives the page that shows it.
 
 const pageOf = (host) => `#/agents/${host}${DOMAIN}`, toggle = (o, k, v) => { if (o[k]) delete o[k]; else o[k] = v; };
 const blockedNow = () => [...AGENTS.values()].find((a) => a.blocked.length);
-// Why the server can't have anything of an agent now, or "". And why it wouldn't run the job.
-const gone = (a) => (a.quarantined ? a.host + " is quarantined" : a.down ? a.host + " is rebooting" : a.connected ? "" : a.host + " isn't connected");
+// Why the server cannot have anything of an agent now, or "". And why it would not run the job.
+const gone = (a) => (a.quarantined ? a.host + " is quarantined" : a.down ? a.host + " is rebooting" : a.connected ? "" : a.host + " is not connected");
 const unfit = (a, job) => gone(a) || (a.blocked.length ? `${a.host} is blocked, and takes no ${job}` : "");
-const then = (what) => (person.role === "viewer" ? "As an operator, run " : "Then run ") + what; // a viewer can't
+const then = (what) => (person.role === "viewer" ? "As an operator, run " : "Then run ") + what; // a viewer cannot
 // What the visitor has to run on an agent, so that it comes to the step that a control has broken: "" when a run on its way does.
 function runs(a, job, step) {
   const r = a.running, soon = step === "reboot" && a.booted + 2 * HOUR;
@@ -1999,7 +1999,7 @@ const CONTROLS = {
     boot: { is() {
       const a = agent("ldap02");
       if (a.console) return ["Fix ldap02 at the console", "ldap02 boots, and goes on with its run."];
-      return a.trouble.hangs ? ["Let ldap02 boot again", "ldap02's next reboot goes well."] : ["Let ldap02's next boot hang", runs(a, "reboot", "reboot") + "ldap02 keeps the lease, so ldap01 can't have it, and after 15 minutes ldap02 counts as lost."];
+      return a.trouble.hangs ? ["Let ldap02 boot again", "ldap02's next reboot goes well."] : ["Let ldap02's next boot hang", runs(a, "reboot", "reboot") + "ldap02 keeps the lease, so ldap01 cannot have it, and after 15 minutes ldap02 counts as lost."];
     },
       off: () => { const a = agent("ldap02"); return !a.console && !a.trouble.hangs && unfit(a, "reboot"); },
       act() {
@@ -2013,7 +2013,7 @@ const CONTROLS = {
       off: () => { const a = agent("db01"); return !a.trouble.behind && unfit(a, "patch"); },
       act() { toggle(agent("db01").trouble, "behind", true); return pageOf("db01"); } },
     config: { is: () => (agent("ldap02").edited ? ["Put the check back into ldap02's group block", "ldap01 and ldap02 agree again, so they can have the lease."]
-      : ["Take a check out of ldap02's group block", "Root edits the config on ldap02. When the members don't agree, none of them gets the lease."]),
+      : ["Take a check out of ldap02's group block", "Root edits the config on ldap02. When the members do not agree, none of them gets the lease."]),
       off: () => { const a = agent("ldap02"); return gone(a) || (a.running && `ldap02 runs ${title(a.running.run)}, and its agent takes a new config when it restarts`); },
       act() {
         const a = agent("ldap02");
@@ -2036,7 +2036,7 @@ const CONTROLS = {
         return a.connected ? `${pageOf(a.host)}/runs/${r.run}` : pageOf(a.host);
       } },
     key: { is: () => { const a = agent("ldap02"); return a.keyless ? ["Put ldap02's new key in the lists of machines", "Once the machine is rebuilt, on the server and on ldap01. " + back(a, "so ldap01 can have the lease too")]
-      : ["Take ldap02's key out of the server's list of machines", `As when it may be stolen. Root on the server's machine does that, and the server refuses ldap02 until the list has another key for it. ${then("patch on ldap01")}: it can't have the lease either.`]; },
+      : ["Take ldap02's key out of the server's list of machines", `As when it may be stolen. Root on the server's machine does that, and the server refuses ldap02 until the list has another key for it. ${then("patch on ldap01")}: it cannot have the lease either.`]; },
       act() {
         const a = agent("ldap02");
         a.keyless = !a.keyless;

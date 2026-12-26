@@ -44,35 +44,35 @@ func TestCheckStatus(t *testing.T) {
 		{"one blocked run too many", func(s *upkeepv1.AgentStatus) { s.Blocked = append(s.Blocked, s.Blocked[0]) }},
 		{"more, when not all are told", func(s *upkeepv1.AgentStatus) { s.Blocked = s.Blocked[1:] }},
 		{"far too many more", func(s *upkeepv1.AgentStatus) { s.MoreBlocked = 1<<20 + 1 }},
-		{"a blocked run that isn't a run", func(s *upkeepv1.AgentStatus) { s.Blocked[2].Run = "../etc" }},
+		{"a blocked run that is not a run", func(s *upkeepv1.AgentStatus) { s.Blocked[2].Run = "../etc" }},
 		{"a long reason", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Why += "x" }},
-		{"a reason that isn't text", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Why = "a\x1b[2J" }},
-		{"a reason that isn't UTF-8", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Why = "a\xff" }},
+		{"a reason that is not text", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Why = "a\x1b[2J" }},
+		{"a reason that is not UTF-8", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Why = "a\xff" }},
 		{"a blocked run before 1970", func(s *upkeepv1.AgentStatus) { s.Blocked[0].SinceMs = -1 }},
 		{"a long step of a blocked run", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Step = strings.Repeat("a", 33) }},
 		{"a sentence for a step of a blocked run", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Step = "nothing: the machine is fine" }},
-		{"a step of a blocked run that isn't text", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Step = "a\x1b[2J" }},
+		{"a step of a blocked run that is not text", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Step = "a\x1b[2J" }},
 		{"a reboot without a run", func(s *upkeepv1.AgentStatus) { s.Reboot.Run = "" }},
 		{"a step on two lines", func(s *upkeepv1.AgentStatus) { s.Reboot.Step = "a\nb" }},
 		{"a long step", func(s *upkeepv1.AgentStatus) { s.Reboot.Step = strings.Repeat("a", 33) }},
 		{"a lease for no run", func(s *upkeepv1.AgentStatus) { s.Lease.Run = "patch" }},
 		{"a long wait", func(s *upkeepv1.AgentStatus) { s.Lease.Waits = strings.Repeat("x", maxStatusText+1) }},
 		{"a reboot asked for before 1970", func(s *upkeepv1.AgentStatus) { s.RebootingSinceMs = -1 }},
-		{"a job that may start again and isn't a job", func(s *upkeepv1.AgentStatus) { s.Again[0].Job = "Patch" }},
+		{"a job that may start again and is not a job", func(s *upkeepv1.AgentStatus) { s.Again[0].Job = "Patch" }},
 		{"a job that may start again twice", func(s *upkeepv1.AgentStatus) { s.Again[1].Job = "patch" }},
 		{"a job that may start again before 1970", func(s *upkeepv1.AgentStatus) { s.Again[0].FromMs = -1 }},
 		{"a job that may start again after 9999", func(s *upkeepv1.AgentStatus) { s.Again[0].FromMs = math.MaxInt64 }},
 		{"a blocked run after 9999", func(s *upkeepv1.AgentStatus) { s.Blocked[0].SinceMs = 253402300800_000 }},
 		{"a pending reboot after 9999", func(s *upkeepv1.AgentStatus) { s.Reboot.SinceMs = math.MaxInt64 }},
 		{"a lease after 9999", func(s *upkeepv1.AgentStatus) { s.Lease.SinceMs = math.MaxInt64 }},
-		{"a job that may start again after what isn't a run", func(s *upkeepv1.AgentStatus) { s.Again[0].Run = "patch" }},
+		{"a job that may start again after what is not a run", func(s *upkeepv1.AgentStatus) { s.Again[0].Run = "patch" }},
 		{"more jobs that may start again than a config has", func(s *upkeepv1.AgentStatus) {
 			for i := range maxJobs - 1 {
 				s.Again = append(s.Again, &upkeepv1.StartsAgain{Job: fmt.Sprintf("job%d", i)})
 			}
 		}},
 		{"a long reason for no lease", func(s *upkeepv1.AgentStatus) { s.NoLease += "x" }},
-		{"a reason for no lease that isn't text", func(s *upkeepv1.AgentStatus) { s.NoLease = "a\nb" }},
+		{"a reason for no lease that is not text", func(s *upkeepv1.AgentStatus) { s.NoLease = "a\nb" }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st := full()
@@ -90,7 +90,7 @@ func helloWith(name, group string, members []string) *upkeepv1.AgentMsg {
 		Config: &upkeepv1.AgentConfig{Group: group, Members: members, BootTimeoutMs: (10 * time.Minute).Milliseconds()}}}}
 }
 
-// One that doesn't say how it is may be blocked, so that comes before what the server can't read, and after what a person did.
+// One that does not say how it is may be blocked, so that comes before what the server cannot read, and after what a person did.
 func TestStatusWithoutTheAgentsWord(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	is := func(runs string) string {
@@ -154,7 +154,7 @@ func TestAgentStatus(t *testing.T) {
 		deadline := time.Now().Add(5 * time.Second)
 		for pp.srv.statusFor(name) == was {
 			if time.Now().After(deadline) {
-				t.Fatalf("the server doesn't have %s's report", name)
+				t.Fatalf("the server does not have %s's report", name)
 			}
 			time.Sleep(5 * time.Millisecond)
 		}
@@ -187,7 +187,7 @@ func TestAgentStatus(t *testing.T) {
 		t.Errorf("b: %+v", x)
 	}
 	if x, y := got["c"], got["e"]; x.Status != "config differs" || y.Status != "config differs" || x.DiffersIn != "db" ||
-		!strings.Contains(x.StateUnknown, "hasn't said it since it connected") || got["a"].StateUnknown != "" {
+		!strings.Contains(x.StateUnknown, "has not said it since it connected") || got["a"].StateUnknown != "" {
 		t.Errorf("c: %+v, e: %+v", x, y)
 	}
 	if x := got["d"]; x.Status != "online" || x.DownSince != 0 {
@@ -228,7 +228,7 @@ func TestAgentStatus(t *testing.T) {
 		t.Errorf("d: %+v", x)
 	}
 
-	// A new stream says nothing of the old one's report until the agent reports again; one on an old stream doesn't count.
+	// A new stream says nothing of the old one's report until the agent reports again; one on an old stream does not count.
 	old, oldEnd := pp.session("a.example.com"), ends["a.example.com"]
 	a2 := open("a.example.com", helloWith("a.example.com", "web", web))
 	if x := agents()["a"]; x.Status != "running" || x.Blocked != nil || x.Lease != nil {
@@ -240,7 +240,7 @@ func TestAgentStatus(t *testing.T) {
 	}
 	<-oldEnd // the old stream ended when the new one took its place
 
-	// A report that the server can't use is dropped with a warning, once on the stream whatever the problems, and the
+	// A report that the server cannot use is dropped with a warning, once on the stream whatever the problems, and the
 	// stream goes on: the lease runs through it. The page has the latest reason.
 	bad := full()
 	bad.Blocked[0].Run = "rm -rf /"
@@ -256,14 +256,14 @@ func TestAgentStatus(t *testing.T) {
 	}
 	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(refused(), "1970"); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the server didn't drop the report: %q", refused())
+			t.Fatalf("the server did not drop the report: %q", refused())
 		}
 	}
 	if x := agents()["a"]; x.Status != "running" || x.Blocked != nil ||
-		x.StateUnknown != "what it said of its state can't be used: a status with a reboot asked for before 1970" {
-		t.Errorf("a after a report that can't be used: %+v", x)
+		x.StateUnknown != "what it said of its state cannot be used: a status with a reboot asked for before 1970" {
+		t.Errorf("a after a report that cannot be used: %+v", x)
 	}
-	if n := strings.Count(pp.logs.String(), "a.example.com says something of its state that the server can't use"); n != 1 {
+	if n := strings.Count(pp.logs.String(), "a.example.com says something of its state that the server cannot use"); n != 1 {
 		t.Errorf("%d warnings, not one on the stream:\n%s", n, pp.logs)
 	}
 	says(a2, "a.example.com", &upkeepv1.AgentStatus{Blocked: []*upkeepv1.Blocked{{Run: "patch-14", Why: "x", SinceMs: now}}})
@@ -282,7 +282,7 @@ func TestAgentStatus(t *testing.T) {
 	d2.give(t, statusMsg(&upkeepv1.AgentStatus{RebootingSinceMs: pp.clock().Add(365 * 24 * time.Hour).UnixMilli()}))
 	for deadline := time.Now().Add(5 * time.Second); pp.srv.statusFor("d.example.com") == nil; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("the server doesn't have d's report")
+			t.Fatal("the server does not have d's report")
 		}
 	}
 	cuts["d.example.com"]()

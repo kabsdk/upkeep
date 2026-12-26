@@ -17,7 +17,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/link"
 )
 
-// Whoever takes this machine's connection and hasn't the server's key gets no signature of this machine's, and no stream.
+// Whoever takes this machine's connection and does not have the server's key gets no signature of this machine's, and no stream.
 func TestOnlyTheServerGetsASignature(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	real := certificate(t, w.own)
@@ -34,7 +34,7 @@ func TestOnlyTheServerGetsASignature(t *testing.T) {
 		return &tls.Config{MaxVersion: max, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 	}
 	with := func(all ...tls.Certificate) *tls.Config { return &tls.Config{Certificates: all} }
-	copied, two := real, real // the certificate isn't secret
+	copied, two := real, real // the certificate is not secret
 	breakable := with(real)
 	breakable.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521}
 	copied.PrivateKey = newKey(t, keys.Server, serverName).Main
@@ -47,8 +47,8 @@ func TestOnlyTheServerGetsASignature(t *testing.T) {
 		{"another key", with(certificate(t, newKey(t, keys.Server, serverName))), "it says that it is upkeep.example.com, with the key sha256//"},
 		{"an agent's key, which this machine knows", with(certificate(t, w.key("a.example.com"))), "it says that it is a.example.com, with the key " + w.key("a.example.com").Hash().Short()},
 		{"the server's certificate without its key", with(copied), "tls: invalid signature by the server certificate"},
-		{"two certificates", with(two), "it isn't one, or an older one: it shows 2 certificates, and Upkeep's programs show one"},
-		{"a certificate of version 0.1", old(tls.VersionTLS13, serverName), "it isn't one, or an older one: it shows a key of another kind (ECDSA) than Upkeep's programs have"},
+		{"two certificates", with(two), "it is not one, or an older one: it shows 2 certificates, and Upkeep's programs show one"},
+		{"a certificate of version 0.1", old(tls.VersionTLS13, serverName), "it is not one, or an older one: it shows a key of another kind (ECDSA) than Upkeep's programs have"},
 		{"only key exchanges that a quantum computer breaks", breakable, "tls: "},
 		{"no TLS 1.3", old(tls.VersionTLS12, serverName), "tls: "},
 	} {
@@ -101,9 +101,9 @@ func TestAgentSigns(t *testing.T) {
 		why     string // or connected
 	}{
 		{"not", func(h []byte) []*link.Signed { return []*link.Signed{{Hash: h, Why: "it signs 60 handshakes at once"}} },
-			"the Upkeep server at " + w.addr + ": the agent doesn't sign for it: it signs 60 handshakes at once"},
-		{"nothing", func([]byte) []*link.Signed { return nil }, "the Upkeep server at " + w.addr + ": the agent didn't sign for it within 1s"},
-		{"for another handshake", func(h []byte) []*link.Signed { return good(bytes.Repeat([]byte{1}, len(h))) }, "the agent didn't sign for it within 1s"},
+			"the Upkeep server at " + w.addr + ": the agent does not sign for it: it signs 60 handshakes at once"},
+		{"nothing", func([]byte) []*link.Signed { return nil }, "the Upkeep server at " + w.addr + ": the agent did not sign for it within 1s"},
+		{"for another handshake", func(h []byte) []*link.Signed { return good(bytes.Repeat([]byte{1}, len(h))) }, "the agent did not sign for it within 1s"},
 		{"for another handshake first", func(h []byte) []*link.Signed { return append(good(bytes.Repeat([]byte{1}, len(h))), good(h)...) }, ""},
 		{"with another key", signs(newKey(t, keys.Agent, "a.example.com")), "closed the connection when it saw this machine's key"},
 	} {

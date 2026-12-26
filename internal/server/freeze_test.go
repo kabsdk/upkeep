@@ -27,7 +27,7 @@ func (w *schedWorld) freeze(freezes ...Freeze) (what []string) {
 }
 
 // No schedule starts anything from the first moment of a freeze to its last, and that is no missed start. Then each goes on by itself, also
-// after a freeze that is longer than its week, and what was held back isn't made up, whatever the server does in between.
+// after a freeze that is longer than its week, and what was held back is not made up, whatever the server does in between.
 func TestFreeze(t *testing.T) {
 	for _, down := range []string{"no", "at its end", "at its start", "all of it", "in the last window"} {
 		t.Run("down: "+down, func(t *testing.T) {
@@ -83,7 +83,7 @@ func TestFreeze(t *testing.T) {
 				if doc, _, _, _ := w.st.LoadSchedules(); len(doc.Freezes) != 0 {
 					t.Errorf("kept after the next change: %+v", doc.Freezes)
 				}
-				if said := w.said(); strings.Contains(said, "didn't start") {
+				if said := w.said(); strings.Contains(said, "did not start") {
 					t.Error(said)
 				}
 			})
@@ -92,7 +92,7 @@ func TestFreeze(t *testing.T) {
 }
 
 // A freeze that begins ends a run that goes on as its window would, whether it was there before or somebody adds it now: an agent that runs
-// finishes, and no other starts. A person's run isn't cut.
+// finishes, and no other starts. A person's run is not cut.
 func TestFreezeInARun(t *testing.T) {
 	for _, x := range []string{"at midnight", "added now", "without a window", "by a person"} {
 		t.Run(x, func(t *testing.T) {
@@ -161,7 +161,7 @@ func TestFreezeWhileAsking(t *testing.T) {
 	})
 }
 
-// A start in the last minute before a freeze that the server gets to only in it isn't made, also without a window.
+// A start in the last minute before a freeze that the server gets to only in it is not made, also without a window.
 func TestFreezeRightAfterAStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newSched(t, newFleet(), NewMemoryStore())
@@ -179,7 +179,7 @@ func TestFreezeRightAfterAStart(t *testing.T) {
 	})
 }
 
-// A start from before a freeze that the server sees only in it isn't made late, and is a missed one.
+// A start from before a freeze that the server sees only in it is not made late, and is a missed one.
 func TestFreezeAfterAStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newSched(t, newFleet(), NewMemoryStore())
@@ -195,7 +195,7 @@ func TestFreezeAfterAStart(t *testing.T) {
 	})
 }
 
-// Whoever removes a freeze has the schedules go on from their next start. What it held back isn't made up, also by a server that restarts
+// Whoever removes a freeze has the schedules go on from their next start. What it held back is not made up, also by a server that restarts
 // in the window.
 func TestFreezeRemoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -285,7 +285,7 @@ func TestFreezeAndAClockThatWasAhead(t *testing.T) {
 			t.Errorf("by its clock it is over: %+v", doc.Freezes)
 		}
 		if doc, _ := w.s.status(); w.s.try([]Schedule{backupIn("03:00-04:00")}, doc.Freezes, "").What[1] != "unfroze 2000-01-01 to 2000-01-05, as that is over: x" {
-			t.Error("a change then doesn't say that it drops the freeze")
+			t.Error("a change then does not say that it drops the freeze")
 		}
 		skew.Store(0)
 		time.Sleep(time.Minute)
@@ -294,7 +294,7 @@ func TestFreezeAndAClockThatWasAhead(t *testing.T) {
 		}
 		w.sleepTo("2000-01-03 02:00")
 		w.is("n", 0, "2000-01-06 02:00")
-		w.sleepTo("2000-01-06 00:00") // over to the second: whoever doesn't know of freezes ends none now
+		w.sleepTo("2000-01-06 00:00") // over to the second: whoever does not know of freezes ends none now
 		doc, _ := w.s.status()
 		tried := w.s.try(doc.Schedules, nil, "n")
 		same, what, problems, err := w.s.put(doc.Revision, doc.Schedules, nil, "kabs", "x")
@@ -307,7 +307,7 @@ func TestFreezeAndAClockThatWasAhead(t *testing.T) {
 	})
 }
 
-// A run at a time that a person chose isn't made if somebody freezes that day after they asked, as they didn't know of that, and the change
+// A run at a time that a person chose is not made if somebody freezes that day after they asked, as they did not know of that, and the change
 // says so before and after it is made. Who asks for one in a freeze gets it, whatever happens to the freeze then.
 func TestFreezeAndAChosenRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -330,7 +330,7 @@ func TestFreezeAndAChosenRun(t *testing.T) {
 		tried := w.s.try(doc.Schedules, []Freeze{freeze}, "").What
 		off("", "")
 		what := w.freeze(freeze)
-		if want := []string{"froze 2000-01-02 to 2000-01-04: x", "changed n: doesn't make the run on 2000-01-03 20:00, which bob had asked for, because of the freeze"}; !slices.Equal(what, want) || !slices.Equal(tried, want) {
+		if want := []string{"froze 2000-01-02 to 2000-01-04: x", "changed n: does not make the run on 2000-01-03 20:00, which bob had asked for, because of the freeze"}; !slices.Equal(what, want) || !slices.Equal(tried, want) {
 			t.Errorf("%q\n%q", what, tried)
 		}
 		off("frozen", "")
@@ -439,7 +439,7 @@ func TestFreezeDays(t *testing.T) {
 	}
 }
 
-// An older server can't read a document with a freeze, so it doesn't start. Without one it is kept as an older one writes it, also once the
+// An older server cannot read a document with a freeze, so it does not start. Without one it is kept as an older one writes it, also once the
 // last freeze is over.
 func TestFreezesInTheStore(t *testing.T) {
 	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
@@ -466,7 +466,7 @@ func TestFreezesInTheStore(t *testing.T) {
 	}
 	doc.Freezes = []Freeze{}
 	if without, err := doc.kept(); err != nil || strictly(without, &older) != nil || len(older) != 1 {
-		t.Errorf("an older server can't read %s: %v", without, err)
+		t.Errorf("an older server cannot read %s: %v", without, err)
 	}
 	for _, bad := range []string{`{}`, `{"schedules":null,"freezes":[]}`, `{"schedules":[],"freezes":[{"from":"x"}]}`, `{"schedules":[],"freezes":[],"more":1}`} {
 		if _, err := st.db.Exec(`UPDATE schedule_changes SET doc = ?`, bad); err != nil {
@@ -478,7 +478,7 @@ func TestFreezesInTheStore(t *testing.T) {
 	}
 }
 
-// Whoever puts back a copy hears of a freeze that it lacks, as nothing else says that schedules aren't to be resumed yet.
+// Whoever puts back a copy hears of a freeze that it lacks, as nothing else says that schedules are not to be resumed yet.
 func TestRestoreSaysWhichFreezesAreGone(t *testing.T) {
 	dir := t.TempDir()
 	st, err := OpenStore(filepath.Join(dir, DBFile))
@@ -501,12 +501,12 @@ func TestRestoreSaysWhichFreezesAreGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := strings.Join(did.Said, "\n")
-	if want := fmt.Sprintf("The database that was here had a freeze from %s to %s (the move), and the copy hasn't: add it again before you resume a schedule.", day(7), day(9)); !strings.Contains(said, want) || strings.Count(said, "a freeze") != 1 {
+	if want := fmt.Sprintf("The database that was here had a freeze from %s to %s (the move), and the copy does not: add it again before you resume a schedule.", day(7), day(9)); !strings.Contains(said, want) || strings.Count(said, "a freeze") != 1 {
 		t.Error(said)
 	}
 }
 
-// The API has the freezes in the document, refuses a change of one that doesn't know of them, and says what a freeze does to each start.
+// The API has the freezes in the document, refuses a change of one that does not know of them, and says what a freeze does to each start.
 func TestFreezesOnTheAPI(t *testing.T) {
 	pp := aheadOf(t, time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), 60, "a.example.com")
 	pp.scheduled(Schedule{Name: "n", Job: "patch", Targets: []string{"a.example.com"}, At: "02:00"}, Schedule{Name: "m", Job: "patch", Targets: []string{"a.example.com"}, At: "02:30"})
@@ -549,7 +549,7 @@ func TestFreezesOnTheAPI(t *testing.T) {
 	put(`,"freezes":null`, 400, "the change says nothing of the freezes")
 	ask("POST", "/schedules/check", "{"+scs+"}", 200, `"problems":["the change says nothing of the freezes`)
 	put(three, 200, `"what":[]`)
-	put(`,"freezes":{}`, 400, "the freezes aren't a list")
+	put(`,"freezes":{}`, 400, "the freezes are not a list")
 	put(`,"freezes":[{"from":"2027-01-15","to":"2027-01-16","reason":"x","days":1}]`, 400, `unknown field`)
 	put(`,"freezes":[`+strings.Repeat(`{},`, 100)+`{}]`, 400, "more than 100 freezes, which is the most that the server keeps")
 
@@ -713,7 +713,7 @@ func TestFreezeKept(t *testing.T) {
 	}
 }
 
-// Whoever freezes today hears which runs that cuts short, and who doesn't get their turn in them.
+// Whoever freezes today hears which runs that cuts short, and who does not get their turn in them.
 func TestFreezeSaysWhatItCuts(t *testing.T) {
 	for _, x := range []struct {
 		name, by string
@@ -792,11 +792,11 @@ func TestComingBeforeAFreeze(t *testing.T) {
 	}
 }
 
-// What a restore can't read of the freezes, it says, and which one the copy brings back.
+// What a restore cannot read of the freezes, it says, and which one the copy brings back.
 func TestRestoreSaysWhichFreezesItCantRead(t *testing.T) {
 	day := func(n int) string { return time.Now().AddDate(0, 0, n).Format(time.DateOnly) }
 	ours, theirs := Freeze{day(7), day(9), "the move"}, Freeze{day(3), day(5), "removed since"}
-	unread, lacks, back := "Which days were frozen in the database that was here can't be read", "The database that was here had a freeze "+ours.String(), "The copy has a freeze "+theirs.String()+" (removed since), and the database that was here hadn't: remove it"
+	unread, lacks, back := "Which days were frozen in the database that was here cannot be read", "The database that was here had a freeze "+ours.String(), "The copy has a freeze "+theirs.String()+" (removed since), and the database that was here did not: remove it"
 	for _, x := range []struct {
 		name, sql string
 		want, not []string

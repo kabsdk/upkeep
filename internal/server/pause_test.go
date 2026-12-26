@@ -67,7 +67,7 @@ func backupIn(window string) Schedule {
 	return Schedule{Name: "n", Job: "backup", Targets: []string{"c.example.com"}, Window: window}
 }
 
-// fails is a failure of the schedule's job on c, in the agent's run, which has no name if the agent didn't answer.
+// fails is a failure of the schedule's job on c, in the agent's run, which has no name if the agent did not answer.
 func (w *schedWorld) fails(name, run string) {
 	w.t.Helper()
 	w.s.mu.Lock()
@@ -100,7 +100,7 @@ func (w *schedWorld) must(err error) {
 }
 
 // A pause ends by itself at its end, and the schedule goes on with its first start from then on: a start at the end itself is made, and one
-// from before it isn't, though its window is still open.
+// from before it is not, though its window is still open.
 func TestPauseWithAnEnd(t *testing.T) {
 	for _, x := range []struct{ until, next string }{
 		{"2000-01-01 02:00", "2000-01-01 02:00"}, {"2000-01-01 02:01", "2000-01-02 02:00"}, {"2000-01-01 02:30", "2000-01-02 02:00"}, {"2000-01-03 09:00", "2000-01-04 02:00"},
@@ -134,10 +134,10 @@ func TestPauseWithAnEnd(t *testing.T) {
 						t.Error("it is still paused")
 					}
 					if want := x.until[11:] + " ann had paused the schedule until now: new disks"; !strings.Contains(w.said(), want) {
-						t.Errorf("the feed doesn't say %q:\n%s", want, w.said())
+						t.Errorf("the feed does not say %q:\n%s", want, w.said())
 					}
 					if want := "00:00 ann paused the schedule until " + x.until + ": new disks"; !strings.Contains(w.said(), want) {
-						t.Errorf("the feed doesn't say %q:\n%s", want, w.said())
+						t.Errorf("the feed does not say %q:\n%s", want, w.said())
 					}
 				})
 			})
@@ -154,7 +154,7 @@ func TestPauseEndsOnce(t *testing.T) {
 		w.put("kabs", backupIn("05:00-06:00"))
 		w.fails("n", "backup-7")
 		w.f.holds(map[string]Held{"a.example.com": {Paused: &Pause{Until: clockOn(t, "2000-01-01 03:10") + 10_000}}})
-		time.Sleep(10 * time.Second) // so that the server doesn't look at the clock just then anyway
+		time.Sleep(10 * time.Second) // so that the server does not look at the clock just then anyway
 		if err := w.s.pause("n", true, clockOn(t, "2000-01-01 03:00"), "ann", "new disks"); err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +172,7 @@ func TestPauseEndsOnce(t *testing.T) {
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		if st := w.status("n"); st.Paused == nil {
-			t.Error("before its end by the clock it isn't paused")
+			t.Error("before its end by the clock it is not paused")
 		}
 		w.stop()
 		if w = newClockSched(t, w.f, w.st, w.s.now(), new(atomic.Int64)); w.status("n").Paused == nil {
@@ -187,7 +187,7 @@ func TestPauseEndsOnce(t *testing.T) {
 	})
 }
 
-// Two who press Skip at once skip one start. It can be undone until its time, and isn't made up, also not when the clock goes back.
+// Two who press Skip at once skip one start. It can be undone until its time, and is not made up, also not when the clock goes back.
 func TestSkip(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var skew atomic.Int64
@@ -203,14 +203,14 @@ func TestSkip(t *testing.T) {
 		}
 		no(w.s.skip("n", second, "ann", "x"), "its next start is on 2000-01-01 02:00, and not on 2000-01-02 02:00")
 		no(w.s.skip("n", clockOn(t, "1999-12-31 02:00"), "ann", "x"), "has passed")
-		no(w.s.unskip("n", first, "ann", "x"), "it doesn't skip its start on 2000-01-01 02:00")
+		no(w.s.unskip("n", first, "ann", "x"), "it does not skip its start on 2000-01-01 02:00")
 		no(w.s.skip("m", first, "ann", "x"), errNoSchedule.Error())
 		if err := w.s.skip("n", first, "ann", "a release"); err != nil {
 			t.Fatal(err)
 		}
 		no(w.s.skip("n", first, "bob", "a release"), "ann had it skip its start on 2000-01-01 02:00 already: a release")
 		no(w.s.skip("n", second, "bob", "a release"), "It skips one at a time")
-		no(w.s.unskip("n", second, "bob", "x"), "it doesn't skip its start on 2000-01-02 02:00")
+		no(w.s.unskip("n", second, "bob", "x"), "it does not skip its start on 2000-01-02 02:00")
 		if st := w.is("n", 0, "2000-01-02 02:00"); st.Skipped == nil || st.Skipped.Start != first {
 			t.Errorf("skipped %+v", st.Skipped)
 		}
@@ -224,10 +224,10 @@ func TestSkip(t *testing.T) {
 		w.sleepTo("2000-01-01 02:30")
 		w.is("n", 0, "2000-01-02 02:00")
 		no(w.s.unskip("n", first, "ann", "x"), "has passed")
-		if w.logs.expect(t, "schedule n didn't start at 2000-01-01 02:00: ann had it skip that"); strings.Contains(w.said(), "didn't start") {
+		if w.logs.expect(t, "schedule n did not start at 2000-01-01 02:00: ann had it skip that"); strings.Contains(w.said(), "did not start") {
 			t.Errorf("an alert for what was asked for:\n%s", w.said())
 		}
-		w.stop() // it doesn't make it when it starts again either, though the window is still open
+		w.stop() // it does not make it when it starts again either, though the window is still open
 		w = newClockSched(t, f, w.st, w.s.now(), &skew)
 		if w.is("n", 0, "2000-01-02 02:00"); strings.Contains(w.logs.String(), "had it skip that") {
 			t.Error("it says once more that it skipped it")
@@ -243,7 +243,7 @@ func TestSkip(t *testing.T) {
 	})
 }
 
-// What a schedule can't skip, and what becomes of a skipped start when the schedule changes.
+// What a schedule cannot skip, and what becomes of a skipped start when the schedule changes.
 func TestSkipAndTheRest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newSched(t, newFleet(), NewMemoryStore())
@@ -277,7 +277,7 @@ func TestSkipAndTheRest(t *testing.T) {
 		more.Days = []string{"sat"}
 		w.put("kabs", more)
 		w.is("n", 0, "2000-01-08 02:00") // it still has that start
-		if got := w.s.try([]Schedule{backupIn("03:00-04:00")}, nil, "n"); len(got.Warnings) != 1 || got.Warnings[0] != "ann had it skip the start on 2000-01-01 02:00, which it doesn't have any more, so it skips none" ||
+		if got := w.s.try([]Schedule{backupIn("03:00-04:00")}, nil, "n"); len(got.Warnings) != 1 || got.Warnings[0] != "ann had it skip the start on 2000-01-01 02:00, which it does not have any more, so it skips none" ||
 			got.Next[0] != clockOn(t, "2000-01-01 03:00") {
 			t.Errorf("%q, next %d", got.Warnings, got.Next)
 		}
@@ -296,7 +296,7 @@ func TestRunAtAChosenTime(t *testing.T) {
 	at, late := "2000-01-01 23:00", 23*time.Hour
 	for name, x := range map[string]struct {
 		before, after func(w *schedWorld) error // before and after somebody asks for it
-		why           string                    // why it isn't made
+		why           string                    // why it is not made
 	}{
 		"nothing in the way": {},
 		"paused before":      {before: func(w *schedWorld) error { return w.s.pause("n", true, 0, "ann", "x") }},
@@ -365,7 +365,7 @@ func TestRunAtAChosenTime(t *testing.T) {
 					t.Error("it is still to come")
 				}
 				if x.why != "" {
-					if st.Runs != runs || st.Missed == nil || st.Missed.Why != x.why || st.Missed.By != "ann" || !strings.Contains(w.said(), "23:00  didn't make the run that ann had asked for: "+x.why) {
+					if st.Runs != runs || st.Missed == nil || st.Missed.Why != x.why || st.Missed.By != "ann" || !strings.Contains(w.said(), "23:00  did not make the run that ann had asked for: "+x.why) {
 						t.Errorf("%d runs, missed %+v:\n%s", st.Runs, st.Missed, w.said())
 					}
 					all, err := w.st.Entries(t.Context(), EntryQuery{Kinds: []string{actAlert}, Limit: 10})
@@ -386,11 +386,11 @@ func TestRunAtAChosenTime(t *testing.T) {
 					t.Error(got)
 				}
 				if want := "23:00 ann had asked for this run at this time: the new disks are in"; !strings.Contains(w.said(), want) {
-					t.Errorf("the feed doesn't say %q:\n%s", want, w.said())
+					t.Errorf("the feed does not say %q:\n%s", want, w.said())
 				}
 				time.Sleep(time.Hour)
 				if w.is("n", runs+1, "2000-01-03 02:00"); x.before != nil && name == "paused before" && w.status("n").Paused == nil {
-					t.Error("it isn't paused any more")
+					t.Error("it is not paused any more")
 				}
 			})
 		})
@@ -422,7 +422,7 @@ func TestTakeBackAChosenRun(t *testing.T) {
 	})
 }
 
-// A time that a person gives is by the server's clock. One that this clock doesn't have is refused, and of two the later is meant.
+// A time that a person gives is by the server's clock. One that this clock does not have is refused, and of two the later is meant.
 func TestTimeThatAPersonGives(t *testing.T) {
 	for _, x := range []struct{ zone, now, text, want string }{
 		{"UTC", "2026-12-24T10:00:00Z", "2026-12-30 08:00", "2026-12-30T08:00:00Z"},
@@ -434,9 +434,9 @@ func TestTimeThatAPersonGives(t *testing.T) {
 		{"Australia/Lord_Howe", "2026-03-01T10:00:00Z", "2026-04-05 01:45", "2026-04-04T15:15:00Z"}, // by half an hour
 		{"UTC", "2026-12-24T10:00:00Z", "2026-12-24 10:00", "2026-12-24 10:00 has passed, by the server's clock, UTC"},
 		{"UTC", "2026-12-24T10:00:00Z", "2062-12-24 10:00", "2062-12-24 10:00 is more than a year from now"},
-		{"UTC", "2026-12-24T10:00:00Z", "tomorrow", "tomorrow isn't a time such as 2026-12-25 10:00, by the server's clock, UTC"},
-		{"UTC", "2026-12-24T10:00:00Z", "2026-12-30 8:00", "2026-12-30 8:00 isn't a time such as 2026-12-25 10:00, by the server's clock, UTC"},
-		{"UTC", "2026-12-24T10:00:00Z", "2026-02-30 10:00", "2026-02-30 10:00 isn't a time such as 2026-12-25 10:00, by the server's clock, UTC"},
+		{"UTC", "2026-12-24T10:00:00Z", "tomorrow", "tomorrow is not a time such as 2026-12-25 10:00, by the server's clock, UTC"},
+		{"UTC", "2026-12-24T10:00:00Z", "2026-12-30 8:00", "2026-12-30 8:00 is not a time such as 2026-12-25 10:00, by the server's clock, UTC"},
+		{"UTC", "2026-12-24T10:00:00Z", "2026-02-30 10:00", "2026-02-30 10:00 is not a time such as 2026-12-25 10:00, by the server's clock, UTC"},
 	} {
 		now, err := time.Parse(time.RFC3339, x.now)
 		if err != nil {
@@ -509,7 +509,7 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 	}
 
 	post("/schedules/n/pause", `{"reason":"x","until":"2027-01-15 01:40"}`, 400, "until: 2027-01-15 01:40 has passed, by the server's clock, UTC")
-	post("/schedules/n/pause", `{"reason":"x","untill":"2027-01-17 02:00"}`, 400, `the body isn't {\"reason\": \"...\", \"until\": \"2026-12-30 08:00\"}, where until may be left out`)
+	post("/schedules/n/pause", `{"reason":"x","untill":"2027-01-17 02:00"}`, 400, `the body is not {\"reason\": \"...\", \"until\": \"2026-12-30 08:00\"}, where until may be left out`)
 	post("/schedules/n/pause", `{"until":"2027-01-17 02:00"}`, 400, "reason")
 	post("/schedules/n/pause", `{"reason":"x","until":"2027-01-16 09:00"}`, 200, `"paused":true`)
 	post("/schedules/n/pause", `{"reason":"x"}`, 409, "ci paused it already, on 2027-01-15 01:40 until 2027-01-16 09:00: x; resume it first to change that")
@@ -517,7 +517,7 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 	if got := next("a.example.com"); got != "m Fri 02:30; n Sun 02:00; " {
 		t.Error(got)
 	}
-	post("/schedules/n/resume", `{"reason":"x","until":"2027-01-16 09:00"}`, 400, "the body isn't")
+	post("/schedules/n/resume", `{"reason":"x","until":"2027-01-16 09:00"}`, 400, "the body is not")
 	post("/schedules/n/resume", `{"reason":"x"}`, 200, `"paused":false`)
 
 	post("/schedules/n/skip", `{"reason":"x"}`, 400, "start is needed")
@@ -537,13 +537,13 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 	first("2027-01-15 01:59", "2027-01-16 02:00") // the one at two is skipped
 	first("2027-01-16 02:00", "2027-01-16 02:00")
 	first("2027-01-16 02:01", "2027-01-17 02:00")
-	if resp, body := pp.get("GET", "/api/v1/schedules/n/first?from=2027-01-15", viewerToken); resp.StatusCode != 400 || !strings.Contains(body, "from: 2027-01-15 isn't a time such as") {
+	if resp, body := pp.get("GET", "/api/v1/schedules/n/first?from=2027-01-15", viewerToken); resp.StatusCode != 400 || !strings.Contains(body, "from: 2027-01-15 is not a time such as") {
 		t.Errorf("%d %s", resp.StatusCode, body)
 	}
 	if resp, body := pp.get("GET", "/api/v1/schedules/none/first?from=2027-01-16+02:00", viewerToken); resp.StatusCode != 404 {
 		t.Errorf("%d %s", resp.StatusCode, body)
 	}
-	post("/schedules/n/run", `{"reason":"x","at":"2027-01-15 1:55"}`, 400, "at: 2027-01-15 1:55 isn't a time such as 2027-01-16 01:40")
+	post("/schedules/n/run", `{"reason":"x","at":"2027-01-15 1:55"}`, 400, "at: 2027-01-15 1:55 is not a time such as 2027-01-16 01:40")
 	post("/schedules/n/run", `{"reason":"x","at":"2027-01-15 23:00"}`, 202, fmt.Sprintf(`{"start":%d}`, ms("2027-01-15 23:00")))
 	post("/schedules/m/run", `{"reason":"x","at":"2027-01-16 02:00"}`, 202, `"start"`)
 	coming("n Fri 02:00, skipped", "m Fri 02:30", "n Fri 23:00, ci", "n Sat 02:00", "m Sat 02:00, ci, with n of 02:00", "m Sat 02:30, with n of 02:00, with m of 02:00")
@@ -551,7 +551,7 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 		t.Error(got)
 	}
 	pp.wait(time.Minute)
-	post("/schedules/n/pause", `{"reason":"x"}`, 200, "") // so it isn't made either
+	post("/schedules/n/pause", `{"reason":"x"}`, 200, "") // so it is not made either
 	coming("n Fri 02:00, paused", "m Fri 02:30", "n Fri 23:00, paused, ci")
 	if st := answerOf[SchedulesAnswer](pp, "/schedules").Status[0]; st.Once == nil || st.OnceOff != "paused" {
 		t.Errorf("%+v, off %q", st.Once, st.OnceOff)
@@ -583,7 +583,7 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 	}
 	pp.srv.held["b.example.com"] = Held{Paused: pp.srv.held["b.example.com"].Paused, Quarantined: &Action{By: "root"}}
 	pp.wait(24*time.Hour + 20*time.Minute)
-	post("/agents/b.example.com/resume", `{"reason":"x"}`, 409, "it isn't paused")
+	post("/agents/b.example.com/resume", `{"reason":"x"}`, 409, "it is not paused")
 	if a := agent(); a.Paused != nil { // though nobody has written it down yet
 		t.Errorf("after its end: %+v", a.Paused)
 	}
@@ -680,12 +680,12 @@ func TestRestoreStartsNothingByAnEnd(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, want := range []string{"Schedule n was paused until " + onClock(clockOn(t, "2000-01-02 01:00")) + ". Now it stays paused until somebody resumes it.",
-			"bob had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 01:00")) + ". It isn't made: ask for it again if it is still to come.",
-			"eve had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 03:00")) + ". It isn't made: ask for it again if it is still to come.",
+			"bob had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 01:00")) + ". It is not made: ask for it again if it is still to come.",
+			"eve had asked for a run of schedule m on " + onClock(clockOn(t, "2000-01-02 03:00")) + ". It is not made: ask for it again if it is still to come.",
 			"Schedule n still skips its start on " + onClock(clockOn(t, "2000-01-02 02:00")) + ", as eve had it do.",
-			"Schedule m still skips its start on " + onClock(clockOn(t, "2000-01-01 12:00")) + ", as bob had it do. The database that was here didn't have it skip that one any more: undo it, if that is right."} {
+			"Schedule m still skips its start on " + onClock(clockOn(t, "2000-01-01 12:00")) + ", as bob had it do. The database that was here did not have it skip that one any more: undo it, if that is right."} {
 			if !strings.Contains(strings.Join(did.Said, "\n"), want) {
-				t.Errorf("the restore doesn't say %q:\n%s", want, strings.Join(did.Said, "\n"))
+				t.Errorf("the restore does not say %q:\n%s", want, strings.Join(did.Said, "\n"))
 			}
 		}
 		if db, err = OpenStore(filepath.Join(dir, DBFile)); err != nil {
@@ -709,7 +709,7 @@ func TestRestoreStartsNothingByAnEnd(t *testing.T) {
 	})
 }
 
-// A start that somebody had the schedule not make isn't made later either, whatever comes after it: a server that restarts in its window makes
+// A start that somebody had the schedule not make is not made later either, whatever comes after it: a server that restarts in its window makes
 // only one that nobody has dealt with.
 func TestNotMadeAfterARestart(t *testing.T) {
 	for name, do := range map[string]func(w *schedWorld){
@@ -780,13 +780,13 @@ func TestWhatCountsAsMissed(t *testing.T) {
 			w.must(w.s.skip("n", clockOn(w.t, "2000-01-01 02:00"), "ann", "x"))
 			skew.Store(int64(30 * time.Hour))
 			time.Sleep(time.Minute)
-		}, missed: "2000-01-02 02:00", alerts: []string{"2000-01-02 02:00 didn't start: the server was down or busy then, or its clock was set forward"}},
+		}, missed: "2000-01-02 02:00", alerts: []string{"2000-01-02 02:00 did not start: the server was down or busy then, or its clock was set forward"}},
 		"down over a pause's end and the start after it": {do: func(w *schedWorld, _ *atomic.Int64) {
 			w.must(w.s.pause("n", true, clockOn(w.t, "2000-01-01 01:00"), "ann", "x"))
 			w.stop()
 			w.sleepTo("2000-01-01 07:00")
 			*w = *newSched(w.t, w.f, w.st)
-		}, missed: "2000-01-01 02:00", alerts: []string{"2000-01-01 02:00 didn't start: the server was down or busy then, or its clock was set forward"}},
+		}, missed: "2000-01-01 02:00", alerts: []string{"2000-01-01 02:00 did not start: the server was down or busy then, or its clock was set forward"}},
 		"blocked": {do: func(w *schedWorld, _ *atomic.Int64) {
 			w.fails("n", "backup-7")
 			w.sleepTo("2000-01-01 07:00")
@@ -812,7 +812,7 @@ func TestWhatCountsAsMissed(t *testing.T) {
 	}
 }
 
-// noRoom can't write a run down while full is set.
+// noRoom cannot write a run down while full is set.
 type noRoom struct {
 	Store
 	full  atomic.Bool
@@ -827,7 +827,7 @@ func (f *noRoom) BeginRun(st *schedState, r *SchedRun) error {
 	return f.Store.BeginRun(st, r)
 }
 
-// A chosen run that can't be written down is tried again for a minute, now and then, and the journal says it once. If the disk has room by
+// A chosen run that cannot be written down is tried again for a minute, now and then, and the journal says it once. If the disk has room by
 // then it is made, and else the alert says why not.
 func TestChosenRunOnAFullDisk(t *testing.T) {
 	for _, room := range []bool{true, false} {
@@ -840,13 +840,13 @@ func TestChosenRunOnAFullDisk(t *testing.T) {
 			f.full.Store(true)
 			time.Sleep(90 * time.Second) // half a minute after its time
 			synctest.Wait()
-			if n := strings.Count(w.logs.String(), "schedule n doesn't start yet: its run can't be written down: the disk is full"); f.tried.Load() < 3 || f.tried.Load() > 4 || n != 1 || w.status("n").Once == nil {
+			if n := strings.Count(w.logs.String(), "schedule n does not start yet: its run cannot be written down: the disk is full"); f.tried.Load() < 3 || f.tried.Load() > 4 || n != 1 || w.status("n").Once == nil {
 				t.Errorf("tried %d times, said %d times", f.tried.Load(), n)
 			}
 			f.full.Store(!room)
 			time.Sleep(time.Minute)
 			synctest.Wait()
-			if st := w.status("n"); room && (st.Runs != 1 || st.Missed != nil) || !room && (st.Runs != 0 || st.Missed == nil || st.Missed.Why != "its run can't be written down: the disk is full") || st.Once != nil {
+			if st := w.status("n"); room && (st.Runs != 1 || st.Missed != nil) || !room && (st.Runs != 0 || st.Missed == nil || st.Missed.Why != "its run cannot be written down: the disk is full") || st.Once != nil {
 				t.Errorf("room %t: %+v, missed %+v", room, st, st.Missed)
 			}
 		})
@@ -854,7 +854,7 @@ func TestChosenRunOnAFullDisk(t *testing.T) {
 }
 
 // What came after somebody asked for a run stops it, also a failure on one more agent, and a pause with the clock set back in between. What
-// was there when they asked doesn't.
+// was there when they asked does not.
 func TestWhatStopsAChosenRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var skew atomic.Int64
@@ -888,7 +888,7 @@ func TestWhatStopsAChosenRun(t *testing.T) {
 		w.must(w.s.plan("n", clockOn(t, "2000-01-01 11:00"), "ann", "x"))
 		off("")
 		w.must(w.s.resumeAnyway("n", "bob", "x"))
-		w.fails("n", "") // the same again: it didn't answer
+		w.fails("n", "") // the same again: it did not answer
 		off("blocked")
 		if st, err := json.Marshal(w.status("n").Once); err != nil || strings.Contains(string(st), "failed") {
 			t.Errorf("%s, %v", st, err)
@@ -924,7 +924,7 @@ func TestAChangeDropsASkip(t *testing.T) {
 	})
 }
 
-// A pause that ends leaves the skip of a start that is still to come, and one that has passed isn't shown any more.
+// A pause that ends leaves the skip of a start that is still to come, and one that has passed is not shown any more.
 func TestSkipAfterAPause(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newSched(t, newFleet(), NewMemoryStore())
@@ -964,7 +964,7 @@ func TestComingChosenRuns(t *testing.T) {
 	}
 }
 
-// A clock that is ahead for a moment brings no pause to an end for good: what would start before its end by the right clock doesn't.
+// A clock that is ahead for a moment brings no pause to an end for good: what would start before its end by the right clock does not.
 func TestPauseAndAClockThatWasAhead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var skew atomic.Int64
@@ -1019,10 +1019,10 @@ func TestStartWhileTheClockIsAhead(t *testing.T) {
 			if got := w.status("n"); got.Runs != runs+1 || !skipped && got.Paused == nil {
 				t.Errorf("skipped %t: %d runs, paused %+v", skipped, got.Runs, got.Paused)
 			}
-			if skipped { // the next one can be skipped, and one that the server doesn't make is known
+			if skipped { // the next one can be skipped, and one that the server does not make is known
 				w.must(w.s.skip("n", clockOn(t, "2000-01-03 02:00"), "ann", "x"))
 				if w.status("n").Skipped == nil {
-					t.Error("the skip isn't shown, so nobody can undo it")
+					t.Error("the skip is not shown, so nobody can undo it")
 				}
 				w.must(w.s.unskip("n", clockOn(t, "2000-01-03 02:00"), "ann", "x"))
 				w.stop()
@@ -1089,7 +1089,7 @@ func TestStartsAfterAClockThatWasAhead(t *testing.T) {
 	}
 }
 
-// What the server dealt with while its clock was ahead doesn't count for the days until then once that is right again.
+// What the server dealt with while its clock was ahead does not count for the days until then once that is right again.
 func TestSinceComesBackWithTheClock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var skew atomic.Int64
@@ -1165,7 +1165,7 @@ func TestAChangeIsWrittenWithWhatItDoes(t *testing.T) {
 	})
 }
 
-// A run that somebody asked for is of the job as it was then: with another job it isn't made, nor when the schedule is removed, and the change says
+// A run that somebody asked for is of the job as it was then: with another job it is not made, nor when the schedule is removed, and the change says
 // so. With other agents it is, and whoever makes that change is told.
 func TestAChangeAndAChosenRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -1184,8 +1184,8 @@ func TestAChangeAndAChosenRun(t *testing.T) {
 		}{
 			{[]Schedule{elsewhere}, "ann asked for a run on 2000-01-01 10:00: that runs on these agents then too", "", true},
 			{[]Schedule{backupIn("03:00-05:00")}, "", "", true},
-			{[]Schedule{other}, "ann asked for a run on 2000-01-01 10:00, of the job as it was: that isn't made then", "changed n: doesn't make the run on 2000-01-01 10:00, which ann had asked for, as its job is another one now", false},
-			{nil, "", "removed n: doesn't make the run on 2000-01-01 10:00, which ann had asked for", false},
+			{[]Schedule{other}, "ann asked for a run on 2000-01-01 10:00, of the job as it was: that is not made then", "changed n: does not make the run on 2000-01-01 10:00, which ann had asked for, as its job is another one now", false},
+			{nil, "", "removed n: does not make the run on 2000-01-01 10:00, which ann had asked for", false},
 		} {
 			w.put("kabs", backupIn("02:00-04:00"))
 			if w.status("n").Once == nil {
@@ -1282,7 +1282,7 @@ func TestSkipInAnotherZone(t *testing.T) {
 	})
 }
 
-// A time in a request that is there and says nothing isn't one that was left out: a script's variable may be empty. Nor is what follows the
+// A time in a request that is there and says nothing is not one that was left out: a script's variable may be empty. Nor is what follows the
 // request left unread.
 func TestEmptyTimesAreRefused(t *testing.T) {
 	pp := aheadOf(t, time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC), 60, "a.example.com")
@@ -1344,7 +1344,7 @@ func restoreOfPausesAndSkips(t *testing.T) {
 	// These are by times that the schedule had only after the copy was made.
 	night, before, after, over := skip("bob", -3, 24+3), skip("bob", -3, 13), skip("bob", -3, 24+13), skip("bob", -3, 96+11)
 	never, soon := skip("bob", -3, 5*24), skip("bob", -3, -14)
-	const gone, other, moved, none = "didn't have it skip that one any more", "It doesn't skip the one on ", "By the copy that one is on ", "so that skip is gone"
+	const gone, other, moved, none = "did not have it skip that one any more", "It does not skip the one on ", "By the copy that one is on ", "so that skip is gone"
 	for _, x := range []struct {
 		copied, here *Skip
 		older        bool // the database that was here is older than the copy

@@ -15,7 +15,7 @@ them is down at a time.
 2. `app01` checks that its web server answers again.
 3. Only then does `app02` do the same.
 
-If the check on `app01` fails, `app02` isn't touched. The website stays up, and `app01` waits until somebody has looked
+If the check on `app01` fails, `app02` is not touched. The website stays up, and `app01` waits until somebody has looked
 at it.
 
 ## How it works
@@ -25,7 +25,7 @@ at it.
 - **One Upkeep server says when.** It has the schedules, the output of every run, and a web page on which people see
   what goes on and start jobs by hand.
 - **The server can only name a job.** What the job does is in the agent's config, which only root on that machine can
-  change. So somebody who breaks into the server can't run anything else.
+  change. So somebody who breaks into the server cannot run anything else.
 - **The agents connect to the server,** so they need no open port.
   The server listens, on 8443 for the agents and on 9443 for people.
 
@@ -34,7 +34,7 @@ The guide explains [the parts](https://kabsdk.github.io/upkeep/#concepts) first,
 
 ## Is it for you?
 
-Upkeep is for pairs and small groups of machines that mustn't be down together, such as load balancers, LDAP servers and
+Upkeep is for pairs and small groups of machines that must not be down together, such as load balancers, LDAP servers and
 databases. For a machine on its own, `dnf-automatic` or a systemd timer does almost as well. For Kubernetes nodes there
 is [kured](https://kured.dev), and for whoever patches by hand an Ansible playbook with `serial: 1`.
 

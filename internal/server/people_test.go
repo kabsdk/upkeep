@@ -342,7 +342,7 @@ func TestSecondFactor(t *testing.T) {
 		t.Errorf("me: %s", body)
 	}
 	pp.wait(time.Hour)
-	// The provider didn't ask for one, another person confirms, or nobody is signed in any more: nothing changes.
+	// The provider did not ask for one, another person confirms, or nobody is signed in any more: nothing changes.
 	refused := func(what, want string, id map[string]any, had ...*http.Cookie) {
 		t.Helper()
 		if resp, body := pp.signInAs("upkeep-changes", "&second=1", id, nil, nil, had...); resp.StatusCode != http.StatusForbidden || !strings.Contains(body, want) || cookie(resp, sessionCookie) != nil {
@@ -356,7 +356,7 @@ func TestSecondFactor(t *testing.T) {
 	refused("no amr", "without mfa", kabs(map[string]any{"aud": "upkeep-changes"}), s)
 	refused("somebody else", "you signed in to the page as kabs, and with a second factor as eve", map[string]any{"sub": "u-2", "preferred_username": "eve",
 		"groups": []string{"ops"}, "aud": "upkeep-changes", "amr": []string{"mfa"}}, s)
-	refused("the first client's token", "ID token isn't good", kabs(map[string]any{"amr": []string{"mfa"}}), s)
+	refused("the first client's token", "ID token is not good", kabs(map[string]any{"amr": []string{"mfa"}}), s)
 	// With a second factor it is the same session with a new cookie, and it ends when it would have.
 	resp, body := pp.signInAs("upkeep-changes", "&second=1", kabs(two), nil, nil, s)
 	strong := cookie(resp, sessionCookie)
@@ -370,7 +370,7 @@ func TestSecondFactor(t *testing.T) {
 	if _, body := pp.get("GET", "/api/v1/me", "", strong); !strings.Contains(body, `"changes":true`) || !strings.Contains(body, `"second_factor":false`) {
 		t.Errorf("me: %s", body)
 	}
-	if code, body := pp.change(page, "same-origin", strong); code != http.StatusServiceUnavailable { // a isn't connected: it was asked
+	if code, body := pp.change(page, "same-origin", strong); code != http.StatusServiceUnavailable { // a is not connected: it was asked
 		t.Errorf("a change: %d %s", code, body)
 	}
 	if code, body := pp.change(page, "", strong); code != http.StatusServiceUnavailable { // a browser without Sec-Fetch-Site
@@ -378,7 +378,7 @@ func TestSecondFactor(t *testing.T) {
 	}
 	for _, x := range [][2]string{{"https://evil.example.com", "cross-site"}, {"https://evil.example.com", ""}, {page, "same-site"}, {"", "same-origin"},
 		{"null", ""}, {"http://upkeep.example.com", ""}, {"https://upkeep.example.com:8443", ""}} {
-		if code, body := pp.change(x[0], x[1], strong); code != http.StatusForbidden || !strings.Contains(body, "doesn't come from the page") {
+		if code, body := pp.change(x[0], x[1], strong); code != http.StatusForbidden || !strings.Contains(body, "does not come from the page") {
 			t.Errorf("a change from %q, %q: %d %s", x[0], x[1], code, body)
 		}
 	}
@@ -439,7 +439,7 @@ func TestSignIn(t *testing.T) {
 	if resp, _ := pp.get("POST", "/api/v1/schedules/x/pause", "", s); resp.StatusCode != http.StatusForbidden {
 		t.Errorf("a pause from the page: %d", resp.StatusCode)
 	}
-	// A token counts on its own: a wrong one isn't made good by a session.
+	// A token counts on its own: a wrong one is not made good by a session.
 	if resp, _ := pp.get("GET", "/api/v1/agents", "wrong", s); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("a wrong token with a session: %d", resp.StatusCode)
 	}
@@ -484,7 +484,7 @@ func TestSignInUserInfo(t *testing.T) {
 	if _, body := pp.get("GET", "/api/v1/me", "", cookie(resp, sessionCookie)); !strings.Contains(body, `"name":"kabs"`) || !strings.Contains(body, `"role":"viewer"`) {
 		t.Errorf("me: %s", body)
 	}
-	// User info for somebody else doesn't count.
+	// User info for somebody else does not count.
 	resp, body = pp.signIn(nil, map[string]any{"sub": "u-2", "preferred_username": "eve", "groups": []string{"ops"}}, nil)
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "for somebody else") || cookie(resp, sessionCookie) != nil {
 		t.Errorf("user info of another: %d %s", resp.StatusCode, body)
@@ -499,20 +499,20 @@ func TestSignInRefused(t *testing.T) {
 		change func(q url.Values, c *http.Cookie)
 		says   string
 	}{
-		{"another state", good, func(q url.Values, _ *http.Cookie) { q.Set("state", "x") }, "isn't the one that this browser started; open the page at https://upkeep.example.com"},
-		{"a cookie it didn't make", good, func(_ url.Values, c *http.Cookie) { c.Value = "x" }, "isn't the one that this browser started"},
+		{"another state", good, func(q url.Values, _ *http.Cookie) { q.Set("state", "x") }, "is not the one that this browser started; open the page at https://upkeep.example.com"},
+		{"a cookie it did not make", good, func(_ url.Values, c *http.Cookie) { c.Value = "x" }, "is not the one that this browser started"},
 		{"a cookie with another place to go back to", good, func(_ url.Values, c *http.Cookie) {
 			i := strings.LastIndexByte(c.Value, '.')
 			parts := strings.Split(c.Value[:i], ".")
 			c.Value = parts[0] + "." + parts[1] + "." + base64.RawURLEncoding.EncodeToString([]byte("/groups")) + c.Value[i:]
-		}, "isn't the one that this browser started"},
-		{"no cookie", good, func(_ url.Values, c *http.Cookie) { c.Name = "other" }, "it didn't start in this browser at https://upkeep.example.com, or took longer than 10 minutes"},
+		}, "is not the one that this browser started"},
+		{"no cookie", good, func(_ url.Values, c *http.Cookie) { c.Name = "other" }, "it did not start in this browser at https://upkeep.example.com, or took longer than 10 minutes"},
 		{"the provider says no", good, func(q url.Values, _ *http.Cookie) { q.Del("code"); q.Set("error", "access_denied") }, "the provider said access_denied"},
-		{"a code it didn't give", good, func(q url.Values, _ *http.Cookie) { q.Set("code", "forged") }, "didn't take the code"},
+		{"a code it did not give", good, func(q url.Values, _ *http.Cookie) { q.Set("code", "forged") }, "did not take the code"},
 		{"another nonce", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "nonce": "old"}, nil, "for another sign-in"},
-		{"for another client", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "aud": "grafana"}, nil, "the ID token isn't good"},
-		{"from another issuer", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "iss": "https://evil.example.com"}, nil, "the ID token isn't good"},
-		{"expired", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "exp": int64(1797508740)}, nil, "the ID token isn't good"},
+		{"for another client", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "aud": "grafana"}, nil, "the ID token is not good"},
+		{"from another issuer", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "iss": "https://evil.example.com"}, nil, "the ID token is not good"},
+		{"expired", map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}, "exp": int64(1797508740)}, nil, "the ID token is not good"},
 		{"in no group with a role", map[string]any{"preferred_username": "kabs", "groups": []string{"/ops", "Staff"}}, nil,
 			"which says that you are in the groups /ops, Staff. None of them gives you a role"},
 		{"no groups at all", map[string]any{"preferred_username": "kabs", "groups": 7}, nil,
@@ -574,7 +574,7 @@ func TestPage(t *testing.T) {
 	if resp, _ := pp.get("GET", "/", ""); resp.Header.Get("Strict-Transport-Security") != "" {
 		t.Errorf("HSTS, which would hold for every port of the name, for whoever opened the page: %v", resp.Header)
 	}
-	// A browser that hasn't signed in isn't in the log; a session that isn't good is. The page hears that it can sign in.
+	// A browser that has not signed in is not in the log; a session that is not good is. The page hears that it can sign in.
 	if resp, body := pp.get("GET", "/api/v1/me", ""); resp.StatusCode != http.StatusUnauthorized || !strings.Contains(body, `"sign_in":true`) {
 		t.Errorf("me: %d %s", resp.StatusCode, body)
 	}
@@ -622,8 +622,8 @@ func TestAgentsAndGroups(t *testing.T) {
 		msgs       []*upkeepv1.RunMsg
 	}{
 		{"a.example.com", "patch-1", []*upkeepv1.RunMsg{ev(0, "started", ""), ev(1, "failed", "failed")}},
-		{"a.example.com", "find-updates-4", []*upkeepv1.RunMsg{ev(2, "started", ""), ev(3, "done", "succeeded")}}, // doesn't hide the failure
-		{"a.example.com", "patch-5", []*upkeepv1.RunMsg{ev(3, "started", ""), ev(3, "aborted", "aborted")}},       // isn't a pass
+		{"a.example.com", "find-updates-4", []*upkeepv1.RunMsg{ev(2, "started", ""), ev(3, "done", "succeeded")}}, // does not hide the failure
+		{"a.example.com", "patch-5", []*upkeepv1.RunMsg{ev(3, "started", ""), ev(3, "aborted", "aborted")}},       // is not a pass
 		{"a.example.com", "patch-2", []*upkeepv1.RunMsg{ev(4, "started", "")}},
 		{"b.example.com", "patch-7", []*upkeepv1.RunMsg{ev(0, "started", ""), ev(1, "failed", "failed")}},
 		{"b.example.com", "patch-8", []*upkeepv1.RunMsg{ev(2, "started", ""), ev(3, "done", "succeeded")}}, // passes: the failure goes
@@ -663,7 +663,7 @@ func TestAgentsAndGroups(t *testing.T) {
 	}
 }
 
-// When the members' configs don't agree, every member is named with what its config says: most of them make the
+// When the members' configs do not agree, every member is named with what its config says: most of them make the
 // group's members, and one that a config names and that says it is in no group counts.
 func TestGroupsDiffer(t *testing.T) {
 	agents := []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com"}
@@ -686,10 +686,10 @@ func TestGroupsDiffer(t *testing.T) {
 				`{"agent":"a.example.com","group":"g","members":["a.example.com","b.example.com","c.example.com"]},` +
 				`{"agent":"b.example.com","group":"g","members":["a.example.com","b.example.com","c.example.com"]},` +
 				`{"agent":"c.example.com"}]},{"name":"h","members":["d.example.com"]}]`},
-		{"a member that hasn't said", map[string]*AgentConfig{"a.example.com": {Group: "g", Members: abc}, "b.example.com": {Group: "g", Members: abc}},
+		{"a member that has not said", map[string]*AgentConfig{"a.example.com": {Group: "g", Members: abc}, "b.example.com": {Group: "g", Members: abc}},
 			`[{"name":"g","members":["a.example.com","b.example.com","c.example.com"]}]`},
 		{"their checks differ", map[string]*AgentConfig{"a.example.com": {Group: "g", Members: abc}, "b.example.com": {Group: "g", Members: abc, PeerCheck: []string{"/up {peer}"}},
-			"c.example.com": {Group: "g", Members: abc, File: "jobs: {}"}}, // an older agent, which says nothing of them, isn't the odd one
+			"c.example.com": {Group: "g", Members: abc, File: "jobs: {}"}}, // an older agent, which says nothing of them, is not the odd one
 			`[{"name":"g","members":["a.example.com","b.example.com","c.example.com"],"differ":[` +
 				`{"agent":"a.example.com","group":"g","members":["a.example.com","b.example.com","c.example.com"]},` +
 				`{"agent":"b.example.com","group":"g","members":["a.example.com","b.example.com","c.example.com"],"peer_check":["/up {peer}"]},` +
@@ -720,8 +720,8 @@ func TestSignInSecret(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "people.sign_in.client_secret_file: "},
-		{"empty", func(w *world) { w.write("sign-in.secret", []byte("\n")) }, "it isn't the client's secret on one line"},
-		{"two lines", func(w *world) { w.write("sign-in.secret", []byte("a\nb\n")) }, "it isn't the client's secret on one line"},
+		{"empty", func(w *world) { w.write("sign-in.secret", []byte("\n")) }, "it is not the client's secret on one line"},
+		{"two lines", func(w *world) { w.write("sign-in.secret", []byte("a\nb\n")) }, "it is not the client's secret on one line"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newWorld(t, "a.example.com")

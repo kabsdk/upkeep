@@ -41,7 +41,7 @@ func (pp *people) scheduled(scs ...Schedule) {
 }
 
 // What a run would do now has every reason that a turn can end for before the job starts, each once, and says "may" where the server
-// doesn't know. The order of the cases is that of the turns.
+// does not know. The order of the cases is that of the turns.
 func TestNow(t *testing.T) {
 	const at = 1_800_000_000_000 // Fri 15 Jan 2027 08:00 UTC
 	type agent struct {
@@ -100,7 +100,7 @@ func TestNow(t *testing.T) {
 		{"db1", agent{st: fine, cfg: in("db", "db1", "db2")}, "no lease, differs: no lease: the members of group db have different configs"},
 		{"db2", agent{st: fine, cfg: in("db", "db1", "db2", "db3")}, "no lease, differs: no lease: the members of group db have different configs"},
 		{"db3", agent{st: fine, cfg: in("db", "db1", "db2", "db3")}, "no lease, differs: no lease: the members of group db have different configs"},
-		{"lb1", agent{st: fine, cfg: in("lb", "lb1", "lb2")}, "no lease, member: no lease while lb2.example.com isn't connected"},
+		{"lb1", agent{st: fine, cfg: in("lb", "lb1", "lb2")}, "no lease, member: no lease while lb2.example.com is not connected"},
 		{"lb2", agent{off: true, st: fine, cfg: in("lb", "lb1", "lb2")}, "skipped, away: not connected"},
 		{"ldap1", agent{st: fine, cfg: in("ldap", "ldap1", "ldap2")}, "no lease, member: no lease while ldap2.example.com is blocked"},
 		{"ldap2", agent{cfg: in("ldap", "ldap1", "ldap2"), st: func(st *agentStatus) {
@@ -132,12 +132,12 @@ func TestNow(t *testing.T) {
 		}}, "skipped, away: not connected"},
 		{"unusable", agent{st: func(st *agentStatus) {
 			st.refused, st.blocked = "a status with a mistake", []BlockInfo{{Run: "patch-3"}}
-		}}, "may, state unknown: may be blocked, which the server doesn't know"},
-		{"old", agent{}, "may, state unknown: may be blocked, which the server doesn't know"},
+		}}, "may, state unknown: may be blocked, which the server does not know"},
+		{"old", agent{}, "may, state unknown: may be blocked, which the server does not know"},
 		{"old-no-lease", agent{cfg: noLease}, "runs"},
 		{"zoneless", agent{st: fine, cfg: func(c *AgentConfig) { c.TimeZone, c.Jobs[0].RemoteWindow = "", "02:00-05:00" }},
-			"may, zone unknown: may refuse it: remote_limit lets the server start it only in 02:00-05:00, and the server doesn't know the machine's clock"},
-		{"since-when", agent{st: fine, cfg: interval}, "may, interval unknown: may be too soon: remote_limit.min_interval is 20h, and the server doesn't know since when, as an agent older than it doesn't say that"},
+			"may, zone unknown: may refuse it: remote_limit lets the server start it only in 02:00-05:00, and the server does not know the machine's clock"},
+		{"since-when", agent{st: fine, cfg: interval}, "may, interval unknown: may be too soon: remote_limit.min_interval is 20h, and the server does not know since when, as an agent older than it does not say that"},
 	}
 	var listed, targets []string
 	for _, c := range cases {
@@ -201,17 +201,17 @@ func TestNow(t *testing.T) {
 		t.Errorf("%+v, and %d run", got, runs)
 	}
 	if i := slices.IndexFunc(got.Agents, func(a NowTurn) bool { return a.Agent == "web1.example.com" }); got.Agents[i].Group != "web" {
-		t.Errorf("%+v isn't in its group", got.Agents[i])
+		t.Errorf("%+v is not in its group", got.Agents[i])
 	}
 	if none := answerOf[NowAnswer](pp, "/schedules/none/now"); len(none.Agents) != 0 || len(none.Notes) != 1 || !strings.Contains(none.Notes[0], "gone") {
 		t.Errorf("a schedule of a group that nobody is in: %+v", none)
 	}
 	if resp, body := pp.get("GET", "/api/v1/schedules/nope/now", viewerToken); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("a schedule that isn't there: %d %s", resp.StatusCode, body)
+		t.Errorf("a schedule that is not there: %d %s", resp.StatusCode, body)
 	}
 	pp.srv.store = unreadable{pp.srv.store}
 	if resp, body := pp.get("GET", "/api/v1/schedules/now/now", viewerToken); resp.StatusCode != http.StatusInternalServerError || !strings.Contains(body, "the disk") {
-		t.Errorf("runs that can't be read: %d %s", resp.StatusCode, body)
+		t.Errorf("runs that cannot be read: %d %s", resp.StatusCode, body)
 	}
 }
 
@@ -349,7 +349,7 @@ func TestComingWhileItRuns(t *testing.T) {
 	}
 }
 
-// Where many schedules meet, a start says a few of them and how many more there are. Those that share nothing don't meet, and two on
+// Where many schedules meet, a start says a few of them and how many more there are. Those that share nothing do not meet, and two on
 // members of one group do.
 func TestComingMany(t *testing.T) {
 	at := time.Date(2027, 1, 15, 1, 40, 0, 0, time.UTC)
@@ -381,7 +381,7 @@ func TestComingMany(t *testing.T) {
 	for _, want := range []string{"Fri 02:00 all5: patch on 8, 480m" + of(5), "Fri 02:00 all6: patch on 8, 480m" + of(4) + ", and 2 more", "Fri 02:00 all7: patch on 8, 480m" + of(4) + ", and 3 more",
 		"Sat 02:00 two: patch on 1, 60m, with one of 02:00: lb", "Sat 02:00 s1: patch on 1, 60m", "Sat 02:00 s2: patch on 1, 60m"} {
 		if !slices.Contains(said, want) {
-			t.Errorf("%s isn't in\n%s", want, strings.Join(said, "\n"))
+			t.Errorf("%s is not in\n%s", want, strings.Join(said, "\n"))
 		}
 	}
 	for range cap(pp.srv.ahead) {
@@ -405,7 +405,7 @@ func TestComingWithoutTheLease(t *testing.T) {
 		Schedule{Name: "look-a", Job: "look", Targets: names[:1], At: "02:20", Days: fri}, Schedule{Name: "patch-b", Job: "patch", Targets: names[1:2], At: "02:20", Days: fri})
 	pp.srv.sched.mu.Lock()
 	since := at.Add(-5 * time.Minute).UnixMilli()
-	for i, job := range []string{"look", "patch"} { // both on c, whose config the server doesn't know, and which was in the group when they began
+	for i, job := range []string{"look", "patch"} { // both on c, whose config the server does not know, and which was in the group when they began
 		sc := Schedule{Name: job + "-c", Job: job, Targets: names[2:], At: "09:00"}
 		pp.srv.sched.going[sc.Name] = &going{run: &SchedRun{Schedule: sc.Name, N: int64(i + 1), Started: since, Settings: sc, Agents: []Turn{{Agent: names[2], Group: "lb"}}}}
 	}
@@ -589,7 +589,7 @@ func TestComing(t *testing.T) {
 	}
 	pp.srv.store = noJobRuns{pp.srv.store}
 	if resp, body := pp.get("GET", "/api/v1/schedules/coming", viewerToken); resp.StatusCode != http.StatusInternalServerError {
-		t.Errorf("runs that can't be read: %d %s", resp.StatusCode, body)
+		t.Errorf("runs that cannot be read: %d %s", resp.StatusCode, body)
 	}
 }
 

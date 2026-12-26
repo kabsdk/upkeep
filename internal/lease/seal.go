@@ -35,7 +35,7 @@ func (s Sealed) TooLong() bool { return sealed.Message(s).TooLong() }
 // Seal signs a message with this machine's key.
 func Seal(m Message, key *keys.Key) (Sealed, error) {
 	if key.Kind != keys.Agent || m.From != key.Name {
-		return Sealed{}, fmt.Errorf("a message from %s can't be signed as %s %s", m.From, key.Kind, key.Name)
+		return Sealed{}, fmt.Errorf("a message from %s cannot be signed as %s %s", m.From, key.Kind, key.Name)
 	}
 	if m.ToKey == (keys.Hash{}) {
 		return Sealed{}, fmt.Errorf("%s has no key in this machine's list, so nothing is sent to it", m.To)
@@ -51,7 +51,7 @@ func Seal(m Message, key *keys.Key) (Sealed, error) {
 	return Sealed{body, key.Main.PublicKey().Bytes(), sig}, err
 }
 
-// open says what a message says, if it is from the machine that it says it is from, and for this one. What it can't say
+// open says what a message says, if it is from the machine that it says it is from, and for this one. What it cannot say
 // is whether it is new: the protocol does without that (decision 31).
 //
 // noted are the keys that State has. One of a machine that has left the group counts for one thing: to say that its lease
@@ -78,7 +78,7 @@ func (s Sealed) open(me string, g Group, noted map[string]keys.Hash) (Message, e
 				return none, &OtherKeyError{Member: m.From, Shown: key, Known: has}
 			}
 		}
-		return none, fmt.Errorf("a lease message signed with a key that this machine doesn't know, %s", key.Short())
+		return none, fmt.Errorf("a lease message signed with a key that this machine does not know, %s", key.Short())
 	}
 	if !signed {
 		return none, errors.New("a lease message with a wrong signature")
@@ -94,10 +94,10 @@ func (s Sealed) open(me string, g Group, noted map[string]keys.Hash) (Message, e
 	case m.From != me && g.Keys[m.From] == key:
 	case m.From != me && noted[m.From] == key && !slices.Contains(g.Members, m.From):
 		if m.Kind != Over {
-			return none, fmt.Errorf("a lease message from %q, which isn't in the group any more, and may only say that its lease is over", m.From)
+			return none, fmt.Errorf("a lease message from %q, which is not in the group any more, and may only say that its lease is over", m.From)
 		}
 	default:
-		return none, fmt.Errorf("a lease message that says it is from %q, and has the key %s, which isn't that machine's", m.From, key.Short())
+		return none, fmt.Errorf("a lease message that says it is from %q, and has the key %s, which is not that machine's", m.From, key.Short())
 	}
 	mine, ok := g.Keys[me]
 	if !ok || m.To != me {
@@ -112,7 +112,7 @@ func (s Sealed) open(me string, g Group, noted map[string]keys.Hash) (Message, e
 }
 
 // OtherKeyError is a message that counts for nothing because one of two lists has another key. Either it says that it is from Member, and is
-// signed with a key that this machine doesn't have for it: Member has a new one, or somebody else made the message. Or, with Mine, it is from
+// signed with a key that this machine does not have for it: Member has a new one, or somebody else made the message. Or, with Mine, it is from
 // Member for sure, and for another key than this machine has.
 type OtherKeyError struct {
 	Member       string
@@ -144,13 +144,13 @@ func read(body []byte) (m Message, err error) {
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&m); err != nil {
-		return m, errors.New("a lease message that can't be read")
+		return m, errors.New("a lease message that cannot be read")
 	}
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return m, errors.New("a lease message with something after it")
 	}
 	if again, err := json.Marshal(m); err != nil || !bytes.Equal(again, body) {
-		return m, errors.New("a lease message that isn't written as an agent writes it")
+		return m, errors.New("a lease message that is not written as an agent writes it")
 	}
 	return m, nil
 }

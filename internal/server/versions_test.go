@@ -21,8 +21,8 @@ func sumOf(file string) []byte {
 	return sum[:]
 }
 
-// A run's page gets the config that the run began with, today's, and for one that didn't pass that of the last run before it that did. Where
-// the server doesn't have one, it says why, and never takes another for it.
+// A run's page gets the config that the run began with, today's, and for one that did not pass that of the last run before it that did. Where
+// the server does not have one, it says why, and never takes another for it.
 func TestConfigOfARun(t *testing.T) {
 	const a = asideAgent
 	sqlite, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
@@ -78,8 +78,8 @@ func TestConfigOfARun(t *testing.T) {
 			const one, two, never = "jobs: one\n", "jobs: two\u202e\n", "jobs: never sent\n" // two would turn the text round
 			long := strings.Repeat("#", link.MaxConfigFile+1)
 			unsaid := ConfigVersion{Why: whyUnsaid}
-			begins("old-1", nil, "succeeded", "") // the agent hasn't connected since
-			is("old-1", unsaid, ConfigVersion{Why: "the server has nothing of " + a + "'s config: it hasn't connected since the server started keeping that"}, nil)
+			begins("old-1", nil, "succeeded", "") // the agent has not connected since
+			is("old-1", unsaid, ConfigVersion{Why: "the server has nothing of " + a + "'s config: it has not connected since the server started keeping that"}, nil)
 			has(one)
 			begins("patch-1", sumOf(one), "succeeded", "")
 			is("patch-1", ver(one), same(one), nil)
@@ -99,8 +99,8 @@ func TestConfigOfARun(t *testing.T) {
 			begins("patch-7", sumOf(never), "nothing to do", "")
 			begins("patch-8", sumOf(long), "failed", "")
 			begins("patch-9", nil, "failed", "")
-			noText := but(long, "the file is longer than 64 KiB, so the agent didn't send it")
-			gone := but(never, "the server doesn't have this version of the file: it never got it, or didn't keep it")
+			noText := but(long, "the file is longer than 64 KiB, so the agent did not send it")
+			gone := but(never, "the server does not have this version of the file: it never got it, or did not keep it")
 			is("patch-5", ver(two), noText, nil)
 			is("patch-6", ver(one), noText, passed("patch-1", same(one)))
 			is("patch-7", gone, noText, nil)
@@ -119,7 +119,7 @@ func TestConfigOfARun(t *testing.T) {
 			says(&upkeepv1.AgentConfig{File: "jobs: forged\n", FileSha256: sumOf(never)})
 			is("patch-7", gone, gone, nil)
 			if want := "has the hash " + configHash(sumOf(never)) + ", and sent one that has another"; !strings.Contains(pp.logs.String(), want) {
-				t.Errorf("the log doesn't say of a false text that it %s", want)
+				t.Errorf("the log does not say of a false text that it %s", want)
 			}
 			has(never) // the agent has it at last
 			is("patch-7", ver(never), same(never), nil)
@@ -153,12 +153,12 @@ func TestConfigOfARun(t *testing.T) {
 				}
 			}
 
-			// What the agent has now, when it doesn't say it, isn't what it had last.
+			// What the agent has now, when it does not say it, is not what it had last.
 			says(&upkeepv1.AgentConfig{File: two})
 			is("patch-2", ver(two), unsaid, passed("patch-1", ver(one)))
 			says(&upkeepv1.AgentConfig{TooMany: true, FileSha256: sumOf(two)})
 			heard = 0
-			is("patch-2", ver(two), ConfigVersion{Why: "the server has nothing of " + a + "'s config: it has more than 256 jobs or members, or 1024 steps, and doesn't tell the server of them"},
+			is("patch-2", ver(two), ConfigVersion{Why: "the server has nothing of " + a + "'s config: it has more than 256 jobs or members, or 1024 steps, and does not tell the server of them"},
 				passed("patch-1", ver(one)))
 
 			if _, err := st.Born(a, "patch-1", 77, 77, true, true); err != nil { // another run takes its name
@@ -235,8 +235,8 @@ func TestConfigsOfABrokenAgent(t *testing.T) {
 				t.Errorf("a run that came later is in its place: %s", got)
 			}
 
-			// It can't push out what the older runs have: not in a day.
-			for range 2 * dayConfigs { // to connect again isn't to have another one
+			// It cannot push out what the older runs have: not in a day.
+			for range 2 * dayConfigs { // to connect again is not to have another one
 				has("two")
 			}
 			for i := range keptConfigs + 50 {
@@ -257,9 +257,9 @@ func TestConfigsOfABrokenAgent(t *testing.T) {
 				t.Errorf("the last that is kept: %q, %q", f, why)
 			}
 			if f, why := file("noise-19"); f != "" || why != whyGone {
-				t.Errorf("the first that isn't: %q, %q", f, why)
+				t.Errorf("the first that is not: %q, %q", f, why)
 			}
-			has("x: 3") // it isn't new
+			has("x: 3") // it is not new
 			if f, _ := file("noise-4"); f != "x: 3" {
 				t.Errorf("one that it had before: %q", f)
 			}
@@ -288,7 +288,7 @@ func TestConfigsOfABrokenAgent(t *testing.T) {
 	}
 }
 
-// The hash and the messages are stored together, or neither is: the agent sends again what wasn't stored, and then the run may have ended.
+// The hash and the messages are stored together, or neither is: the agent sends again what was not stored, and then the run may have ended.
 func TestConfigIsStoredWithTheMessages(t *testing.T) {
 	st, err := OpenStore(filepath.Join(t.TempDir(), DBFile))
 	if err != nil {
@@ -355,11 +355,11 @@ func TestKeptVersions(t *testing.T) {
 	saves(a, "0", "its text", 1)
 	saves(a, "0", "", 1)
 	if file, found, err := st.Version(a, "0"); file != "its text" || !found || err != nil {
-		t.Errorf("a text that came once isn't kept: %q, %v, %v", file, found, err)
+		t.Errorf("a text that came once is not kept: %q, %v, %v", file, found, err)
 	}
 	add("patch-1", 5, "0")
 	add("patch-1", 5, "1")                                                         // it began with one
-	if _, err := st.Add(a, "patch-1", 3, ran(5, "blocked", ""), "1"); err != nil { // what comes after its end doesn't change that
+	if _, err := st.Add(a, "patch-1", 3, ran(5, "blocked", ""), "1"); err != nil { // what comes after its end does not change that
 		t.Fatal(err)
 	}
 	for i := range keptConfigs + 9 {
@@ -415,6 +415,6 @@ func TestConfigsInAnOlderDatabase(t *testing.T) {
 	}
 	defer db.Close()
 	if _, err := db.Exec(`INSERT INTO runs (agent, run, n, started) VALUES ('a', 'patch-2', 0, 1)`); err != nil {
-		t.Errorf("0.1.0 can't add a run: %v", err)
+		t.Errorf("0.1.0 cannot add a run: %v", err)
 	}
 }

@@ -10,8 +10,8 @@ StartLimitIntervalSec=0
 Type=exec
 ExecStart=/usr/libexec/upkeep-agent/upkeep-metrics daemon
 Restart=always
-# While it waits for this, systemd doesn't start it for a connection either. Shorter than Prometheus waits for an answer, and long
-# enough that one that ends each time doesn't fill the journal.
+# While it waits for this, systemd does not start it for a connection either. Shorter than Prometheus waits for an answer, and long
+# enough that one that ends each time does not fill the journal.
 RestartSec=5s
 # Whoever breaks into this gets as little as can be: its own user, which owns nothing, in a directory with its program and the
 # agent's metrics alone.
@@ -28,7 +28,7 @@ DevicePolicy=closed
 MountAPIVFS=no
 # PrivateNetwork= puts the machine's /sys in there, from systemd 255 on.
 InaccessiblePaths=+/sys
-# No network but the port that it is given. PrivateNetwork= and RestrictAddressFamilies= alone don't do it: connect() on that
+# No network but the port that it is given. PrivateNetwork= and RestrictAddressFamilies= alone do not do it: connect() on that
 # socket, or on a connection that it took, reaches the machine's own network, and io_uring goes round the filter for
 # families.
 PrivateNetwork=yes
@@ -51,7 +51,7 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 MemoryMax=128M
 MemorySwapMax=0
-# Go has a thread for each CPU, and one that it can't start ends it.
+# Go has a thread for each CPU, and one that it cannot start ends it.
 Environment=GOMAXPROCS=2
 TasksMax=64
 LimitCORE=0

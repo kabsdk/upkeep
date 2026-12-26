@@ -19,7 +19,7 @@ import (
 // Socket is where root asks. The unit makes its directory, which has nothing else in it: the one with the metrics is there for others.
 const Socket = "/run/upkeep-server-root/server.sock"
 
-// LoginHeader is the name of who logged in and became root, as upkeepctl found it. The server can't look itself: its unit hides the
+// LoginHeader is the name of who logged in and became root, as upkeepctl found it. The server cannot look itself: its unit hides the
 // processes of others from it. Only root is heard here, who could log in as anybody.
 const LoginHeader = "Upkeep-Login"
 
@@ -89,7 +89,7 @@ func (l rootOnly) Accept() (net.Conn, error) {
 			continue
 		}
 		if err != nil {
-			l.s.log.Warn(rootsSocket+" refused a connection: can't tell whose it is", "error", err)
+			l.s.log.Warn(rootsSocket+" refused a connection: cannot tell whose it is", "error", err)
 		} else {
 			l.s.log.Warn(rootsSocket+" refused a connection: only root may ask there", "uid", cred.Uid)
 		}

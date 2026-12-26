@@ -85,7 +85,7 @@ func (o one) write(t *testing.T, text string) {
 		t.Fatal(err)
 	}
 	must(t, "chown", "--reference="+filepath.Dir(o.Path), tmp)
-	if o.User == Server.User { // it isn't in the file's group
+	if o.User == Server.User { // it is not in the file's group
 		must(t, "chmod", "644", tmp)
 	}
 	if err := os.Rename(tmp, o.Path); err != nil {
@@ -151,7 +151,7 @@ func TestSystemdAnswers(t *testing.T) {
 			}
 			// The kernel gives root what it has in /proc of a process that has done what alone does.
 			if got := must(t, "stat", "-c", "%U", "/proc/"+must(t, "systemctl", "show", "-p", "MainPID", "--value", o.service)+"/status"); got != "root" {
-				t.Errorf("it hasn't refused itself children: its files in /proc are %s's", got)
+				t.Errorf("it has not refused itself children: its files in /proc are %s's", got)
 			}
 
 			// However often the service ends, the port stays: another user could take it.
@@ -167,7 +167,7 @@ func TestSystemdAnswers(t *testing.T) {
 				t.Errorf("after its socket was started again: %q", got)
 			}
 
-			// The largest file, and many more clients than there may be who ask for it and don't read it.
+			// The largest file, and many more clients than there may be who ask for it and do not read it.
 			o.write(t, strings.Repeat("d 4\n", maxSize/4))
 			o.get(t)
 			pid := must(t, "systemctl", "show", "-p", "MainPID", "--value", o.service)
@@ -191,7 +191,7 @@ func TestSystemdAnswers(t *testing.T) {
 				t.Errorf("many slow clients ended it:\n%s", must(t, "journalctl", "-u", o.service, "-n", "20", "--no-pager"))
 			}
 
-			// An address that the machine doesn't have yet, and a filter.
+			// An address that the machine does not have yet, and a filter.
 			stale := "maybe not where " + o.Socket + " says, as that changed since the port was opened: sudo systemctl daemon-reload && " +
 				"sudo systemctl restart " + o.Socket
 			held := func(want bool) {
@@ -224,7 +224,7 @@ func TestSystemdAnswers(t *testing.T) {
 			o.says(t, "off, as "+o.Socket+" failed: another program may have its port, and answer Prometheus there. See systemctl status "+o.Socket)
 			other.Close()
 
-			// systemd still takes connections for a service that can't start.
+			// systemd still takes connections for a service that cannot start.
 			dropIn(t, o.Socket, "")
 			dropIn(t, o.service, "[Service]\nUser=nobody-has-this-name\n")
 			must(t, "systemctl", "restart", o.Socket)
@@ -234,7 +234,7 @@ func TestSystemdAnswers(t *testing.T) {
 			}
 			defer c.Close()
 			time.Sleep(500 * time.Millisecond)
-			o.says(t, "on 127.0.0.1:"+o.port+", for this machine only, but nothing answers there: "+o.service+" can't start. See journalctl -u "+o.service)
+			o.says(t, "on 127.0.0.1:"+o.port+", for this machine only, but nothing answers there: "+o.service+" cannot start. See journalctl -u "+o.service)
 		})
 	}
 }
@@ -264,7 +264,7 @@ func TestSystemdBrokenInto(t *testing.T) {
 				unit := "[Service]\nExecStart=\nExecStart=/usr/bin/scrape.test -test.run ^TestInside$\nEnvironment=UPKEEP_SYSTEMD_TEST=inside\n" +
 					"BindReadOnlyPaths=/usr/bin/scrape.test\nRestart=no\n"
 				if filtered {
-					unit += "Environment=UPKEEP_ALONE=yes\nSystemCallFilter=getdents64 capget unlinkat\n" // so that this can look round, which the program can't
+					unit += "Environment=UPKEEP_ALONE=yes\nSystemCallFilter=getdents64 capget unlinkat\n" // so that this can look round, which the program cannot
 				} else {
 					unit += "SystemCallFilter=\n"
 					// The port that was turned round never rests. Without a lower limit systemd 252 is so busy with it that it does nothing else.
@@ -326,7 +326,7 @@ func TestSystemdBrokenInto(t *testing.T) {
 					inside.Close()
 					for i := 0; must(t, "systemctl", "show", "-p", "ActiveState", "--value", o.Socket) != "failed"; i++ {
 						if i == 100 {
-							t.Fatal("systemd doesn't give up a port that was turned round")
+							t.Fatal("systemd does not give up a port that was turned round")
 						}
 						time.Sleep(100 * time.Millisecond)
 					}
@@ -499,7 +499,7 @@ func turn(fd int, address string, free func() error) (r tried) {
 	return r
 }
 
-// again tries again what a signal of Go's own interrupted: on a socket with a timeout the kernel doesn't.
+// again tries again what a signal of Go's own interrupted: on a socket with a timeout the kernel does not.
 func again(do func() error) error {
 	for {
 		if err := do(); err != syscall.EINTR {

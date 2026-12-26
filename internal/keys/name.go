@@ -30,12 +30,12 @@ func NameProblem(name string) string {
 		if dnsLabel.MatchString(name) { // else it may be anything
 			such = ", such as " + name + ".infra.example.com"
 		}
-		return fmt.Sprintf("%q isn't a full name; use the full DNS name", name) + such
+		return fmt.Sprintf("%q is not a full name; use the full DNS name", name) + such
 	}
 	for _, l := range labels {
 		if !dnsLabel.MatchString(l) {
-			return fmt.Sprintf("%q isn't a valid DNS name: each part is 1 to 63 letters, digits and hyphens, "+
-				"and doesn't start or end with a hyphen", name)
+			return fmt.Sprintf("%q is not a valid DNS name: each part is 1 to 63 letters, digits and hyphens, "+
+				"and does not start or end with a hyphen", name)
 		}
 	}
 	if _, err := strconv.Atoi(labels[len(labels)-1]); err == nil {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -173,7 +172,7 @@ func guideCheckConfig(t *testing.T, command string, sections ...string) {
 	dir, files := machine(t)
 	written, printed, _ := guidetest.Console(t, sections...)
 	const etc, echo = "/etc/upkeep/agent.yaml", "/usr/bin/echo"
-	// The programs belong to the test's user here, and have no text, whose bash wouldn't.
+	// The programs belong to the test's user here, and have no text, whose bash would not.
 	here := strings.NewReplacer("/usr/libexec/upkeep", dir, echo, dir+"/jobs/echo")
 	for _, path := range append(slices.Collect(maps.Keys(written)), echo) {
 		if file := here.Replace(path); file != path {
@@ -207,8 +206,8 @@ func TestCheckConfigProblems(t *testing.T) {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	for _, want := range []string{
-		path + ": 2 problems; the agent can't use it\n",
-		"  jobs.patch.steps[reboot].reboot: \"sometimes\" isn't known; use if_requested or always\n",
+		path + ": 2 problems; the agent cannot use it\n",
+		"  jobs.patch.steps[reboot].reboot: \"sometimes\" is not known; use if_requested or always\n",
 		"  jobs.patch.steps[patch].run: " + dir + "/jobs/dnf-patch is writable by its group (mode 0775)",
 	} {
 		if !strings.Contains(errs.String(), want) {
@@ -225,7 +224,7 @@ func TestCheckConfigMissing(t *testing.T) {
 	if code := checkConfig("/nonexistent/agent.yaml", agentconfig.Machine, noLeases, &out, &errs); code != 2 {
 		t.Fatalf("exit %d", code)
 	}
-	want := "/nonexistent/agent.yaml doesn't exist; the agent can't start without its config\n"
+	want := "/nonexistent/agent.yaml does not exist; the agent cannot start without its config\n"
 	if errs.String() != want {
 		t.Errorf("got %q", errs.String())
 	}
@@ -244,7 +243,7 @@ func TestCheckConfigNotRoot(t *testing.T) {
 	if code := checkConfig(path, files, noLeases, &out, &errs); code != 2 {
 		t.Fatalf("exit %d, want 2: %s", code, errs.String())
 	}
-	if !strings.Contains(errs.String(), "can't be read as user") || !strings.Contains(errs.String(), "run this as root") {
+	if !strings.Contains(errs.String(), "cannot be read as user") || !strings.Contains(errs.String(), "run this as root") {
 		t.Errorf("got %s", errs.String())
 	}
 }
@@ -257,7 +256,7 @@ func TestCheckConfigParseProblems(t *testing.T) {
 	if code := checkConfig(path, files, noLeases, &out, &errs); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
-	want := path + ": 2 problems; the agent can't use it\n" +
+	want := path + ": 2 problems; the agent cannot use it\n" +
 		"  version: expected a number, got \"1\"; write it without quotes (line 1)\n" +
 		"  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 15)\n"
 	if errs.String() != want {
@@ -329,29 +328,15 @@ func TestCommands(t *testing.T) {
 // No text has the command upkeep, which there was until 0.1.0, also where the name and what it does are on two lines.
 func TestNoTextSaysUpkeep(t *testing.T) {
 	between := regexp.MustCompile("\"\\s*\\+\\s*\"|</?[a-z][^>]*>|`|\\s+")
-	old, looked := regexp.MustCompile(`(^|[^-/\w.])upkeep (`+strings.Join(commands(), "|")+`)\b|/usr/bin/upkeep([^-\w*]|$)`), 0
+	old := regexp.MustCompile(`(^|[^-/\w.])upkeep (` + strings.Join(commands(), "|") + `)\b|/usr/bin/upkeep([^-\w*]|$)`)
 	// The steps for the upgrade say what 0.1.0 had.
 	was := map[string]int{"website/index.html": 2}
-	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
-		name := filepath.ToSlash(strings.TrimPrefix(path, "../../"))
-		switch {
-		case err != nil:
-			return err
-		case d.IsDir():
-			if slices.Contains([]string{".git", ".cache", "bin", "node_modules", "ansible", "reports", "research_notes", ".VSCodeCounter"}, name) {
-				return fs.SkipDir
-			}
-			return nil
-		case name == "cmd/upkeep-agent/main_test.go", name == "CHANGELOG.md", name == "docs/decisions.md", name == "docs/roadmap.md", // what was
-			!slices.Contains([]string{".go", ".md", ".html", ".js", ".yaml", ".yml", ".sh", ".conf", ".postinstall", ".preremove", ".service"}, filepath.Ext(name)):
-			return nil
+	guidetest.Repository(t, func(name, text string) {
+		if slices.Contains([]string{"cmd/upkeep-agent/main_test.go", "CHANGELOG.md", "docs/decisions.md", "docs/roadmap.md"}, name) || // what was
+			!slices.Contains([]string{".go", ".md", ".html", ".js", ".yaml", ".yml", ".sh", ".conf", ".postinstall", ".preremove", ".service"}, filepath.Ext(name)) {
+			return
 		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		looked++
-		words := strings.Join(strings.Fields(between.ReplaceAllStringFunc(string(b), func(s string) string {
+		words := strings.Join(strings.Fields(between.ReplaceAllStringFunc(text, func(s string) string {
 			if s[0] == '"' {
 				return ""
 			}
@@ -359,16 +344,12 @@ func TestNoTextSaysUpkeep(t *testing.T) {
 		})), " ")
 		found := old.FindAllStringIndex(words, -1)
 		if len(found) == was[name] {
-			return nil
+			return
 		}
 		for _, at := range found {
 			t.Errorf("%s: …%s…", name, words[max(0, at[0]-60):min(len(words), at[1]+20)])
 		}
-		return nil
 	})
-	if err != nil || looked < 100 {
-		t.Errorf("%v, looked at %d files", err, looked)
-	}
 }
 
 // systemd runs this; a person who tries it changes nothing, also when sudo lets them run it as root.
@@ -392,7 +373,7 @@ func TestUnit(t *testing.T) {
 	}
 }
 
-// noLeases is a lease.json that isn't there: the agent hasn't run yet.
+// noLeases is a lease.json that is not there: the agent has not run yet.
 const noLeases = "/nonexistent/lease.json"
 
 // A config that takes a machine out of the group whose lease this one said yes to is refused, and says what to do
@@ -414,7 +395,7 @@ func TestCheckConfigDropsNotedMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := "This machine said yes to its lease since " + since.Local().Format(time.DateTime+" MST") + ", for patch #3, asked for by root, and " +
-		"hasn't heard that it is over, so it may be down in the middle of its run. Keep it in the group until that is over, or if it will never " +
+		"has not heard that it is over, so it may be down in the middle of its run. Keep it in the group until that is over, or if it will never " +
 		"come back, first, on this machine: sudo upkeep-agent lease forget web02.infra.example.com"
 	third := strings.Replace(config, "web02.infra.example.com]", "web03.infra.example.com]", 1)
 	single := config[:strings.Index(config, "group:")]
@@ -425,8 +406,8 @@ func TestCheckConfigDropsNotedMember(t *testing.T) {
 		want         string
 	}{
 		{"still a member", config, false, 0, ""},
-		{"taken out", third, false, 1, "group.members: web02.infra.example.com isn't in it. " + said},
-		{"taken out, from stdin", third, true, 1, "group.members: web02.infra.example.com isn't in it. " + said},
+		{"taken out", third, false, 1, "group.members: web02.infra.example.com is not in it. " + said},
+		{"taken out, from stdin", third, true, 1, "group.members: web02.infra.example.com is not in it. " + said},
 		{"no group any more", single, false, 1, "group: missing, and web02.infra.example.com was a member. " + said},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -443,10 +424,10 @@ func TestCheckConfigDropsNotedMember(t *testing.T) {
 		})
 	}
 
-	// Nothing in it is secret. One that others may write isn't trusted, nor one that is damaged, and a config isn't passed
+	// Nothing in it is secret. One that others may write is not trusted, nor one that is damaged, and a config is not passed
 	// without it.
 	cant := "check-config reads the agent's lease state, to see whether the config takes a machine out of the group whose lease this " +
-		"machine said yes to, and can't: "
+		"machine said yes to, and cannot: "
 	for _, c := range []struct {
 		name string
 		mode os.FileMode

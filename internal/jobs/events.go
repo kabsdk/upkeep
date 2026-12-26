@@ -23,7 +23,7 @@ type Event struct {
 	Result Result // how the run ended; only its last event has one
 	// The agent has asked for the machine's reboot, so this may be the last thing it says before that.
 	Reboots bool
-	// With Result, whether the run may have changed the machine; nil if the agent can't tell, as from a run that it can't read.
+	// With Result, whether the run may have changed the machine; nil if the agent cannot tell, as from a run that it cannot read.
 	Changed *bool
 	// The run that blocked the agent, if this one is to unblock it.
 	Unblocks *runner.RunID
@@ -31,7 +31,7 @@ type Event struct {
 	StillBlocks *runner.RunID
 	// The facts that the step has just reported.
 	Facts []FactNews
-	// link.LeaseTaken when the run has got the group's lease, and link.LeaseOver when the machine doesn't have it any more.
+	// link.LeaseTaken when the run has got the group's lease, and link.LeaseOver when the machine does not have it any more.
 	Lease string
 }
 
@@ -178,7 +178,7 @@ func (r *Run) verdict(now time.Time, left *Block) Event {
 		} else if r.Needs != "" {
 			passed += " (" + r.Needs + ")"
 		}
-		e.Text = fmt.Sprintf("%s, so %s doesn't block the agent any more, but %s does: %s. %s", passed, r.Unblocks.Title(), left.Run.Title(), left.Why, ThenUnblock)
+		e.Text = fmt.Sprintf("%s, so %s does not block the agent any more, but %s does: %s. %s", passed, r.Unblocks.Title(), left.Run.Title(), left.Why, ThenUnblock)
 		return e
 	}
 	if r.Unblocks != nil {

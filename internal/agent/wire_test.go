@@ -268,7 +268,7 @@ func TestWire(t *testing.T) {
 	k := newKnown(t)
 	a, b, c := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com"), newMember(t, k, "c.example.com")
 	w := newWired(t, a, "upkeep.example.com:8443")
-	w.downSays(t, NotConnected("upkeep-connect hasn't connected to the agent"))
+	w.downSays(t, NotConnected("upkeep-connect has not connected to the agent"))
 	w.Send(a.ask(c)) // dropped: there is nobody to send it to
 
 	f := dialWire(t, w.path)
@@ -288,14 +288,14 @@ func TestWire(t *testing.T) {
 	if !reflect.DeepEqual(rest, want) {
 		t.Fatalf("settings %+v", s)
 	}
-	w.downSays(t, NotConnected("upkeep-connect hasn't said yet whether it is connected"))
+	w.downSays(t, NotConnected("upkeep-connect has not said yet whether it is connected"))
 	w.Send(a.ask(c)) // dropped: not connected to the server yet
 
 	f.send(link.Msg{State: &link.State{Up: true}})
 	eventually(t, "connected", func() bool { return w.Down() == "" && w.connected.Load() == 1 })
 	logged := w.logs.String()
 	if !strings.Contains(logged, fmt.Sprintf(`msg="upkeep-connect connected to the agent, as PID %d"`, os.Getpid())) ||
-		strings.Contains(logged, "hasn't said yet") { // which it does at once, and that is logged
+		strings.Contains(logged, "has not said yet") { // which it does at once, and that is logged
 		t.Fatal(logged)
 	}
 	if c, n := w.Connection(), w.Lost(); !c.Up || c.Why != "" || n != 0 {
@@ -320,7 +320,7 @@ func TestWire(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 
-	// What doesn't open is dropped, and said every so often, with how many.
+	// What does not open is dropped, and said every so often, with how many.
 	other := b.seals(t, b.ask(c))
 	bad := *good
 	bad.Sig = other.Sig
@@ -340,12 +340,12 @@ func TestWire(t *testing.T) {
 	f.send(link.Msg{State: &link.State{Why: "the Upkeep server at x: \x1b[31mno\n"}})
 	w.downSays(t, NotConnected("the Upkeep server at x: ?[31mno?"))
 	f.send(link.Msg{State: &link.State{}})
-	w.downSays(t, NotConnected("upkeep-connect doesn't say why"))
+	w.downSays(t, NotConnected("upkeep-connect does not say why"))
 
 	f.conn.Close()
 	w.downSays(t, NotConnected("upkeep-connect ended its connection to the agent"))
 	eventually(t, "the log says why", func() bool { // it does so just after the state has changed
-		return strings.Contains(w.logs.String(), `msg="this machine isn't connected to the Upkeep server: upkeep-connect ended its connection to the agent"`)
+		return strings.Contains(w.logs.String(), `msg="this machine is not connected to the Upkeep server: upkeep-connect ended its connection to the agent"`)
 	})
 	if n := w.Lost(); n != 1 { // once, though it said why three times
 		t.Errorf("lost %d times", n)
@@ -363,13 +363,13 @@ func TestWireAgain(t *testing.T) {
 	eventually(t, "connected", func() bool { return w.Down() == "" })
 	newer := dialWire(t, w.path)
 	newer.read()
-	w.downSays(t, "upkeep-connect hasn't said yet whether it is connected")
+	w.downSays(t, "upkeep-connect has not said yet whether it is connected")
 	old.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	if _, err := old.r.Read(); !errors.Is(err, io.EOF) {
-		t.Fatalf("the agent didn't end the older connection: %v", err)
+		t.Fatalf("the agent did not end the older connection: %v", err)
 	}
 	time.Sleep(100 * time.Millisecond) // for the end of the older one, which changes nothing
-	w.downSays(t, "upkeep-connect hasn't said yet whether it is connected")
+	w.downSays(t, "upkeep-connect has not said yet whether it is connected")
 	newer.send(link.Msg{State: &link.State{Up: true}})
 	eventually(t, "connected again", func() bool { return w.Down() == "" && w.connected.Load() == 2 })
 	if !strings.Contains(w.logs.String(), fmt.Sprintf("upkeep-connect connected again, as PID %d, and the agent ended the connection of PID %[1]d. "+
@@ -398,9 +398,9 @@ func TestWireRefuses(t *testing.T) {
 
 	w := newWired(t, a, "upkeep.example.com:8443")
 	for _, line := range []string{
-		`{"settings":{"name":"x"}}`,   // a kind that the agent doesn't take
+		`{"settings":{"name":"x"}}`,   // a kind that the agent does not take
 		`{"lease":{"to":""}}`,         // for nobody
-		`{"state":{"up":true,"x":1}}`, // a field that isn't known
+		`{"state":{"up":true,"x":1}}`, // a field that is not known
 		strings.Repeat("x", link.ToAgent+2),
 	} {
 		says := NotConnected("the agent ended the connection, as upkeep-connect sent ")
@@ -428,7 +428,7 @@ func TestWireEnded(t *testing.T) {
 	}{
 		{io.EOF, nil, "upkeep-connect ended its connection to the agent"},
 		{net.ErrClosed, os.ErrDeadlineExceeded, "upkeep-connect read nothing for 10s, so the agent ended the connection"},
-		{net.ErrClosed, syscall.EPIPE, "the agent ended the connection, as it can't write to upkeep-connect: broken pipe"},
+		{net.ErrClosed, syscall.EPIPE, "the agent ended the connection, as it cannot write to upkeep-connect: broken pipe"},
 		{errors.New("a line with \x1b"), nil, "the agent ended the connection, as upkeep-connect sent a line with ?. Are upkeep-agent and upkeep-connect of the same version?"},
 	} {
 		if got := ended(c.read, c.wrote); got != c.says {
@@ -437,7 +437,7 @@ func TestWireEnded(t *testing.T) {
 	}
 }
 
-// Whom this machine doesn't know, by its files, is said instead of what upkeep-connect says, and until the agent starts again.
+// Whom this machine does not know, by its files, is said instead of what upkeep-connect says, and until the agent starts again.
 func TestWireCant(t *testing.T) {
 	k := newKnown(t)
 	a, b, c := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com"), newMember(t, k, "c.example.com")
@@ -447,8 +447,8 @@ func TestWireCant(t *testing.T) {
 		name   string
 		does   func(m *member) // to its files
 		lines  []string        // of its list
-		server string          // why it can't connect, or empty
-		lease  string          // why it can't ask for the lease, or empty
+		server string          // why it cannot connect, or empty
+		lease  string          // why it cannot ask for the lease, or empty
 		none   bool            // it has no key
 	}{
 		{name: "all there", lines: []string{server, b.key.Line(), c.key.Line()}},
@@ -462,7 +462,7 @@ func TestWireCant(t *testing.T) {
 			server: "/agent.key: sudo upkeep-agent key makes it, and prints this machine's line for the others",
 			lease:  "/agent.key: sudo upkeep-agent key makes it, and prints this machine's line for the others", none: true},
 		{name: "a key that others can read", does: func(m *member) { os.Chmod(filepath.Join(m.dir, "agent.key"), 0o644) }, lines: []string{server, b.key.Line(), c.key.Line()},
-			server: "/agent.key can't be used", lease: "/agent.key can't be used", none: true},
+			server: "/agent.key cannot be used", lease: "/agent.key cannot be used", none: true},
 		{name: "a list that others can write", does: func(m *member) { os.Chmod(filepath.Join(m.dir, "machines"), 0o666) }, lines: []string{server, b.key.Line(), c.key.Line()},
 			server: "/machines is writable by its group and others", lease: "/machines is writable by its group and others"},
 	} {
@@ -571,7 +571,7 @@ func TestWireSigns(t *testing.T) {
 	if s := asks(hash); len(s.Sig) != 0 || s.Why != many {
 		t.Errorf("one too many: %+v", s)
 	}
-	f = dialWire(t, w.path) // a newer connection doesn't begin anew
+	f = dialWire(t, w.path) // a newer connection does not begin anew
 	f.read()
 	if s := asks(hash); s.Why != many {
 		t.Errorf("one too many on another connection: %+v", s)
@@ -641,14 +641,14 @@ func TestWireWatch(t *testing.T) {
 	w := newWired(t, newMember(t, k, "a.example.com"), "upkeep.example.com:8443")
 	w.drop(cameIn, errors.New("first"))
 	w.drop(cameIn, errors.New("second"))
-	w.drop(toSend, errors.New("upkeep-connect doesn't take them as fast as the agent sends them"))
+	w.drop(toSend, errors.New("upkeep-connect does not take them as fast as the agent sends them"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go w.watch(ctx, 10*time.Millisecond)
 	eventually(t, "the drops are said", func() bool {
 		l := w.logs.String()
 		return strings.Contains(l, `msg="dropped 2 lease messages that came in; the last because second" count=2`) &&
-			strings.Contains(l, `msg="dropped 1 lease message to send; the last because upkeep-connect doesn't take them as fast as the agent sends them" count=1`)
+			strings.Contains(l, `msg="dropped 1 lease message to send; the last because upkeep-connect does not take them as fast as the agent sends them" count=1`)
 	})
 	time.Sleep(50 * time.Millisecond)
 	if n := strings.Count(w.logs.String(), "dropped"); n != 2 {
@@ -673,7 +673,7 @@ func TestWireRate(t *testing.T) {
 		defer w.mu.Unlock()
 		return w.drops[cameIn] != nil && w.drops[cameIn].n == wireBurst-1
 	})
-	g := dialWire(t, w.path) // a newer connection doesn't begin anew
+	g := dialWire(t, w.path) // a newer connection does not begin anew
 	g.read()
 	in := b.ask(a)
 	good := b.seals(t, in)
@@ -700,7 +700,7 @@ func TestWireRate(t *testing.T) {
 	}
 }
 
-// Who isn't upkeep-connect is refused, and logged; after the first few each minute, only counted.
+// Who is not upkeep-connect is refused, and logged; after the first few each minute, only counted.
 func TestWireRefusals(t *testing.T) {
 	k := newKnown(t)
 	w := newWiredFor(t, newMember(t, k, "a.example.com"), "upkeep.example.com:8443", uint32(os.Getuid())+1)
@@ -714,7 +714,7 @@ func TestWireRefusals(t *testing.T) {
 	w.report()
 	l := w.logs.String()
 	if n := strings.Count(l, "refused on the socket"); n != wireRefusals ||
-		!strings.Contains(l, `msg="refused 2 more callers on the socket for upkeep-connect, which aren't in the log one by one" count=2`) {
+		!strings.Contains(l, `msg="refused 2 more callers on the socket for upkeep-connect, which are not in the log one by one" count=2`) {
 		t.Fatal(l)
 	}
 	w.later.Store(int64(time.Minute))
@@ -747,14 +747,14 @@ func TestWireUser(t *testing.T) {
 	}
 	eventually(t, "refused", func() bool {
 		return strings.Contains(w.logs.String(), fmt.Sprintf(`msg="refused on the socket for upkeep-connect" error="PID %d is refused, as the user or group `+
-			`upkeep-connect isn't what it was when the agent started. To use the new one, restart the agent: sudo systemctl restart upkeep-agent"`, os.Getpid()))
+			`upkeep-connect is not what it was when the agent started. To use the new one, restart the agent: sudo systemctl restart upkeep-agent"`, os.Getpid()))
 	})
 	w.user.Store(&me)
 	f = dialWire(t, w.path)
 	f.read()
 
 	// Without the user, there is no socket, and the agent says why.
-	gone := account{why: "upkeep-connect isn't installed"}
+	gone := account{why: "upkeep-connect is not installed"}
 	n := newWiredAs(t, a, a.identity(t), "upkeep.example.com:8443", gone)
 	if _, err := os.Stat(n.path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
@@ -798,11 +798,11 @@ func TestAccountOf(t *testing.T) {
 		want     account
 	}{
 		{"990", "980", account{uid: 990, gid: 980}},
-		{"", "980", account{why: "upkeep-connect isn't installed: there was no user upkeep-connect when the agent started. Once it is" + restart}},
+		{"", "980", account{why: "upkeep-connect is not installed: there was no user upkeep-connect when the agent started. Once it is" + restart}},
 		{"990", "", account{why: "there was no group upkeep-connect when the agent started. Once there is" + restart}},
 		{"0", "980", account{why: "user upkeep-connect has user ID 0, which is root's. Once it has one of its own" + restart}},
 		{"990", "0", account{why: "group upkeep-connect has group ID 0, which is root's. Once it has one of its own" + restart}},
-		{"x", "980", account{why: `user or group upkeep-connect has an ID that isn't a number: strconv.ParseUint: parsing "x": invalid syntax`}},
+		{"x", "980", account{why: `user or group upkeep-connect has an ID that is not a number: strconv.ParseUint: parsing "x": invalid syntax`}},
 	} {
 		if got := accountOf(users(c.uid), groups(c.gid)); got != c.want {
 			t.Errorf("%s, %s: got %+v", c.uid, c.gid, got)
@@ -830,7 +830,7 @@ func TestWirePutOut(t *testing.T) {
 	eventually(t, "it is connected", func() bool { return w.Connection().Up })
 	w.Send(lease.Message{Kind: lease.Ask, Block: "b", From: a.name, To: b.name}) // it has no key: nothing goes there, which is no news each time
 	w.report()
-	if l := w.logs.String(); strings.Contains(l, "can't be sealed") {
+	if l := w.logs.String(); strings.Contains(l, "cannot be sealed") {
 		t.Error(l)
 	}
 	if l := w.logs.String(); !strings.Contains(l, `msg="dropped 2 lease messages that came in; the last because a lease message that says it is from c.example.com is signed with another key, `+was.key.Hash().Short()) {
@@ -838,7 +838,7 @@ func TestWirePutOut(t *testing.T) {
 	}
 }
 
-// A line of a machine that isn't the agent's server or in its group comes and goes without a restart.
+// A line of a machine that is not the agent's server or in its group comes and goes without a restart.
 func TestListChanged(t *testing.T) {
 	k := newKnown(t)
 	a, b, c := newMember(t, k, "a.example.com"), newMember(t, k, "b.example.com"), newMember(t, k, "c.example.com")
@@ -868,10 +868,10 @@ func TestListChanged(t *testing.T) {
 	os.Chmod(list, 0o666)
 	of(k.server.Line(), b.key.Line())
 	if !listChanged(a.machine(), cfg, was) {
-		t.Error("a list that can't be used now is no change")
+		t.Error("a list that cannot be used now is no change")
 	}
 	if listChanged(a.machine(), cfg, a.machine().Identity(a.name)) {
-		t.Error("one that couldn't be used when the agent started is a change")
+		t.Error("one that could not be used when the agent started is a change")
 	}
 	os.Remove(list)
 	if !listChanged(a.machine(), cfg, was) {

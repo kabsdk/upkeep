@@ -1,4 +1,4 @@
-// What the page shows when it doesn't know something, with its own script and a stand-in for the browser: make page-test. It opens nothing.
+// What the page shows when it does not know something, with its own script and a stand-in for the browser: make page-test. It opens nothing.
 "use strict";
 const fs = require("fs"), vm = require("vm"), assert = require("assert"), { test } = require("node:test");
 
@@ -52,7 +52,7 @@ function knows(P, of) {
 }
 const flatText = (x) => [x].flat(9).map((x) => x?.text ?? x ?? "").join("");
 
-test("a member that the server doesn't know isn't online", () => {
+test("a member that the server does not know is not online", () => {
   const P = page();
   P.setD(known);
   const tiles = has(P.nowCard({ name: "lb", members: [a.name, "b.example.com"] }, []), "tl");
@@ -61,18 +61,18 @@ test("a member that the server doesn't know isn't online", () => {
   assert.match(tiles[1].className, /warn/);
 });
 
-test("a group whose runs aren't known isn't quiet", () => {
+test("a group whose runs are not known is not quiet", () => {
   const P = page(), b = { name: "b.example.com", status: "online", connected: true };
   const says = (more, members) => { P.setD({ ...known, agents: [a, { ...b, ...more }] }); return P.nowCard({ name: "lb", members }, []).text; };
   assert.match(says({}, [a.name, b.name]), /Nothing is running/);
   for (const text of [says({ status: "runs unknown", runs_unknown: "its journal says why" }, [a.name, b.name]), says({}, [a.name, "c.example.com"])]) {
     assert.doesNotMatch(text, /Nothing is running/);
-    assert.match(text, /Whether anything runs on [bc] isn't known/);
+    assert.match(text, /Whether anything runs on [bc] is not known/);
   }
 });
 
 test("only an agent that is connected, and of which the server knows how it is, is online", () => {
-  const P = page(), not = [{ status: "lost" }, { status: "lost", never_connected: true }, { status: "down", down_since: t }, { status: "quarantined", quarantined: { by: "ann" } }, { status: "state unknown", connected: true, state_unknown: "it hasn't said it" },
+  const P = page(), not = [{ status: "lost" }, { status: "lost", never_connected: true }, { status: "down", down_since: t }, { status: "quarantined", quarantined: { by: "ann" } }, { status: "state unknown", connected: true, state_unknown: "it has not said it" },
     { status: "runs unknown", connected: true, runs_unknown: "its journal says why" }, { status: "a word of a newer server", connected: true }];
   for (const x of not) {
     const agent = { name: "b.example.com", ...x };
@@ -81,11 +81,11 @@ test("only an agent that is connected, and of which the server knows how it is, 
     for (const said of [word, tile.text]) assert.doesNotMatch(said, /online/i, JSON.stringify(x));
     assert.notEqual(c, "on", JSON.stringify(x));
   }
-  assert.deepEqual([...P.status(not[4])], ["warn", "State unknown", "it may be blocked", "it hasn't said it"]);
+  assert.deepEqual([...P.status(not[4])], ["warn", "State unknown", "it may be blocked", "it has not said it"]);
 });
 
 test("a tile says that its member's state is unknown, also where a turn stands in the status's place", () => {
-  const P = page(), unknown = { name: "b.example.com", status: "state unknown", connected: true, state_unknown: "it hasn't said it" }, r = { schedule: "lb-nightly", n: 7, started: t, settings: { job: "patch" } };
+  const P = page(), unknown = { name: "b.example.com", status: "state unknown", connected: true, state_unknown: "it has not said it" }, r = { schedule: "lb-nightly", n: 7, started: t, settings: { job: "patch" } };
   P.setD({ ...known, agents: [a, unknown] });
   const tile = (state) => has(P.nowCard({ name: "lb", members: [unknown.name, a.name] }, state ? [{ ...r, agents: [{ agent: unknown.name, state, ...(["waiting", "skipped"].includes(state) ? {} : { started: t, ended: t + 1000 }) }, { agent: a.name, state: "waiting" }] }] : []), "tl")[0].text;
   assert.equal(tile(""), "b.example.comState unknownit may be blocked");
@@ -98,7 +98,7 @@ test("a tile says that its member's state is unknown, also where a turn stands i
   P.setD({ ...known, agents: [a, { ...unknown, status: "blocked", blocked: [{ run: "patch-1", why: "it says so" }] }] });
   assert.equal(tile("waiting"), "b.example.comBlockedby patch #1 own state unknown, runs unknown");
   P.setD({ ...known, agents: [a, unknown] });
-  assert.deepEqual(P.nowCard({ name: "lb", members: [unknown.name] }, []).find((x) => x.tag === "p" && x.attrs.title).map((x) => x.attrs.title), ["it hasn't said it"]);
+  assert.deepEqual(P.nowCard({ name: "lb", members: [unknown.name] }, []).find((x) => x.tag === "p" && x.attrs.title).map((x) => x.attrs.title), ["it has not said it"]);
 });
 
 test("a tile says who holds the lease, and whose turn is skipped", () => {
@@ -111,15 +111,15 @@ test("a tile says who holds the lease, and whose turn is skipped", () => {
   assert.equal(tile({ status: "paused", paused: { by: "ann" } }, [r]), "a.example.comWill be skipped: it is pausedin schedule lb-nightly #7");
 });
 
-test("what the server doesn't know of an agent stands beside every status, says why, and needs attention", () => {
-  const P = page(), both = { name: "b.example.com", connected: true, state_unknown: "it hasn't said it", runs_unknown: "the disk" };
+test("what the server does not know of an agent stands beside every status, says why, and needs attention", () => {
+  const P = page(), both = { name: "b.example.com", connected: true, state_unknown: "it has not said it", runs_unknown: "the disk" };
   const titles = (n) => n.find((x) => x.attrs.title).map((x) => `${x.text.trim()}: ${x.attrs.title}`), row = (x, links) => { const n = new Node_("td"); n.append(...[P.statusH(x, links)].flat(Infinity).filter(Boolean)); return n; };
   P.setD({ ...known, agents: [a, both] });
   for (const [more, says] of [
-    [{ status: "state unknown" }, ["State unknown it may be blocked: it hasn't said it", "runs unknown: the disk"]],
-    [{ status: "runs unknown", state_unknown: undefined }, ["Runs unknown the server can't read them: the disk"]],
-    [{ status: "paused", paused: { by: "ann" } }, ["own state unknown: it hasn't said it", "runs unknown: the disk"]],
-    [{ status: "running", running: { run: "patch-2", job: "patch", started: t }, runs_unknown: undefined }, ["own state unknown: it hasn't said it"]],
+    [{ status: "state unknown" }, ["State unknown it may be blocked: it has not said it", "runs unknown: the disk"]],
+    [{ status: "runs unknown", state_unknown: undefined }, ["Runs unknown the server cannot read them: the disk"]],
+    [{ status: "paused", paused: { by: "ann" } }, ["own state unknown: it has not said it", "runs unknown: the disk"]],
+    [{ status: "running", running: { run: "patch-2", job: "patch", started: t }, runs_unknown: undefined }, ["own state unknown: it has not said it"]],
   ]) {
     const x = { ...both, ...more };
     assert.deepEqual(titles(row(x, true)), says, x.status);
@@ -134,7 +134,7 @@ test("what the server doesn't know of an agent stands beside every status, says 
   assert.deepEqual(P.ids["x-gs"].find((x) => x.tag === "h2").map((x) => x.text), ["web", "app"]);
 });
 
-test("an agent that refused, or was skipped or lost, hasn't finished", () => {
+test("an agent that refused, or was skipped or lost, has not finished", () => {
   const { doneT } = page(), turns = (...states) => states.map((state) => ({ state, ended: state === "waiting" || state === "running" ? undefined : 5 }));
   assert.equal(doneT(turns("running", "waiting")), "0 of 2 finished");
   assert.equal(doneT(turns("succeeded", "failed", "refused", "skipped", "skipped", "running")), "2 of 6 finished, 1 refused, 2 skipped");
@@ -154,7 +154,7 @@ test("only a word that means it is a mark for a good end", () => {
   for (const s of ["runs unknown", "state unknown", "unlisted", "a word of a newer server"]) assert.notEqual(P.status({ status: s })[0], "on", s);
 });
 
-test("the step in which a run was lost isn't marked as passed", () => {
+test("the step in which a run was lost is not marked as passed", () => {
   const P = page();
   P.setD(known);
   P.setCur({ agent: a.name, run: "patch-1.1", job: "patch", stops: [] });
@@ -178,7 +178,7 @@ test("an agent outside the group that it names is shown, and the group goes on",
   assert.match(said(P.notesOf(out)), /It says that it is in group lb, and none of that group's members names it\. It gets no lease there/);
   assert.doesNotMatch(said(P.notesOf(out)), /have different configs/);
   assert.match(said(P.notesOf(odd)), /The members of group lb have different configs/);
-  assert.equal(P.status(out)[2], "its group doesn't name it");
+  assert.equal(P.status(out)[2], "its group does not name it");
   assert.equal(P.status(odd)[2], "from its group");
   P.PAGES.group.draw({ group: "lb" }, { going: [], runs: [], sruns: [], configs: new Map() });
   assert.match(P.ids["x-ban"].text, /^x\.example\.com says that it is in this group, and none of its members names it\..*It says: a\.example\.com, x\.example\.com$/);
@@ -187,7 +187,7 @@ test("an agent outside the group that it names is shown, and the group goes on",
   assert.equal(P.ids["x-ban"].text, "");
 });
 
-test("a server that doesn't answer shows", async () => {
+test("a server that does not answer shows", async () => {
   const P = page((_, { signal }) => new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason))));
   P.setD(known);
   P.ids.stale = Object.assign(new Node_("p"), { hidden: true });
@@ -219,7 +219,7 @@ test("the empty search tries a number that some agent has above 0", () => {
   knows(P, { a: { check: { kernel: "5.14.0", pending: "0", "reboot.required": "1" } } });
   assert.equal(last(), "reboot.required=1");
 });
-test("facts are found by a comparison, a wildcard, and what isn't reported", () => {
+test("facts are found by a comparison, a wildcard, and what is not reported", () => {
   const P = page();
   knows(P, {
     n12: { "find-updates": { pending: "12", kernel: "5.14.0-427", os: "AlmaLinux 9.5" } }, n10: { "find-updates": { pending: "10", kernel: "5.15.1", os: "AlmaLinux 10.1" } },
@@ -249,14 +249,14 @@ test("facts are found by a comparison, a wildcard, and what isn't reported", () 
   assert.deepEqual(says("!gone", 11), ["gone not reported since patch #8, 30h ago"]); // of three jobs, the last that did
   for (const typed of ["pending>=0", "pending=7", "!pending"]) for (const [, F] of P.matching(P.words(typed))) for (const f of F) assert.equal(flatText(P.foundH([f])), " " + P.foundS(f));
   const hint = (typed) => flatText(P.noneH(P.words(typed), "None."));
-  for (const [typed, want] of [["pending>abc", "None. > compares numbers, and abc isn't one."], ["pending>=99", "None. No pending is at least 99. On 3 agents it isn't a number."], ["nosuch<5", "None. No agent reports a fact nosuch."], ["!nosuch", "None. No agent reports a fact nosuch."],
+  for (const [typed, want] of [["pending>abc", "None. > compares numbers, and abc is not one."], ["pending>=99", "None. No pending is at least 99. On 3 agents it is not a number."], ["nosuch<5", "None. No agent reports a fact nosuch."], ["!nosuch", "None. No agent reports a fact nosuch."],
     ["os=xyz*", "None."], ["!kernel nosuch", "None."]]) assert.equal(hint(typed), want, typed);
   knows(P, { a: { check: { kernel: ["5", 50, true] }, patch: { kernel: "5" } }, b: { patch: { kernel: "6" } } });
   assert.deepEqual([found("!kernel"), hint("!kernel")], ["", "None. Each has a job that reports kernel."]);
 
-  // Numbers that aren't any, and what is typed a little wrong.
+  // Numbers that are not any, and what is typed a little wrong.
   knows(P, { a: { check: { "kernel.running": "4.18.0-553", "updates.pending": "1", "updates.security": "0", "os.name": "x" } } });
-  for (const [typed, want] of [["kernel.running<5.14", "None. kernel.running isn't a number on any agent, so < can't compare it. != and * can."], ["pending > 10", "None. No agent reports a fact pending. There is updates.pending."],
+  for (const [typed, want] of [["kernel.running<5.14", "None. kernel.running is not a number on any agent, so < cannot compare it. != and * can."], ["pending > 10", "None. No agent reports a fact pending. There is updates.pending."],
     ["updates>10", "None. No agent reports a fact updates. There are updates.pending and updates.security."], ["running=5*", "None. No agent reports a fact running. There is kernel.running."], ["! kernel*", "None. No agent reports a fact kernel*. There is kernel.running."],
     ["updates.pending=>10", "None. No updates.pending is at least 10."], ["updates.pending =< 0", "None. No updates.pending is at most 0."], ["xyz=5", "None. xyz=5 is looked for exactly. Without its key, 5 is looked for anywhere."]]) assert.equal(flatText(P.noneH(P.typedIn(typed), "None.")), want, typed);
 
@@ -302,10 +302,10 @@ test("without the facts the page says so, and that no agent matches only when it
   assert.deepEqual([P.matching(["!x"]).length, P.noneH(["!x"], "None.")], [0, "Reading the facts…"]);
   answer.no(new Error("the network is down"));
   await new Promise(setImmediate);
-  assert.match(P.noneH(["!x"], "None."), /^None\. The facts can't be read: /);
+  assert.match(P.noneH(["!x"], "None."), /^None\. The facts cannot be read: /);
 });
 
-test("facts of an old run, and what a run didn't report any more", () => {
+test("facts of an old run, and what a run did not report any more", () => {
   const P = page(), now = Date.now(), r = (n, started) => ({ run: `check-${n}`, started, ended: started + 5e3, result: "succeeded" });
   P.setD(known);
   const f = (key, n, at, more) => ({ job: "check", key, value: "v" + n, run: `check-${n}`, step: "s", at, ...more });
@@ -335,7 +335,7 @@ test("an arrow without a run beside it says why", () => {
   assert.deepEqual(says({ older: "patch-1", newer: "patch-3" }), ["#patch-1", "#patch-3"]);
   assert.deepEqual(says({ older: "patch-1" }), ["#patch-1", "This is the job's latest run"]);
   assert.deepEqual(says({ newer: "patch-2" }), ["The server has no older run of this job", "#patch-2"]);
-  assert.deepEqual(says(null), Array(2).fill("The server doesn't have this run yet"));
+  assert.deepEqual(says(null), Array(2).fill("The server does not have this run yet"));
 });
 
 test("a page asks for a few things at a time, however many it needs", async () => {
@@ -364,11 +364,11 @@ function withGroup(P, { more = [{}, {}], st = {}, next = { at: t }, doc = [sc] }
   return { card: P.nowCard(lb, []) };
 }
 
-test("a group says which schedules run on it, and which can't", () => {
+test("a group says which schedules run on it, and which cannot", () => {
   const P = page(), failed = (...L) => ({ at: t, run: 5, failed: L.map((x) => ({ agent: x + ".example.com", run: "patch-5", why: "it failed" })) });
   const has_ = (more, says, not) => { const { card } = withGroup(P, more), gs = has(card, "gs")[0]; assert.match(gs.text, says); if (not) assert.doesNotMatch(card.text, not); return gs; };
   has_({}, /nightlypatch, /, /skips/i);
-  assert.match(withGroup(P, { next: null }).card.text, /Nothing is running.*nightly.*Skips this group as the server can't tell who is in it/);
+  assert.match(withGroup(P, { next: null }).card.text, /Nothing is running.*nightly.*Skips this group as the server cannot tell who is in it/);
   has_({ next: null }, /Skips this group/, /No schedule runs|not scheduled/);
   has_({ more: [{}, { next: undefined }] }, /Skips this group/); // the first is a target by itself too
   has_({ next: null, doc: [{ ...sc, targets: ["db01.example.com"] }] }, /No schedule runs anything on lb/);
@@ -386,7 +386,7 @@ test("a blocked schedule leads to the run that blocked it, and to itself if ther
   assert.deepEqual(to([f("a"), f("b")], {}), ["#/schedules/nightly"]);
   assert.deepEqual(to([f("a"), f("b")], { here: true }), []);
   assert.deepEqual(to([f("a")]), []);
-  assert.match(at([], {}), /^Blocked/); // the server says who failed: if it doesn't, the schedule is blocked all the same
+  assert.match(at([], {}), /^Blocked/); // the server says who failed: if it does not, the schedule is blocked all the same
 });
 
 test("Run now says what the server says: on whom it runs, on whom not and why, and that each decides at its turn", () => {
@@ -397,11 +397,11 @@ test("Run now says what the server says: on whom it runs, on whom not and why, a
   assert.match(says({ agents: of(runs, runs, runs) }), /^As it is now, it runs patch on all 3 agents, 1 at a time:\nm0, m1 and m2\n/);
   assert.match(says({ at_once: 3, agents: of(runs, runs, runs, away) }), /patch on 3 of 4 agents:\nm0, m1 and m2\nNot on:\nm3\n?.*not connected\n/s);
   assert.match(says({ agents: of(away, away, turn("skipped", "paused by ann")) }), /runs patch on \n?no agent\.\nNot on:\nm0 and m1.*not connected.*m2.*paused by ann\n/s);
-  assert.match(says({ agents: of(turn("may", "its state isn't known")) }), /it isn't known to run patch on \n?any agent\.\nPerhaps on:\nm0.*its state isn't known/s);
+  assert.match(says({ agents: of(turn("may", "its state is not known")) }), /it is not known to run patch on \n?any agent\.\nPerhaps on:\nm0.*its state is not known/s);
   assert.match(says({ agents: of(turn("refused", "too many", t + 3600e3)) }), /too many, until \S/);
   assert.doesNotMatch(says({ agents: of(away) }), /until|Perhaps|window|days/);
-  // Its first steps run, so it isn't one of those on which nothing happens.
-  assert.match(says({ agents: of(runs, away, turn("no lease", "no lease while m9 isn't connected")) }), /on 1 of 3 agents:\nm0\nOnly its first steps, up to the one that needs the lease, on:\nm2.*no lease while m9 isn't connected\nIt goes on there if the lease comes within a minute\.\nNot on:\nm1.*not connected\n/s);
+  // Its first steps run, so it is not one of those on which nothing happens.
+  assert.match(says({ agents: of(runs, away, turn("no lease", "no lease while m9 is not connected")) }), /on 1 of 3 agents:\nm0\nOnly its first steps, up to the one that needs the lease, on:\nm2.*no lease while m9 is not connected\nIt goes on there if the lease comes within a minute\.\nNot on:\nm1.*not connected\n/s);
   assert.match(says({ off: "paused" }), /\nThe schedule is paused, and stays so\.\n/);
   assert.match(says({ notes: ["group lb: nobody is in it"] }), /no agent\.\nIt leaves out a group: group lb: nobody is in it\./);
   assert.match(says({ going: 7, agents: of(runs), outside: "window", window: "02:00-05:00" }), /^Schedule nightly #7 is running now\.\n? ?Run now is refused until that has ended\.$/);
@@ -432,7 +432,7 @@ test("the answer to a quarantine names the other machines that it cuts off, and 
   assert.doesNotMatch(body({ before: true }), /ticked/);
   assert.match(body({ of: "web01.example.com" }), /^The list of machines has a key for it that a quarantine of web01\.example\.com put out: \S+ Put in the line that sudo upkeep-agent key prints on that machine\. If that has the same key, it needs another one\./);
   assert.match(body({ of: "web01.example.com", first: true }), /: \S+ If that was a false alarm too, end that one first\. Else put in the line that sudo/);
-  assert.match(body({}), /^The list of machines has an old key for it: \S+ It stays out, so this can't end before the list has another one, or none\./);
+  assert.match(body({}), /^The list of machines has an old key for it: \S+ It stays out, so this cannot end before the list has another one, or none\./);
 });
 
 test("what asks for a reason names a schedule's run as every page does", () => {
@@ -440,11 +440,11 @@ test("what asks for a reason names a schedule's run as every page does", () => {
   withGroup(P, { st: { going: 6 }, next: { at: t, waits: 6 } });
   assert.match(body("pause", "lb01.example.com"), /\nSchedule nightly #6 is waiting to run it, and skips it if its turn comes in the pause\.$/);
   assert.match(body("spause", "nightly"), /\nSchedule nightly #6 is running/);
-  assert.match(body("sremove", "nightly"), /Schedule nightly #6 is running now\. What runs on an agent now finishes, and lb01 and lb02 don't start\.$/);
+  assert.match(body("sremove", "nightly"), /Schedule nightly #6 is running now\. What runs on an agent now finishes, and lb01 and lb02 do not start\.$/);
   assert.equal(P.DO.sstop("nightly", 6).title, "Stop schedule nightly #6?");
 });
 
-test("a pause that ends before a run skips nobody in it, and what is over or isn't made is no next start", () => {
+test("a pause that ends before a run skips nobody in it, and what is over or is not made is no next start", () => {
   const P = page(), soon = Date.now() + 60_000, past = Date.now() - 1, by = { by: "ann", reason: "x" };
   const of = (a) => [P.outOf(a, soon), P.waitsT(a)];
   assert.deepEqual(of({}), ["", "Waiting for its turn"]);
@@ -460,12 +460,12 @@ test("a line of a change leads to a schedule, and one about a freeze to none", (
   const P = page(), links = (line) => [P.whatH(line)].flat(9).filter((x) => x?.find).flatMap((x) => x.find((k) => k.tag === "a")).map((x) => x.text);
   P.setD(known);
   assert.deepEqual(["changed lb: at 02:00 → 03:00", "changed 2026-12-24 to 2027-01-03: Christmas → the move", "froze 2026-12-24: x"].map(links), [["lb"], [], []]);
-  assert.deepEqual(P.changesOf([{ what: ["froze 2026-12-24 to 2027-01-03: lb: x", "changed lb: doesn't run on 2026-12-24 21:00"] }], "lb").map((c) => c.what), [["changed lb: doesn't run on 2026-12-24 21:00"]]);
+  assert.deepEqual(P.changesOf([{ what: ["froze 2026-12-24 to 2027-01-03: lb: x", "changed lb: does not run on 2026-12-24 21:00"] }], "lb").map((c) => c.what), [["changed lb: does not run on 2026-12-24 21:00"]]);
 });
 
 test("a freeze's reason stands once in its change, and every other reason has a line of its own", () => {
   const P = page(), f = "froze 2026-12-24 to 2027-01-03: Christmas", again = (text, reason) => !!P.reasonIn(text, reason);
-  assert.deepEqual([again(f, "Christmas"), again(f + "; changed lb: doesn't run on 2026-12-24 21:00", "Christmas"), again("changed lb: at 02:00; " + f, "Christmas"), again(f, "")], [true, true, true, true]);
+  assert.deepEqual([again(f, "Christmas"), again(f + "; changed lb: does not run on 2026-12-24 21:00", "Christmas"), again("changed lb: at 02:00; " + f, "Christmas"), again(f, "")], [true, true, true, true]);
   assert.deepEqual([again(f, "mas"), again(f, "we are away"), again("unfroze 2026-12-24: Christmas", "Christmas"), again("changed lb: patch", "patch")], [false, false, false, false]);
 });
 
@@ -562,7 +562,7 @@ test("days are words, and three in a row are from one to another", () => {
   assert.equal(daysT([]), "every day");
 });
 
-test("bars of one list have one scale, and say from where on they haven't", () => {
+test("bars of one list have one scale, and say from where on they have not", () => {
   const P = page(), MIN = 60_000, W = 500, line = (...mins) => { let from = 0; return mins.map((m) => { const span = [from, from + m * MIN]; from = span[1] + 90 * MIN; return span; }); };
   const scale = (...lines) => { const all = P.oneScale(lines.map((x) => P.scaleOf(x)), W); return { under: all.under, px: lines.map((x) => { const S = P.scaleOf(x, { all }), [f, t] = x[0]; return Math.round(((S.x(t) - S.x(f)) / 100) * W); }) }; };
   assert.deepEqual(scale(line(5), line(10)), { under: 0, px: [250, 500] });
@@ -627,16 +627,16 @@ test("a status says what somebody needs to know next, and its note what to do", 
   for (const x of [goes("patch"), goes("patch", "patch"), goes("patch", "patch", "reboot")]) assert.match(x, /asked for it\. patch #12, which runs now, can do it\. Guide/);
   for (const x of [goes("patch", "patch", "reboot", "check"), goes("find-updates", "find")]) assert.match(x, /asked for it\. The next run of patch or reboot can do it\. Guide/); // that step is behind it, or it has none
 
-  // Why it isn't let in, and that somebody else tries with its name.
+  // Why it is not let in, and that somebody else tries with its name.
   const refused = { name: "a.example.com", from: "192.0.2.7", why: "the list of machines has another key for it", at: t, times: 3 };
   assert.match(says(b({ status: "lost", lost_since: t, connected: false, refused })), /^No connection for \S+.*\n?The server refused it, or somebody with its name .* ago, from 192\.0\.2\.7: the list of machines has another key for it\. Guide: Keys$/s);
   assert.match(says(b({ status: "lost", lost_since: t, connected: false })), /Check its network/);
   assert.match(says(b({ refused })), /^The server refused somebody with its name .* from 192\.0\.2\.7: /);
   assert.equal(P.notesOf(b({ refused }))[0].className, "note warn");
-  assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true })), /The server's list of machines has no key for it, so it can't connect\. Guide: Keys$/);
-  assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true, refused })), /so it can't connect\. Somebody with its name was last refused .* ago, from 192\.0\.2\.7\. Guide: Keys$/);
+  assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true })), /The server's list of machines has no key for it, so it cannot connect\. Guide: Keys$/);
+  assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true, refused })), /so it cannot connect\. Somebody with its name was last refused .* ago, from 192\.0\.2\.7\. Guide: Keys$/);
 
-  // Its key is out. If the list had a newer one, that isn't the machine's fault.
+  // Its key is out. If the list had a newer one, that is not the machine's fault.
   const out = { hash: "sha256//" + "a".repeat(43) + "=", since: t, out: t };
   assert.match(says(b({ status: "online", key: out })), /^The server refuses its key, which a quarantine put out .* ago\. If the machine is gone for good, take its line out\. Else it needs another key\. Once the agent there is stopped: sudo upkeep-agent key --new/);
   assert.match(says(b({ status: "online", key: { ...out, of: "b.example.com" } })), /^The server refuses its key, which a quarantine of b\S* put out .* ago\. Put in the line that sudo upkeep-agent key prints on that machine\. If that has the same key, it needs another one\. Once the agent there is stopped: sudo upkeep-agent key --new/);
@@ -653,7 +653,7 @@ test("a status says what somebody needs to know next, and its note what to do", 
   assert.match(says(b({ differs_in: "lb", outside: true })), /Guide: How the lease works$/);
 });
 
-test("a reboot that wasn't needed isn't drawn, and says so", () => {
+test("a reboot that was not needed is not drawn, and says so", () => {
   const P = page(), c = { config: { jobs: [{ name: "patch", steps: [{ name: "patch" }, { name: "reboot", reboot: "if_requested" }, { name: "check" }] }, { name: "reboot", steps: [{ name: "reboot", reboot: "always" }] }] } };
   const run = (ms, more) => ({ agent: a.name, run: "patch-1", job: "patch", result: "succeeded", started: t, ended: t + 9000 + ms, steps: [{ name: "patch", from: t, to: t + 5000 }, { name: "reboot", from: t + 5000, to: t + 5000 + ms }, { name: "check", from: t + 5000 + ms, to: t + 9000 + ms }], ...more });
   const not = (r) => P.pieces(r, c).map((p) => p.stayed || "").join();
@@ -676,7 +676,7 @@ test("a reboot that wasn't needed isn't drawn, and says so", () => {
   assert.match(log(run(20, { result: "blocked" })), /reboot was not done\n/);
 });
 
-test("those that didn't pass are named, the worst first, and only a few of many", () => {
+test("those that did not pass are named, the worst first, and only a few of many", () => {
   const { notPassed } = page(), L = (...x) => x.map((s, i) => ({ agent: `m${i}.example.com`, state: s }));
   assert.equal(notPassed(L("failed")), "m0");
   assert.equal(notPassed(L("deferred", "failed", "skipped", "skipped")), "m1, 1 deferred, 2 skipped"); // nothing ran on those
@@ -685,7 +685,7 @@ test("those that didn't pass are named, the worst first, and only a few of many"
   assert.equal(notPassed(L("skipped", "skipped")), "m0 and m1 skipped");
 });
 
-test("the last change is the machine's, or a run of any job that didn't pass, and says why there is none", () => {
+test("the last change is the machine's, or a run of any job that did not pass, and says why there is none", () => {
   const P = page(), run = (job, n, result, ago) => ({ run: `${job}-${n}`, job, started: Date.now() - ago - 1000, ended: Date.now() - ago, result }), H = 3600e3, col = P.colsOf(new Map()).find((c) => c.k === "ended");
   const patched = run("patch", 4, "succeeded", 48 * H), looked = run("find-updates", 9, "succeeded", 2 * H), idle = run("patch", 5, "nothing to do", 3 * H);
   const base = { name: "a.example.com", version: "1", jobs: ["patch", "find-updates"], lease_jobs: ["patch"], last: looked, last_change: patched };
@@ -717,7 +717,7 @@ test("the last change is the machine's, or a run of any job that didn't pass, an
   assert.match(none({ lease_jobs: undefined }), /^No step of its jobs has lease: true/);
   assert.ok(!none({ version: undefined }));
   const order = (more) => col.value({ ...base, ...more })[2], gone = { last_change: undefined };
-  assert.ok(order({ ...gone, version: undefined }) < order({}) && order({}) < order(gone), "in the menu, what isn't known is before what is well, and never is last");
+  assert.ok(order({ ...gone, version: undefined }) < order({}) && order({}) < order(gone), "in the menu, what is not known is before what is well, and never is last");
   const by = (more) => col.by({ ...base, ...more });
   assert.ok(by({}) < by({ last_change: run("patch", 3, "succeeded", 72 * H), last: run("find-updates", 9, "failed", H) }) && by({}) < by({ last_change: undefined }), "the newest change first, whatever failed since, and those without one last");
   assert.equal(P.saidOf(col, "unblocked-os-patch"), "Blocked os-patch, unblocked since");
@@ -738,7 +738,7 @@ test("for one job the list says its last run, its last success and its next, and
     [{ last: pending, last_success: ok, last_reboot: "waits", reboot: waits }, "Succeeded reboot pending, 24h ago", "3 days ago reboot pending", /./, [left, "7-days"]],
     [{ last: pending, last_success: ok, last_reboot: "waits", reboot: { run: "apps-2", step: "reboot" } }, "Succeeded reboot pending, 24h ago", "3 days ago reboot pending", /./, [left, "7-days"]], // which another job asked for first
     [{ last: pending, last_success: ok, last_reboot: "done" }, "Succeeded reboot pending, 24h ago, rebooted since", "3 days ago", /./, [left, "7-days"]],
-    [{ last: pending, last_success: ok, status: "lost" }, "Succeeded reboot pending, 24h ago", "3 days ago", /./, [left, "7-days"]], // the server doesn't know
+    [{ last: pending, last_success: ok, status: "lost" }, "Succeeded reboot pending, 24h ago", "3 days ago", /./, [left, "7-days"]], // the server does not know
     [{ last: run(6, "failed", D), last_success: ok, reboot: waits }, "Failed 24h ago", "3 days ago reboot pending", /./, ["failed", "7-days"]], // the run before it left that
     [{ last: ok, last_success: ok, reboot: { run: "apps-2", step: "reboot" } }, "Succeeded 3 days ago", "3 days ago", /./, ["succeeded", "7-days"]], // another job's
     [{ last: pending, last_reboot: "waits", reboot: waits }, "Succeeded reboot pending, 24h ago", "never reboot pending", /./, [left, "never"]],
@@ -751,7 +751,7 @@ test("for one job the list says its last run, its last success and its next, and
     assert.deepEqual([col.ended.value(x)[0], col.success.value(x)[0]], values, last);
   }
   const nightly = new Map([["job", "find-updates"]]), blocked = { ...base, status: "blocked", blocked: [{ run: "patch-5", why: "x" }], next: [{ schedule: "f", job: "find-updates", at: Date.now() + D }] };
-  assert.match(says([P.nextH(blocked, "find-updates")].flat()), /^tomorrow/, "a blocked agent still runs what doesn't need the lease");
+  assert.match(says([P.nextH(blocked, "find-updates")].flat()), /^tomorrow/, "a blocked agent still runs what does not need the lease");
   assert.match(P.colsOf(nightly).find((c) => c.k === "next").value(blocked)[0], /^\d{4}-/);
   const by = [[], [40], [3], [20]].map(([d]) => col.success.by({ ...base, last_success: d && run(1, "succeeded", d * D) }));
   assert.deepEqual([...by].sort((x, y) => y - x), [by[0], by[1], by[3], by[2]], "oldest first");
@@ -856,33 +856,33 @@ test("each part of what changed says which job and step it is in, however far ab
   }
 });
 
-test("a run's page says what changed in the config, or why it can't, and never takes a text that is missing for one that is the same", () => {
+test("a run's page says what changed in the config, or why it cannot, and never takes a text that is missing for one that is the same", () => {
   const P = page(), p = { agent: a.name, run: "patch-9" }, says = (cfg, result = "failed") => flatText(P.beganH(p, { cfg: cfg && { result, now: {}, ...cfg } })).replace(/\s+/g, " ");
   const v = (sha256, file, why) => ({ sha256, file, why }), one = v("1", "a: 1\nb: 2\n"), two = v("2", "a: 1\nb: 3\nc: 4\n");
   assert.equal(says(undefined), "Asking the server…");
-  assert.equal(says({ why: "the agent didn't say it", now: two }), "Not known: the agent didn't say it.");
+  assert.equal(says({ why: "the agent did not say it", now: two }), "Not known: the agent did not say it.");
   const all = says({ ...two, now: v("2"), passed: { run: "patch-7", ...one } });
   assert.equal(all, "What changed since patch #7, the last run that passed before this one2 lines added, 1 line removed.line 1 a: 1- b: 2+ b: 3+ c: 4What has changed since this run beganNothing: the agent still goes by the same config.The config that this run began witha: 1 b: 3 c: 4 ");
   assert.match(says({ ...one, now: two }), /^The server has no run of patch before this one that passed\.What has changed since this run began2 lines added, 1 line removed/);
   assert.match(says({ ...one, now: two }, "succeeded"), /^What has changed since this run began/);
   assert.match(says({ ...one, now: two }, ""), /^What has changed since this run began/); // it goes on
-  assert.match(says({ ...one, now: { why: "it doesn't say it" } }), /What has changed since this run beganNot known: it doesn't say it\./);
-  assert.match(says({ ...one, now: v("3", undefined, "it is too long") }), /It is another file\. What changed can't be shown: it is too long\./);
-  const gone = says({ ...v("1", undefined, "the server doesn't have it"), now: v("1", undefined, "too"), passed: { run: "patch-7", ...two } });
-  assert.match(gone, /that passed before this oneIt is another file\. What changed can't be shown: the server doesn't have it\.What has changed since this run beganNothing: the agent still goes by the same config\.The config that this run began withIt can't be shown: the server doesn't have it\. Its SHA-256 is 1\.$/);
+  assert.match(says({ ...one, now: { why: "it does not say it" } }), /What has changed since this run beganNot known: it does not say it\./);
+  assert.match(says({ ...one, now: v("3", undefined, "it is too long") }), /It is another file\. What changed cannot be shown: it is too long\./);
+  const gone = says({ ...v("1", undefined, "the server does not have it"), now: v("1", undefined, "too"), passed: { run: "patch-7", ...two } });
+  assert.match(gone, /that passed before this oneIt is another file\. What changed cannot be shown: the server does not have it\.What has changed since this run beganNothing: the agent still goes by the same config\.The config that this run began withIt cannot be shown: the server does not have it\. Its SHA-256 is 1\.$/);
   assert.match(says({ ...one, now: v("4", "a: 1\nb: 2") }), /Only a line break at its end, or characters that are shown here as \?\./);
   assert.match(says({ ...one, now: two, passed: { run: "patch-7", ...v("1") } }), /that passed before this oneNothing: it began with the same config\./);
   // Beside the tab it says so only if both are known.
   assert.deepEqual([undefined, one, { ...one, passed: v("1") }, { ...one, passed: v(undefined) }, { passed: one }, { ...one, passed: two }].map(P.beganElse), [false, false, false, false, false, true]);
-  // Of an agent that isn't connected, it says from when that is.
-  const heard = { ...one, now: { ...v("1"), heard: t } }, last = /What has changed since this run beganBy what the agent said last, .*, as it isn't connected\.Nothing: the agent still goes by the same config\./;
+  // Of an agent that is not connected, it says from when that is.
+  const heard = { ...one, now: { ...v("1"), heard: t } }, last = /What has changed since this run beganBy what the agent said last, .*, as it is not connected\.Nothing: the agent still goes by the same config\./;
   P.setD(known);
   assert.doesNotMatch(says(heard), /said last/);
   P.setD({ ...known, agents: [{ ...a, connected: false }] });
   assert.match(says(heard), last);
 });
 
-test("a run's page asks for its config again when the run has another result, or after a minute, and for none that the server doesn't have yet", async () => {
+test("a run's page asks for its config again when the run has another result, or after a minute, and for none that the server does not have yet", async () => {
   let no;
   const asks = [], P = page(async (path) => { asks.push(path); return { ok: !no, status: no || 200, json: async () => (no ? { error: "x" } : { sha256: "1", now: {} }) }; }), p = { agent: a.name, run: "patch-9", q: new URLSearchParams("view=config") };
   P.setD(known);
@@ -902,7 +902,7 @@ test("a run's page asks for its config again when the run has another result, or
   const back = await P.beganWith(p, run("failed"), failed);
   assert.equal(await P.beganWith(p, run("failed"), back), back);
   assert.equal(asks.length, 4);
-  // In another view it is asked for only if the run didn't pass, for the tab, and the page is there also without an answer.
+  // In another view it is asked for only if the run did not pass, for the tab, and the page is there also without an answer.
   const other = { ...p, q: new URLSearchParams() };
   for (const result of [undefined, "succeeded", "reboot pending"]) assert.equal(await P.beganWith(other, run(result), goes), goes);
   assert.equal(asks.length, 4);

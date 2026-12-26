@@ -15,7 +15,7 @@ var (
 	variable = regexp.MustCompile(`\b[A-Z]{2,}\b`)
 )
 
-// Unknown are the commands of a program in the guide that its usage doesn't have, or has without one of their flags, and how many commands
+// Unknown are the commands of a program in the guide that its usage does not have, or has without one of their flags, and how many commands
 // the guide has of it.
 func Unknown(t testing.TB, program, usage string) (bad []string, n int) {
 	t.Helper()

@@ -30,7 +30,7 @@ type AgentFact struct {
 	Run   string `json:"run"`
 	Step  string `json:"step"`
 	At    int64  `json:"at"` // Unix milliseconds
-	// A run of the job that began after that one passed, and didn't report it: the job may never do so again.
+	// A run of the job that began after that one passed, and did not report it: the job may never do so again.
 	Old bool `json:"old,omitempty"`
 }
 
@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS job_facts (
 ) WITHOUT ROWID;
 `
 
-// passedPerJob makes and fills job_passed in a database of a server that hadn't it: of each job of an agent, the latest run that passed.
+// passedPerJob makes and fills job_passed in a database of a server that did not have it: of each job of an agent, the latest run that passed.
 // began is by the agent's clock, but never after the server heard of the run: one that was ahead would make later facts old.
 func passedPerJob(db *sql.DB) error {
 	var has bool
@@ -129,21 +129,21 @@ func passedPerJob(db *sql.DB) error {
 			WHERE unblocks IS NOT 1 AND result IN (`+marks(len(passes))+`) GROUP BY agent, job)) WHERE nth <= ?`, append(anys(passes), maxAgentFacts)...); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM job_passed AS p WHERE `+leftOut("p"), notKept); err != nil {
+	if _, err := tx.Exec(`DELETE FROM job_passed AS p WHERE `+leftOut("p"), knowsNotKept); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// leftOut is true for a run of which the server didn't keep everything: it may have reported facts that the server hasn't.
+// leftOut is true for a run of which the server did not keep everything: it may have reported facts that the server does not have.
 func leftOut(table string) string {
 	return `EXISTS (SELECT 1 FROM msgs AS m WHERE m.agent = ` + table + `.agent AND m.run = ` + table + `.run AND m.command = 0 AND m.step = '' AND instr(m.text, ?) = 1)`
 }
 
-// addPassed notes that a run has passed: it makes older what earlier runs of its job reported and it didn't.
+// addPassed notes that a run has passed: it makes older what earlier runs of its job reported and it did not.
 func addPassed(tx *sql.Tx, agent, run string) error {
 	if _, err := tx.Exec(`INSERT INTO job_passed (agent, job, run, began) SELECT agent, ?, run, min(started, ?) FROM runs WHERE agent = ? AND run = ? AND NOT `+leftOut("runs")+`
-		ON CONFLICT DO UPDATE SET run = excluded.run, began = excluded.began WHERE excluded.began >= began`, jobOf(run), time.Now().UnixMilli(), agent, run, notKept); err != nil {
+		ON CONFLICT DO UPDATE SET run = excluded.run, began = excluded.began WHERE excluded.began >= began`, jobOf(run), time.Now().UnixMilli(), agent, run, knowsNotKept); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`DELETE FROM job_passed WHERE agent = ?1 AND job IN (SELECT job FROM job_passed WHERE agent = ?1 ORDER BY began DESC, job LIMIT -1 OFFSET ?2)`, agent, maxAgentFacts)
@@ -176,7 +176,7 @@ func factsPerJob(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// tidyFacts drops the facts of an event that an agent wouldn't send.
+// tidyFacts drops the facts of an event that an agent would not send.
 func tidyFacts(e *upkeepv1.RunEvent) {
 	e.Facts = slices.DeleteFunc(e.Facts, func(f *upkeepv1.Fact) bool {
 		return f == nil || !factKey.MatchString(f.Key) || shown(f.Value, maxFactValue) != f.Value || strings.Contains(f.Value, "\n")
@@ -457,7 +457,7 @@ func (s *Server) apiAgentFacts(w http.ResponseWriter, r *http.Request, _ caller)
 	}
 	facts, err := s.store.LatestFacts(a)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the facts can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the facts cannot be read: "+err.Error())
 		return
 	}
 	reply(w, http.StatusOK, AgentFactsAnswer{append([]AgentFact{}, facts[a]...)})
@@ -471,7 +471,7 @@ func (s *Server) apiFactRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	job, key := r.PathValue("job"), r.PathValue("key")
 	if !jobName.MatchString(job) || !factKey.MatchString(key) {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("%s isn't a job's name, or %s isn't a fact's", short(strconv.Quote(job)), short(strconv.Quote(key))))
+		fail(w, http.StatusBadRequest, fmt.Sprintf("%s is not a job's name, or %s is not a fact's", short(strconv.Quote(job)), short(strconv.Quote(key))))
 		return
 	}
 	after, _, ok := paged(w, url.Values{"before": r.URL.Query()["before"]})
@@ -480,7 +480,7 @@ func (s *Server) apiFactRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	all, err := s.store.FactRuns(r.Context(), a, job, key, after, factRunsLimit+1)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the facts can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the facts cannot be read: "+err.Error())
 		return
 	}
 	for i := range len(all) - 1 {
@@ -499,7 +499,7 @@ func (s *Server) apiFactRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 func (s *Server) apiFacts(w http.ResponseWriter, _ *http.Request, _ caller) {
 	facts, err := s.store.LatestFacts("")
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the facts can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the facts cannot be read: "+err.Error())
 		return
 	}
 	all := FactsAnswer{map[string]map[string]map[string]string{}, map[string]map[string]map[string]FactFrom{}}
@@ -533,7 +533,7 @@ func (s *Server) apiRunFacts(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	switch {
 	case err != nil:
-		fail(w, http.StatusInternalServerError, "the facts can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the facts cannot be read: "+err.Error())
 	case !found:
 		fail(w, http.StatusNotFound, fmt.Sprintf("the Upkeep server has no run %s of %s", short(run), a))
 	default:

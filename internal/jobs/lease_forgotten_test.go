@@ -62,7 +62,7 @@ func TestLateTakeKeepsForgottenLease(t *testing.T) {
 }
 
 // What root is told when the run that was to take the lease ends while the machine has a lease that it had forgotten: not
-// that the machine doesn't have the lease.
+// that the machine does not have the lease.
 func TestAbortedTakeSaysThatTheMachineHasTheLease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -78,7 +78,7 @@ func TestAbortedTakeSaysThatTheMachineHasTheLease(t *testing.T) {
 		one.room()
 		one.Wait()
 		last := one.events[len(one.events)-1]
-		if last.Run != id || strings.HasPrefix(last.Text, "the machine doesn't have the lease") && !strings.Contains(last.Text, "sudo upkeep-agent lease") {
+		if last.Run != id || strings.HasPrefix(last.Text, "the machine does not have the lease") && !strings.Contains(last.Text, "sudo upkeep-agent lease") {
 			t.Errorf("root is told: %s", last.Text)
 		}
 	})
@@ -86,7 +86,7 @@ func TestAbortedTakeSaysThatTheMachineHasTheLease(t *testing.T) {
 
 // A machine was rebuilt while a job had the lease, and ran the same job again before it heard of that: a run with the name of
 // the one that had the lease, which ended without it. Then somebody deletes agent.json, which says that the agent is blocked.
-// The lease isn't that run's, so its end says nothing about it: the machine keeps the lease, and is blocked.
+// The lease is not that run's, so its end says nothing about it: the machine keeps the lease, and is blocked.
 func TestForgottenLeaseWithoutAgentFile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -108,7 +108,7 @@ func TestForgottenLeaseWithoutAgentFile(t *testing.T) {
 		time.Sleep(6 * time.Minute)
 		one.has("for k3s #1")
 		if one.block() == nil {
-			t.Fatal("the agent isn't blocked")
+			t.Fatal("the agent is not blocked")
 		}
 		one.down()
 		if err := os.Remove(filepath.Join(one.dir, "agent.json")); err != nil {
@@ -118,7 +118,7 @@ func TestForgottenLeaseWithoutAgentFile(t *testing.T) {
 		time.Sleep(10 * time.Second)
 		one.has("for k3s #1")
 		if one.block() == nil {
-			t.Error("the agent isn't blocked any more, and nothing has checked the machine")
+			t.Error("the agent is not blocked any more, and nothing has checked the machine")
 		}
 		other := two.start("k3s")
 		two.Wait()
@@ -128,7 +128,7 @@ func TestForgottenLeaseWithoutAgentFile(t *testing.T) {
 	})
 }
 
-// A machine hears of a lease that it had forgotten, for a run with a number that it hasn't reached. Its runs go on from its
+// A machine hears of a lease that it had forgotten, for a run with a number that it has not reached. Its runs go on from its
 // own last number, and none takes the name of that run while a block or the lease names it.
 func TestRunsCountFromTheMachinesOwn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -175,7 +175,7 @@ func TestRunsCountFromTheMachinesOwn(t *testing.T) {
 	})
 }
 
-// A member asks about a lease that never was, of a job that this machine's config doesn't have. upkeep-agent unblock says to
+// A member asks about a lease that never was, of a job that this machine's config does not have. upkeep-agent unblock says to
 // put the job back, and a job of that name with a closing check is the way out: nothing else has to be deleted.
 func TestMadeUpLeaseOfAnUnknownJob(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

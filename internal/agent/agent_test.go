@@ -143,11 +143,11 @@ func TestAsk(t *testing.T) {
 	}
 	is(t, asked(t, socket, Request{Do: DoRun, Job: "patch", IgnoreLimit: true}), all...)
 	if !f.ignored {
-		t.Error("it doesn't ignore the reboot limit")
+		t.Error("it does not ignore the reboot limit")
 	}
 	is(t, asked(t, socket, Request{Do: DoRun, Job: "pacth"}), "refused : refused: the config has no job pacth")
 
-	// The engine, which logs what it refuses, isn't even asked then.
+	// The engine, which logs what it refuses, is not even asked then.
 	var log bytes.Buffer
 	s.log = slog.New(slog.NewTextHandler(&log, nil))
 	is(t, asked(t, socket, Request{Do: DoAbort}), "refused : refused: no job is running")
@@ -165,7 +165,7 @@ func TestAsk(t *testing.T) {
 	is(t, asked(t, socket, Request{Do: DoAbort}), all...)
 	f.abort = func(runner.RunID, string) error { return jobs.Refused{Why: "it is past its point of no return"} }
 	is(t, asked(t, socket, Request{Do: DoAbort}), "refused : refused: it is past its point of no return")
-	// An abort that can't be written down goes on all the same.
+	// An abort that cannot be written down goes on all the same.
 	f.abort = func(runner.RunID, string) error { return errors.New("the disk is full") }
 	var got []string
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -307,7 +307,7 @@ func (l *lateEngine) Unblock(_ string, there func() bool) (runner.RunID, error) 
 	return patch15, jobs.Refused{}
 }
 
-// A deployment waits for the answer, so there has to be an end to it. And a job that somebody has given up on mustn't start
+// A deployment waits for the answer, so there has to be an end to it. And a job that somebody has given up on must not start
 // hours later, when the disk is back.
 func TestWithoutAnswer(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "agent.sock")
@@ -337,7 +337,7 @@ func TestWithoutAnswer(t *testing.T) {
 	}
 }
 
-// An agent that hangs may still say that it has an older config than the disk. That isn't its answer yet. Once it has begun
+// An agent that hangs may still say that it has an older config than the disk. That is not its answer yet. Once it has begun
 // to answer, a job may take hours.
 func TestAnswerTime(t *testing.T) {
 	defer func(was time.Duration) { answerTime = was }(answerTime)
@@ -405,7 +405,7 @@ func TestChanges(t *testing.T) {
 	says := func(got, want string) {
 		t.Helper()
 		if want != "" {
-			want = strings.Replace(want, ":", " changed, and the agent doesn't use that yet. To use it:", 1) + "sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
+			want = strings.Replace(want, ":", " changed, and the agent does not use that yet. To use it:", 1) + "sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
 		}
 		if got != want {
 			t.Errorf("got  %q\nwant %q", got, want)
@@ -424,10 +424,10 @@ func TestChanges(t *testing.T) {
 	}
 	says(c(), config+" and "+program+": ")
 	service := filepath.Join(dir, "upkeep-agent.service")
-	says(changes([]file{{path: config, sum: one}, {path: service, sum: one, service: true}}, fi, program, nothing)(), // it isn't there
+	says(changes([]file{{path: config, sum: one}, {path: service, sum: one, service: true}}, fi, program, nothing)(), // it is not there
 		config+" and "+service+" and "+program+": sudo systemctl daemon-reload && ")
 
-	// A key that wasn't there when the agent started, and is now.
+	// A key that was not there when the agent started, and is now.
 	write(config, "one")
 	if fi, err = os.Stat(program); err != nil {
 		t.Fatal(err)
@@ -445,7 +445,7 @@ func TestChanges(t *testing.T) {
 	}
 }
 
-// What can't be a request is refused, and nothing is done.
+// What cannot be a request is refused, and nothing is done.
 func TestBadRequests(t *testing.T) {
 	_, socket, _ := serving(t, &fakeEngine{})
 	for req, why := range map[string]string{
@@ -454,11 +454,11 @@ func TestBadRequests(t *testing.T) {
 		"{\"do\": \"abort\", \"job\": \"patch\"}\n":               "nothing else takes one",
 		"{\"do\": \"forget\"}\n":                                  "forget needs a member",
 		"{\"do\": \"take\", \"member\": \"app02.example.com\"}\n": "nothing else takes one",
-		"{\"do\": \"reboot\"}\n":                                  `can't "reboot"`,
+		"{\"do\": \"reboot\"}\n":                                  `cannot "reboot"`,
 		"{\"do\": \"unblock\", \"ignore_reboot_limit\": true}\n":  "only run can ignore the reboot limit",
 		"{\"do\": \"abort\"} {\"do\": \"unblock\"}\n":             "more after its end",
-		"patch\n": "can't be read",
-		"\n":      "can't be read",
+		"patch\n": "cannot be read",
+		"\n":      "cannot be read",
 		"{\"do\": \"" + strings.Repeat("x", maxRequest) + "\"}\n": "no line of at most 4096 bytes",
 	} {
 		conn, err := net.Dial("unix", socket)
@@ -494,7 +494,7 @@ func TestListen(t *testing.T) {
 	if err := os.WriteFile(path, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := listen(path); err == nil || !strings.Contains(err.Error(), "isn't a socket") {
+	if _, err := listen(path); err == nil || !strings.Contains(err.Error(), "is not a socket") {
 		t.Errorf("err = %v", err)
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "mine" {
@@ -513,7 +513,7 @@ func TestListen(t *testing.T) {
 	}
 }
 
-// Whoever asks stops watching, the agent stops, or it isn't there at all.
+// Whoever asks stops watching, the agent stops, or it is not there at all.
 func TestCutOff(t *testing.T) {
 	f := &fakeEngine{}
 	s, socket, stop := serving(t, f)
@@ -581,7 +581,7 @@ func TestLeftOut(t *testing.T) {
 	}
 }
 
-// Somebody whose terminal stands still doesn't make the run wait, nor the agent grow. They miss output, but no event.
+// Somebody whose terminal stands still does not make the run wait, nor the agent grow. They miss output, but no event.
 func TestSlowWatcher(t *testing.T) {
 	f := &fakeEngine{}
 	s, socket, _ := serving(t, f)
@@ -671,20 +671,20 @@ func TestServiceFiles(t *testing.T) {
 	says(files)
 	put(in(2), "package, changed")
 	says(files, in(2))
-	says(serviceFiles(dirs, in(2), true, false), in(2)) // before the agent started, and systemd hasn't read it
+	says(serviceFiles(dirs, in(2), true, false), in(2)) // before the agent started, and systemd has not read it
 	files = serviceFiles(dirs, in(2), false, false)
 	put(in(1), "somebody's")
 	says(files, in(1))
 	says(serviceFiles(dirs, in(2), false, false), in(1)) // systemd still uses the package's
 	files = serviceFiles(dirs, in(1), false, false)
 	says(files)
-	put(in(2), "package, once more") // which isn't the one that is used
+	put(in(2), "package, once more") // which is not the one that is used
 	says(files)
 	if err := os.Remove(in(1)); err != nil {
 		t.Fatal(err)
 	}
 	says(files, in(1))
-	says(serviceFiles(dirs, "", false, true), in(2)) // systemd couldn't be asked
+	says(serviceFiles(dirs, "", false, true), in(2)) // systemd could not be asked
 	if got := serviceFiles(dirs, "", false, false); got != nil {
 		t.Errorf("started by hand: %+v", got)
 	}

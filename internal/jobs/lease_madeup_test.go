@@ -11,7 +11,7 @@ import (
 )
 
 // Only upkeep-agent lease release ends a lease that root took. A machine was restored and has forgotten it, so root's next run to
-// take it has the same number. That run is aborted while its files can't be written, and before they can, another member
+// take it has the same number. That run is aborted while its files cannot be written, and before they can, another member
 // says that root had the lease. What the aborted run gives back is its own, and not that one.
 func TestAbortedTakeKeepsForgottenLease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -33,7 +33,7 @@ func TestAbortedTakeKeepsForgottenLease(t *testing.T) {
 		time.Sleep(10 * time.Second)
 		synctest.Wait()
 		one.fills("runs/" + id.String() + "/run.json")
-		_ = one.Abort(t.Context(), id, "kabs as root") // it says that it can't be written down
+		_ = one.Abort(t.Context(), id, "kabs as root") // it says that it cannot be written down
 		n.set(func(n *network) { n.cut = "" })
 		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name, Lease: old})
 		one.room()

@@ -4,7 +4,7 @@ rule_files: [alerts.yml]
 evaluation_interval: 1m
 
 tests:
-  # Of server a, web01 is cut off and web02 isn't. Of server b, nobody is connected.
+  # Of server a, web01 is cut off and web02 is not. Of server b, nobody is connected.
   - interval: 1m
     input_series:
       - series: upkeep_connected{job="upkeep-agent", instance="web01", server="a"}
@@ -23,7 +23,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, server: a}
             exp_annotations:
-              summary: web01 isn't connected to the Upkeep server
+              summary: web01 is not connected to the Upkeep server
               description: >-
                 web01 has been cut off from a for 10 minutes, while other agents are connected. If it is in a group,
                 it refuses jobs that need the lease meanwhile, and such runs of the other members are deferred. On the machine:
@@ -82,9 +82,9 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, job: upkeep-agent, instance: web01}
             exp_annotations:
-              summary: The agent on web01 doesn't write its metrics
+              summary: The agent on web01 does not write its metrics
               description: >-
-                It writes them every 30 seconds, and hasn't for more than 5 minutes. It has stopped, or can't write the
+                It writes them every 30 seconds, and has not for more than 5 minutes. It has stopped, or cannot write the
                 file. Until it writes them again there are no others of it. On the machine: systemctl status upkeep-agent,
                 and journalctl -u upkeep-agent.
       - eval_time: 16m
@@ -92,9 +92,9 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, job: upkeep-server, instance: patch01}
             exp_annotations:
-              summary: The Upkeep server on patch01 doesn't write its metrics
+              summary: The Upkeep server on patch01 does not write its metrics
               description: >-
-                It writes them every 30 seconds, and hasn't for more than 5 minutes. It has stopped, or can't write the
+                It writes them every 30 seconds, and has not for more than 5 minutes. It has stopped, or cannot write the
                 file. Until it writes them again there are no others of it, such as which schedules are blocked. On
                 patch01: systemctl status upkeep-server, and journalctl -u upkeep-server -u upkeep-server-metrics, which
                 also says so when the file is too large. If it was stopped for good, such as moved to another machine:
@@ -122,9 +122,9 @@ tests:
               summary: Prometheus gets no metrics of upkeep-agent from web01
               description: >-
                 Nothing of Upkeep's has answered it for 20 minutes. Prometheus's page of targets says why. If the
-                connection is refused, the machine is up, and the port isn't open there: systemctl status
+                connection is refused, the machine is up, and the port is not open there: systemctl status
                 upkeep-metrics.socket, or upkeep-server-metrics.socket on the server's machine. If it times out, the
-                machine is off, a firewall doesn't let Prometheus through, or what answers there can't start: systemctl
+                machine is off, a firewall does not let Prometheus through, or what answers there cannot start: systemctl
                 status upkeep-metrics.service, or upkeep-server-metrics.service. If it is another error, or none, another
                 program answers on the port.
       - {eval_time: 54m, alertname: UpkeepAgentStopped, exp_alerts: []}
@@ -150,9 +150,9 @@ tests:
               summary: Prometheus gets no metrics of upkeep-agent from web02
               description: >-
                 Nothing of Upkeep's has answered it for 20 minutes. Prometheus's page of targets says why. If the
-                connection is refused, the machine is up, and the port isn't open there: systemctl status
+                connection is refused, the machine is up, and the port is not open there: systemctl status
                 upkeep-metrics.socket, or upkeep-server-metrics.socket on the server's machine. If it times out, the
-                machine is off, a firewall doesn't let Prometheus through, or what answers there can't start: systemctl
+                machine is off, a firewall does not let Prometheus through, or what answers there cannot start: systemctl
                 status upkeep-metrics.service, or upkeep-server-metrics.service. If it is another error, or none, another
                 program answers on the port.
 
@@ -195,15 +195,15 @@ tests:
             exp_annotations: &serverbmissing
               summary: There are no metrics from the Upkeep server b
               description: >-
-                Its agents say its name, but it isn't among the targets of Prometheus's job upkeep-server, or has given
-                it none in 14 days, so a blocked schedule doesn't alert. On its machine: sudo systemctl enable --now
+                Its agents say its name, but it is not among the targets of Prometheus's job upkeep-server, or has given
+                it none in 14 days, so a blocked schedule does not alert. On its machine: sudo systemctl enable --now
                 upkeep-server-metrics.socket. Prometheus has to scrape port 9139 there as the job upkeep-server.
           - exp_labels: {severity: warning, server: e}
             exp_annotations: &serveremissing
               summary: There are no metrics from the Upkeep server e
               description: >-
-                Its agents say its name, but it isn't among the targets of Prometheus's job upkeep-server, or has given
-                it none in 14 days, so a blocked schedule doesn't alert. On its machine: sudo systemctl enable --now
+                Its agents say its name, but it is not among the targets of Prometheus's job upkeep-server, or has given
+                it none in 14 days, so a blocked schedule does not alert. On its machine: sudo systemctl enable --now
                 upkeep-server-metrics.socket. Prometheus has to scrape port 9139 there as the job upkeep-server.
       - eval_time: 26h
         alertname: UpkeepServerMetricsMissing
@@ -214,8 +214,8 @@ tests:
             exp_annotations: &serverdmissing
               summary: There are no metrics from the Upkeep server d
               description: >-
-                Its agents say its name, but it isn't among the targets of Prometheus's job upkeep-server, or has given
-                it none in 14 days, so a blocked schedule doesn't alert. On its machine: sudo systemctl enable --now
+                Its agents say its name, but it is not among the targets of Prometheus's job upkeep-server, or has given
+                it none in 14 days, so a blocked schedule does not alert. On its machine: sudo systemctl enable --now
                 upkeep-server-metrics.socket. Prometheus has to scrape port 9139 there as the job upkeep-server.
           - exp_labels: {severity: warning, server: e}
             exp_annotations: *serveremissing
@@ -228,8 +228,8 @@ tests:
             exp_annotations:
               summary: There are no metrics from the Upkeep server c
               description: >-
-                Its agents say its name, but it isn't among the targets of Prometheus's job upkeep-server, or has given
-                it none in 14 days, so a blocked schedule doesn't alert. On its machine: sudo systemctl enable --now
+                Its agents say its name, but it is not among the targets of Prometheus's job upkeep-server, or has given
+                it none in 14 days, so a blocked schedule does not alert. On its machine: sudo systemctl enable --now
                 upkeep-server-metrics.socket. Prometheus has to scrape port 9139 there as the job upkeep-server.
           - exp_labels: {severity: warning, server: d}
             exp_annotations: *serverdmissing
@@ -275,7 +275,7 @@ tests:
             exp_annotations: &web02missing
               summary: There are no metrics from the agent web02
               description: >-
-                It is in the list of the Upkeep server a, but it isn't among the targets of Prometheus's job
+                It is in the list of the Upkeep server a, but it is not among the targets of Prometheus's job
                 upkeep-agent, or has given it none in 14 days, so nothing alerts if it is blocked. On web02: sudo
                 systemctl enable --now upkeep-metrics.socket. Prometheus has to scrape port 9138 there as the job
                 upkeep-agent. If the machine is gone for good, delete its line in /etc/upkeep/machines on a.
@@ -288,7 +288,7 @@ tests:
             exp_annotations:
               summary: There are no metrics from the agent web05
               description: >-
-                It is in the list of the Upkeep server a, but it isn't among the targets of Prometheus's job
+                It is in the list of the Upkeep server a, but it is not among the targets of Prometheus's job
                 upkeep-agent, or has given it none in 14 days, so nothing alerts if it is blocked. On web05: sudo
                 systemctl enable --now upkeep-metrics.socket. Prometheus has to scrape port 9138 there as the job
                 upkeep-agent. If the machine is gone for good, delete its line in /etc/upkeep/machines on a.
@@ -314,7 +314,7 @@ tests:
                 upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says
                 what that one sees.
 
-  # The server can't use its list for 3 minutes, and later for good. Another job's metric with that name counts for nothing.
+  # The server cannot use its list for 3 minutes, and later for good. Another job's metric with that name counts for nothing.
   - interval: 1m
     input_series:
       - series: upkeep_server_list_usable{job="upkeep-server", instance="patch01", server="a"}
@@ -329,10 +329,10 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a}
             exp_annotations:
-              summary: The Upkeep server on patch01 can't use its list of machines
+              summary: The Upkeep server on patch01 cannot use its list of machines
               description: >-
-                /etc/upkeep/machines is missing, can't be read, or has no line that counts. The server goes on with the
-                list that it had, so a line that was changed or taken out since doesn't count. If it has been restarted
+                /etc/upkeep/machines is missing, cannot be read, or has no line that counts. The server goes on with the
+                list that it had, so a line that was changed or taken out since does not count. If it has been restarted
                 since, it knows no agent and refuses them all. Its log, its page and upkeepctl agents say what is wrong.
 
   # A step with a limit of 10 minutes began at the start.
@@ -351,7 +351,7 @@ tests:
             exp_annotations:
               summary: Step post-check of patch on web01 has run for 42m 0s
               description: >-
-                That is 30 minutes longer than its timeout and retry allow. The run waits for something that doesn't
+                That is 30 minutes longer than its timeout and retry allow. The run waits for something that does not
                 come, such as room on the disk. On the machine: sudo upkeep-agent status.
 
   # web01 is blocked at 1 minute, and unblocked at 10. Then it reboots, from 20 to 23, and web02 has never been blocked.
@@ -381,7 +381,7 @@ tests:
                 A step with the lease failed, so the machine may be down or half changed. In a group the agent keeps
                 the lease, and no other member goes down until it is unblocked. On the machine, sudo upkeep-agent status
                 says which run blocked it, and why. Look at the machine, do by hand what is left, and then: sudo
-                upkeep-agent unblock. If the agent has stopped or can't be reached, this is what it said last. If the machine is
+                upkeep-agent unblock. If the agent has stopped or cannot be reached, this is what it said last. If the machine is
                 gone for good, take it out of Prometheus's targets: an hour later this ends.
       - eval_time: 9m
         alertname: UpkeepBlocked
@@ -530,7 +530,7 @@ tests:
       - {eval_time: 11m, alertname: UpkeepBlocked, exp_alerts: []}
       - {eval_time: 30m, alertname: UpkeepBlocked, exp_alerts: []}
 
-  # patch isn't in web01's config any more. Somebody unblocks it at 12 minutes, which the agent says, and the machine is off
+  # patch is not in web01's config any more. Somebody unblocks it at 12 minutes, which the agent says, and the machine is off
   # from 13 on.
   - interval: 1m
     input_series:
@@ -544,7 +544,7 @@ tests:
       - {eval_time: 14m, alertname: UpkeepBlocked, exp_alerts: []}
       - {eval_time: 60m, alertname: UpkeepBlocked, exp_alerts: []}
 
-  # Job patch leaves web01's config while it blocks the agent, and the machine is off a day later: patch doesn't alert
+  # Job patch leaves web01's config while it blocks the agent, and the machine is off a day later: patch does not alert
   # again. k3s does, which blocks it by then, though the agent has become another version since. web02's only job is new
   # when it blocks the agent, and the machine is off at once.
   - interval: 1m
@@ -633,7 +633,7 @@ tests:
                 The schedule starts no run until patch succeeds on each agent that it failed on, or someone resumes it
                 anyway. upkeepctl schedules says in which run, and why. Repair what failed, then run the job there:
                 upkeepctl run lb02 patch --reason TEXT. Or, if the next agent may go on anyway: upkeepctl schedule
-                resume lb-nightly --anyway --reason TEXT. If the server has stopped or can't be reached, this is what it
+                resume lb-nightly --anyway --reason TEXT. If the server has stopped or cannot be reached, this is what it
                 said last. If its machine is gone for good, take it out of Prometheus's targets: an hour later this ends.
       - {eval_time: 4m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
       - {eval_time: 30m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
@@ -704,7 +704,7 @@ tests:
               description: *scheduleblocked
       - {eval_time: 35m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
 
-  # patch01 is off for 5 minutes while the people port's certificate is about to expire: that doesn't end the alert.
+  # patch01 is off for 5 minutes while the people port's certificate is about to expire: that does not end the alert.
   - interval: 1m
     input_series:
       - series: upkeep_server_people_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="patch01", server="a"}
@@ -719,7 +719,7 @@ tests:
               description: &certificate >-
                 It is the one that browsers see, people.tls in the server's config. Renew it as it was set up: the
                 server reads it again within a minute of a change, without a restart. If this stays, the server's log
-                says why it didn't take the new one.
+                says why it did not take the new one.
       - {eval_time: 40m, alertname: UpkeepCertificateExpires, exp_alerts: []}
 
   # patch last succeeded at the start, k3s never has, and daily succeeds every day.
@@ -742,21 +742,21 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, upkeep_job: patch}
             exp_annotations:
-              summary: patch hasn't succeeded on web01 for 15d 0h 0m 0s
+              summary: patch has not succeeded on web01 for 15d 0h 0m 0s
               description: &nosuccess >-
                 Neither succeeded nor had nothing to do in 14 days, or since the agent first had the job. A run that
-                waits for a reboot doesn't count, and nor does an unblock. The next run that succeeds ends this
+                waits for a reboot does not count, and nor does an unblock. The next run that succeeds ends this
                 alert. On the machine: sudo upkeep-agent status, and the job's last run.
       - eval_time: 16d
         alertname: UpkeepNoSuccess
         exp_alerts:
           - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, upkeep_job: patch}
             exp_annotations:
-              summary: patch hasn't succeeded on web01 for 16d 0h 0m 0s
+              summary: patch has not succeeded on web01 for 16d 0h 0m 0s
               description: *nosuccess
           - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, upkeep_job: k3s}
             exp_annotations:
-              summary: k3s hasn't succeeded on web01 for 15d 0h 0m 0s
+              summary: k3s has not succeeded on web01 for 15d 0h 0m 0s
               description: *nosuccess
 
   # web's members of server a disagree. db's agree, a single has no group, and web of server b is another group.
@@ -785,9 +785,9 @@ tests:
             exp_annotations:
               summary: The members of web disagree about their group
               description: >-
-                Their group blocks differ, or /etc/upkeep/machines doesn't give each of them the same key everywhere. They
+                Their group blocks differ, or /etc/upkeep/machines does not give each of them the same key everywhere. They
                 say no to each other, so no member of web goes down until they agree again. Each agent and the hash of
-                the two: web01 aaa; web02 bbb; web03 aaa; An agent uses a new file once it has been restarted, and sudo upkeep-agent status says so when it doesn't yet.
+                the two: web01 aaa; web02 bbb; web03 aaa; An agent uses a new file once it has been restarted, and sudo upkeep-agent status says so when it does not yet.
 
   # web01 has had the lease since the start, and web02 has noted it since then.
   - interval: 10m
@@ -830,10 +830,10 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, group: db, member: db01}
             exp_annotations:
-              summary: Members of db haven't heard for 4h 11m 0s whether the lease of db01 is over
+              summary: Members of db have not heard for 4h 11m 0s whether the lease of db01 is over
               description: >-
                 They said yes to that lease. Until they hear that it is over, they say no to every other member, and
-                run no job that needs the lease. They ask db01 every five minutes, and it doesn't say that it has the
+                run no job that needs the lease. They ask db01 every five minutes, and it does not say that it has the
                 lease: it may be off or cut off, or not have them among its members any more. On db01: sudo upkeep-agent
                 lease. If it is gone for good: sudo upkeep-agent lease forget db01 on each machine that said yes, and take it
                 out of the group's members.
@@ -849,10 +849,10 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning, member: db01}
             exp_annotations:
-              summary: Machines in no group haven't heard for 4h 11m 0s whether the lease of db01 is over
+              summary: Machines in no group have not heard for 4h 11m 0s whether the lease of db01 is over
               description: >-
                 They said yes to that lease. Until they hear that it is over, they say no to every other member, and
-                run no job that needs the lease. They ask db01 every five minutes, and it doesn't say that it has the
+                run no job that needs the lease. They ask db01 every five minutes, and it does not say that it has the
                 lease: it may be off or cut off, or not have them among its members any more. On db01: sudo upkeep-agent
                 lease. If it is gone for good: sudo upkeep-agent lease forget db01 on each machine that said yes, and take it
                 out of the group's members.

@@ -38,7 +38,7 @@ func TestSummary(t *testing.T) {
 		t.Errorf("summary %+v", s)
 	}
 	if s.File != "" || s.PeerCheck != nil {
-		t.Errorf("a file and checks that the config hasn't: %+v", s)
+		t.Errorf("a file and checks that the config does not have: %+v", s)
 	}
 	cfg.Text = "group:\n  name: lb\n"
 	cfg.Group.PeerCheck = agentconfig.Commands{{"/usr/libexec/check", "{peer}:443", "two words"}}

@@ -50,7 +50,7 @@ func (d Duration) String() string {
 }
 
 func parseDuration(s string) (time.Duration, error) {
-	bad := fmt.Errorf("%q isn't a length of time: use a number and a unit, such as 30s, 15m, 2h or 30d", s)
+	bad := fmt.Errorf("%q is not a length of time: use a number and a unit, such as 30s, 15m, 2h or 30d", s)
 	if s == "" {
 		return 0, bad
 	}
@@ -114,7 +114,7 @@ func (s Size) About() string {
 }
 
 func parseSize(s string) (int64, error) {
-	bad := fmt.Errorf("%q isn't a size: use a number and a unit, such as 512KB, 5MB or 1GB", s)
+	bad := fmt.Errorf("%q is not a size: use a number and a unit, such as 512KB, 5MB or 1GB", s)
 	units := []struct {
 		suffix string
 		mult   int64

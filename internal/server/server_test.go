@@ -126,7 +126,7 @@ func listed(s *Server, agents ...string) *Server {
 	return s
 }
 
-// begins has a server that isn't started know what nobody has decided yet, and note the keys in its list.
+// begins has a server that is not started know what nobody has decided yet, and note the keys in its list.
 func (w *world) begins() {
 	w.srv.held, w.srv.pairs = map[string]Held{}, map[string][]Pair{}
 	w.srv.takePairs(w.srv.list.Load())
@@ -195,7 +195,7 @@ func (w *world) start() {
 	deadline := time.Now().Add(10 * time.Second)
 	for up := false; !up; time.Sleep(time.Millisecond) { // it has noted who is in its first list
 		if time.Now().After(deadline) {
-			w.t.Fatal("the server doesn't start")
+			w.t.Fatal("the server does not start")
 		}
 		srv.listing.Lock()
 		srv.mu.Lock()
@@ -280,7 +280,7 @@ func (w *world) welcome(name string, conn *grpc.ClientConn) upkeepv1.Upkeep_Sess
 	}
 	m, err := s.Recv()
 	if err != nil {
-		w.t.Fatalf("%s isn't welcome: %v", name, err)
+		w.t.Fatalf("%s is not welcome: %v", name, err)
 	}
 	if m.GetWelcome() == nil {
 		w.t.Fatalf("%s got %v and not a Welcome", name, m)
@@ -305,13 +305,13 @@ func (w *world) opened(name string, was *session) {
 			return
 		}
 		if time.Now().After(deadline) {
-			w.t.Fatalf("the server hasn't taken the stream of %s", name)
+			w.t.Fatalf("the server has not taken the stream of %s", name)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 }
 
-// ended says how a stream ended, or fails if it hasn't.
+// ended says how a stream ended, or fails if it has not.
 func ended(t *testing.T, s upkeepv1.Upkeep_SessionClient, err error) *status.Status {
 	t.Helper()
 	if err == io.EOF { // from Send: it had ended already, and Recv says why
@@ -360,7 +360,7 @@ func expectLog(t *testing.T, l *logs, says string) {
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(l.String(), says) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the log doesn't say %q:\n%s", says, l)
+			t.Fatalf("the log does not say %q:\n%s", says, l)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -431,8 +431,8 @@ func TestDropWhy(t *testing.T) {
 		why string
 	}{
 		{leaseTo("b.example.com", "not connected").GetLease(), ""},
-		{leaseTo("d.example.com", "").GetLease(), `it is for "d.example.com", which isn't in the list of machines`},
-		{leaseTo("d\x1b[31m.example.com", "").GetLease(), `it is for "d?[31m.example.com", which isn't in the list of machines`},
+		{leaseTo("d.example.com", "").GetLease(), `it is for "d.example.com", which is not in the list of machines`},
+		{leaseTo("d\x1b[31m.example.com", "").GetLease(), `it is for "d?[31m.example.com", which is not in the list of machines`},
 		{leaseTo("a.example.com", "").GetLease(), "it is for its sender"},
 		{long, "it is too long"},
 	} {
@@ -478,7 +478,7 @@ func TestRate(t *testing.T) {
 	expectLease(t, b, after) // and none of the 50 that were dropped
 }
 
-// An agent's messages are counted under its name, and not under its stream: a new stream doesn't bring new tokens.
+// An agent's messages are counted under its name, and not under its stream: a new stream does not bring new tokens.
 func TestRateAcrossStreams(t *testing.T) {
 	w := newWorld(t, "a.example.com", "b.example.com")
 	w.start()
@@ -563,7 +563,7 @@ func TestWent(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Error("the feed doesn't say that it went")
+	t.Error("the feed does not say that it went")
 }
 
 func TestHello(t *testing.T) {
@@ -576,9 +576,9 @@ func TestHello(t *testing.T) {
 		says  string
 	}{
 		{"none", nil, codes.DeadlineExceeded, "no Hello within 300ms"},
-		{"a lease", leaseTo("b.example.com", "x"), codes.InvalidArgument, "the first message isn't a Hello"},
+		{"a lease", leaseTo("b.example.com", "x"), codes.InvalidArgument, "the first message is not a Hello"},
 		{"for another", hello("b.example.com"), codes.PermissionDenied, `the Hello is from "b.example.com", and the key a.example.com's`},
-		{"empty", &upkeepv1.AgentMsg{}, codes.InvalidArgument, "the first message isn't a Hello"},
+		{"empty", &upkeepv1.AgentMsg{}, codes.InvalidArgument, "the first message is not a Hello"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			conn := w.conn(w.key("a.example.com"))
@@ -592,11 +592,11 @@ func TestHello(t *testing.T) {
 	}
 	t.Run("twice", func(t *testing.T) {
 		s := w.connect("a.example.com")
-		expectEnd(t, s, s.Send(hello("a.example.com")), codes.InvalidArgument, "a message of a kind that the server doesn't take")
+		expectEnd(t, s, s.Send(hello("a.example.com")), codes.InvalidArgument, "a message of a kind that the server does not take")
 	})
 }
 
-// A queue that is full, as when an agent doesn't read: what comes for it is dropped, and its sender goes on.
+// A queue that is full, as when an agent does not read: what comes for it is dropped, and its sender goes on.
 func TestFullQueue(t *testing.T) {
 	l := &logs{}
 	s := listed(&Server{log: slog.New(slog.NewTextHandler(l, nil)), now: func() time.Time { return time.Unix(1797508800, 0) },
@@ -611,7 +611,7 @@ func TestFullQueue(t *testing.T) {
 		t.Fatalf("%d in the queue, %d dropped", len(b.out), n.dropped)
 	}
 	s.report()
-	if !strings.Contains(l.String(), `msg="dropped 1 lease message from a.example.com; the last because b.example.com doesn't take its messages fast enough"`) {
+	if !strings.Contains(l.String(), `msg="dropped 1 lease message from a.example.com; the last because b.example.com does not take its messages fast enough"`) {
 		t.Fatal(l)
 	}
 }
@@ -633,7 +633,7 @@ func TestRefuse(t *testing.T) {
 	if n := strings.Count(got, "refused a connection from"); n != refusals+1 ||
 		!strings.Contains(got, `msg="refused a connection from 192.0.2.0:4000" from=192.0.2.0:4000 error="no certificate"`) ||
 		strings.Contains(got, "192.0.2.10:") || !strings.Contains(got, "192.0.2.99:") ||
-		!strings.Contains(got, `msg="refused 2 more connections, which aren't in the log one by one" count=2`) {
+		!strings.Contains(got, `msg="refused 2 more connections, which are not in the log one by one" count=2`) {
 		t.Fatalf("%d refusals in the log:\n%s", n, got)
 	}
 }
@@ -648,7 +648,7 @@ func TestShort(t *testing.T) {
 }
 
 // fake is a stream that the test drives: what the agent sends comes from in, and what the server sends goes to sent.
-// After the Welcome, a stuck one takes nothing more, as an agent that doesn't read.
+// After the Welcome, a stuck one takes nothing more, as an agent that does not read.
 type fake struct {
 	grpc.ServerStream
 	ctx   context.Context
@@ -720,7 +720,7 @@ func (f *fake) give(t *testing.T, m *upkeepv1.AgentMsg) {
 	select {
 	case f.in <- m:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the server doesn't read")
+		t.Fatal("the server does not read")
 	}
 }
 
@@ -735,7 +735,7 @@ func (f *fake) next(t *testing.T) *upkeepv1.ServerMsg {
 	}
 }
 
-// An agent that doesn't read holds up only what is sent to it: what it sends is passed on, and its stream ends when it
+// An agent that does not read holds up only what is sent to it: what it sends is passed on, and its stream ends when it
 // is cut.
 func TestStuckAgent(t *testing.T) {
 	w := newWorld(t, "a.example.com", "b.example.com")
@@ -755,7 +755,7 @@ func TestStuckAgent(t *testing.T) {
 	}{{a, "a.example.com"}, {b, "b.example.com"}} {
 		f.f.give(t, hello(f.name))
 		if f.f.next(t).GetWelcome() == nil {
-			t.Fatalf("%s isn't welcome", f.name)
+			t.Fatalf("%s is not welcome", f.name)
 		}
 		w.opened(f.name, nil)
 	}
@@ -763,7 +763,7 @@ func TestStuckAgent(t *testing.T) {
 	select { // one in Send
 	case <-b.held:
 	case <-time.After(5 * time.Second):
-		t.Fatal("the server doesn't send to b")
+		t.Fatal("the server does not send to b")
 	}
 	for i := range queue + 4 { // the queue, and four too many
 		a.give(t, leaseTo("b.example.com", fmt.Sprint(i+1)))
@@ -781,7 +781,7 @@ func TestStuckAgent(t *testing.T) {
 			t.Fatal("the stream of b ended well")
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the stream of b didn't end")
+		t.Fatal("the stream of b did not end")
 	}
 	w.expectLog(`msg="b.example.com's stream ended: `)
 }

@@ -103,7 +103,7 @@ type Run struct {
 	Cut       int64 `json:"cut,omitempty"`        // how many were cut, once it has ended
 	// Whoever asked for it lets it reboot the machine whatever the reboot limit says.
 	IgnoreLimit bool `json:"ignore_reboot_limit,omitempty"`
-	// The reboot that an earlier run asked for, and that hadn't happened when this one began.
+	// The reboot that an earlier run asked for, and that had not happened when this one began.
 	Pending *PendingReboot `json:"pending,omitempty"`
 
 	Phase     Phase         `json:"phase"`
@@ -121,14 +121,14 @@ type Run struct {
 	Away      time.Duration `json:"away,omitempty"`      // how long it stood still before its point of no return, because the agent was away
 	Waited    time.Duration `json:"waited,omitempty"`    // and for another reason, mostly a full disk: see late
 	Lost      time.Duration `json:"lost,omitempty"`      // how long it stood still since the step began, where that counts for its retry
-	Unwritten bool          `json:"unwritten,omitempty"` // its files couldn't be written at some time
+	Unwritten bool          `json:"unwritten,omitempty"` // its files could not be written at some time
 
 	Held      bool    `json:"held"`                 // the agent has the lease; on a single, the machine may be down
 	Guard     Guard   `json:"guard,omitempty"`      // what it has to get past now, before anything else happens
 	Confirm   Confirm `json:"confirm,omitempty"`    // it has booted with the lease, and has to get past GuardBoot
 	Checking  bool    `json:"checking,omitempty"`   // the last command is a check for that, or before a reboot, and nobody has seen its end
 	Reboots   int     `json:"reboots,omitempty"`    // how often the agent has asked for the reboot, and the machine has come back with the same boot ID
-	RebootBy  string  `json:"reboot_by,omitempty"`  // the first step that asked for a reboot, which hasn't happened
+	RebootBy  string  `json:"reboot_by,omitempty"`  // the first step that asked for a reboot, which has not happened
 	AbortedBy string  `json:"aborted_by,omitempty"` // who aborted it
 	Early     Result  `json:"early,omitempty"`      // what it will have ended as, once things are put back
 
@@ -141,14 +141,14 @@ type Run struct {
 	Facts Facts        `json:"facts"`
 
 	group    group
-	checked  time.Time                  // when the checks of its guard passed in this process, or those before a reboot; zero if they haven't
+	checked  time.Time                  // when the checks of its guard passed in this process, or those before a reboot; zero if they have not
 	limit    func(now time.Time) string // why the machine may not reboot now, or nothing if it may
 	begun    bool                       // the running command, or the reboot, may have been started; if not, it can still be taken back
 	blind    bool                       // nobody could tell whether the machine goes down for the reboot that it was asked for
 	refusals int                        // the aborts that were refused since the agent started
-	gaveBack bool                       // the machine doesn't have the lease any more, and that isn't told yet
+	gaveBack bool                       // the machine does not have the lease any more, and that is not told yet
 	silent   bool                       // the command that has just ended printed nothing
-	back     time.Time                  // when the agent took the run up again after it was away; zero if it wasn't
+	back     time.Time                  // when the agent took the run up again after it was away; zero if it was not
 	told     *Run                       // the run as the last event told it: see news
 }
 
@@ -163,7 +163,7 @@ type StepRecord struct {
 	Passed   bool   `json:"passed,omitempty"`
 	Failed   bool   `json:"failed,omitempty"`
 	Undo     bool   `json:"undo,omitempty"` // it ran because the run ended early
-	Note     string `json:"note,omitempty"` // why it failed, or why a reboot didn't happen
+	Note     string `json:"note,omitempty"` // why it failed, or why a reboot did not happen
 	// What there is to say about the commands of its last try that passed all the same, such as that output was lost.
 	Warning string `json:"warning,omitempty"`
 }
@@ -319,7 +319,7 @@ func (r *Run) due(now time.Time) {
 	}
 }
 
-// missed ends a step whose next try didn't come in time, because the run stood still. Where the run can still turn back
+// missed ends a step whose next try did not come in time, because the run stood still. Where the run can still turn back
 // this is no failure, or a short while of standing still would end worse than a long one, which tooLate ends (decision
 // 28). A job without the lease has nothing to turn back for, and has failed.
 func (r *Run) missed(now time.Time) {
@@ -332,8 +332,8 @@ func (r *Run) missed(now time.Time) {
 }
 
 // late notes that the run stood still for a while: the agent was away, or waited for room on the disk. For the closing
-// check and the steps that put things back, that time doesn't count for their retry: they bring the machine back, and
-// are as good an hour later. Any other step may change the machine, and isn't tried again after the time its owner gave
+// check and the steps that put things back, that time does not count for their retry: they bring the machine back, and
+// are as good an hour later. Any other step may change the machine, and is not tried again after the time its owner gave
 // it. Before the point of no return the run may not stand still for long at all: see tooLate.
 func (r *Run) late(from, to time.Time) {
 	by := to.Sub(from)
@@ -364,7 +364,7 @@ func (r *Run) heldUp() string {
 	switch {
 	case r.Waited == 0:
 	case r.Unwritten:
-		why = append(why, "its files couldn't be written (is the disk full? See journalctl -t upkeep-agent _UID=0)")
+		why = append(why, "its files could not be written (is the disk full? See journalctl -t upkeep-agent _UID=0)")
 	default:
 		why = append(why, "the machine stood still")
 	}
@@ -376,14 +376,14 @@ const maxHeldUp = 15 * time.Minute
 
 // tooLate ends the run early if it was held up for so long that its checks are old, and that this may be a bad moment to
 // patch the machine. As after an abort, a step with an undo finishes the try it is in first. A run without a point of no
-// return goes on, unless it hasn't run anything yet: whoever asked for it doesn't expect it any more.
+// return goes on, unless it has not run anything yet: whoever asked for it does not expect it any more.
 func (r *Run) tooLate(now time.Time) bool {
 	if !r.canTurnBack() || r.Away+r.Waited <= maxHeldUp || r.halfway() {
 		return false
 	}
-	why := "it had run nothing yet, and isn't started this late"
+	why := "it had run nothing yet, and is not started this late"
 	if n := r.Plan.NoReturn; n >= 0 {
-		why = fmt.Sprintf("its checks are old by now, so step %s isn't started until the job runs again", r.Plan.Steps[n].Name)
+		why = fmt.Sprintf("its checks are old by now, so step %s is not started until the job runs again", r.Plan.Steps[n].Name)
 	} else if r.touched() || r.Step > 0 {
 		return false
 	}
@@ -394,7 +394,7 @@ func (r *Run) tooLate(now time.Time) bool {
 	return true
 }
 
-// takeBack takes back the command or the reboot that next gave, which hasn't been started.
+// takeBack takes back the command or the reboot that next gave, which has not been started.
 func (r *Run) takeBack() {
 	r.Running = false
 	if !r.atReboot() {
@@ -409,7 +409,7 @@ func (r *Run) takeBack() {
 	if r.atReboot() { // the machine is still up, however often the agent has asked; Reboots says how often
 		r.Try = 0
 	}
-	if r.Try == 0 { // the step hasn't started
+	if r.Try == 0 { // the step has not started
 		r.Steps[r.Step] = StepRecord{Commands: r.Steps[r.Step].Commands}
 	}
 }
@@ -513,7 +513,7 @@ func quiet(command, code int, took time.Duration) string {
 }
 
 // tryPassed goes on after a try of a step that passed. A step that has to stay well is tried again all the same. That is
-// counted and not timed, because the clock may be set right soon after a boot. An abort doesn't wait for it, but the
+// counted and not timed, because the clock may be set right soon after a boot. An abort does not wait for it, but the
 // closing check that runs then does.
 func (r *Run) tryPassed(now time.Time) {
 	r.Passed++
@@ -575,7 +575,7 @@ func ending(number int, argv []string, timeout string, code int, note string) st
 	return s
 }
 
-// whyNot says why an exit code that can be fine isn't here.
+// whyNot says why an exit code that can be fine is not here.
 func (r *Run) whyNot(code int) string {
 	switch {
 	case r.Plan.Steps[r.Step].isShared(r.Next) && code > 0:
@@ -672,7 +672,7 @@ func (r *Run) tryFailed(why string, now time.Time) {
 	switch {
 	case r.AbortedBy != "" && r.Phase == Forward:
 		r.endEarly(Aborted, "aborted by "+r.AbortedBy, now)
-	case next > s.For: // there would be time for another try if the run hadn't stood still
+	case next > s.For: // there would be time for another try if the run had not stood still
 		r.missed(now)
 	default:
 		r.WaitUntil = now.Add(s.Every)
@@ -711,7 +711,7 @@ func (r *Run) stepPassed(now time.Time) {
 	}
 }
 
-// stepFailed ends a step that has failed and isn't tried again.
+// stepFailed ends a step that has failed and is not tried again.
 func (r *Run) stepFailed(why string, now time.Time) {
 	r.Steps[r.Step].failed(why, now)
 	blocked := r.Held && !r.unchanged()
@@ -725,7 +725,7 @@ func (rec *StepRecord) failed(why string, now time.Time) {
 	rec.Failed, rec.Ended, rec.Note = true, now, why
 }
 
-// canTurnBack says whether what the run did can still be put back: the point of no return hasn't started a command.
+// canTurnBack says whether what the run did can still be put back: the point of no return has not started a command.
 func (r *Run) canTurnBack() bool {
 	n := r.Plan.NoReturn
 	return r.Phase == Forward && (n < 0 || r.Step < n || r.Step == n && !r.touched())
@@ -765,7 +765,7 @@ func (r *Run) endEarly(as Result, why string, now time.Time) {
 	}
 	r.WaitUntil, r.Guard = time.Time{}, ""
 	r.because(why)
-	if r.Unblocks != nil || r.Hand == Release { // it has nothing to put back, and the check hasn't passed
+	if r.Unblocks != nil || r.Hand == Release { // it has nothing to put back, and the check has not passed
 		r.finish(as, now)
 		return
 	}
@@ -774,7 +774,7 @@ func (r *Run) endEarly(as Result, why string, now time.Time) {
 }
 
 // putBack goes to the next undo step from a step on, in the job's order: one that belongs to a step that has run, and
-// hasn't passed in its own place. After the last one comes the closing check, if the agent has the lease.
+// has not passed in its own place. After the last one comes the closing check, if the agent has the lease.
 func (r *Run) putBack(from int, now time.Time) {
 	r.Try, r.Next = 0, 0
 	for next := from; next < len(r.Plan.Steps); next++ {
@@ -833,8 +833,8 @@ func (r *Run) reason() string {
 }
 
 // changed says whether the run may have changed the machine: it got past its point of no return, and there ran more than what puts
-// back what a step before did, and the closing check. So one that had nothing to do didn't, nor one that only skipped its reboot. A
-// blocked one may have at any step with the lease, and has if it couldn't put that back.
+// back what a step before did, and the closing check. So one that had nothing to do did not, nor one that only skipped its reboot. A
+// blocked one may have at any step with the lease, and has if it could not put that back.
 func (r *Run) changed() bool {
 	from := r.Plan.NoReturn
 	switch {
@@ -856,7 +856,7 @@ func (r *Run) changed() bool {
 }
 
 // abort ends the run early, because a person asked for it. stop says that the running command is to be stopped: without
-// it, the step finishes its try first. An error says why it can't be aborted.
+// it, the step finishes its try first. An error says why it cannot be aborted.
 func (r *Run) abort(by string, now time.Time) (stop bool, err error) {
 	switch {
 	case r.Result != "":

@@ -27,7 +27,7 @@ func TestWhoCountsForAGroup(t *testing.T) {
 		what        string
 		say         map[string]*AgentConfig
 		quarantined []string
-		want        []string // nil: the group can't be told
+		want        []string // nil: the group cannot be told
 	}{
 		{"one outsider", map[string]*AgentConfig{agentX: group(agentA, agentB, agentX)}, nil, ab},
 		{"two outsiders that name only themselves", map[string]*AgentConfig{agentX: group(agentA, agentB, agentX), agentY: group(agentA, agentB, agentY)}, nil, ab},
@@ -39,7 +39,7 @@ func TestWhoCountsForAGroup(t *testing.T) {
 		{"a member that the others still name is quarantined, and last said no group", map[string]*AgentConfig{agentA: group(agentA, agentB, agentX), agentB: group(agentA, agentB, agentX), agentX: {}}, []string{agentX}, []string{agentA, agentB, agentX}},
 		{"a member that the others still name is quarantined, and last said another list", map[string]*AgentConfig{agentA: group(agentA, agentB, agentX), agentB: group(agentA, agentB, agentX), agentX: group(agentX, agentY)}, []string{agentX}, []string{agentA, agentB, agentX}},
 		{"a member that the others no longer name is quarantined", map[string]*AgentConfig{agentX: group(agentA, agentB, agentX)}, []string{agentX}, ab},
-		{"a member that isn't quarantined says no group", map[string]*AgentConfig{agentA: group(agentA, agentB, agentX), agentB: group(agentA, agentB, agentX), agentX: {}}, nil, nil},
+		{"a member that is not quarantined says no group", map[string]*AgentConfig{agentA: group(agentA, agentB, agentX), agentB: group(agentA, agentB, agentX), agentX: {}}, nil, nil},
 		{"an outsider names a quarantined member", map[string]*AgentConfig{agentA: group(agentA, agentB, agentX), agentB: group(agentA, agentB, agentX), agentX: group(agentA, agentB, agentX), agentY: group(agentX, agentY)}, []string{agentX}, []string{agentA, agentB, agentX}},
 		// Nobody can tell these two apart: each is one agent's word, and the agent that both name has none.
 		{"one member is left, the other is quarantined, and an outsider names that one", map[string]*AgentConfig{agentY: group(agentB, agentY)}, []string{agentB}, nil},
@@ -78,7 +78,7 @@ func TestQuarantinedMemberSaysNothing(t *testing.T) {
 	w.srv.configs[agentA], w.srv.configs[agentB], w.srv.configs[agentC] = group(all...), group(all...), &AgentConfig{}
 	w.srv.mu.Unlock()
 	if _, why := w.srv.view().members("lb"); why == "" {
-		t.Fatal("a member that says no group, and isn't quarantined, doesn't hold its group")
+		t.Fatal("a member that says no group, and is not quarantined, does not hold its group")
 	}
 	if err := w.srv.hold(agentC, func(h *Held) error {
 		h.Quarantined = &Action{At: 1, By: "kabs", Reason: "somebody broke into it"}
@@ -96,7 +96,7 @@ func TestQuarantinedMemberSaysNothing(t *testing.T) {
 	}
 }
 
-// An agent that says it is in a group whose members don't name it holds up neither their schedule nor their status.
+// An agent that says it is in a group whose members do not name it holds up neither their schedule nor their status.
 func TestGroupOfOthers(t *testing.T) {
 	k := lab()
 	k.configs["d.example.com"] = &AgentConfig{Group: "lb", Members: []string{agentA, agentB, "d.example.com"}}
@@ -112,7 +112,7 @@ func TestGroupOfOthers(t *testing.T) {
 	}
 }
 
-// Nothing that a quarantined agent says counts any more (decision 51), what it said of a group that isn't its own included.
+// Nothing that a quarantined agent says counts any more (decision 51), what it said of a group that is not its own included.
 func TestQuarantinedAgentInNoGroup(t *testing.T) {
 	w := newWorld(t, agentA, agentB, agentC)
 	w.start()
@@ -180,7 +180,7 @@ func TestOutsiderIsShown(t *testing.T) {
 		t.Errorf("the warnings: %s", w)
 	}
 
-	// One of the members names it now, and the other doesn't: all of them differ, and it isn't outside.
+	// One of the members names it now, and the other does not: all of them differ, and it is not outside.
 	pp.srv.mu.Lock()
 	pp.srv.configs[agentA] = group(agentA, agentB, agentC)
 	pp.srv.mu.Unlock()
@@ -189,7 +189,7 @@ func TestOutsiderIsShown(t *testing.T) {
 			t.Errorf("%s: %+v", a, x)
 		}
 	}
-	if w := warned(); strings.Contains(w, "leaves it out") || !strings.Contains(w, "don't agree on who is in it") {
+	if w := warned(); strings.Contains(w, "leaves it out") || !strings.Contains(w, "do not agree on who is in it") {
 		t.Errorf("the warnings: %s", w)
 	}
 }
@@ -213,7 +213,7 @@ func TestTurnsInAGroup(t *testing.T) {
 			[]string{agentC, "group:lb"}, agentB, "c running, a running, b waiting", "c succeeded, a running, b waiting"},
 		{"the same, each named by itself", map[string]*AgentConfig{agentA: says(agentA, agentB)},
 			[]string{agentC, agentA, agentB}, agentB, "c running, a running, b waiting", "c succeeded, a running, b waiting"},
-		{"two members that don't agree, each named by itself", map[string]*AgentConfig{agentA: says(agentA, agentB), agentB: says(agentB, agentA)},
+		{"two members that do not agree, each named by itself", map[string]*AgentConfig{agentA: says(agentA, agentB), agentB: says(agentB, agentA)},
 			[]string{agentC, agentA, agentB}, "", "c running, a running, b waiting", "c succeeded, a running, b waiting"},
 		{"an outsider", map[string]*AgentConfig{agentA: says(agentA, agentB), agentB: says(agentA, agentB), agentD: says(agentA, agentB, agentD)},
 			[]string{agentD, "group:lb"}, "", "d running, a running, b waiting", "d running, a running, b waiting"},

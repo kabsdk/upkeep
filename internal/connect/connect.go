@@ -3,8 +3,8 @@
 // stream to the Upkeep server, passes lease messages both ways, and tells the agent whether it is connected, and if
 // not, why.
 //
-// It checks the server's key, which the agent can't, as it never sees the connection. This machine's key it doesn't have: the
-// agent signs its part of each handshake. It doesn't check the lease messages: they are sealed, and the agent checks each
+// It checks the server's key, which the agent cannot, as it never sees the connection. This machine's key it does not have: the
+// agent signs its part of each handshake. It does not check the lease messages: they are sealed, and the agent checks each
 // one it gets (decision 38).
 package connect
 
@@ -52,7 +52,7 @@ const (
 	writeWithin   = 10 * time.Second // for the agent to read what upkeep-connect tells it
 	// A stream that lasted this long was a good one: after it, upkeep-connect tries again at once.
 	lasted   = time.Minute
-	oddLines = 10 // lines a minute about messages of the server's that the agent doesn't take; the rest are counted
+	oddLines = 10 // lines a minute about messages of the server's that the agent does not take; the rest are counted
 )
 
 var signWithin = 10 * time.Second // for the agent to sign a handshake
@@ -62,7 +62,7 @@ var signWithin = 10 * time.Second // for the agent to sign a handshake
 func Problem(s *link.Settings) string {
 	d := func(x time.Duration) string { return agentconfig.Duration{Duration: x}.String() }
 	outside := func(key string, x, least time.Duration) string {
-		return fmt.Sprintf("%s, %s, isn't from %s to %s", key, d(x), d(least), d(agentconfig.MaxWait))
+		return fmt.Sprintf("%s, %s, is not from %s to %s", key, d(x), d(least), d(agentconfig.MaxWait))
 	}
 	switch {
 	case agentconfig.NameProblem(s.Name) != "":
@@ -86,7 +86,7 @@ func Problem(s *link.Settings) string {
 	}
 	host, port, err := net.SplitHostPort(s.Address)
 	if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
-		return fmt.Sprintf("upkeep_server.address, %q, isn't host:port", s.Address)
+		return fmt.Sprintf("upkeep_server.address, %q, is not host:port", s.Address)
 	}
 	return ""
 }
@@ -109,7 +109,7 @@ type client struct {
 	status   *upkeepv1.AgentStatus // the agent's last report, for after each Welcome (decision 47)
 	statuses chan struct{}         // a new one came
 
-	odd journal.Few // what the server sent and the agent doesn't take. The stream's, of which there is one at a time
+	odd journal.Few // what the server sent and the agent does not take. The stream's, of which there is one at a time
 }
 
 // dropped says that a message of the server's was dropped: of the first few each minute, and of the others how many there were.
@@ -145,7 +145,7 @@ func (c *client) run(ctx context.Context) error {
 		return fmt.Errorf("the agent: %w", err)
 	}
 	if m.Settings == nil {
-		return errors.New("the agent's first message isn't the settings")
+		return errors.New("the agent's first message is not the settings")
 	}
 	settings, leases := make(chan *link.Settings, 1), make(chan *link.Lease, queue)
 	c.toServer, c.answers = make(chan *upkeepv1.AgentMsg, queue), make(chan *upkeepv1.AgentMsg, queue)
@@ -168,7 +168,7 @@ func (c *client) run(ctx context.Context) error {
 			attempt = 0
 		}
 		c.tell(link.State{Why: err.Error(), Refused: errors.As(err, new(refused))})
-		// With settings that can't be used, only new ones help.
+		// With settings that cannot be used, only new ones help.
 		t := time.NewTimer(time.Duration(1<<63 - 1))
 		if Problem(cur) == "" {
 			t.Reset(wait(cur, attempt, rand.N[time.Duration]))
@@ -220,7 +220,7 @@ func (c *client) read(r *link.Reader, settings chan *link.Settings, leases chan 
 		case m.Lease != nil:
 			select {
 			case leases <- m.Lease:
-			default: // the stream doesn't take them as fast as the agent sends them
+			default: // the stream does not take them as fast as the agent sends them
 			}
 		case m.Status != nil:
 			c.smu.Lock()
@@ -251,7 +251,7 @@ func (c *client) read(r *link.Reader, settings chan *link.Settings, leases chan 
 	}
 }
 
-// write tells the agent something. If it can't, the connection to the agent is over.
+// write tells the agent something. If it cannot, the connection to the agent is over.
 func (c *client) write(m link.Msg) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
@@ -284,7 +284,7 @@ func (c *client) tell(s link.State) {
 
 // wait is how long to wait before the attempt-th try to connect again: at random between ReconnectMin and a limit that
 // is twice that at first, and doubles with each attempt, up to ReconnectMax. So agents that lost the server at the same
-// moment, as when it restarts, don't all come back at the same moment.
+// moment, as when it restarts, do not all come back at the same moment.
 func wait(s *link.Settings, attempt int, random func(time.Duration) time.Duration) time.Duration {
 	top := s.ReconnectMin
 	for range attempt + 1 {
@@ -331,7 +331,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 		case noted.signed && status.Code(err) == codes.Unavailable:
 			// In TLS 1.3 the server looks at the agent's key after the agent thinks they are done, and it says no as it closes the
 			// connection, which gRPC tells in one of several ways, some with a port that is another one each time.
-			return refused{fmt.Errorf("the Upkeep server at %s closed the connection when it saw this machine's key: its list doesn't have it, or its log says why", s.Address)}
+			return refused{fmt.Errorf("the Upkeep server at %s closed the connection when it saw this machine's key: its list does not have it, or its log says why", s.Address)}
 		}
 		return said(s, err)
 	}
@@ -346,7 +346,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 		}
 		return conn, nil
 	}
-	// passthrough: the dialer looks the name up, so a name that can't be found is said as plainly as a refused connection.
+	// passthrough: the dialer looks the name up, so a name that cannot be found is said as plainly as a refused connection.
 	conn, err := grpc.NewClient("passthrough:///"+s.Address, grpc.WithTransportCredentials(creds), grpc.WithContextDialer(dial),
 		grpc.WithUserAgent("upkeep-connect/"+version.Version),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: s.Keepalive, Timeout: 20 * time.Second, PermitWithoutStream: true}),
@@ -359,7 +359,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 	defer stop()
 	defer func() {
 		if n := c.odd.Unsaid(); n > 0 { // no later one said it
-			c.log.Warn(fmt.Sprintf("the Upkeep server sent %d more messages that the agent doesn't take, before the stream ended; dropped", n), "count", n)
+			c.log.Warn(fmt.Sprintf("the Upkeep server sent %d more messages that the agent does not take, before the stream ended; dropped", n), "count", n)
 		}
 	}()
 	stream, err := upkeepv1.NewUpkeepClient(conn).Session(ctx)
@@ -415,7 +415,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 		case m := <-in:
 			switch l := m.GetLease(); {
 			case !up && m.GetWelcome() == nil:
-				return false, nil, fmt.Errorf("the Upkeep server at %s doesn't say welcome", s.Address)
+				return false, nil, fmt.Errorf("the Upkeep server at %s does not say welcome", s.Address)
 			case !up:
 				up, takes = true, m.GetWelcome().GetTakesStatus()
 				c.tell(link.State{Up: true})
@@ -428,10 +428,10 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 			case l == nil:
 				a, ok := toAgent(m)
 				if !ok {
-					return up, nil, fmt.Errorf("the Upkeep server at %s sent a message that upkeep-connect doesn't know", s.Address)
+					return up, nil, fmt.Errorf("the Upkeep server at %s sent a message that upkeep-connect does not know", s.Address)
 				}
 				if err := a.Check(); err != nil {
-					c.dropped("the Upkeep server sent what the agent doesn't take; dropped", "error", err)
+					c.dropped("the Upkeep server sent what the agent does not take; dropped", "error", err)
 					continue
 				}
 				c.write(a)
@@ -481,7 +481,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 			return up, nil, why(up, err)
 		case <-welcome.C:
 			if !up {
-				return false, nil, fmt.Errorf("the Upkeep server at %s didn't say welcome within %s", s.Address, welcomeWithin)
+				return false, nil, fmt.Errorf("the Upkeep server at %s did not say welcome within %s", s.Address, welcomeWithin)
 			}
 		case n := <-settings:
 			if !same(n, s) {
@@ -493,7 +493,7 @@ func (c *client) session(ctx context.Context, s *link.Settings, settings chan *l
 	}
 }
 
-// fromServer is the lease message from the server that the agent gets, or nil if it isn't for this agent, or too long.
+// fromServer is the lease message from the server that the agent gets, or nil if it is not for this agent, or too long.
 // The agent checks it again, and its seal, as the server may have been anyone's.
 func fromServer(name string, l *upkeepv1.LeaseMsg) *link.Lease {
 	m := &link.Lease{To: l.To, Message: sealed.Message{Body: l.Body, Key: l.Key, Sig: l.Sig}}
@@ -511,15 +511,15 @@ func said(s *link.Settings, err error) error {
 	case errors.Is(err, io.EOF):
 		return fmt.Errorf("the Upkeep server at %s ended the stream", s.Address)
 	case st.Code() == codes.Unavailable && (strings.HasSuffix(st.Message(), "EOF") || strings.HasSuffix(st.Message(), "connection reset by peer")):
-		// A reset is a close too, while something it hadn't read was still on its way.
+		// A reset is a close too, while something it had not read was still on its way.
 		return fmt.Errorf("the Upkeep server at %s closed the connection", s.Address)
 	case st.Code() == codes.Unavailable && strings.Contains(st.Message(), "keepalive"):
 		return fmt.Errorf("the Upkeep server at %s stopped answering, and the connection is lost", s.Address)
 	case st.Code() == codes.DeadlineExceeded:
-		return fmt.Errorf("the Upkeep server at %s didn't answer in time", s.Address)
+		return fmt.Errorf("the Upkeep server at %s did not answer in time", s.Address)
 	case st.Code() == codes.Unavailable && strings.Contains(st.Message(), "deadline exceeded"):
 		// The connection was made, as the dial says nothing, and nothing came back over it.
-		return fmt.Errorf("the Upkeep server at %s took the connection, and didn't answer in time", s.Address)
+		return fmt.Errorf("the Upkeep server at %s took the connection, and did not answer in time", s.Address)
 	}
 	return fmt.Errorf("the Upkeep server at %s: %s", s.Address, short(st.Message(), maxSaid))
 }
@@ -527,7 +527,7 @@ func said(s *link.Settings, err error) error {
 // maxSaid is how much of what the server says about the end of a stream is passed on.
 const maxSaid = 300
 
-// short is s with what can't be printed as '?', in at most max bytes.
+// short is s with what cannot be printed as '?', in at most max bytes.
 func short(s string, max int) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {
@@ -541,7 +541,7 @@ func short(s string, max int) string {
 	return strings.ToValidUTF8(s[:max-3], "") + "..."
 }
 
-// refused says that the server doesn't take this machine's key.
+// refused says that the server does not take this machine's key.
 type refused struct{ error }
 
 func (e refused) Unwrap() error { return e.error }
@@ -576,9 +576,9 @@ func (c *client) credentials(s *link.Settings, note func(error) error) (credenti
 			name, key, err := keys.Shown(cs)
 			switch {
 			case err != nil:
-				return note(fmt.Errorf("it isn't one, or an older one: %w", err))
+				return note(fmt.Errorf("it is not one, or an older one: %w", err))
 			case name != s.Server || !slices.Contains(s.ServerKeys, key):
-				return note(fmt.Errorf("it says that it is %s, with the key %s, and this machine's list doesn't have that. On that machine, sudo upkeep-server key prints the right line",
+				return note(fmt.Errorf("it says that it is %s, with the key %s, and this machine's list does not have that. On that machine, sudo upkeep-server key prints the right line",
 					name, key.Short()))
 			}
 			return nil
@@ -602,16 +602,16 @@ func (c *client) sign(hash []byte) ([]byte, error) {
 			case !bytes.Equal(s.Hash, hash): // for another one
 				continue
 			case s.Why != "":
-				return nil, errors.New("the agent doesn't sign for it: " + s.Why)
+				return nil, errors.New("the agent does not sign for it: " + s.Why)
 			}
 			return s.Sig, nil
 		case <-late.C:
-			return nil, fmt.Errorf("the agent didn't sign for it within %s", signWithin)
+			return nil, fmt.Errorf("the agent did not sign for it within %s", signWithin)
 		}
 	}
 }
 
-// toAgent is what the agent gets of a message from the server that isn't a lease message, or false if it is none that the
+// toAgent is what the agent gets of a message from the server that is not a lease message, or false if it is none that the
 // agent takes.
 func toAgent(m *upkeepv1.ServerMsg) (link.Msg, bool) {
 	switch {

@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS runs (
 	result   TEXT NOT NULL DEFAULT '',
 	unblocks INTEGER, -- once it has ended, whether it was only to unblock the agent; an older server leaves it and the next out
 	changed  INTEGER, -- and whether it may have changed the machine: see hasChanged
-	config   TEXT,    -- the hash of the agent's config when it began, or NULL if the agent didn't say it
+	config   TEXT,    -- the hash of the agent's config when it began, or NULL if the agent did not say it
 	schedule TEXT,    -- the schedule's run that it was a turn of, once that has ended
 	turn_of  INTEGER, -- and its number
 	under    INTEGER, -- 1 if it passed there, and the feed has that one's entry
@@ -68,7 +68,7 @@ type SQLStore struct {
 }
 
 // OpenStore opens the database at path. It makes one only where none has been: an empty file, or none beside what a database leaves,
-// is one that was lost, and the server doesn't go on as a new one, which knows of nobody who is quarantined (decision 53).
+// is one that was lost, and the server does not go on as a new one, which knows of nobody who is quarantined (decision 53).
 func OpenStore(path string) (*SQLStore, error) {
 	made, err := none(path)
 	if err != nil {
@@ -106,7 +106,7 @@ func none(path string) (bool, error) {
 	case err == nil && fi.Size() > 0:
 		return false, nil
 	case err == nil:
-		return false, fmt.Errorf("the database %s is empty, 0 bytes: what it had is lost, and the server doesn't start as a new one. %s. "+
+		return false, fmt.Errorf("the database %s is empty, 0 bytes: what it had is lost, and the server does not start as a new one. %s. "+
 			"If this server has never run before, delete the file", path, back)
 	case !errors.Is(err, fs.ErrNotExist):
 		return false, err
@@ -125,7 +125,7 @@ func none(path string) (bool, error) {
 	if len(left) == 0 {
 		return true, nil
 	}
-	return false, fmt.Errorf("the database %s isn't there, and what one leaves is: %s. So it was lost, and the server doesn't start as a new "+
+	return false, fmt.Errorf("the database %s is not there, and what one leaves is: %s. So it was lost, and the server does not start as a new "+
 		"one. %s. One named %s.old-DATE-TIME is what a restore replaced then. For a new, empty database, move those files somewhere else",
 		path, strings.Join(left, ", "), back, DBFile)
 }
@@ -145,25 +145,25 @@ func (st *SQLStore) init() error {
 		return err
 	}
 	if err := askedOnce(st.db); err != nil {
-		return fmt.Errorf("who asked for each run can't be noted: %w", err)
+		return fmt.Errorf("who asked for each run cannot be noted: %w", err)
 	}
 	if err := factsPerJob(st.db); err != nil {
-		return fmt.Errorf("the facts can't be put by job: %w", err)
+		return fmt.Errorf("the facts cannot be put by job: %w", err)
 	}
 	if err := changesNoted(st.db); err != nil {
-		return fmt.Errorf("which runs changed their machine can't be noted: %w", err)
+		return fmt.Errorf("which runs changed their machine cannot be noted: %w", err)
 	}
 	if err := turnsNoted(st.db); err != nil {
-		return fmt.Errorf("the runs of each schedule's runs can't be noted: %w", err)
+		return fmt.Errorf("the runs of each schedule's runs cannot be noted: %w", err)
 	}
 	if err := droppedNoted(st.db); err != nil {
-		return fmt.Errorf("what an older server dropped of the activity can't be noted: %w", err)
+		return fmt.Errorf("what an older server dropped of the activity cannot be noted: %w", err)
 	}
 	if err := configsNoted(st.db); err != nil {
-		return fmt.Errorf("the runs' configs can't be noted: %w", err)
+		return fmt.Errorf("the runs' configs cannot be noted: %w", err)
 	}
 	if err := passedPerJob(st.db); err != nil {
-		return fmt.Errorf("the last run of each job that passed can't be noted: %w", err)
+		return fmt.Errorf("the last run of each job that passed cannot be noted: %w", err)
 	}
 	if _, err := st.db.Exec(`INSERT INTO meta (key, value) VALUES ('format', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, dbFormat); err != nil {
 		return err
@@ -176,7 +176,7 @@ func (st *SQLStore) Close() error { return errors.Join(st.look.Close(), st.db.Cl
 
 // Add stores a run's messages from first on, in one transaction, and says up to which number it has all of them. Those
 // that it has already are kept as they were; after a gap, nothing is stored. Past maxRunMsgs, it keeps only the run's
-// end, and a note in place of the first message that it doesn't keep. A message that says nothing is counted, and has no row.
+// end, and a note in place of the first message that it does not keep. A message that says nothing is counted, and has no row.
 func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, config string) (uint64, error) {
 	tx, err := st.db.Begin()
 	if err != nil {
@@ -231,7 +231,7 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 		}
 		if ends(result, e.GetResult()) {
 			result = e.GetResult()
-			// The first end says the last two: what blocks the agent once the run had ended doesn't know them.
+			// The first end says the last two: what blocks the agent once the run had ended does not know them.
 			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ?, unblocks = coalesce(unblocks, ?), changed = coalesce(changed, ?) WHERE agent = ? AND run = ?`,
 				m.GetAtUnixMs(), result, e.GetUnblocks() != "", hasChanged(e), agent, run); err != nil {
 				return 0, err
@@ -252,7 +252,7 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 	return n, tx.Commit()
 }
 
-// ends says whether a message with this result ends a run that has this one so far. A run ends once. Only a machine that doesn't
+// ends says whether a message with this result ends a run that has this one so far. A run ends once. Only a machine that does not
 // know how its lease ended is blocked for a run that had ended, and that once too.
 func ends(was, result string) bool {
 	return result != "" && (was == "" || result == "blocked" && was != "blocked")

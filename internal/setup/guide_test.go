@@ -72,7 +72,7 @@ func TestGuideFirstKeys(t *testing.T) {
 				c = strings.ReplaceAll(c, l, hash.FindString(m.line()))
 			}
 			if !strings.Contains(said, "\n  "+c+"\n") {
-				t.Errorf("%s doesn't name %q", step.runs, c)
+				t.Errorf("%s does not name %q", step.runs, c)
 			}
 		}
 	}
@@ -106,7 +106,7 @@ func TestGuideManyMachines(t *testing.T) {
 		{"all", "agent " + app02 + " " + of(2) + "\n", both + "agent " + app02 + " " + of(2) + "\n", ""},
 		{"one is another's", "agent " + app01 + " " + of(2) + "\n", both + "agent " + app02 + " " + of(2) + "\n", ""},
 		{"one says it is the server", "server " + upkeep01 + " " + of(2) + "\n", both + "agent " + app02 + " " + of(2) + "\n", ""},
-		{"one doesn't answer", "", both, "not exactly one key from " + app02 + "\n"},
+		{"one does not answer", "", both, "not exactly one key from " + app02 + "\n"},
 		{"one has no key", "agent " + app02 + " none\n", both, "not exactly one key from " + app02 + "\n"},
 		{"one prints two", "agent " + app02 + " " + of(2) + "\nagent " + app02 + " " + of(3) + "\n", both, "not exactly one key from " + app02 + "\n"},
 		{"and two on a line", "agent " + app02 + " " + of(2) + " " + of(3) + "\n", both, "not exactly one key from " + app02 + "\n"},
@@ -165,7 +165,7 @@ func TestGuideRename(t *testing.T) {
 	said := run(m, strings.Fields(command[1])...)
 	add := regexp.MustCompile(`(?m)^  sudo upkeep-server (add agent .*)$`).FindStringSubmatch(said)
 	if add == nil {
-		t.Fatalf("%s doesn't say what to run on the server:\n%s", command[1], said)
+		t.Fatalf("%s does not say what to run on the server:\n%s", command[1], said)
 	}
 	run(upkeep01, strings.Fields(add[1])...)
 	now := machinesIn(upkeep01)
@@ -182,7 +182,7 @@ func TestGuideSpareKey(t *testing.T) {
 	says := regexp.MustCompile(`sudo install .*? COPY /etc/upkeep/server\.key`).FindString(why)
 	_, _, order := guidetest.Console(t, "spare-key")
 	if want := strings.Replace(says, "COPY", "spare.key", 1); says == "" || !slices.Contains(order, want) {
-		t.Errorf("the guide doesn't have %q, only %q; %s", want, order, why)
+		t.Errorf("the guide does not have %q, only %q; %s", want, order, why)
 	}
 }
 

@@ -11,7 +11,7 @@ import (
 func TestNoSecretInTheLog(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	pp.srv.in.cfg.SecondFactor = &SecondFactor{}
-	secrets := map[string]string{"the client's secret": "s3cret", "the API token": "op-token-of-at-least-32-characters", "a token that isn't one": "wrong-token"}
+	secrets := map[string]string{"the client's secret": "s3cret", "the API token": "op-token-of-at-least-32-characters", "a token that is not one": "wrong-token"}
 	note := func(q url.Values, c *http.Cookie) {
 		secrets["the provider's code"], secrets["the state"], secrets["the cookie of a sign-in on its way"] = q.Get("code"), q.Get("state"), c.Value
 	}
@@ -25,10 +25,10 @@ func TestNoSecretInTheLog(t *testing.T) {
 	pp.get("GET", "/api/v1/me", "op-token-of-at-least-32-characters")
 	pp.get("GET", "/api/v1/me", "wrong-token")
 	pp.ask("POST", "/api/v1/sign-in", `{"code":"0000-1111-2222"}`, nil)
-	secrets["a code that isn't one"] = "0000-1111-2222"
+	secrets["a code that is not one"] = "0000-1111-2222"
 	pp.change("https://upkeep.example.com", "same-origin", s)
 	pp.change("https://other.example.com", "cross-site", s)
-	// Refused ones: a code that the provider doesn't take, and a client whose secret is wrong.
+	// Refused ones: a code that the provider does not take, and a client whose secret is wrong.
 	pp.signIn(map[string]any{"groups": []string{"ops"}}, nil, func(q url.Values, _ *http.Cookie) {
 		q.Set("code", "a-code-that-is-refused")
 	})
@@ -38,7 +38,7 @@ func TestNoSecretInTheLog(t *testing.T) {
 	pp.signIn(map[string]any{"groups": []string{"ops"}}, nil, nil)
 	log := pp.logs.String()
 	if !strings.Contains(log, "kabs signed in to upkeepctl") || strings.Count(log, "refused a sign-in: ") != 2 {
-		t.Fatalf("the test didn't do what it is for:\n%s", log)
+		t.Fatalf("the test did not do what it is for:\n%s", log)
 	}
 	feed, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Limit: 100})
 	for _, e := range feed {

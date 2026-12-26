@@ -56,7 +56,7 @@ func TestListening(t *testing.T) {
 		{Listening{On: on, Changed: true, Failing: true}, "maybe not where upkeep-server-metrics.socket says, as that changed since the port was " +
 			"opened: sudo systemctl daemon-reload && sudo systemctl restart upkeep-server-metrics.socket"},
 		{Listening{On: on, Failing: true}, "on 127.0.0.1:9139, for this machine only, but nothing answers there: " +
-			"upkeep-server-metrics.service can't start. See journalctl -u upkeep-server-metrics.service"},
+			"upkeep-server-metrics.service cannot start. See journalctl -u upkeep-server-metrics.service"},
 	} {
 		if got := Server.words(c.l, nil); got != c.says {
 			t.Errorf("%+v: %q", c.l, got)
@@ -102,11 +102,11 @@ func TestListener(t *testing.T) {
 		}
 	}
 	if _, err := listener(unix.IPPROTO_TCP, netip.MustParseAddrPort("127.0.0.1:9138"), "no-such-device"); err == nil {
-		t.Error("a device that isn't there")
+		t.Error("a device that is not there")
 	}
 	// The kernel's answer is then the same as when nobody listens.
 	if _, err := listener(253, netip.MustParseAddrPort("127.0.0.1:9138"), ""); err == nil || !strings.Contains(err.Error(), "tcp_diag") {
-		t.Errorf("a kernel that can't look: %v", err)
+		t.Errorf("a kernel that cannot look: %v", err)
 	}
 
 	// One that is bound to a device is found with that alone.

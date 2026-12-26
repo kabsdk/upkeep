@@ -85,7 +85,7 @@ func TestMember(t *testing.T) {
 	default:
 		t.Error("nobody hears that something has changed")
 	}
-	if v := a.View(); v.Held || v.Waits != "app02.example.com didn't answer" || !strings.HasPrefix(v.Mine.By, "k?[1mabs?ø") || len(v.Mine.By) > maxBy || !v.Mine.sound() {
+	if v := a.View(); v.Held || v.Waits != "app02.example.com did not answer" || !strings.HasPrefix(v.Mine.By, "k?[1mabs?ø") || len(v.Mine.By) > maxBy || !v.Mine.sound() {
 		t.Errorf("%+v", v)
 	}
 	if err := a.Want(runner.RunID{Job: "other"}, "root"); err != nil || a.View().Mine.Run != patch {
@@ -97,7 +97,7 @@ func TestMember(t *testing.T) {
 		t.Errorf("%+v", v)
 	}
 
-	// The same process or another one knows the same. A file that can't be written leaves all as it was.
+	// The same process or another one knows the same. A file that cannot be written leaves all as it was.
 	if a, err = join(t, filepath.Join(dir, "a.json"), pair.Members[0], "1", pair, one); err != nil || !a.View().Held {
 		t.Errorf("%+v, %v", a.View(), err)
 	}
@@ -212,7 +212,7 @@ func TestMemberAlone(t *testing.T) {
 	}
 }
 
-// A file that isn't as the agent wrote it stops the agent: it may have said that the machine has the lease.
+// A file that is not as the agent wrote it stops the agent: it may have said that the machine has the lease.
 func TestMemberUnreadable(t *testing.T) {
 	good := State{Format: Format, BootID: "1", Mine: &Lease{ID: "x", Run: runner.RunID{Job: "patch", Number: 1}, By: "root"}, Held: true}
 	if !good.sound() {
@@ -255,7 +255,7 @@ func TestClone(t *testing.T) {
 	v := reflect.ValueOf(s)
 	for i := range v.NumField() {
 		if v.Field(i).IsZero() {
-			t.Errorf("this test doesn't know %s", v.Type().Field(i).Name)
+			t.Errorf("this test does not know %s", v.Type().Field(i).Name)
 		}
 	}
 	c := s.clone()
@@ -269,7 +269,7 @@ func TestClone(t *testing.T) {
 }
 
 // What a member writes in the journal of the leases that it noted: when root forgets one, not that it is over, and when one
-// that isn't a member any more says that its lease is over, that, also on a single.
+// that is not a member any more says that its lease is over, that, also on a single.
 func TestMemberSays(t *testing.T) {
 	dir := t.TempDir()
 	one, two := new(post), new(post)
@@ -308,7 +308,7 @@ func TestMemberSays(t *testing.T) {
 	}
 }
 
-// A member that has got a key that this machine doesn't know is named, until a message of it can be believed again.
+// A member that has got a key that this machine does not know is named, until a message of it can be believed again.
 func TestMemberShows(t *testing.T) {
 	one, was, is := newKey(t, "app01.example.com"), newKey(t, "app02.example.com"), newKey(t, "app02.example.com")
 	m, err := join(t, filepath.Join(t.TempDir(), "a.json"), one.Name, "1", groupOf(one, was), new(post))

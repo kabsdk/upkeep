@@ -1,7 +1,7 @@
 # Publishes the documentation, website/, to GitHub Pages: https://kabsdk.github.io/upkeep/
 #
 # main gets dev at a release only, so the site is about the latest release. Two jobs, as actions/deploy-pages recommends: with
-# both steps in one, deploy-pages at times doesn't find what was just uploaded.
+# both steps in one, deploy-pages at times does not find what was just uploaded.
 name: Pages
 
 on:

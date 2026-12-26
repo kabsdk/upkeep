@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-// Exchanges are how the two ends of an agent's connection agree on its secret: only ways that a quantum computer doesn't break, as whoever
+// Exchanges are how the two ends of an agent's connection agree on its secret: only ways that a quantum computer does not break, as whoever
 // records the connection today could else read it then.
 var Exchanges = []tls.CurveID{tls.X25519MLKEM768, tls.SecP384r1MLKEM1024}
 
@@ -19,7 +19,7 @@ var Exchanges = []tls.CurveID{tls.X25519MLKEM768, tls.SecP384r1MLKEM1024}
 var clientSigns = []byte(strings.Repeat(" ", 64) + "TLS 1.3, client CertificateVerify\x00")
 
 // SignHandshake signs a client's part of the TLS handshake that has this hash. The agent's root process does that for upkeep-connect, which
-// may be in somebody else's hands, so nothing else can be made of the signature: whatever the 32 or 48 bytes are, it isn't a server's part
+// may be in somebody else's hands, so nothing else can be made of the signature: whatever the 32 or 48 bytes are, it is not a server's part
 // of a handshake, and no lease message.
 func (k *Key) SignHandshake(hash []byte) ([]byte, error) {
 	if len(hash) != 32 && len(hash) != 48 { // SHA-256 and SHA-384, which TLS 1.3 has
@@ -63,7 +63,7 @@ func Shown(cs tls.ConnectionState) (name string, key Hash, err error) {
 		return "", key, fmt.Errorf("it shows a key of another kind (%s) than Upkeep's programs have", c.PublicKeyAlgorithm)
 	}
 	if len(c.DNSNames) != 1 || NameProblem(c.DNSNames[0]) != "" {
-		return "", key, errors.New("its certificate isn't for one machine")
+		return "", key, errors.New("its certificate is not for one machine")
 	}
 	key, err = Of(c.PublicKey)
 	return c.DNSNames[0], key, err

@@ -30,7 +30,7 @@ func askedAgent(t *testing.T) (*wired, *fakeConnect, *fakeJobs) {
 func TestRequestsWithoutEnd(t *testing.T) {
 	w, c, f := askedAgent(t)
 	for range 5 * askedBurst {
-		c.send(link.Msg{Request: &link.Request{Seq: 7, Job: "patch", BootID: "b", By: "kabs", Reason: "x"}}) // 7 isn't the next one
+		c.send(link.Msg{Request: &link.Request{Seq: 7, Job: "patch", BootID: "b", By: "kabs", Reason: "x"}}) // 7 is not the next one
 	}
 	c.send(link.Msg{Request: &link.Request{Seq: 1, Job: "patch", BootID: "b", By: "kabs", Reason: "x"}})
 	for range 2 * askedBurst {
@@ -58,7 +58,7 @@ func TestRequestsWithoutEnd(t *testing.T) {
 		fmt.Sprintf("dropped %d job requests from the Upkeep server; the last because the agent takes 60 of them at once, and then 20 a minute", 4*askedBurst+1),
 		fmt.Sprintf("dropped %d aborts from the Upkeep server; the last because", askedBurst)} {
 		if !strings.Contains(l, says) {
-			t.Errorf("the log doesn't say %q", says)
+			t.Errorf("the log does not say %q", says)
 		}
 	}
 	if f.lastSeq() != 0 {
@@ -90,7 +90,7 @@ func TestWireLogsOnlySoMuch(t *testing.T) {
 			}
 			f.send(link.Msg{State: &link.State{Why: "the last"}})
 			w.downSays(t, "the last")
-		}, wireChanges, ". Now this machine isn't connected to the Upkeep server: the last"},
+		}, wireChanges, ". Now this machine is not connected to the Upkeep server: the last"},
 		{"connections", func(w *wired, f *fakeConnect) {
 			for range times {
 				f = dialWire(t, w.path)
@@ -109,7 +109,7 @@ func TestWireLogsOnlySoMuch(t *testing.T) {
 			}
 			w.report()
 			if l = w.logs.String(); !strings.Contains(l, "the connection comes and goes: ") || !strings.Contains(l, c.now) {
-				t.Errorf("report doesn't say how many more, and how it is now:\n%s", l[strings.LastIndex(strings.TrimSpace(l), "\n")+1:])
+				t.Errorf("report does not say how many more, and how it is now:\n%s", l[strings.LastIndex(strings.TrimSpace(l), "\n")+1:])
 			}
 		})
 	}

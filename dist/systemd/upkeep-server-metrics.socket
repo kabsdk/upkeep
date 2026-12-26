@@ -2,13 +2,13 @@
 Description=Upkeep server's metrics for Prometheus: the port
 
 [Socket]
-# The server's directory, if it hasn't run yet: the service has it bound in place when it starts, and wouldn't see a new one.
+# The server's directory, if it has not run yet: the service has it bound in place when it starts, and would not see a new one.
 ExecStartPre=/usr/bin/install -d -o upkeep-server -g upkeep-server -m 0755 /run/upkeep-server
 # This machine only. For Prometheus on another one: sudo systemctl edit upkeep-server-metrics.socket, and there [Socket], an empty
 # ListenStream= to take this one away, and yours. The metrics are neither secret nor encrypted, and a firewall has to say
-# who gets them. IPAddressDeny=any and IPAddressAllow= say it too, but systemd leaves them out where the kernel can't do it.
+# who gets them. IPAddressDeny=any and IPAddressAllow= say it too, but systemd leaves them out where the kernel cannot do it.
 ListenStream=127.0.0.1:9139
-# Also an address that the machine doesn't have yet, as during its boot.
+# Also an address that the machine does not have yet, as during its boot.
 FreeBind=yes
 # What waits in the kernel for a slow client counts as the service's memory, also a while after its connection was ended. Without
 # a limit that is megabytes for each.

@@ -1,7 +1,7 @@
 // Package agentconfig reads and checks the agent's config, /etc/upkeep/agent.yaml.
 //
 // The machine's deployment writes the file. The agent trusts it to say what each job runs, so it is read strictly: an unknown key, a
-// second document, a value that doesn't parse or a command that isn't a list is an error, never ignored. Check then
+// second document, a value that does not parse or a command that is not a list is an error, never ignored. Check then
 // looks at what the values mean, and at every file a command names. docs/agent.yaml is the reference.
 package agentconfig
 
@@ -36,7 +36,7 @@ type Config struct {
 	Group        *Group          `yaml:"group"`
 
 	Text string `yaml:"-"` // the file as it is, to show it: nothing is read from this again
-	// The keys by which this machine knows the agents, itself too. They aren't in this file: see setup.Machine.Identity.
+	// The keys by which this machine knows the agents, itself too. They are not in this file: see setup.Machine.Identity.
 	Keys map[string]keys.Hash `yaml:"-"`
 }
 
@@ -86,7 +86,7 @@ func (l RemoteLimit) WhyNot(now time.Time) string {
 func (j *Job) RemoteAllowed() bool { return j.Remote == nil || *j.Remote }
 
 // LeaseSteps is the stretch of the job that needs the group's lease: the index of its first step, and the one after
-// its last. Both are 0 when no step needs it. Check refuses a step in between that isn't marked.
+// its last. Both are 0 when no step needs it. Check refuses a step in between that is not marked.
 func (j *Job) LeaseSteps() (from, to int) {
 	for i, s := range j.Steps {
 		if s == nil || !s.NeedsLease() {
@@ -204,7 +204,7 @@ func (l RebootLimit) WhyNot(now time.Time, up time.Duration) string {
 	return outside("reboot_limit.window", l.Window, now)
 }
 
-// outside says that now isn't in a window such as 02:00-05:00, the one of this key, or nothing if it is.
+// outside says that now is not in a window such as 02:00-05:00, the one of this key, or nothing if it is.
 func outside(key, window string, now time.Time) string {
 	at := now.Format("15:04")
 	if window == "" || within(window, at) {
@@ -300,7 +300,7 @@ func (r *Run) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-// isCommandList says whether run holds a list of commands, and not one command: its first part isn't a single value.
+// isCommandList says whether run holds a list of commands, and not one command: its first part is not a single value.
 func isCommandList(n *yaml.Node) bool {
 	return n.Kind == yaml.SequenceNode && len(n.Content) > 0 && resolveAlias(n.Content[0]).Kind != yaml.ScalarNode
 }

@@ -11,7 +11,7 @@ license: Apache-2.0
 description: |
   Upkeep's agent: runs this machine's maintenance jobs, one group member at a time
   Upkeep runs the maintenance jobs that you define on each Linux machine, one
-  group member at a time, and doesn't let the next one start until the last has
+  group member at a time, and does not let the next one start until the last has
   passed its checks. This is the agent, and the command to ask it with. It also has
   upkeep-connect, which keeps the connection to the Upkeep server, and
   upkeep-metrics, which answers Prometheus.
@@ -26,7 +26,7 @@ contents:
   - {src: dist/systemd/upkeep-connect.service, dst: /usr/lib/systemd/system/upkeep-connect.service, file_info: {mode: 0644}}
   - {src: dist/systemd/upkeep-metrics.service, dst: /usr/lib/systemd/system/upkeep-metrics.service, file_info: {mode: 0644}}
   - {src: dist/systemd/upkeep-metrics.socket, dst: /usr/lib/systemd/system/upkeep-metrics.socket, file_info: {mode: 0644}}
-  # The root directory of upkeep-metrics.service, with what systemd mounts on: SELinux doesn't let it make them itself.
+  # The root directory of upkeep-metrics.service, with what systemd mounts on: SELinux does not let it make them itself.
   - {dst: /usr/lib/upkeep-metrics, type: dir, file_info: {mode: 0755}}
   - {dst: /usr/lib/upkeep-metrics/dev, type: dir, file_info: {mode: 0755}}
   - {dst: /usr/lib/upkeep-metrics/etc, type: dir, file_info: {mode: 0755}}

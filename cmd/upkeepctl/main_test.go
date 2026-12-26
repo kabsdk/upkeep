@@ -46,7 +46,7 @@ func TestToken(t *testing.T) {
 		t.Errorf("mode %o", fi.Mode().Perm())
 	}
 	if code := run([]string{"token", "kabs", "--expires", soon, "--out", out}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "there already") {
-		t.Errorf("an existing token file was written over, or it doesn't say so: %s", stderr.String())
+		t.Errorf("an existing token file was written over, or it does not say so: %s", stderr.String())
 	}
 	if code := run([]string{"token", "kabs", "--expires", time.Now().UTC().Format(time.DateOnly), "--out", out + "2"}, &stdout, &stderr); code != 2 {
 		t.Error("a token that has expired already was made")
@@ -56,7 +56,7 @@ func TestToken(t *testing.T) {
 	}
 }
 
-// Nothing is sent to a server that isn't the one whose key's hash is behind the address; and without a hash, to none that no CA answers for.
+// Nothing is sent to a server that is not the one whose key's hash is behind the address; and without a hash, to none that no CA answers for.
 func TestServersKey(t *testing.T) {
 	var asked atomic.Bool
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -89,7 +89,7 @@ func TestServersKey(t *testing.T) {
 		"its key":              {srv.line, ""},
 		"another key":          {srv.URL + " " + other.Hash().String(), "the server has another key, " + srv.key.Hash().Short() + ", than the one whose hash is behind its address, " + other.Hash().Short() + ", so nothing was sent to it"},
 		"a copied certificate": {copied.URL + hash, "invalid signature by the server certificate"},
-		"two certificates":     {both.URL + hash, "doesn't show the key whose hash is behind its address: it shows 2 certificates"},
+		"two certificates":     {both.URL + hash, "does not show the key whose hash is behind its address: it shows 2 certificates"},
 		"a web certificate":    {web.URL + hash, "it shows a key of another kind (RSA) than Upkeep's programs have. With people.tls, or with a proxy in front, leave the hash out"},
 		"TLS 1.2":              {old.URL, "protocol version not supported"},
 		"no hash":              {srv.URL, putHash},
@@ -114,7 +114,7 @@ func TestServersKey(t *testing.T) {
 	}
 }
 
-// An address without a port leads to 443, where a server isn't by itself.
+// An address without a port leads to 443, where a server is not by itself.
 func TestNoPort(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	const hint = "has no port, which means 443: the Upkeep server is on 9443 unless people.listen in server.yaml says otherwise"
@@ -141,7 +141,7 @@ func TestNoPort(t *testing.T) {
 	}
 }
 
-// An address has to be one, and a password in it isn't used and isn't shown.
+// An address has to be one, and a password in it is not used and is not shown.
 func TestServersAddress(t *testing.T) {
 	if !strings.Contains(usage, "  UPKEEP_SERVER       https://upkeep01.infra.example.com:9443 ") {
 		t.Error("the usage has another address")
@@ -151,9 +151,9 @@ func TestServersAddress(t *testing.T) {
 	file := home("server")
 	os.MkdirAll(filepath.Dir(file), 0o700)
 	for line, want := range map[string]string{
-		"upkeep01.infra.example.com":                         "isn't a server's address, such as https://upkeep01.infra.example.com:9443",
-		"http://upkeep01.infra.example.com:9443":             "isn't a server's address",
-		hash:                                                 "isn't a server's address",
+		"upkeep01.infra.example.com":                         "is not a server's address, such as https://upkeep01.infra.example.com:9443",
+		"http://upkeep01.infra.example.com:9443":             "is not a server's address",
+		hash:                                                 "is not a server's address",
 		"https://ann:hunter2@upkeep.example.com":             "has a user in the server's address",
 		"https://ann@upkeep.example.com:9443 " + hash:        "has a user in the server's address",
 		"https://upkeep.example.com " + hash[:40]:            "behind the address: the key's hash has 40 characters, and not 52: its end is missing",
@@ -183,7 +183,7 @@ func TestServersAddress(t *testing.T) {
 	}
 }
 
-// Who had upkeepctl of version 0.1 go by one CA isn't moved to all of the system's without a word.
+// Who had upkeepctl of version 0.1 go by one CA is not moved to all of the system's without a word.
 func TestOwnCA(t *testing.T) {
 	var asked atomic.Bool
 	web := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -201,7 +201,7 @@ func TestOwnCA(t *testing.T) {
 	os.MkdirAll(filepath.Dir(ca), 0o700)
 	os.WriteFile(home("token"), []byte("s3cret\n"), 0o600)
 	os.WriteFile(ca, []byte("a CA"), 0o644)
-	const hint = "doesn't go by it any more, so nothing was sent. Put the hash of the server's key behind the address in "
+	const hint = "does not go by it any more, so nothing was sent. Put the hash of the server's key behind the address in "
 	for _, where := range []string{home("server"), "UPKEEP_SERVER"} {
 		for _, args := range [][]string{{"agents"}, {"sign-in"}} {
 			for _, set := range []bool{false, true} {
@@ -226,7 +226,7 @@ func TestOwnCA(t *testing.T) {
 	// A sign-in from before is forgotten all the same.
 	os.WriteFile(home("session"), []byte(`{"server":"`+web.URL+`","token":"x"}`), 0o600)
 	unset(t, "UPKEEP_CA")
-	if out := try(t, 1, "sign-out"); !strings.HasSuffix(out, "sign out of the page: "+ca+" is there, and upkeepctl doesn't go by it any more\n") || asked.Load() || isThere(home("session")) {
+	if out := try(t, 1, "sign-out"); !strings.HasSuffix(out, "sign out of the page: "+ca+" is there, and upkeepctl does not go by it any more\n") || asked.Load() || isThere(home("session")) {
 		t.Errorf("sign-out: asked %v: %s", asked.Load(), out)
 	}
 	os.WriteFile(home("server"), []byte(srv.line), 0o600)
@@ -251,7 +251,7 @@ func TestRunFollows(t *testing.T) {
 	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer s3cret" {
 			w.WriteHeader(401)
-			io.WriteString(w, `{"error":"an API token that the server doesn't have"}`)
+			io.WriteString(w, `{"error":"an API token that the server does not have"}`)
 			return
 		}
 		switch r.URL.Path {
@@ -311,7 +311,7 @@ func TestSchedules(t *testing.T) {
 			io.WriteString(w, `{"agents":[{"name":"a.example.com","connected":true,"status":"running","running":{"run":"patch-4"}},`+
 				`{"name":"b.example.com","connected":false,"status":"lost","lost_since":946692000000,"refused":{"name":"b.example.com","from":"192.0.2.7","why":"another key","at":946692000000,"times":3}},`+
 				`{"name":"b2.example.com","connected":false,"status":"lost","never_connected":true,"no_key":true},`+
-				`{"name":"c.example.com","connected":true,"status":"state unknown","state_unknown":"what it said can't be used"},`+
+				`{"name":"c.example.com","connected":true,"status":"state unknown","state_unknown":"what it said cannot be used"},`+
 				`{"name":"e.example.com","connected":true,"status":"runs unknown","runs_unknown":"the disk"},`+
 				`{"name":"old.example.com","connected":false},`+
 				`{"name":"d.example.com","connected":false,"status":"down","down_since":946692000000,"said_at":946692000000,`+
@@ -331,7 +331,7 @@ func TestSchedules(t *testing.T) {
 		case "PUT /api/v1/schedules":
 			if strings.Contains(string(b), `"wednesday"`) {
 				w.WriteHeader(400)
-				io.WriteString(w, `{"error":"the schedules weren't changed: a; b","problems":["schedule 1 (lb): a","schedule 1 (lb): b"]}`)
+				io.WriteString(w, `{"error":"the schedules were not changed: a; b","problems":["schedule 1 (lb): a","schedule 1 (lb): b"]}`)
 				return
 			}
 			io.WriteString(w, `{"revision":4,"what":["changed lb: days tue → tue,thu"],"warnings":["schedule lb: w"]}`)
@@ -411,7 +411,7 @@ func TestSchedules(t *testing.T) {
 	if out := do(0, "agents"); out != "a.example.com                            running patch-4\n"+
 		"b.example.com                            lost since "+at+"; somebody with its name was refused at "+at+", from 192.0.2.7: another key\n"+
 		"b2.example.com                           lost, never connected; the server's list of machines has no key for it\n"+
-		"c.example.com                            state unknown (what it said can't be used)\n"+
+		"c.example.com                            state unknown (what it said cannot be used)\n"+
 		"e.example.com                            runs unknown (the disk)\n"+
 		"old.example.com                          lost\n"+
 		"d.example.com                            down, rebooting since "+at+"; as it said at "+at+": has the group's lease for patch-7 since "+at+"\n"+
@@ -430,7 +430,7 @@ func TestSchedules(t *testing.T) {
 	if out := do(0, "schedules"); !strings.Contains(out, "times in Europe/Copenhagen") ||
 		!strings.Contains(out, "blocked since schedule lb #2 (lb1.example.com: patch-4 failed), until patch succeeds on lb1.example.com, "+
 			"or resume --anyway") || !strings.Contains(out, "on group:lb") ||
-		!strings.Contains(out, "didn't start at Sun 2000-01-02 03:00: it is blocked") ||
+		!strings.Contains(out, "did not start at Sun 2000-01-02 03:00: it is blocked") ||
 		!strings.Contains(out, "old                  removed; schedule old #7 goes on") ||
 		!strings.Contains(out, "warnings:\n  schedule lb: lb2.example.com has no job patch") {
 		t.Errorf("schedules printed:\n%s", out)
@@ -451,7 +451,7 @@ func TestSchedules(t *testing.T) {
 		t.Errorf("put sent %q", asked)
 	}
 	os.WriteFile(file, []byte(strings.Replace(doc, `"tue"`, `"wednesday"`, 1)), 0o644)
-	if out := do(1, "schedules", "put", file, "--reason", "x"); !strings.Contains(out, "weren't changed:\n  schedule 1 (lb): a\n  schedule 1 (lb): b") {
+	if out := do(1, "schedules", "put", file, "--reason", "x"); !strings.Contains(out, "were not changed:\n  schedule 1 (lb): a\n  schedule 1 (lb): b") {
 		t.Errorf("a refused put printed:\n%s", out)
 	}
 	os.WriteFile(file, []byte(`{"schedules":[]}`), 0o644)
@@ -471,8 +471,8 @@ func TestSchedules(t *testing.T) {
 	if out := do(0, "config", "lb1.example.com", "patch-4"); out != "jobs:\n\n  patch:\n    steps: []\n" {
 		t.Errorf("a run's config:\n%s", out)
 	}
-	if out := do(1, "config", "lb1.example.com", "patch-1"); out != "upkeepctl: the config that patch-1 on lb1.example.com began with can't be shown: it is too long; its SHA-256 is ab\n" {
-		t.Errorf("a run whose config isn't known: %s", out)
+	if out := do(1, "config", "lb1.example.com", "patch-1"); out != "upkeepctl: the config that patch-1 on lb1.example.com began with cannot be shown: it is too long; its SHA-256 is ab\n" {
+		t.Errorf("a run whose config is not known: %s", out)
 	}
 	for _, x := range []struct{ args, want string }{
 		{"facts lb1.example.com", "find-updates  updates.pending  find-updates-92 at " + stamp(2000) + "              3\npatch         kernel.running   patch-4 at " + stamp(1000) + ", not reported since  5.14.0 x\n"},
@@ -485,20 +485,20 @@ func TestSchedules(t *testing.T) {
 		}
 	}
 	older = true
-	if out := do(1, "facts"); out != "upkeepctl: the Upkeep server is older than this upkeepctl and can't say which run reported a fact: update the server\n" {
+	if out := do(1, "facts"); out != "upkeepctl: the Upkeep server is older than this upkeepctl and cannot say which run reported a fact: update the server\n" {
 		t.Errorf("facts of an older server: %s", out)
 	}
 	older = false
 	if out := do(2, "facts", "a.example.com", "b.example.com"); !strings.HasPrefix(out, "upkeepctl facts: takes one AGENT, or none for all\n") {
 		t.Errorf("facts of two: %s", out)
 	}
-	if out := do(1, "config", "lb1.example.com", "patch-9"); out != "upkeepctl: the Upkeep server is older than this upkeepctl and can't say which config a run began with: update the server\n" {
-		t.Errorf("a server that doesn't know it: %s", out)
+	if out := do(1, "config", "lb1.example.com", "patch-9"); out != "upkeepctl: the Upkeep server is older than this upkeepctl and cannot say which config a run began with: update the server\n" {
+		t.Errorf("a server that does not know it: %s", out)
 	}
 	if out := do(1, "config", "lb1.example.com", "patch-8"); out != "upkeepctl: no such thing\n" {
-		t.Errorf("a run that isn't there: %s", out)
+		t.Errorf("a run that is not there: %s", out)
 	}
-	if out := do(0, "schedule", "runs", "lb"); strings.Contains(out, "can't load") || !strings.Contains(out, "failed     at its time") ||
+	if out := do(0, "schedule", "runs", "lb"); strings.Contains(out, "cannot load") || !strings.Contains(out, "failed     at its time") ||
 		!regexp.MustCompile(`lb1.example.com +failed +patch-4\n`).MatchString(out) ||
 		!regexp.MustCompile(`lb2.example.com +skipped +the run stopped\n`).MatchString(out) {
 		t.Errorf("runs printed:\n%s", out)
@@ -585,14 +585,14 @@ func TestSchedules(t *testing.T) {
 	}
 }
 
-// Times are shown in the server's zone; one that this machine can't load, such as an abbreviation, is said.
+// Times are shown in the server's zone; one that this machine cannot load, such as an abbreviation, is said.
 func TestZoneOf(t *testing.T) {
 	var out bytes.Buffer
 	if loc := zoneOf("Europe/Copenhagen", &out); loc.String() != "Europe/Copenhagen" || out.Len() != 0 {
 		t.Errorf("%s, %q", loc, out.String())
 	}
 	if loc := zoneOf("CEST", &out); loc != time.Local || !strings.Contains(out.String(), `the server's time zone is "CEST", which this `+
-		"machine can't load: times are shown in its own") {
+		"machine cannot load: times are shown in its own") {
 		t.Errorf("%s, %q", loc, out.String())
 	}
 }
@@ -675,7 +675,7 @@ func TestOlder(t *testing.T) {
 			t.Errorf("%s: exit %d, on stdout %q: %s", args, code, stdout.String(), stderr.String())
 		}
 	}
-	// A result that this upkeepctl doesn't know may be one that a newer server doesn't either.
+	// A result that this upkeepctl does not know may be one that a newer server does not either.
 	for result, ok := range map[string]bool{"": false, "succeeded": false, "nothing to do": false, "reboot pending": false, "failed": false, "blocked": false, "deferred": true, "aborted": false, "skipped": true} {
 		if ended(result, url.Values{"result": {"deferred,unknown"}}) != ok {
 			t.Errorf("a run that says %q: %v for --result deferred,unknown", result, !ok)
@@ -711,7 +711,7 @@ func TestAhead(t *testing.T) {
 			`{"schedule":"apps","job":"patch","at":946692000000,"until":946695600000,"agents":5,"usually":61400,"late":true,"most":125000,"overlaps":[{"schedule":"db","at":946692000000,"agents":["a","b"],"groups":["db"]},` +
 			`{"schedule":"lb","at":946690000000,"groups":["x","y"],"more_groups":3},{"schedule":"apps","at":946690000000,"run":7},{"schedule":"web","at":946690000000,"run":3,"agents":["c"],"more_agents":9}],"more_overlaps":2}]}`,
 			"the next 7 days, times in Europe/Copenhagen\n" +
-				"Sat 2000-01-01 03:00  db                   patch          on 2 agents, how long it takes isn't known\n  starts nothing: the schedule is paused\n" +
+				"Sat 2000-01-01 03:00  db                   patch          on 2 agents, how long it takes is not known\n  starts nothing: the schedule is paused\n" +
 				"Sat 2000-01-01 03:00  apps                 patch          on 5 agents, usually takes 1m1s\n" +
 				"  it has taken up to 2m5s, so the last agents may not get their turn before its window closes, Sat 2000-01-01 04:00\n" +
 				"  schedule db starts at the same time, also on a, b, which refuses it while that runs there; and on others of group db: deferred while one of them has the lease\n  schedule lb usually still goes on then, on others of group x, y, 3 more: deferred while one of them has the lease\n" +
@@ -724,7 +724,7 @@ func TestAhead(t *testing.T) {
 			t.Errorf("%s: exit %d, asked %s:\n%s%s\nnot\n%s", c.args, code, asked, stdout.String(), stderr.String(), c.want)
 		}
 	}
-	// A server of 0.1.0 has neither path. One that has them says which schedule isn't there.
+	// A server of 0.1.0 has neither path. One that has them says which schedule is not there.
 	srv.Config.Handler = http.NotFoundHandler()
 	for _, args := range []string{"schedule now apps", "schedules coming"} {
 		var stdout, stderr bytes.Buffer
@@ -742,7 +742,7 @@ func TestAhead(t *testing.T) {
 	}
 }
 
-// agents --job says of each agent that has the job when it last ran, last succeeded and runs next, and on stderr who doesn't have it.
+// agents --job says of each agent that has the job when it last ran, last succeeded and runs next, and on stderr who does not have it.
 func TestAgentsOfJob(t *testing.T) {
 	asked, answer := "", ""
 	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -796,21 +796,21 @@ func TestAgentsOfJob(t *testing.T) {
 	}
 	answer = `{"job":"nope","agents":[],"without":["a.example.com","b.example.com"],"unknown":["c.example.com"]}`
 	if code, out, more := do("agents", "--job", "nope"); code != 0 || asked != "/api/v1/agents?job=nope" || out != "" || more != "no agent is known to have the job nope\n"+
-		"2 don't have the job: a.example.com, b.example.com\n1 may have it, as the server doesn't know their configs: c.example.com\n" {
+		"2 do not have the job: a.example.com, b.example.com\n1 may have it, as the server does not know their configs: c.example.com\n" {
 		t.Errorf("exit %d, asked %q: %s%s", code, asked, out, more)
 	}
 	// What is wrong with the server's list of machines, and whom it refused, are on stderr, so a script's list of agents stays one.
 	for _, c := range []struct{ answer, out, more string }{
 		{`{"agents":[{"name":"a.example.com","status":"online"}],"list_problem":"it is\nempty","list_lines":["line 3: a line has 3 parts","line 4: x\u001b[2J"],` +
-			`"refused":[{"name":"b.example.com","from":"192.0.2.7","why":"it isn't in the list of machines","at":946692000000,"times":3},{"from":"192.0.2.8","why":"it doesn't take this server's key","at":946692000000,"times":1}]}`,
+			`"refused":[{"name":"b.example.com","from":"192.0.2.7","why":"it is not in the list of machines","at":946692000000,"times":3},{"from":"192.0.2.8","why":"it does not take this server's key","at":946692000000,"times":1}]}`,
 			fmt.Sprintf("%-40s %s\n", "a.example.com", "online"),
-			"the Upkeep server can't use its list of machines, so it goes on with the one that it had, until it restarts: it is empty\n" +
+			"the Upkeep server cannot use its list of machines, so it goes on with the one that it had, until it restarts: it is empty\n" +
 				"the server's list of machines: line 3: a line has 3 parts\nthe server's list of machines: line 4: x\n" +
-				"the server refused b.example.com at " + at + ", from 192.0.2.7: it isn't in the list of machines\nsomebody at 192.0.2.8 refused the server at " + at + ": it doesn't take this server's key\n"},
+				"the server refused b.example.com at " + at + ", from 192.0.2.7: it is not in the list of machines\nsomebody at 192.0.2.8 refused the server at " + at + ": it does not take this server's key\n"},
 		{`{"agents":[],"also_quarantined":[{"name":"gone.example.com","at":946692000000,"by":"eve","reason":"it is sold"}]}`, "",
-			"gone.example.com is quarantined too, and isn't in the server's list of machines: by eve since " + at + ": it is sold\nthe server's list of machines has no agent\n"},
+			"gone.example.com is quarantined too, and is not in the server's list of machines: by eve since " + at + ": it is sold\nthe server's list of machines has no agent\n"},
 		{`{"agents":[]}`, "", "the server's list of machines has no agent\n"},
-		{`{"agents":[],"list_problem":"it isn't there"}`, "", "the Upkeep server can't use its list of machines, so no agent can connect: it isn't there\n"},
+		{`{"agents":[],"list_problem":"it is not there"}`, "", "the Upkeep server cannot use its list of machines, so no agent can connect: it is not there\n"},
 		{`{"agents":[{"name":"a.example.com","status":"lost","no_key":true,"refused":{"name":"a.example.com","from":"192.0.2.7","why":"it has no key (none) in the list","at":946692000000,"times":2}}]}`,
 			fmt.Sprintf("%-40s %s\n", "a.example.com", "lost; the server's list of machines has no key for it; somebody with its name was refused at "+at+", from 192.0.2.7"), ""},
 		{`{"agents":[{"name":"a.example.com","status":"lost","refused":{"name":"a.example.com","from":"192.0.2.7","why":"it has another key","at":946692000000,"times":2}}]}`,

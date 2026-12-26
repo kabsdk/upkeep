@@ -104,7 +104,7 @@ func TestConfigThatIsALink(t *testing.T) {
 	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r := CheckFile(pipe, f); r.NotRead == nil || !strings.Contains(r.NotRead.Error(), "isn't a regular file") {
+	if r := CheckFile(pipe, f); r.NotRead == nil || !strings.Contains(r.NotRead.Error(), "is not a regular file") {
 		t.Errorf("a named pipe: %v", r.NotRead)
 	}
 }

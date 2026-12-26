@@ -72,7 +72,7 @@ func TestKeyAndAdd(t *testing.T) {
 	}
 }
 
-// A key can't be another one while the others wait for what this machine has to say, or this machine for them.
+// A key cannot be another one while the others wait for what this machine has to say, or this machine for them.
 func TestInUse(t *testing.T) {
 	_, files := machine(t)
 	l := lease.Lease{ID: "abc", Run: runner.RunID{Job: "patch", Number: 3}, By: "root"}
@@ -92,9 +92,9 @@ func TestInUse(t *testing.T) {
 		{"asks for it", "", state(lease.State{Mine: &l}), "this machine has its group's lease, or asks for it. See sudo upkeep-agent lease"},
 		{"another's lease", "", state(lease.State{Notes: map[string]lease.Lease{"web03.example.com": l, "web02.example.com": l}}),
 			"web02.example.com, web03.example.com has the group's lease, or may have it. See sudo upkeep-agent lease"},
-		{"another version's run", `{"format":2}`, "", "whether a job is running can't be read: "},
-		{"no JSON", `{`, "", "whether a job is running can't be read: "},
-		{"no lease state", "", `{"format":1,"mine":{}}`, "whether the lease is in use can't be read: "},
+		{"another version's run", `{"format":2}`, "", "whether a job is running cannot be read: "},
+		{"no JSON", `{`, "", "whether a job is running cannot be read: "},
+		{"no lease state", "", `{"format":1,"mine":{}}`, "whether the lease is in use cannot be read: "},
 	} {
 		dir := t.TempDir()
 		files.Top = dir

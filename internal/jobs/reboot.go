@@ -15,7 +15,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
-// PendingReboot is a reboot that a step asked for and that hasn't happened yet. It is the agent's until the machine has
+// PendingReboot is a reboot that a step asked for and that has not happened yet. It is the agent's until the machine has
 // another boot ID, whoever rebooted it (decision 29).
 type PendingReboot struct {
 	Run    runner.RunID `json:"run"`
@@ -24,7 +24,7 @@ type PendingReboot struct {
 	BootID string       `json:"boot_id"`
 }
 
-// rebootWanted is the reboot that a step of this run asked for, if it hasn't happened.
+// rebootWanted is the reboot that a step of this run asked for, if it has not happened.
 func (r *Run) rebootWanted() *PendingReboot {
 	i := slices.IndexFunc(r.Plan.Steps, func(s Step) bool { return s.Name == r.RebootBy })
 	if i < 0 {
@@ -115,17 +115,17 @@ func (r *Run) booted(bootID string, limit time.Duration, now time.Time) {
 	r.stepPassed(now)
 }
 
-// stillUp is for a machine that should have rebooted and hasn't. It may be half shut down, so a person has to look.
+// stillUp is for a machine that should have rebooted and has not. It may be half shut down, so a person has to look.
 func (r *Run) stillUp(why string, now time.Time) {
 	r.Running = false
 	r.stepFailed(why, now)
 }
 
-// rebootAgain goes back to right before the reboot: the agent has restarted, and the machine hasn't rebooted and isn't on its
+// rebootAgain goes back to right before the reboot: the agent has restarted, and the machine has not rebooted and is not on its
 // way down. The agent may have stopped before it asked. Whatever says that a reboot may not begin now counts again, such as
 // the limit.
 func (r *Run) rebootAgain(now time.Time) {
-	if r.Checking { // it hadn't asked yet
+	if r.Checking { // it had not asked yet
 		return
 	}
 	if r.Reboots++; r.Reboots >= maxReboots {
@@ -169,7 +169,7 @@ func (e *Engine) reboot(ctx context.Context, r *Run) bool {
 	}
 	looked := make(chan bool, 1)
 	if r.blind {
-		e.waits(waits + "; the agent can't tell yet whether it is on its way down")
+		e.waits(waits + "; the agent cannot tell yet whether it is on its way down")
 		go func() {
 			for {
 				down, err := e.commands.GoingDown(asking)
@@ -185,7 +185,7 @@ func (e *Engine) reboot(ctx context.Context, r *Run) bool {
 			}
 		}()
 	}
-	// An agent that comes back doesn't start the time anew. A minute is left at least, to find out how it stands.
+	// An agent that comes back does not start the time anew. A minute is left at least, to find out how it stands.
 	left := timeout
 	if !ask {
 		left = max(timeout-since(&r.Began, time.Now()), min(timeout, time.Minute))
@@ -236,7 +236,7 @@ func (e *Engine) tellReboot(r *Run) {
 }
 
 // mayReboot looks whether the machine may reboot now, with the peer checks if it is in a group. If not, the reboot is skipped
-// or taken back, or the run is aborted, and it isn't Running any more. It says false when ctx ended.
+// or taken back, or the run is aborted, and it is not Running any more. It says false when ctx ended.
 //
 // Whatever it waits for may take hours, such as room on the disk. So it looks at everything again after that.
 func (e *Engine) mayReboot(ctx context.Context, r *Run) bool {
@@ -280,11 +280,11 @@ func (e *Engine) mayReboot(ctx context.Context, r *Run) bool {
 func (e *Engine) rebootLimit(now time.Time) string {
 	up, err := e.uptime()
 	if err != nil {
-		return "the agent can't tell how long the machine has been up: " + err.Error()
+		return "the agent cannot tell how long the machine has been up: " + err.Error()
 	}
 	if e.cfg.RebootLimit.Window != "" {
 		if now, err = localTime(now, e.zone); err != nil {
-			return "the agent can't tell the machine's local time: " + err.Error()
+			return "the agent cannot tell the machine's local time: " + err.Error()
 		}
 	}
 	return e.cfg.RebootLimit.WhyNot(now, up)

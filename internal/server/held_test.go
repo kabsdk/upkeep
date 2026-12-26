@@ -75,13 +75,13 @@ func TestHold(t *testing.T) {
 	expect("a.example.com/pause", "viewer-token-of-at-least-32-characters", why, http.StatusForbidden, "is a viewer's")
 	expect("a.example.com/pause", "op-token-of-at-least-32-characters", `{}`, http.StatusBadRequest, "reason")
 	expect("z.example.com/pause", "op-token-of-at-least-32-characters", why, http.StatusNotFound, "")
-	expect("a.example.com/resume", "op-token-of-at-least-32-characters", why, http.StatusConflict, "it isn't paused")
+	expect("a.example.com/resume", "op-token-of-at-least-32-characters", why, http.StatusConflict, "it is not paused")
 	expect("a.example.com/pause", "op-token-of-at-least-32-characters", why, http.StatusOK, `"paused":true`)
 	expect("a.example.com/pause", "op-token-of-at-least-32-characters", why, http.StatusConflict, "ci paused it already, on ")
 	expect("a.example.com/quarantine", "op-token-of-at-least-32-characters", why, http.StatusForbidden, "needs an admin")
 	expect("b.example.com/quarantine", "admin-token-of-at-least-32-characters", why, http.StatusOK, `"quarantined":true`)
 	expect("b.example.com/jobs/patch/run", "op-token-of-at-least-32-characters", why, http.StatusServiceUnavailable, "b.example.com is quarantined, by root on ")
-	expect("a.example.com/jobs/patch/run", "op-token-of-at-least-32-characters", why, http.StatusServiceUnavailable, "a.example.com isn't connected")
+	expect("a.example.com/jobs/patch/run", "op-token-of-at-least-32-characters", why, http.StatusServiceUnavailable, "a.example.com is not connected")
 	var got struct{ Agents []AgentInfo }
 	_, body := pp.get("GET", "/api/v1/agents", "op-token-of-at-least-32-characters")
 	json.Unmarshal([]byte(body), &got)
@@ -103,8 +103,8 @@ func TestHold(t *testing.T) {
 	}
 }
 
-// A stream that began before the quarantine and says Hello only after it isn't let in, and nothing it says reaches a peer.
-// The agent isn't told who quarantined it, or why: somebody else may have its key.
+// A stream that began before the quarantine and says Hello only after it is not let in, and nothing it says reaches a peer.
+// The agent is not told who quarantined it, or why: somebody else may have its key.
 func TestQuarantineBeforeHello(t *testing.T) {
 	w := newWorld(t, "a.example.com", "b.example.com")
 	w.start()

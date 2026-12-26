@@ -54,7 +54,7 @@ func TestByHand(t *testing.T) {
 			t.Error(err)
 		}
 		two.Wait()
-		if got := two.told(); !strings.Contains(got, "lease-1: the machine doesn't have the lease: app01.example.com has it since ") {
+		if got := two.told(); !strings.Contains(got, "lease-1: the machine does not have the lease: app01.example.com has it since ") {
 			t.Error(got)
 		}
 		_, err = one.Start("k3s", "root", false, here)
@@ -66,12 +66,12 @@ func TestByHand(t *testing.T) {
 
 		// It is only given back when the service is well.
 		one.cmds.set(func(f *fakeCommands) { f.exits["shared"] = []int{1} })
-		one.hand(one.Release, Failed, "failed: the shared check didn't pass: command 01, /shared: exit code 1. The machine keeps the lease")
+		one.hand(one.Release, Failed, "failed: the shared check did not pass: command 01, /shared: exit code 1. The machine keeps the lease")
 		one.has("to work on it by hand")
 		one.hand(one.Release, Succeeded, handReleased)
 		one.has("")
 		_, err = one.Release("root", here)
-		refuses(t, err, "the machine doesn't have the lease")
+		refuses(t, err, "the machine does not have the lease")
 		id = two.start("k3s")
 		two.Wait()
 		if r := two.read(id); r.Result != Succeeded {
@@ -143,15 +143,15 @@ func TestByHandCutShort(t *testing.T) {
 		still string // what it has the lease for then
 	}{
 		{"nobody answers", Take, func(_ *testing.T, n *network, _ *member) { n.all[1].down() }, Deferred,
-			"the machine doesn't have the lease: app02.example.com didn't answer", ""},
-		{"a peer isn't healthy", Take, func(_ *testing.T, _ *network, m *member) {
+			"the machine does not have the lease: app02.example.com did not answer", ""},
+		{"a peer is not healthy", Take, func(_ *testing.T, _ *network, m *member) {
 			m.cmds.set(func(f *fakeCommands) { f.exits["peer app02"] = []int{1} })
 		}, Deferred,
-			"the machine doesn't have the lease: the peer check of app02.example.com didn't pass: command 01, /peer app02.example.com: exit code 1", ""},
+			"the machine does not have the lease: the peer check of app02.example.com did not pass: command 01, /peer app02.example.com: exit code 1", ""},
 		{"taking it is aborted", Take, func(t *testing.T, _ *network, m *member) {
 			time.Sleep(500 * time.Millisecond)
 			m.aborts(t)
-		}, Aborted, "the machine doesn't have the lease: aborted by kabs", ""},
+		}, Aborted, "the machine does not have the lease: aborted by kabs", ""},
 		{"giving it back is aborted", Release, func(t *testing.T, _ *network, m *member) {
 			time.Sleep(500 * time.Millisecond)
 			m.aborts(t)
@@ -171,7 +171,7 @@ func TestByHandCutShort(t *testing.T) {
 			m.down()
 			time.Sleep(time.Hour)
 			m.up()
-		}, Deferred, "the machine doesn't have the lease: held up for 1h1s in all because the agent was away", ""},
+		}, Deferred, "the machine does not have the lease: held up for 1h1s in all because the agent was away", ""},
 		// It may be a backup of that moment.
 		{"the machine goes down while it takes it", Take, func(t *testing.T, _ *network, m *member) {
 			time.Sleep(500 * time.Millisecond)
@@ -184,7 +184,7 @@ func TestByHandCutShort(t *testing.T) {
 			m.boots(time.Minute)
 			time.Sleep(time.Second)
 		}, Failed, "failed: the machine rebooted, and not because the agent rebooted it. The machine keeps the lease", "to work on it by hand"},
-		{"its file can't be written for a while", Release, func(t *testing.T, _ *network, m *member) {
+		{"its file cannot be written for a while", Release, func(t *testing.T, _ *network, m *member) {
 			time.Sleep(500 * time.Millisecond)
 			m.fills("lease.json")
 			time.Sleep(time.Minute)
@@ -223,7 +223,7 @@ func TestByHandCutShort(t *testing.T) {
 	}
 }
 
-// The agent can't read the run with which root takes the lease, or ends it. That blocks nothing: no job could be unblocked
+// The agent cannot read the run with which root takes the lease, or ends it. That blocks nothing: no job could be unblocked
 // for it. The machine keeps what it had.
 func TestByHandUnreadable(t *testing.T) {
 	for _, c := range []struct {
@@ -280,7 +280,7 @@ func TestByHandUnreadable(t *testing.T) {
 	}
 }
 
-// A member that can't write lease.json answers nobody. It says so itself, or nobody would know where to look.
+// A member that cannot write lease.json answers nobody. It says so itself, or nobody would know where to look.
 func TestGroupCantWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -301,7 +301,7 @@ func TestGroupCantWrite(t *testing.T) {
 			t.Errorf("%+v, %v", s.Running, err)
 		}
 		one.Wait()
-		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com didn't answer. Nobody gets the lease until every member answers: see whether "+
+		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com did not answer. Nobody gets the lease until every member answers: see whether "+
 			"each is up and its agent runs, and take one that is gone for good out of the group's members. One that is up may have an old key of this machine, "+
 			"or this machine an old one of its: sudo upkeep-agent lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep-agent key on each prints its line for the other", "pre-check")
 		mute(true)
@@ -325,7 +325,7 @@ func TestByHandRefused(t *testing.T) {
 		_, err := m.Take("root", here)
 		refuses(t, err, "this machine is in no group, so there is no lease to take")
 		_, err = m.Release("root", here)
-		refuses(t, err, "the machine doesn't have the lease")
+		refuses(t, err, "the machine does not have the lease")
 		m.down()
 	})
 	synctest.Test(t, func(t *testing.T) {
@@ -351,7 +351,7 @@ func TestByHandRefused(t *testing.T) {
 	})
 }
 
-// Root has the lease, and a job blocked the agent: the machine doesn't know of one of the two until later. Neither
+// Root has the lease, and a job blocked the agent: the machine does not know of one of the two until later. Neither
 // upkeep-agent unblock nor upkeep-agent lease release alone ends both.
 func TestByHandAndBlocked(t *testing.T) {
 	blocks := func(m *member) {
@@ -432,8 +432,8 @@ func TestByHandAndBlocked(t *testing.T) {
 	}
 }
 
-// A machine was restored, and doesn't know that root has the lease. Root takes it again, and that run has the same number.
-// What becomes of it doesn't end the first one.
+// A machine was restored, and does not know that root has the lease. Root takes it again, and that run has the same number.
+// What becomes of it does not end the first one.
 func TestByHandForgottenAndTaken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -456,7 +456,7 @@ func TestByHandForgottenAndTaken(t *testing.T) {
 	})
 }
 
-// A machine was restored, and hears from another member that root has the lease. The release that ends it doesn't take the
+// A machine was restored, and hears from another member that root has the lease. The release that ends it does not take the
 // name of the run that took it.
 func TestByHandForgottenAndReleased(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -519,14 +519,14 @@ func TestByHandAskedAndBlocked(t *testing.T) {
 			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: n.all[1].name, To: one.name,
 				Lease: lease.Lease{ID: "old", Run: runner.RunID{Job: "k3s", Number: 1}, By: "root", Since: time.Now()}})
 		})
-		one.hand(one.Take, Deferred, "the machine doesn't have the lease: the agent is blocked by k3s #1, ")
+		one.hand(one.Take, Deferred, "the machine does not have the lease: the agent is blocked by k3s #1, ")
 		n.set(func(n *network) { n.cut = "" })
 		one.unblocks(t)
 		one.has("")
 	})
 }
 
-// The lease's state names a member that has got a key that this machine doesn't know.
+// The lease's state names a member that has got a key that this machine does not know.
 func TestOtherKeys(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -545,7 +545,7 @@ func TestOtherKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, err := two.Member().Open(s); err == nil {
-			t.Error("it opened a message with a key that it doesn't know")
+			t.Error("it opened a message with a key that it does not know")
 		}
 		if s, err := two.Status(); err != nil || len(s.Lease.OtherKeys) != 1 || s.Lease.OtherKeys[0] != (OtherKey{one.Name, one.Hash(), false, time.Now()}) {
 			t.Errorf("%+v, %v", s.Lease, err)

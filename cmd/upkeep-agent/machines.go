@@ -21,9 +21,9 @@ var thisMachine = func() setup.Machine {
 	return m
 }
 
-// inUse says why this machine can't have another key now. Until the others have its new line they believe nothing that it says: if it had
-// the lease, nobody would hear that it is over, and if another member has it, this machine couldn't be asked about it. It goes by what the
-// agent wrote down in dir, so the agent needn't run.
+// inUse says why this machine cannot have another key now. Until the others have its new line they believe nothing that it says: if it had
+// the lease, nobody would hear that it is over, and if another member has it, this machine could not be asked about it. It goes by what the
+// agent wrote down in dir, so the agent need not run.
 func inUse(files agentconfig.Files, dir string) error {
 	path := filepath.Join(dir, "agent.json")
 	data, err := files.ReadFile(path)
@@ -32,9 +32,9 @@ func inUse(files agentconfig.Files, dir string) error {
 		run, err = jobs.GoingOn(data)
 	}
 	switch {
-	case errors.Is(err, agentconfig.ErrNotExist): // the agent hasn't run yet
+	case errors.Is(err, agentconfig.ErrNotExist): // the agent has not run yet
 	case err != nil:
-		return fmt.Errorf("whether a job is running can't be read: %w", err)
+		return fmt.Errorf("whether a job is running cannot be read: %w", err)
 	case run != "":
 		return fmt.Errorf("%s is running. Wait for its end", run)
 	}
@@ -49,7 +49,7 @@ func inUse(files agentconfig.Files, dir string) error {
 	}
 	switch {
 	case err != nil:
-		return fmt.Errorf("whether the lease is in use can't be read: %w", err)
+		return fmt.Errorf("whether the lease is in use cannot be read: %w", err)
 	case s.Mine != nil:
 		return errors.New("this machine has its group's lease, or asks for it. See sudo upkeep-agent lease")
 	case len(s.Notes) > 0:
