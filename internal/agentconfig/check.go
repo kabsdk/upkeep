@@ -385,7 +385,7 @@ func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
 		case s == nil:
 			r.problem(fields[i], "empty; a step has a name and run or reboot")
 		case s.Name == "":
-			r.problem(fields[i]+".name", "missing; the output, the UI and the log show the step by its name")
+			r.problem(fields[i]+".name", "missing; the web interface, the output and the log show the step by its name")
 		case !stepName.MatchString(s.Name):
 			r.problem(fields[i]+".name", "%q is not a valid step name: a lower-case letter, then up to 31 lower-case "+
 				"letters, digits and hyphens", s.Name)

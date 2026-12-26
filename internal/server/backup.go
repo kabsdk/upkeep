@@ -452,7 +452,7 @@ func (st *SQLStore) keepPairs(held map[string]Held, has map[string][]Pair, was d
 	maps.Copy(both, all)
 	for _, o := range outOfAll(both, nil) {
 		if slices.Contains(late[o.Agent], o.Key) {
-			again = append(again, fmt.Sprintf("By the copy, a key of %s is out, and the database that was here did not say so. The server refuses it now: %s.", o.Agent, o.Why(onClock)))
+			again = append(again, fmt.Sprintf("By the copy, a key of %s is out, and the database that was here did not say so. The Upkeep server refuses it now: %s.", o.Agent, o.Why(onClock)))
 		}
 	}
 	return again, st.SaveKeys(KeyNotes{Pairs: all})
@@ -727,7 +727,7 @@ func unused(path string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("the server's last changes cannot be written into %s, so it cannot be kept whole: %w. Put that right, or move the file and "+
+	return fmt.Errorf("the Upkeep server's last changes cannot be written into %s, so it cannot be kept whole: %w. Put that right, or move the file and "+
 		"%[1]s-wal somewhere else", path, err)
 }
 

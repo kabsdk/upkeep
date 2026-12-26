@@ -263,7 +263,7 @@ func TestAgentStatus(t *testing.T) {
 		x.StateUnknown != "what it said of its state cannot be used: a status with a reboot asked for before 1970" {
 		t.Errorf("a after a report that cannot be used: %+v", x)
 	}
-	if n := strings.Count(pp.logs.String(), "a.example.com says something of its state that the server cannot use"); n != 1 {
+	if n := strings.Count(pp.logs.String(), "a.example.com says something of its state that the Upkeep server cannot use"); n != 1 {
 		t.Errorf("%d warnings, not one on the stream:\n%s", n, pp.logs)
 	}
 	says(a2, "a.example.com", &upkeepv1.AgentStatus{Blocked: []*upkeepv1.Blocked{{Run: "patch-14", Why: "x", SinceMs: now}}})

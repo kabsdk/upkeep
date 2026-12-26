@@ -243,9 +243,9 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 		_, n := sizeOf(did.Earlier...)
 		fmt.Fprintf(out, "Earlier restores kept these, %s in all: %s\n", megabytes(n), strings.Join(did.Earlier, ", "))
 	}
-	fmt.Fprintln(out, "Then start the server: sudo systemctl enable --now upkeep-server")
+	fmt.Fprintln(out, "Then start the Upkeep server: sudo systemctl enable --now upkeep-server")
 	if did.Schedules > 0 {
-		fmt.Fprintln(out, "Look at each schedule, and resume it on the page or with: upkeepctl schedule resume NAME --reason TEXT")
+		fmt.Fprintln(out, "Look at each schedule, and resume it in the web interface or with: upkeepctl schedule resume NAME --reason TEXT")
 	}
 	return "", nil
 }

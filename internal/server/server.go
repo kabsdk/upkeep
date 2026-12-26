@@ -582,7 +582,7 @@ func (s *Server) Session(stream upkeepv1.Upkeep_SessionServer) (err error) {
 			case m.GetStatus() != nil:
 				s.reported(sess, m.GetStatus())
 			default:
-				return status.Error(codes.InvalidArgument, "a message of a kind that the server does not take")
+				return status.Error(codes.InvalidArgument, "a message of a kind that the Upkeep server does not take")
 			}
 		case err := <-failed:
 			if errors.Is(err, io.EOF) {
@@ -601,7 +601,7 @@ func endedBy(ctx context.Context) error {
 	if errors.Is(why, errPutOut) {
 		code = codes.Unauthenticated
 	} else if why == nil {
-		why = errors.New("the server does not let it in now")
+		why = errors.New("the Upkeep server does not let it in now")
 	}
 	return status.Error(code, why.Error())
 }

@@ -3,8 +3,8 @@
 This is what Upkeep does, and the spec every change keeps to. What is
 decided, and why, is in [decisions.md](decisions.md). The complete agent
 config is in [agent.yaml](agent.yaml). What is built so far, and in which
-order the rest comes, is in [roadmap.md](roadmap.md). The UI demo, which is
-the server's own page on a made-up API, is in [../website/demo/](../website/demo/).
+order the rest comes, is in [roadmap.md](roadmap.md). The demo, which is
+the server's own web interface on a made-up API, is in [../website/demo/](../website/demo/).
 
 ## In short
 
@@ -27,8 +27,11 @@ it. The Upkeep server listens, on 8443 and 9443.
 
 ## Words
 
-- **Upkeep server.** The one central service: schedules, UI, run history.
-- **Agent.** A machine Upkeep runs jobs on, and the program on it. Always
+- **Upkeep server.** The program `upkeep-server`, or the server for short: schedules, web interface, run history.
+- **Server's machine.** The computer that it runs on.
+- **Web interface.** Everything that it shows in a browser. A **page** is one view in it, such as the Schedules page.
+- **Machine.** A computer that Upkeep runs jobs on.
+- **Agent.** The program `upkeep-agent` on a machine. It goes by the machine's name. Always
   shown by its full name, ldap01.infra.example.com, as in its config.
 - **Group.** Agents that must never be down at the same time, such as the two
   LDAP servers. Any number of members. It comes from the agents' own configs. It
@@ -57,7 +60,7 @@ it. The Upkeep server listens, on 8443 and 9443.
 ## The parts
 
 ```
-        Upkeep server          schedules, UI, runs and output
+        Upkeep server          schedules, web interface, runs, output
               ^
               |                gRPC stream, always opened by the agent
      +--------+--------+
@@ -66,7 +69,7 @@ it. The Upkeep server listens, on 8443 and 9443.
   job scripts and checks       on the machine, installed by the deployment
 ```
 
-- **Upkeep server.** Holds the schedules, the web UI, and every run with its
+- **Upkeep server.** Holds the schedules, the web interface, and every run with its
   output. It can ask an agent to run a job by name. It cannot say what the
   job does, and it cannot make the agent run it.
 - **Agent.** Dials the Upkeep server and keeps one gRPC stream open. It runs
@@ -121,7 +124,7 @@ the machine down. The agent takes the lease before the first step with
 `lease: true` and holds it until the last one has passed, so every step in
 between has the mark too. A reboot always needs it. Upkeep cannot know that a
 script is dangerous: if the mark is forgotten on a step that takes the
-machine down, two members can go down at once. `check-config` and the UI show
+machine down, two members can go down at once. `check-config` and the web interface show
 each job's steps and which of them hold the lease, and `check-config` asks
 where a mark looks forgotten. On a single there is no lease to take, and the
 mark says the same: from here the machine may be down. Below, a single "has
@@ -222,7 +225,7 @@ jobs:
 | Window | Whose clock | What it decides |
 |---|---|---|
 | A schedule's, on the Upkeep server | the server's time zone | when the next agent may start |
-| `remote_limit.window`, in the agent's config | the machine's local time | when the server may start this job, also for a person in the UI |
+| `remote_limit.window`, in the agent's config | the machine's local time | when the server may start this job, also for a person in the web interface |
 | `reboot_limit.window`, in the agent's config | the machine's local time | when the agent may reboot the machine, also in a run that root started |
 
 Each is only asked when something is about to begin, and a run that has begun goes on
@@ -268,15 +271,19 @@ with the lease has begun, which it has once its first command has started
 
 | | Before that | From then on |
 |---|---|---|
-| A step fails or runs into its timeout, at its last try | Failed | Blocked at that step |
+| A step fails or runs into its timeout, at its last try | Failed | Blocked at that step. After the last step with the lease: Failed |
 | Exit 12, not now | Deferred, at once | A failure like any other |
 | Exit 11, nothing to do | Nothing to do, and no other step runs | The run goes on |
 | Somebody aborts the run | Aborted. A command that runs is stopped | Refused |
 | The run stands still for more than 15 minutes | Deferred | The run goes on, however late it is |
 
-So once the first step with the lease has begun, a run gets to its end or leaves the agent
-blocked. **Upkeep reverts nothing.** It does not know what a script did, and a step that was
-meant to revert it may fail as well.
+So a failure from the first step with the lease to the last leaves the agent blocked. After the
+last one the lease is over, and a failure blocks nothing on the machine: the other members no
+longer wait for it. So what decides whether the machine works belongs in a step with the lease,
+and `check-config` warns when the last of them does not look like a check.
+
+**Upkeep reverts nothing.** It does not know what a script did, and a step that was meant to
+revert it may fail as well.
 
 - Put what can say "not now" or "nothing to do", such as a download, into a step before
   the lease.
@@ -427,16 +434,16 @@ For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 - The agent sends the facts with the run's events, so the server has them for
   each run. A fact belongs to the job that reported it: two jobs that report
   one of the same name each keep their own ([decision 57](decisions.md)). The
-  UI shows with each of an agent's jobs what it last reported, and finds agents
+  web interface shows with each of an agent's jobs what it last reported, and finds agents
   by it.
 - A run keeps its facts by the step that reported them, the last value of each
-  ([decision 84](decisions.md)), and the UI shows them under those steps. To
+  ([decision 84](decisions.md)), and the web interface shows them under those steps. To
   see what a patch changed, run a script that reports facts in a step before it
   and in one after it. Where one value has to stand for the run, as in the
   search, it is the last one, whichever step reported it.
 - Upkeep never interprets a fact, and a fact never changes what the agent
   does. Swapping dnf for apt changes the script and nothing else.
-- One key is shown specially: `summary`, a line the UI shows as the run's
+- One key is shown specially: `summary`, a line the web interface shows as the run's
   summary, such as "15 packages installed; reboot needed".
 
 **Reboots.** The agent owns them, because no script can hold a lease across
@@ -511,7 +518,7 @@ has not happened, the agent writes down in `agent.json` which step of which run
 asked for it, when, and the boot ID. It is pending until the machine has another
 boot ID, whoever rebooted it.
 
-- `upkeep-agent status`, the metrics and the UI show it by itself, beside how each job
+- `upkeep-agent status`, the metrics and the web interface show it by itself, beside how each job
   ended last. If more than one run asked, they show the first. Once the machine has
   rebooted, a run that ended as reboot pending shows as "rebooted since", and no other
   says any more that it needs one.
@@ -809,7 +816,7 @@ what led to the reboot is gone. How every run ended is still in `/var/lib/upkeep
 - **While it is connected.** The server looks at its list of machines every 30 seconds, and takes a changed one once a second look, a second later, sees the same. Root's
   `upkeep-server add` has it look at once. A connection ends, with all that is on it, when its agent is quarantined, when the list no longer has its key for its name, and when
   a newer one of that agent has finished its handshake: the older one may be what a cut network left behind. The newer is the one that began later: a handshake that began before it and ends after it counts for nothing. A list that is missing, cannot be read or has no line that counts changes nothing: the
-  server goes on with the one that it had, which is an error in its log, at the foot of every page, in `upkeepctl agents` and in its metrics. One that has started with such a list knows nobody, and says so of each agent that it refuses, in its log and on the page.
+  server goes on with the one that it had, which is an error in its log, at the foot of every page of the web interface, in `upkeepctl agents` and in its metrics. One that has started with such a list knows nobody, and says so of each agent that it refuses, in its log and in the web interface.
 - **Lease messages.** The server passes each one on to the agent named in `to`,
   if that agent is connected, and reads nothing else of it. It drops one for an
   agent that is not connected or is not in its list, one for its sender, one that
@@ -870,7 +877,7 @@ its spool.
 
 `requested_by` is what the Upkeep server says, and the agent cannot check it. So its
 job log says "asked for by the Upkeep server, for ann", also if the name is `root`. The other
-way round, the page and the API do not take the agent's word for whom the server asked: the server notes
+way round, the web interface and the API do not take the agent's word for whom the server asked: the server notes
 which run came of each of its requests, and for whom ([decision 59](decisions.md)). An agent that says it of
 another run is shown as "the agent, which says: the Upkeep server, for ann".
 
@@ -927,7 +934,7 @@ server would need a way into every VLAN.
 ## Who decides what
 
 - **The Upkeep server:** schedules and windows, the order of agents, how many
-  run at once, which agents are paused. Also the runs, the UI and the audit
+  run at once, which agents are paused. Also the runs, the web interface and the audit
   log.
 - **The agent config:** the agent's name, its jobs and their scripts, its
   group, its reboot limit, and for each job whether and when the Upkeep server may
@@ -1005,19 +1012,19 @@ started at any time, ten times an hour. So can the steps before the lease of one
 `min_interval`, by a server that holds back the lease's messages.
 A job that has not succeeded for days shows as an alert.
 
-**Set up with files, scheduled and run from the UI or the API**
+**Set up with files, scheduled and run from the web interface or the API**
 ([decision 18](decisions.md)):
 
 | What | Where it is done | Who cannot |
 |---|---|---|
-| Installing the server and the agents, their keys, the list of machines | files on the machines | Nobody adds an agent from the UI or the API |
-| What a job does: its commands, checks, group and reboot limit | the agent's config | The API and the UI can show it, never change it |
-| When jobs run: schedules | the UI, `upkeepctl` or the API, whichever suits | Viewers |
-| Day to day: status, run now, abort, pause, quarantine, output | the UI first; also the API and `upkeepctl` | |
+| Installing the server and the agents, their keys, the list of machines | files on the machines | Nobody adds an agent from the web interface or the API |
+| What a job does: its commands, checks, group and reboot limit | the agent's config | The API and the web interface can show it, never change it |
+| When jobs run: schedules | the web interface, `upkeepctl` or the API, whichever suits | Viewers |
+| Day to day: status, run now, abort, pause, quarantine, output | the web interface first; also the API and `upkeepctl` | |
 | Resume a blocked job, take the lease for work by hand and end it, ignore the reboot limit | root on the machine | The Upkeep server never can |
 
 **Upkeep does not know what writes those files.** Configuration management does,
-or an editor. The UI, the API and every message name the file and the problem,
+or an editor. The web interface, the API and every message name the file and the problem,
 never a tool.
 
 **Upkeep comes as three packages,** `.rpm` and `.deb`, each named after its program
@@ -1051,10 +1058,10 @@ number ([decision 44](decisions.md)). Every change, from anywhere, makes a new
 revision and is logged with who, why and what changed.
 
 - A change names the revision it started from, and is refused if the document
-  has changed since. So the UI, `upkeepctl` and other programs never silently
-  overwrite each other. The UI tries again by itself when the other change
+  has changed since. So the web interface, `upkeepctl` and other programs never silently
+  overwrite each other. The web interface tries again by itself when the other change
   was to another schedule.
-- The API is the only way in, and the UI and `upkeepctl` are its clients. The
+- The API is the only way in, and the web interface and `upkeepctl` are its clients. The
   server reads no file with schedules, and a new server has none.
 - A paused schedule stays paused when it is changed. A removed one's pause and
   block go with it, and so a rename, which removes one and adds another, starts
@@ -1185,7 +1192,7 @@ each by the server's clock:
 **In a freeze** no schedule makes a start of its own, which is not a missed one, and `next` is the first one after it. `frozen` is there until it is over,
 and then Activity has an entry. A run that a schedule
 started by itself ends when the freeze begins, as when its window closes: agents that run finish, and those that wait are skipped. So of
-a window over midnight the part before the freeze is used. What a person asks for runs all the same, and the page and `upkeepctl` say
+a window over midnight the part before the freeze is used. What a person asks for runs all the same, and the web interface and `upkeepctl` say
 that there is a freeze.
 
 A schedule can **wait between two agents**, such as 10 minutes from when one has ended
@@ -1444,7 +1451,7 @@ whether it still has it.
   forgets that lease on them, or it is put back in the group, and answers them.
 - **If somebody forgets it,** an alert says that a member has had the lease for long.
 - **`sudo upkeep-agent lease`** shows what this machine knows: whether it has the lease, since
-  when and for what, and which leases of others it has noted. Who has it is in the UI,
+  when and for what, and which leases of others it has noted. Who has it is in the web interface,
   from what each agent says about itself.
 
 ### Changing a group
@@ -1582,7 +1589,7 @@ read, and never prints them.
   server is back. Alerts still fire, because Prometheus asks each machine itself.
   A run that has the lease ends as usual, and then the lease is over. Nobody gets
   the next one until the server is back.
-- **An agent loses its connection.** The UI shows it as lost at once. A
+- **An agent loses its connection.** The web interface shows it as lost at once. A
   reboot that the agent asked for shows as down until `boot_timeout` has passed
   since it said so, if that got out before the network went, and as lost
   after that. The job carries on, and its output arrives when it reconnects.
@@ -1631,14 +1638,14 @@ people:                             # the port for people; without it, none
       role: operator                # viewer, operator or admin
       sha256: "<what upkeepctl token prints>"
       expires: "2027-06-30"         # it works until the day before, in UTC
-  sign_in:                          # the page's sign-in; without it, nobody can
+  sign_in:                          # the sign-in to the web interface; without it, nobody can
     issuer: https://auth.example.com          # the OIDC provider, as it names
                                               # itself, to the last slash
     client_id: upkeep
     client_secret_file: /etc/upkeep/sign-in.secret  # this unless it says
                                               # otherwise; the server's user's,
                                               # only it may read it
-    url: https://upkeep.example.com:9443      # the page, as browsers reach it;
+    url: https://upkeep.example.com:9443      # the web interface, as browsers reach it;
                                               # its port may be a proxy's
     groups_claim: groups                      # this unless it says otherwise
     roles:                                    # the groups that give each role
@@ -1684,7 +1691,7 @@ safe do not depend on it.
   any more, and a run that was asked for at a time is not made. A start that somebody had it skip, in the copy or
   after it was made, is still skipped, also if somebody undid that after the copy, or of two the one that was asked for last. If the schedule has other times in the copy, its start nearest to that one is, within 12 hours.
   The restore names each. Of two pauses of an agent the longer one counts. A freeze that only one of the copy and the replaced database has is named, as every change of the schedules after the copy is lost, and so is that the replaced one's cannot be read. The restore
-  says all that, the page's Activity has it, and so has the server's journal at its first start. If the
+  says all that, the Activity page has it, and so has the server's journal at its first start. If the
   database that was there is gone or cannot be read, nobody can know who was quarantined and which days were frozen after the copy
   was made, and the restore says that too: whoever is not in the list of machines stays out, as that is a file.
   If only some of it cannot be read, the rest still counts, and an agent of which it says something that
@@ -1709,11 +1716,11 @@ safe do not depend on it.
 
 **The people port** serves HTTPS with certificates that the server makes of [its two keys](#keys-and-the-list-of-machines), or the one that
 `people.tls` names, TLS 1.3 alone, and asks nobody for a certificate. Each request has `Authorization: Bearer`
-and an API token, or the session of somebody signed in to the page, which can change
+and an API token, or the session of somebody signed in to the web interface, which can change
 things after a second factor ([decision 51](decisions.md)). A viewer can look, an operator can also run and
 abort, pause agents and change schedules, and an admin can also quarantine an agent. Every action needs a reason, and the server's
 log says which person or token asked, for what and why. A reason is one line of text, of at most 1024 bytes: one with a line break
-or a character that cannot be shown is refused with a 400 that says where. The page is at `/`, its sign-in at
+or a character that cannot be shown is refused with a 400 that says where. The web interface is at `/`, its sign-in at
 `/sign-in`, `/sign-in/done` and `/sign-out`.
 
 **Its limits** ([decision 46](decisions.md)). It has 256 connections at once. At most half of them have not shown a good
@@ -1725,11 +1732,11 @@ person has 64 requests open at most. It asks for at most 300 changes at once, an
 runs and aborts at once, and then 10 a minute. What is over that is not done, and the answer is a 429 that says so. The
 schedules' own runs do not count. An API token shorter than 32 characters is never taken.
 
-**Root's socket on the server** is `/run/upkeep-server-root/server.sock` ([decision 79](decisions.md)), for root on the server's
+**Root's socket on the server's machine** is `/run/upkeep-server-root/server.sock` ([decision 79](decisions.md)), for root on the server's
 machine alone: the server asks the kernel for the caller's user ID on every connection, and closes one of anybody else's, also
-its own user's. It answers with the same API, without a token and also without `people` in `server.yaml`, but has no page and no
+its own user's. It answers with the same API, without a token and also without `people` in `server.yaml`, but has no web interface and no
 sign-in. Root has the role admin, needs a reason as everybody does, and has the same limits on changes. `upkeepctl` says who logged in, in the header `Upkeep-Login`, as the unit
-hides other users' processes from the server. Without that header the answer is a 400. The record has "ann as root on the server", or "root on the server" without a
+hides other users' processes from the server. Without that header the answer is a 400. The record has "ann as root on the server's machine", or "root on the server's machine" without a
 login. If the server cannot make the socket, it says so in its log and runs without it.
 
 The API is JSON:
@@ -1781,14 +1788,14 @@ milliseconds, for what was before it, or for a schedule's runs a run's number. `
 `left_out` says of which agents there is more in between than an answer has, and how much: `/agents/{agent}/runs` and `/activity?agent=` have all of one agent's. In `/activity` a run
 moves when it ends, so whoever wants each run once reads `/runs`.
 
-`upkeepctl` learns the page's address from the redirect of `GET /sign-in`, and signs somebody in with
+`upkeepctl` learns the address of the web interface from the redirect of `GET /sign-in`, and signs somebody in with
 `POST /api/v1/sign-in` and `{"code": "..."}`, without a token: it answers with a `token` for `Authorization: Bearer`, the
-`name`, the `role` and `until` when. The page gets the code with `POST /api/v1/sign-in/code`, for whoever is signed in to
+`name`, the `role` and `until` when. The web interface gets the code with `POST /api/v1/sign-in/code`, for whoever is signed in to
 it, and `POST /api/v1/sign-out` ends what `upkeepctl` got
 ([decision 54](decisions.md)). `upkeepctl` follows no redirect, as its token would go along: it stops, and says where to.
 
-A change by somebody signed in to the page is a 403 with `"second_factor": true` until the provider has said, at a sign-in
-to that session, that they used a second factor, and a 403 if it does not come from the page itself.
+A change by somebody signed in to the web interface is a 403 with `"second_factor": true` until the provider has said, at a sign-in
+to that session, that they used a second factor, and a 403 if it does not come from the web interface itself.
 
 A run that the server does not have is a 404, and one that is followed is waited
 for 30 seconds first, as a run that was just asked for may not have sent
@@ -1816,7 +1823,7 @@ nothing to a server with another one. Without a hash the system's CAs decide, as
 names; and an `UPKEEP_SERVER` or `UPKEEP_TOKEN_FILE` that is set and empty is refused. Root who names no server asks the one on its machine, over root's
 socket, once the kernel says that the server's own user answers there; but not with `UPKEEP_TOKEN_FILE`, which says that somebody else asks. Root who names one is told so at a terminal, if there is one on this machine too.
 Without `HOME` the account's own directory counts. An answer of more than 64 MB, or with more than 100,000 entries in a list, is not read: whoever has the server's process must not be able to take the memory of root's machine. A run that is followed may be longer. Whatever the server answers is shown as text, as `upkeep` does with what
-scripts write: without colours, control characters and those that turn the direction of the text, and each on its line. `sign-in` asks for a code from the page and keeps
+scripts write: without colours, control characters and those that turn the direction of the text, and each on its line. `sign-in` asks for a code from the web interface and keeps
 what it gets in `session` there, which is used before `token`; `sign-out` ends it.
 
 **Its files are checked as the agent checks its own.** `server.yaml` and the
@@ -1885,23 +1892,23 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
 
 ## Putting a machine out
 
-- **Quarantine works at once.** An admin quarantines the agent in the UI or with `upkeepctl`, or root on the server's machine does without a token. The server ends its connection and refuses it. Lease messages
+- **Quarantine works at once.** An admin quarantines the agent in the web interface or with `upkeepctl`, or root on the server's machine does without a token. The server ends its connection and refuses it. Lease messages
   only travel through the server, so nobody in its group gets the lease from then on.
 - **The list of machines is what lasts.** Once the server's list has another key for the name, or none, the old key is let in no more, and once the members of its group have the new line and are restarted, they believe nothing that is signed with the old one. No other
   machine is touched.
 - **The order:** quarantine it; rebuild it, which makes a new key; put the new line in place of the old one on the server and on each member of its group; end the quarantine. In any other order the old key stays out too, but for the case below.
-- **The server remembers which keys were put out** ([decision 83](decisions.md)). It notes each key that a name has had in its list, and a quarantine puts all of them out, also one that came into the file a moment ago: the server reads it at both ends of a quarantine. The end lets in one key at most, the one that the list has at that moment. The page and `upkeepctl agents` show it, with since when it is there.
-  - **The key that the list had when the quarantine began** comes back only if whoever ends it says that nobody else can have it, as after a false alarm: a box to tick on the page, `--same-key`, `same_key`. Once that quarantine has ended without it, it never does.
-  - **All others stay out for good,** also when an old list is put back. Such an agent finishes its handshake and then hears that on its stream, as one that is quarantined does, so `upkeep-agent status` says why. The log, the page, `upkeepctl agents`, `add` and `check-config` name the line, and if the old one took the place of a key that counts, that one: then the list is wrong, and not the machine. If the agent had left the list meanwhile, they name none, as nobody should let a retired machine in again.
+- **The server remembers which keys were put out** ([decision 83](decisions.md)). It notes each key that a name has had in its list, and a quarantine puts all of them out, also one that came into the file a moment ago: the server reads it at both ends of a quarantine. The end lets in one key at most, the one that the list has at that moment. The web interface and `upkeepctl agents` show it, with since when it is there.
+  - **The key that the list had when the quarantine began** comes back only if whoever ends it says that nobody else can have it, as after a false alarm: a box to tick in the web interface, `--same-key`, `same_key`. Once that quarantine has ended without it, it never does.
+  - **All others stay out for good,** also when an old list is put back. Such an agent finishes its handshake and then hears that on its stream, as one that is quarantined does, so `upkeep-agent status` says why. The log, the web interface, `upkeepctl agents`, `add` and `check-config` name the line, and if the old one took the place of a key that counts, that one: then the list is wrong, and not the machine. If the agent had left the list meanwhile, they name none, as nobody should let a retired machine in again.
   - **Under each name:** the server refuses such a key also if the list has it for another agent, as whoever may have it is the same. The answer to the quarantine names the others (`also`), and so do the log and *Activity*. The end of a false alarm lets it in for those again whose line had it when the quarantine began, unless another quarantine has put it out too. Two agents with one key are a mistake in the list: `add` refuses it, and the log and `check-config` name it.
   - **A restore** joins the keys of the copy with those of the database that it replaces, and one that either has put out stays out. The one from before a quarantine that goes on can come back only if neither says that a quarantine without it has ended.
-  - **A machine that has left the list** can still be quarantined. `upkeepctl agents` and the page's *Upkeep server* name those that are.
-- **Each line of the server's list that comes, goes or changes** is in its log and in Activity, with the beginning of the key, and with when it had that key before, if it did. What changed while the server was off is there once it starts, but for lines with `none`, which it does not note. On an agent's *Connection* the page has its key, and since when.
+  - **A machine that has left the list** can still be quarantined. `upkeepctl agents` and the page *Upkeep server* name those that are.
+- **Each line of the server's list that comes, goes or changes** is in its log and in Activity, with the beginning of the key, and with when it had that key before, if it did. What changed while the server was off is there once it starts, but for lines with `none`, which it does not note. An agent's *Connection* page has its key, and since when.
 - **For good:** its line goes, on the server and on each member of its group. `none` in place of the hash does the same and keeps the name in the list. If its line is the last one in the server's list, only `none` puts it out, as a list without a line that counts changes nothing.
 - **The server itself:** it is turned off, and the agents go on by themselves. A rebuilt one makes a new key. The old `server` line has to go from every agent, in one go: an agent that keeps it takes whoever has the old key for the server. With two `server` lines from the start, of which one is of a key that
   is kept elsewhere, the agents know the new server already, and only the old line has to go.
 
-## Sign-in, monitoring and UI
+## Sign-in, monitoring and web interface
 
 - **Sign-in.** Each way in takes one kind of credential
   ([decision 19](decisions.md)):
@@ -1911,15 +1918,15 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
   | Agent port, 8443 | agents | the key that the server's list of machines has for the agent's name |
   | People port, 9443 | people in a browser | OIDC as viewer, operator or admin; for changes, the provider's word in the ID token that there was a second factor |
   | People port, 9443 | `upkeepctl` and scripts | an API token with a role and an expiry; its SHA-256 is in `server.yaml` |
-  | People port, 9443 | `upkeepctl`, for a person | a session of its own, for a code that the page showed that person; it has their name and role, and ends with the page's: when they sign out there, sign in again, or get another role |
+  | People port, 9443 | `upkeepctl`, for a person | a session of its own, for a code that the web interface showed that person; it has their name and role, and ends with their session in the web interface: when they sign out there, sign in again, or get another role |
   | Local socket on each machine | root | the caller's user ID |
-  | Local socket on the server | root | the caller's user ID; an admin there, also without `people` ([decision 79](decisions.md)) |
+  | Local socket on the server's machine | root | the caller's user ID; an admin there, also without `people` ([decision 79](decisions.md)) |
   | The agent's socket for `upkeep-connect` | that service | the caller's user ID |
   | Metrics, 9138 and 9139, each off until it is enabled | Prometheus | none: they can only be read, and a firewall says by whom |
 
   The agent port serves only the agents' stream, and the people port asks
   nobody for a certificate.
-  - **The page's sign-in** ([decision 46](decisions.md)): OIDC's authorization
+  - **The sign-in to the web interface** ([decision 46](decisions.md)): OIDC's authorization
     code flow with PKCE, a state and a nonce, at the provider that
     `people.sign_in` in `server.yaml` names, with a file for the client's secret
     that only the server's user can read. The role is the highest that the
@@ -1943,8 +1950,8 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     when the second factor was used: how long one counts is the provider's to decide, by
     the length of its own session, and one that it remembers counts. It has to be the same person, the session gets a new
     cookie, and it ends when it would have. Then they say yes to what they asked for, which
-    the browser's tab kept. A change by a session also has to come from the page
-    itself, by its `Origin`. Without the setting, the page can only look.
+    the browser's tab kept. A change by a session also has to come from the web
+    interface itself, by its `Origin`. Without the setting, people can only look there.
 - **Monitoring** ([decisions 41, 45 and 62](decisions.md)). Prometheus scrapes each
   agent and the Upkeep server, in the same way. Each writes its metrics to a file in
   `/run` when it starts, after each event of a run or a schedule, and every 30
@@ -2020,10 +2027,10 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     failure there has blocked it, and 0 for an hour after that, or until it restarts; when it wrote the file; and until when the certificate of `people.tls` is good. Its unit
     makes the directory, and keeps it when the server stops.
     `upkeepctl schedules` says which run blocked a schedule, and why.
-- **UI.** Names, colours and times instead of sentences, and each kind of
+- **Web interface.** Names, colours and times instead of sentences, and each kind of
   page looks like what it shows. Four lists in the side rail: Agents, Groups,
   Schedules, Activity.
-  - **Built so far** ([decisions 46, 49, 50 and 51](decisions.md)): the page is in the
+  - **Built so far** ([decisions 46, 49, 50 and 51](decisions.md)): the web interface is in the
     server's program and uses the same API as `upkeepctl`. All that is below is there. An agent's status is the first of those below that is true, without
     refused, which the server does not keep
     ([decision 47](decisions.md)); beside it, what the agent says: the runs that
@@ -2047,7 +2054,7 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     each, to tick and untick: "Blocked" and "Running patch" under Status, days
     under Next change. Nothing ticked shows everything. The same menu sorts,
     and nothing in it moves while it is open. What is ticked stands beside the
-    search box and in the page's address, and so does the order, so a filtered list can be
+    search box and in the address, and so does the order, so a filtered list can be
     bookmarked. An address of 0.1.0, with `last=failed-patch`, opens with Failed
     and Blocked ticked.
     Each agent has **one** status, the first of these that is true:
@@ -2067,7 +2074,7 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
     its steps under its name, its last run, what it last reported, with the way
     to its facts, the runs before that, when each schedule runs it
-    next, and Run. On top it says what blocked it, with the last lines that the check printed, what a reboot waits for, or why the server refused it, and leads to that part of the guide. Then *Activity*, with what the page Activity has, for this agent only, but not the turns that a schedule skipped, as it says; its connection; and
+    next, and Run. On top it says what blocked it, with the last lines that the check printed, what a reboot waits for, or why the server refused it, and leads to that part of the guide. Then *Activity*, with what the Activity page has, for this agent only, but not the turns that a schedule skipped, as it says; its connection; and
     its config. Pause, which has the
     schedules skip it, and for an admin Quarantine.
   - **A job on an agent** has a page of its own: its steps in order, with the
@@ -2100,11 +2107,11 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     to the agent and its run stands beside it, and a log of what happened in order. There a button
     shows the wait to scale. A member's run names the schedule's run that it
     was in, which leads back.
-    The page has the last 50 runs of each job of a member and the last 100 of a schedule. It says since when its past runs, and the lease's log, are
+    The web interface has the last 50 runs of each job of a member and the last 100 of a schedule. It says since when its past runs, and the lease's log, are
     complete, if the server has more.
     In the list of groups, those come first that run, or have a member that is red or of which the server does not know something.
   - **Schedules:** those that are blocked first, then those that run, the others by their next start, and last the paused ones. If a last run
-    did not pass everywhere, it says on which agents. Above them are the freezes that are not over, and *Freeze…* asks for the days and says which runs that somebody asked for are not made then. Below them are the starts of the next seven days, by `/schedules/coming`. The page asks for those
+    did not pass everywhere, it says on which agents. Above them are the freezes that are not over, and *Freeze…* asks for the days and says which runs that somebody asked for are not made then. Below them are the starts of the next seven days, by `/schedules/coming`. The web interface asks for those
     again when a schedule has changed or has started, and a minute after it did not get them.
   - **A schedule:** its agents against its last runs, as a grid, and who
     changed it, when and why. An agent's turn that has no run, such as one
@@ -2123,9 +2130,9 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     be too short, a time outside an agent's `remote_limit`. Saving shows what changes and asks why. Leaving with changes
     that are not saved asks first. A deleted schedule keeps its page, with its
     runs, its changes, and who deleted it. What stands beside the form comes from the
-    server, by `/schedules/check`, so the page has none of the rules.
+    server, by `/schedules/check`, so the web interface has none of the rules.
   - **Activity:** one feed of runs, connections, alerts and what people did. *Older* goes on to the first thing that the server has, and
-    beside it stands how far back the list goes. The server applies the choice of a result and of the last day to show, and the page the filter
+    beside it stands how far back the list goes. The server applies the choice of a result and of the last day to show, and the web interface the filter
     by text, so that finds only what is loaded, and says so. A run that passed in a schedule's run is on that one's page once it has ended, and in its agent's own list. It has a year, and of each agent at most 5,000 of each kind. For who has scrolled down, what is new waits behind a button. An agent of which there is more in that time than the list has is named. All choices are in the address.
   - Every action asks for a reason, for the audit log. A button that cannot do anything now is
     grey and says why.
@@ -2151,7 +2158,7 @@ The reasons are in [decision 25](decisions.md).
   passes something on to it.
 - Let a fact decide anything. Only exit codes do.
 - Start a job because something happened. Schedules start jobs, and people do,
-  in the UI, with `upkeepctl` or through the API.
+  in the web interface, with `upkeepctl` or through the API.
 - Have checks, jobs or groups defined on the server.
 - Keep an inventory or report vulnerabilities.
 

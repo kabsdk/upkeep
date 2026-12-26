@@ -233,7 +233,7 @@ func (s *Server) noteAsked(agent, run, says string, at int64) {
 	}
 	for _, by := range q.by {
 		if err := s.store.Asked(agent, run, by, at, q.since); err != nil {
-			s.log.Warn(fmt.Sprintf("cannot note that %s's %s was for %s, so the page says that the agent says so", agent, run, by), "agent", agent,
+			s.log.Warn(fmt.Sprintf("cannot note that %s's %s was for %s, so the web interface says that the agent says so", agent, run, by), "agent", agent,
 				"run", run, "by", by, "error", err)
 		}
 	}

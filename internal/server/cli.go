@@ -86,14 +86,14 @@ func (in *signIn) endOf(page [32]byte, renewed *[32]byte) {
 func (s *Server) apiCode(w http.ResponseWriter, r *http.Request, who caller) {
 	switch {
 	case !who.person || who.cli:
-		fail(w, http.StatusForbidden, "a code is for somebody who is signed in to the page")
+		fail(w, http.StatusForbidden, "a code is for somebody who is signed in to the web interface")
 		return
 	case !s.in.fromPage(r):
 		if s.callerSays(who) {
-			s.log.Warn("refused "+who.name+" a code for upkeepctl: the request is not from the page", "person", who.name, "sub", who.sub, "origin", short(r.Header.Get("Origin")),
+			s.log.Warn("refused "+who.name+" a code for upkeepctl: the request is not from the web interface", "person", who.name, "sub", who.sub, "origin", short(r.Header.Get("Origin")),
 				"from", r.RemoteAddr)
 		}
-		fail(w, http.StatusForbidden, "this does not come from the page at "+s.in.cfg.URL+", so it is not done")
+		fail(w, http.StatusForbidden, "this does not come from the web interface at "+s.in.cfg.URL+", so it is not done")
 		return
 	case roles[who.role] > roles["viewer"] && s.in.cfg.SecondFactor != nil && !who.strong:
 		reply(w, http.StatusForbidden, map[string]any{"error": "confirm with a second factor first", "second_factor": true})
@@ -112,7 +112,7 @@ func (s *Server) apiCode(w http.ResponseWriter, r *http.Request, who caller) {
 // apiSignIn takes a code from upkeepctl, from anybody who has one.
 func (s *Server) apiSignIn(w http.ResponseWriter, r *http.Request) {
 	if s.in == nil {
-		fail(w, http.StatusNotFound, "nobody can sign in to this server: its server.yaml has no people.sign_in. Use an API token")
+		fail(w, http.StatusNotFound, "nobody can sign in to this Upkeep server: its server.yaml has no people.sign_in. Use an API token")
 		return
 	}
 	var body struct {
@@ -129,7 +129,7 @@ func (s *Server) apiSignIn(w http.ResponseWriter, r *http.Request) {
 		if s.strangerSays() {
 			s.log.Warn("refused a sign-in to upkeepctl: its code is not one, or was used, or is too old", "from", r.RemoteAddr)
 		}
-		fail(w, http.StatusForbidden, "the code is not good: each works once, for two minutes. Get another one on the page at "+s.in.cfg.URL)
+		fail(w, http.StatusForbidden, "the code is not good: each works once, for two minutes. Get another one in the web interface at "+s.in.cfg.URL)
 		return
 	}
 	s.in.saysEnded(ended)

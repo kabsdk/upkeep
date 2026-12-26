@@ -133,7 +133,7 @@ func (s *Server) agentsTLS() *tls.Config {
 	cfg.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 		from := hello.Conn.RemoteAddr().String()
 		if err := hello.SupportsCertificate(&s.cert); err != nil {
-			s.refuse(from, fmt.Errorf("it cannot check a key such as the server's, as no agent of version 0.1 can: %w", err))
+			s.refuse(from, fmt.Errorf("it cannot check a key such as the Upkeep server's, as no agent of version 0.1 can: %w", err))
 		}
 		c := base.Clone()
 		c.VerifyConnection = func(cs tls.ConnectionState) error {
@@ -168,7 +168,7 @@ func (b byKey) ServerHandshake(raw net.Conn) (net.Conn, credentials.AuthInfo, er
 			b.s.refuse(raw.RemoteAddr().String(), fmt.Errorf("it shows the name and the key of %s, and the handshake failed before it proved that it has that key: %w", h.name, err))
 		} else if op := (*net.OpError)(nil); h.name == "" && errors.As(err, &op) && op.Op == "remote error" && strings.Contains(op.Err.Error(), "certificate") {
 			// Its alert, right after it saw the server's key. An agent shows its own only after that, so nobody knows which one it is.
-			b.s.turnAway("", raw.RemoteAddr().String(), "it does not take this server's key. If it is an agent, its list of machines needs the line that sudo upkeep-server key prints")
+			b.s.turnAway("", raw.RemoteAddr().String(), "it does not take this Upkeep server's key. If it is an agent, its list of machines needs the line that sudo upkeep-server key prints")
 		}
 		return nil, nil, err
 	}

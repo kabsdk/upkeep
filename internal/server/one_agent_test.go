@@ -354,7 +354,7 @@ func TestOutputOfOneAgentInADay(t *testing.T) {
 		if n := strings.Count(o.logs.String(), "it has sent more than 2 MiB of output since "); n != 1 {
 			t.Errorf("store %d: the log says %d times that the day is full", i, n)
 		}
-		if all, _ := st.Entries(t.Context(), EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 10}); len(all) != 1 || !strings.Contains(all[0].Text, "the server keeps only how its runs end") {
+		if all, _ := st.Entries(t.Context(), EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 10}); len(all) != 1 || !strings.Contains(all[0].Text, "the Upkeep server keeps only how its runs end") {
 			t.Errorf("store %d: the feed: %+v", i, all)
 		}
 		o.wait(aDay)
@@ -569,7 +569,7 @@ func TestQuarantineOnAFullDiskAnswers(t *testing.T) {
 	for _, x := range []struct {
 		code int
 		says string
-	}{{http.StatusInsufficientStorage, `"error":"a.example.com is quarantined now, and the server refuses it, but that cannot be written down: database or disk is full.`},
+	}{{http.StatusInsufficientStorage, `"error":"a.example.com is quarantined now, and the Upkeep server refuses it, but that cannot be written down: database or disk is full.`},
 		{http.StatusConflict, "root quarantined it already"}} {
 		req, _ := http.NewRequest("POST", pp.base+"/api/v1/agents/a.example.com/quarantine", strings.NewReader(`{"reason":"the-reason-given"}`))
 		req.Header.Set("Authorization", "Bearer admin-token-of-at-least-32-characters")

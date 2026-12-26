@@ -1625,7 +1625,7 @@ const dot = (text) => text.replace(/[^.!?…]$/, "$&."); // of what a person wro
 const freezeAt = (t) => { const d = onServer(t).slice(0, 10); return D.freezes.find((f) => f.from <= d && d <= f.to); };
 const zoned = (text) => (abroad() ? text.replace(/\b\d\d:\d\d(-\d\d:\d\d)?\b/g, "$& " + D.zone) : text);
 const yours = () => (abroad() ? ", your time" : ""); // after a time that somebody gave by the server's clock
-const zoneH = () => (abroad() ? h("small", { title: "Schedules go by the server's time zone. Other times on the page are in yours, " + mine() }, " ", D.zone.split("/").map((x, i) => [i ? ["/", h("wbr")] : null, x])) : null);
+const zoneH = () => (abroad() ? h("small", { title: "Schedules go by the server's time zone. Other times here are in yours, " + mine() }, " ", D.zone.split("/").map((x, i) => [i ? ["/", h("wbr")] : null, x])) : null);
 const WEEK = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 // The days as words: "every day", "Wed, Sat", or "Mon–Fri" for three or more in a row.
 function daysT(days) {
@@ -1865,7 +1865,7 @@ let ME = { role: "viewer", changes: false }; // who looks, as /me says
 
 // barred is why this person cannot change anything here, or nothing.
 const barred = (role) => (ME.role === "viewer" ? "Viewers cannot change anything" : role === "admin" && ME.role !== "admin" ? "Only an admin can"
-  : ME.changes || ME.second_factor ? "" : "This page can only look, as the server has no second factor set up. upkeepctl with an API token can change it");
+  : ME.changes || ME.second_factor ? "" : "Here people can only look, as the server has no second factor set up. upkeepctl with an API token can change it");
 const btn = (label, act, data, why, c = "") => h("button", { class: `btn ${c}`.trim(), type: "button", "data-act": act, ...Object.fromEntries(Object.entries(data).map(([k, v]) => ["data-" + k, v])), disabled: !!why, title: why || null }, label);
 const linkBtn = (label, href) => (barred() ? h("button", { class: "btn", type: "button", disabled: true, title: barred() }, label) : h("a", { class: "btn", href }, label));
 // runWhy is why an agent cannot be asked for a job now, as far as the page can tell; the agent decides.
@@ -2774,7 +2774,7 @@ function signIn(can) {
   const to = location.hash.replace(/^#/, "") || "/agents";
   main.className = "";
   main.replaceChildren(h("div", { class: "card" }, h("h1", {}, "Upkeep"), can === false
-    ? h("p", {}, "Nobody can sign in to this Upkeep server's page: its server.yaml has no people.sign_in.")
+    ? h("p", {}, "Nobody can sign in to this Upkeep server's web interface: its server.yaml has no people.sign_in.")
     : [h("p", {}, "Sign in to see the agents, their groups and their runs."), h("a", { class: "btn key", href: "/sign-in?to=" + enc(to) }, "Sign in")]));
 }
 

@@ -290,7 +290,7 @@ func (s *Server) note(e Entry) {
 		e.At = s.now().UnixMilli()
 	}
 	if err := s.store.SaveEntry(e); err != nil {
-		s.log.Warn("cannot keep what happened for the page's activity: "+err.Error(), "kind", e.Kind, "what", e.Text)
+		s.log.Warn("cannot keep what happened for the page Activity: "+err.Error(), "kind", e.Kind, "what", e.Text)
 	}
 }
 
@@ -319,7 +319,7 @@ func (s *Server) noteConnection(e Entry) {
 	case c.n < connectionsNoted:
 		s.note(e)
 	case c.n == connectionsNoted:
-		s.note(Entry{Kind: actConnection, Text: "its connection comes and goes: for an hour, only the server's log has the rest", Agent: e.Agent})
+		s.note(Entry{Kind: actConnection, Text: "its connection comes and goes: for an hour, only the Upkeep server's log has the rest", Agent: e.Agent})
 	}
 }
 
@@ -349,9 +349,9 @@ func (s *Server) noteCame(agent, bootID, version string) {
 			e.Text = fmt.Sprintf("back after a reboot, away for %s", away.Round(time.Second))
 		}
 	case came && was != bootID: // its power was cut, or its network, and the server had not noticed
-		e.Text = "back after a reboot, before the server knew that it was away"
+		e.Text = "back after a reboot, before the Upkeep server knew that it was away"
 	case came:
-		e.Text = "connected again, before the server knew that it was away, version " + short(version)
+		e.Text = "connected again, before the Upkeep server knew that it was away, version " + short(version)
 	}
 	s.noteConnection(e)
 }
@@ -391,11 +391,11 @@ func (s *Server) allCame() (Entry, bool) {
 	if n == 0 { // the last one has just lost its key or its line
 		return Entry{}, false
 	}
-	e := Entry{Kind: actConnection, Text: fmt.Sprintf("all %d agents connected within %s of the server's start", n, last.Sub(s.started).Round(time.Second))}
+	e := Entry{Kind: actConnection, Text: fmt.Sprintf("all %d agents connected within %s of the Upkeep server's start", n, last.Sub(s.started).Round(time.Second))}
 	if len(not) == 0 {
 		return e, true
 	}
-	e.Text = fmt.Sprintf("%d of %d agents connected within %s of the server's start, and not %s", n-len(not), n, startFor, strings.Join(not[:min(3, len(not))], ", "))
+	e.Text = fmt.Sprintf("%d of %d agents connected within %s of the Upkeep server's start, and not %s", n-len(not), n, startFor, strings.Join(not[:min(3, len(not))], ", "))
 	if len(not) > 3 {
 		e.Text += fmt.Sprintf(" and %d more", len(not)-3)
 	}

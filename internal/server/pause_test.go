@@ -181,7 +181,7 @@ func TestPauseEndsOnce(t *testing.T) {
 		time.Sleep(3 * time.Hour)
 		synctest.Wait()
 		said := w.said() // before the clock went back, and when it was over again
-		if n, again := strings.Count(said, "had paused the schedule until now"), strings.Count(said, "the server's clock went back, and it is paused again until 2000-01-01 03:00, as ann had it"); n != 2 || again != 1 || w.status("n").Paused != nil {
+		if n, again := strings.Count(said, "had paused the schedule until now"), strings.Count(said, "the Upkeep server's clock went back, and it is paused again until 2000-01-01 03:00, as ann had it"); n != 2 || again != 1 || w.status("n").Paused != nil {
 			t.Errorf("its end is said %d times, and %d times that it holds again, paused %+v\n%s", n, again, w.status("n").Paused, said)
 		}
 	})
@@ -317,12 +317,12 @@ func TestRunAtAChosenTime(t *testing.T) {
 		"paused after":                  {after: func(w *schedWorld) error { return w.s.pause("n", true, 0, "bob", "x") }, why: "the schedule was paused after ann had asked for it"},
 		"blocked after":                 {after: func(w *schedWorld) error { w.fails("n", "backup-7"); return nil }, why: "the schedule was blocked after ann had asked for it"},
 		"a run goes on":                 {after: func(w *schedWorld) error { time.Sleep(time.Hour); _, err := w.s.runNow("n", "bob", "x"); return err }, why: "schedule n #1 still went on"},
-		"the server was down": {after: func(w *schedWorld) error {
+		"the Upkeep server was down": {after: func(w *schedWorld) error {
 			w.stop()
 			time.Sleep(late)
 			*w = *newSched(w.t, w.f, w.st)
 			return nil
-		}, why: "the server was down or busy then, or its clock was set forward"},
+		}, why: "the Upkeep server was down or busy then, or its clock was set forward"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -428,15 +428,15 @@ func TestTimeThatAPersonGives(t *testing.T) {
 		{"UTC", "2026-12-24T10:00:00Z", "2026-12-30 08:00", "2026-12-30T08:00:00Z"},
 		{"Europe/Copenhagen", "2026-12-24T10:00:00Z", "2026-12-30 08:00", "2026-12-30T07:00:00Z"},
 		{"Europe/Copenhagen", "2026-03-01T10:00:00Z", "2026-07-01 08:00", "2026-07-01T06:00:00Z"},
-		{"Europe/Copenhagen", "2026-03-01T10:00:00Z", "2026-03-29 02:30", "the server's clock has no 2026-03-29 02:30, as it goes forward then"},
+		{"Europe/Copenhagen", "2026-03-01T10:00:00Z", "2026-03-29 02:30", "the Upkeep server's clock has no 2026-03-29 02:30, as it goes forward then"},
 		{"Europe/Copenhagen", "2026-03-01T10:00:00Z", "2026-03-29 03:00", "2026-03-29T01:00:00Z"},
 		{"Europe/Copenhagen", "2026-10-01T10:00:00Z", "2026-10-25 02:30", "2026-10-25T01:30:00Z"},
 		{"Australia/Lord_Howe", "2026-03-01T10:00:00Z", "2026-04-05 01:45", "2026-04-04T15:15:00Z"}, // by half an hour
-		{"UTC", "2026-12-24T10:00:00Z", "2026-12-24 10:00", "2026-12-24 10:00 has passed, by the server's clock, UTC"},
+		{"UTC", "2026-12-24T10:00:00Z", "2026-12-24 10:00", "2026-12-24 10:00 has passed, by the Upkeep server's clock, UTC"},
 		{"UTC", "2026-12-24T10:00:00Z", "2062-12-24 10:00", "2062-12-24 10:00 is more than a year from now"},
-		{"UTC", "2026-12-24T10:00:00Z", "tomorrow", "tomorrow is not a time such as 2026-12-25 10:00, by the server's clock, UTC"},
-		{"UTC", "2026-12-24T10:00:00Z", "2026-12-30 8:00", "2026-12-30 8:00 is not a time such as 2026-12-25 10:00, by the server's clock, UTC"},
-		{"UTC", "2026-12-24T10:00:00Z", "2026-02-30 10:00", "2026-02-30 10:00 is not a time such as 2026-12-25 10:00, by the server's clock, UTC"},
+		{"UTC", "2026-12-24T10:00:00Z", "tomorrow", "tomorrow is not a time such as 2026-12-25 10:00, by the Upkeep server's clock, UTC"},
+		{"UTC", "2026-12-24T10:00:00Z", "2026-12-30 8:00", "2026-12-30 8:00 is not a time such as 2026-12-25 10:00, by the Upkeep server's clock, UTC"},
+		{"UTC", "2026-12-24T10:00:00Z", "2026-02-30 10:00", "2026-02-30 10:00 is not a time such as 2026-12-25 10:00, by the Upkeep server's clock, UTC"},
 	} {
 		now, err := time.Parse(time.RFC3339, x.now)
 		if err != nil {
@@ -508,7 +508,7 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 		return all
 	}
 
-	post("/schedules/n/pause", `{"reason":"x","until":"2027-01-15 01:40"}`, 400, "until: 2027-01-15 01:40 has passed, by the server's clock, UTC")
+	post("/schedules/n/pause", `{"reason":"x","until":"2027-01-15 01:40"}`, 400, "until: 2027-01-15 01:40 has passed, by the Upkeep server's clock, UTC")
 	post("/schedules/n/pause", `{"reason":"x","untill":"2027-01-17 02:00"}`, 400, `the body is not {\"reason\": \"...\", \"until\": \"2026-12-30 08:00\"}, where until may be left out`)
 	post("/schedules/n/pause", `{"until":"2027-01-17 02:00"}`, 400, "reason")
 	post("/schedules/n/pause", `{"reason":"x","until":"2027-01-16 09:00"}`, 200, `"paused":true`)
@@ -602,7 +602,7 @@ func TestPauseSkipAndRunOnTheAPI(t *testing.T) {
 		}
 	}
 	again, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actAlert}, Agent: "b.example.com", Limit: 10})
-	if held, _ := pp.srv.store.Held(); len(again) != 1 || again[0].Text != "the server's clock went back, and it is paused again until 2027-01-16 02:00, as ci had it" || held["b.example.com"].EndSaid {
+	if held, _ := pp.srv.store.Held(); len(again) != 1 || again[0].Text != "the Upkeep server's clock went back, and it is paused again until 2027-01-16 02:00, as ci had it" || held["b.example.com"].EndSaid {
 		t.Errorf("%+v, %+v", again, held)
 	}
 	all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Agent: "b.example.com", Limit: 10})
@@ -780,13 +780,13 @@ func TestWhatCountsAsMissed(t *testing.T) {
 			w.must(w.s.skip("n", clockOn(w.t, "2000-01-01 02:00"), "ann", "x"))
 			skew.Store(int64(30 * time.Hour))
 			time.Sleep(time.Minute)
-		}, missed: "2000-01-02 02:00", alerts: []string{"2000-01-02 02:00 did not start: the server was down or busy then, or its clock was set forward"}},
+		}, missed: "2000-01-02 02:00", alerts: []string{"2000-01-02 02:00 did not start: the Upkeep server was down or busy then, or its clock was set forward"}},
 		"down over a pause's end and the start after it": {do: func(w *schedWorld, _ *atomic.Int64) {
 			w.must(w.s.pause("n", true, clockOn(w.t, "2000-01-01 01:00"), "ann", "x"))
 			w.stop()
 			w.sleepTo("2000-01-01 07:00")
 			*w = *newSched(w.t, w.f, w.st)
-		}, missed: "2000-01-01 02:00", alerts: []string{"2000-01-01 02:00 did not start: the server was down or busy then, or its clock was set forward"}},
+		}, missed: "2000-01-01 02:00", alerts: []string{"2000-01-01 02:00 did not start: the Upkeep server was down or busy then, or its clock was set forward"}},
 		"blocked": {do: func(w *schedWorld, _ *atomic.Int64) {
 			w.fails("n", "backup-7")
 			w.sleepTo("2000-01-01 07:00")

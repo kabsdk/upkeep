@@ -66,17 +66,17 @@ func (m Machine) Identity(name string) Identity {
 	if m.Kind != keys.Server {
 		return id
 	}
-	may := "agents may know this server by the key that it had"
+	may := "agents may know this Upkeep server by the key that it had"
 	if len(id.List.Agents) == 0 && len(of(id.List.Servers, name)) == 0 { // then the list may be lost too
 		known, err := m.knows()
 		if err == nil && len(known.Agents) == 0 {
 			return id
 		} else if err != nil {
-			may = "this cannot tell whether agents know this server by a key that it had: " + err.Error()
+			may = "this cannot tell whether agents know this Upkeep server by a key that it had: " + err.Error()
 		}
 	}
 	id.keyLost, id.KeyWhy = true, fmt.Errorf("there is no %[1]s, and %[2]s. Put the copy of that key back: "+
-		"sudo install -m 0600 -o upkeep-server -g upkeep-server COPY %[1]s. If there is no copy, or this server never had a key: sudo %[3]s key --new, "+
+		"sudo install -m 0600 -o upkeep-server -g upkeep-server COPY %[1]s. If there is no copy, or this Upkeep server never had a key: sudo %[3]s key --new, "+
 		"and each agent needs the line that it prints", m.keyFile(), may, m.Program)
 	return id
 }

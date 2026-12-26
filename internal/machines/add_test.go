@@ -96,7 +96,7 @@ func TestAdd(t *testing.T) {
 		"this machine's key as a server":             {file: "", add: []string{line("server", app03, "own")}, own: own, replace: true, want: "the line of server " + app03 + " has this machine's own key, which is agent " + app03},
 		"the server's key as an agent, there":        {file: "", add: []string{line("agent", upkeep01, "s1")}, own: server, replace: true, want: "the line of agent " + upkeep01 + " has the key of the Upkeep server on this machine, which is server " + upkeep01},
 		"the server's machine as an agent":           {file: "", add: []string{line("agent", upkeep01, "a1")}, own: server, want: header + line("agent", upkeep01, "a1") + "\n"},
-		"a server's key as an agent":                 {file: s1 + "\n", add: []string{line("agent", app01, "s1")}, replace: true, want: app01 + "'s line has the key of the server in it"},
+		"a server's key as an agent":                 {file: s1 + "\n", add: []string{line("agent", app01, "s1")}, replace: true, want: app01 + "'s line has the key of the Upkeep server in it"},
 		"an agent's key as a server":                 {file: a1 + "\n", add: []string{line("server", upkeep01, "a1")}, replace: true, want: "that is the key of " + app01 + ", which is an agent here"},
 		"another agent's key":                        {file: a1 + "\n", add: []string{line("agent", app02, "a1")}, replace: true, want: app01 + " and " + app02 + eachOwn},
 		"two agents with one key at once":            {file: "", add: []string{a1, line("agent", app02, "a1")}, want: app01 + " and " + app02 + eachOwn},
@@ -106,7 +106,7 @@ func TestAdd(t *testing.T) {
 		"one of two that have one key":               {file: a1 + "\n" + line("agent", app02, "a1") + "\n", add: []string{a2}, replace: true, want: a1 + "\n" + a2 + "\n"},
 		"the same again, of two that have one key":   {file: a1 + "\n" + line("agent", app02, "a1") + "\n", add: []string{a1, a3}, want: a1 + "\n" + line("agent", app02, "a1") + "\n" + a3 + "\n"},
 		"a third, beside two that have one key":      {file: a1 + "\n" + line("agent", app02, "a1") + "\n", add: []string{a3}, want: a1 + "\n" + line("agent", app02, "a1") + "\n" + a3 + "\n"},
-		"a server and an agent with one key":         {file: "", add: []string{s1, line("agent", app01, "s1")}, replace: true, want: app01 + "'s line has the key of the server in it"},
+		"a server and an agent with one key":         {file: "", add: []string{s1, line("agent", app01, "s1")}, replace: true, want: app01 + "'s line has the key of the Upkeep server in it"},
 	} {
 		var add []Machine
 		for _, l := range c.add {

@@ -352,13 +352,20 @@ func TestGuideFacts(t *testing.T) {
 // balanced are app01 and app02 behind a load balancer, with the guide's job for them.
 func balanced(t *testing.T, change func(job string) string) *network {
 	t.Helper()
-	n, job := &network{t: t, how: atOnce}, jobsIn(t, "early")[0]
+	job := jobsIn(t, "early")[0]
 	if change != nil {
 		was := job
 		if job = change(job); job == was {
 			t.Fatal("the job has nothing to change")
 		}
 	}
+	return both(t, job)
+}
+
+// both are app01 and app02 with a job of the guide.
+func both(t *testing.T, job string) *network {
+	t.Helper()
+	n := &network{t: t, how: atOnce}
 	for _, name := range []string{"app01.infra.example.com", "app02.infra.example.com"} {
 		m := &member{machine: newMachine(t), name: name}
 		m.cfg, m.upFor, m.machine.wire = parsed(t, name, appGroup, job), 100*time.Hour, wire{n, name}
@@ -452,6 +459,90 @@ func TestGuideEndsEarly(t *testing.T) {
 				two.Wait()
 			})
 		})
+	}
+}
+
+// A check that comes after the last step with the lease: what becomes of the run, of the lease and of app02, row by row.
+func TestGuideAfterTheLease(t *testing.T) {
+	jobs := jobsIn(t, "closing-check")
+	if len(jobs) != 1 || strings.Count(jobs[0], "        lease: false") != 1 {
+		t.Fatalf("the section has the jobs %q", jobs)
+	}
+	job := jobs[0]
+	c := parsed(t, "app01.infra.example.com", appGroup, job)
+	r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
+	var about []string
+	for what, all := range map[string][]agentconfig.Problem{"problem": r.Problems, "warning": r.Warnings} {
+		for _, p := range all {
+			if strings.HasPrefix(p.Field, "jobs") {
+				about = append(about, what+": "+p.Field+": "+p.Msg)
+			}
+		}
+	}
+	if len(about) != 1 || !strings.HasPrefix(about[0], "warning: jobs.patch.steps[patch]: is the last step with the lease.") {
+		t.Errorf("check-config says %q", about)
+	}
+	const passed = "The lease is over. app02 may go down before post-check has run"
+	plays := []struct {
+		row   []string
+		fails string
+		as    Result
+		ran   string
+		other Result // app02's run, once that of app01 has ended
+	}{
+		{[]string{"patch passes", "Goes on with post-check", passed}, "", Succeeded, begins + " patch shared post-check", Succeeded},
+		{[]string{"Then post-check fails", "Failed, and not Blocked",
+			"Nothing holds app02 back. Somebody can start the job there, or another schedule can, although app01 does not work"}, "post-check", Failed, begins + " patch shared post-check=1", Succeeded},
+		{[]string{"patch fails", "Blocked, and post-check does not run", "app01 keeps the lease, so app02 stays up"}, "patch", Blocked, begins + " patch=1", Deferred},
+	}
+	rows := guidetest.Table(t, "after-the-lease")[1:]
+	if len(rows) != len(plays) {
+		t.Fatalf("%d rows, and %d are played", len(rows), len(plays))
+	}
+	// "The same as no lease at all."
+	for _, job := range []string{job, strings.Replace(job, "        lease: false\n", "", 1)} {
+		for i, p := range plays {
+			t.Run(p.row[0], func(t *testing.T) {
+				if !slices.Equal(rows[i], p.row) {
+					t.Fatalf("the guide says %q, and this plays %q", rows[i], p.row)
+				}
+				synctest.Test(t, func(t *testing.T) {
+					n := both(t, job)
+					defer n.down()
+					one, two := n.all[0], n.all[1]
+					one.cmds.takes, one.cmds.exits[p.fails] = time.Minute, []int{1}
+					patches := func(want Result) {
+						t.Helper()
+						id := two.start("patch")
+						two.Wait()
+						if r := two.read(id); r.Result != want {
+							t.Errorf("app02: %s, want %s", r.Result, want)
+						}
+					}
+					id := one.start("patch")
+					if p.as != Blocked {
+						for range 600 { // app01 is in its post-check then, for a minute
+							if time.Sleep(time.Second); strings.Contains(one.cmds.steps(), "post-check") {
+								break
+							}
+						}
+						patches(Succeeded)
+						if _, goesOn := one.Current(); !goesOn {
+							t.Error("app02 did not get the lease before post-check had ended")
+						}
+					}
+					one.Wait()
+					if r := one.read(id); r.Result != p.as || one.cmds.steps() != p.ran || (one.Member().View().Mine != nil) != (p.as == Blocked) || (one.block() != nil) != (p.as == Blocked) {
+						t.Errorf("app01: %s, it ran %s, and has the lease %+v and the block %+v", r.Result, one.cmds.steps(), one.Member().View().Mine, one.block())
+					}
+					patches(p.other)
+					if p.as != Blocked {
+						_, err := one.Resume("ann as root", "", false, here)
+						refuses(t, err, "the agent is not blocked, so there is nothing to go on with")
+					}
+				})
+			})
+		}
 	}
 }
 
@@ -864,7 +955,7 @@ func TestGuideFailedNight(t *testing.T) {
 		got = regexp.MustCompile(`(?s)^.*?(\* has the lease\n).*?\* app01: patch\n.*?\* app01: reboot\n.*?(\* app01: post-check fails)`).ReplaceAllString(got, "$1* app01: patch, reboot\n$2")
 		guidetest.Same(t, strings.Split(strings.TrimSpace(got), "\n"), want)
 	})
-	if got, want := guidetest.Desc(t, "failed-night"), "app01 has the lease, and has patched and rebooted. Its post-check fails until its retry runs out. It tells the server that patch failed, "+
+	if got, want := guidetest.Desc(t, "failed-night"), "app01 has the lease, and has patched and rebooted. Its post-check fails until its retry runs out. It tells the Upkeep server that patch failed, "+
 		"and that the agent is blocked. It keeps the lease. The schedule is blocked and skips app02, which stays up and serves. A person repairs app01 and runs sudo upkeep-agent resume. "+
 		"app01 asks app02 whether it still has the lease, and app02 says yes. app01 checks directly that app02 serves. The post-check and the shared check pass three times in a row, "+
 		"and app01 tells app02 that the lease is over, and the server that patch has succeeded. Now the schedule is free, and the next night is a normal one."; got != want {

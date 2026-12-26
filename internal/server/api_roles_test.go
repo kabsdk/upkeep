@@ -137,8 +137,8 @@ func TestEveryEndpointsRole(t *testing.T) {
 		}
 		if needs != "viewer" || path == "/api/v1/sign-in/code" {
 			expect("before the second factor", 403, `"second_factor":true`, fromThePage, weak)
-			expect("from another site", 403, "does not come from the page", map[string]string{"Origin": "https://other.example.net", "Sec-Fetch-Site": "cross-site"}, strong)
-			expect("without an origin", 403, "does not come from the page", nil, strong)
+			expect("from another site", 403, "does not come from the web interface", map[string]string{"Origin": "https://other.example.net", "Sec-Fetch-Site": "cross-site"}, strong)
+			expect("without an origin", 403, "does not come from the web interface", nil, strong)
 		}
 	}
 }

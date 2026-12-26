@@ -74,7 +74,7 @@ func (m Machine) check(n named, replaced bool, lines []machines.Machine) (all, p
 			}
 			if list.Empty() && len(agents) > 0 && now {
 				problems = append(problems, fmt.Sprintf("%s has no line that counts, and the Upkeep server goes on with the list that it had, which has a key for %s. "+
-					"Put the file back before the server restarts, or nobody can connect", m.List, some(agents)))
+					"Put the file back before the Upkeep server restarts, or nobody can connect", m.List, some(agents)))
 			} else if list.Empty() && len(agents) > 0 {
 				problems = append(problems, fmt.Sprintf("%s has no line that counts, and the last one that the Upkeep server could use had a key for %s. "+
 					"Put the file back, or nobody can connect", m.List, some(agents)))
@@ -105,7 +105,7 @@ func (m Machine) check(n named, replaced bool, lines []machines.Machine) (all, p
 			} else if lines != nil && !slices.ContainsFunc(lines, func(l machines.Machine) bool { return l.Kind == keys.Agent && l.Name == name }) {
 				more++
 			} else {
-				refused = append(refused, fmt.Sprintf("the server refuses %s: %s", name, o.Why(onClock)))
+				refused = append(refused, fmt.Sprintf("the Upkeep server refuses %s: %s", name, o.Why(onClock)))
 			}
 		}
 		if n := len(refused) - machines.Most; n > 0 {
@@ -113,9 +113,9 @@ func (m Machine) check(n named, replaced bool, lines []machines.Machine) (all, p
 		}
 		all = append(all, refused...)
 		if more > 0 && lines == nil {
-			say("the server refuses %d more in the same way", more)
+			say("the Upkeep server refuses %d more in the same way", more)
 		} else if more > 0 {
-			say("the server refuses %d more of the list's agents, whose keys a quarantine put out. sudo %s check-config names them", more, m.Program)
+			say("the Upkeep server refuses %d more of the list's agents, whose keys a quarantine put out. sudo %s check-config names them", more, m.Program)
 		}
 		return all, problems
 	}

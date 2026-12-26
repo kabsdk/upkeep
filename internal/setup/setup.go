@@ -80,7 +80,7 @@ func (m Machine) Command(args []string, stdin io.Reader, stdout, stderr io.Write
 	case args[0] == "register" && m.Kind == keys.Agent:
 		// One line and no more, whatever is in quotes.
 		if len(words) != 3 || words[0] != "--server" || strings.HasPrefix(words[1], "-") || len(strings.Fields(words[1]+" "+words[2])) != 2 {
-			fmt.Fprintf(stderr, "%s: register takes %s. On the server, sudo upkeep-server key prints the whole command\n", m.Program, registers)
+			fmt.Fprintf(stderr, "%s: register takes %s. On the Upkeep server's machine, sudo upkeep-server key prints the whole command\n", m.Program, registers)
 			return 2, true
 		}
 		return m.add([]string{string(keys.Server), words[1], words[2]}, replace, stdin, stdout, stderr), true
@@ -553,7 +553,7 @@ func (m Machine) elsewhere(n named, c machines.Change) string {
 	case c.Kind == m.Kind && c.Name == n.name:
 		return " That is this machine: the others need this line, and here it changes nothing."
 	case m.Kind == keys.Server && c.Kind == keys.Server:
-		return " That is a server: the agents need this line, and here it changes nothing."
+		return " That is an Upkeep server: the agents need this line, and here it changes nothing."
 	case m.Kind == keys.Agent && c.Kind == keys.Agent && !slices.Contains(n.members, c.Name):
 		return " It is not in this machine's group, so here its line changes nothing."
 	}
@@ -579,7 +579,7 @@ func (m Machine) next(n named, k *keys.Key, old string, changed bool, among func
 		}
 		fmt.Fprintf(w, "Each agent needs this line. On its machine:\n  %s\n", adding(keys.Agent, replaces, k.Line()))
 		if !changed { // it may be a spare one that somebody put there
-			fmt.Fprintln(w, "If somebody else may have another key of this server, write register --new: without that, an agent that has the other key's line goes on believing it.")
+			fmt.Fprintln(w, "If somebody else may have another key of this Upkeep server, write register --new: without that, an agent that has the other key's line goes on believing it.")
 		}
 	} else {
 		servers, members := []string{n.server}, n.members

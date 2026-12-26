@@ -16,9 +16,9 @@ Say what you found, how to reproduce it, and what it lets someone do.
 
 Anything that lets someone:
 
-- run a command, or pass an argument, environment variable or path to a script, from the server, the API, the UI or
+- run a command, or pass an argument, environment variable or path to a script, from the server, the API, the web interface or
   the local socket;
-- change anything from the page without the OIDC provider having said that there was a second factor, or with another role than
+- change anything from the web interface without the OIDC provider having said that there was a second factor, or with another role than
   the provider's groups give;
 - get the lease for two members of a group at once, or end another machine's lease;
 - get from `upkeep-connect` to root, make it hand the agent anything but what the server may say, or get root's process to sign anything for it
@@ -26,7 +26,7 @@ Anything that lets someone:
 - connect as an agent or as the server without the key that the other side's list of machines has for that name, or as a person without signing in;
 - stay connected once they are put out: after the line is gone from the server's list or, if it was the only line, has `none` in place of the hash, or in a quarantine;
 - connect with a key that a quarantine put out, under any name, unless an admin has let that key in again;
-- read a key, token or password from logs, output, metrics or the UI;
+- read a key, token or password from logs, output, metrics or the web interface;
 - make the agent trust a command file that is not root-owned and writable only by root.
 
 How long ago a second factor was used is the provider's to decide, by the length of its own session. Upkeep takes its word.

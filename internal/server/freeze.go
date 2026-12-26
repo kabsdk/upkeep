@@ -135,11 +135,11 @@ func (ss spans) free(sc Schedule, st *schedState, t time.Time, loc *time.Locatio
 func checkFreezes(in, was []Freeze, now time.Time, loc *time.Location) (out []Freeze, over, problems []string) {
 	out = []Freeze{}
 	if in == nil && len(was) > 0 {
-		return nil, nil, []string{fmt.Sprintf("the change says nothing of the freezes, and there is one %s (%s): load the page again, or update upkeepctl and get the "+
+		return nil, nil, []string{fmt.Sprintf("the change says nothing of the freezes, and there is one %s (%s): load the web interface again, or update upkeepctl and get the "+
 			"schedules again. An empty list of freezes ends them", was[0], was[0].Reason)}
 	}
 	if len(in) > maxFreezes {
-		return nil, nil, []string{fmt.Sprintf("%d freezes, and the server keeps at most %d", len(in), maxFreezes)}
+		return nil, nil, []string{fmt.Sprintf("%d freezes, and the Upkeep server keeps at most %d", len(in), maxFreezes)}
 	}
 	seen := map[[2]string]bool{}
 	for i, f := range in {
@@ -156,7 +156,7 @@ func checkFreezes(in, was []Freeze, now time.Time, loc *time.Location) (out []Fr
 		case why != "":
 			problems = append(problems, fmt.Sprintf("freeze %d: %s", i+1, why))
 		case !spansOf([]Freeze{f}, loc)[0].until.After(now):
-			over = append(over, fmt.Sprintf("the freeze %s is over, as it is %s by the server's clock, so it is left out", f, now.In(loc).Format(time.DateOnly)))
+			over = append(over, fmt.Sprintf("the freeze %s is over, as it is %s by the Upkeep server's clock, so it is left out", f, now.In(loc).Format(time.DateOnly)))
 		default:
 			out = append(out, f)
 		}
@@ -240,7 +240,7 @@ func (s *scheduler) saysFreezes(now time.Time) {
 			continue
 		case !over:
 			delete(s.thawed, f.String())
-			s.log.Warn(fmt.Sprintf("the freeze %s holds again: the server's clock went back to before its end", f), "reason", f.Reason)
+			s.log.Warn(fmt.Sprintf("the freeze %s holds again: the Upkeep server's clock went back to before its end", f), "reason", f.Reason)
 			continue
 		}
 		s.thawed[f.String()] = true

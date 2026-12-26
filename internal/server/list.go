@@ -84,7 +84,7 @@ func (r *roster) refuses(name string, key keys.Hash) string {
 func (s *Server) refuses(name string, key keys.Hash) string {
 	r := s.list.Load()
 	if r.empty && s.listed.why != "" {
-		return "the server cannot use its list of machines, so it knows nobody: " + s.listed.why
+		return "the Upkeep server cannot use its list of machines, so it knows nobody: " + s.listed.why
 	}
 	return r.refuses(name, key)
 }
@@ -96,7 +96,7 @@ type listState struct {
 }
 
 // errChanging says that the list was changed between two looks at it.
-var errChanging = errors.New("it is being written right now; the server looks at it again within 30 seconds")
+var errChanging = errors.New("it is being written right now; the Upkeep server looks at it again within 30 seconds")
 
 // readList reads the list, and says why it cannot be used, if it cannot.
 func (s *Server) readList() (*roster, listState) {
@@ -141,7 +141,7 @@ func (s *Server) look() error {
 	s.listed = st
 	s.mu.Unlock()
 	if st.why != "" {
-		s.log.Error(fmt.Sprintf("the list of machines cannot be used, so %s: %s", pick(s.Agents() > 0, "the server goes on with the one it had", nobody), st.why), "file", s.machine.List)
+		s.log.Error(fmt.Sprintf("the list of machines cannot be used, so %s: %s", pick(s.Agents() > 0, "the Upkeep server goes on with the one it had", nobody), st.why), "file", s.machine.List)
 		return errors.New(st.why)
 	}
 	if was.why != "" {
@@ -241,9 +241,9 @@ func (s *Server) sayChanges(old, now *roster, was map[string][]Pair, seen string
 			others := setup.AsAnothers(a, s.out(*key))
 			s.mu.Unlock()
 			if i := find(was[a], *key); others != nil && (i < 0 || was[a][i].Out == 0) {
-				what += ". A quarantine of " + others.Of + " put that key out on " + s.sched.when(others.At) + ", so the server refuses it"
+				what += ". A quarantine of " + others.Of + " put that key out on " + s.sched.when(others.At) + ", so the Upkeep server refuses it"
 			} else if i >= 0 && was[a][i].Out != 0 {
-				what += ". A quarantine put that key out on " + s.sched.when(was[a][i].Out) + ", so the server refuses it"
+				what += ". A quarantine put that key out on " + s.sched.when(was[a][i].Out) + ", so the Upkeep server refuses it"
 			} else if i >= 0 {
 				what += ". It had that key before, until " + s.sched.when(was[a][i].Gone)
 			}
@@ -305,7 +305,7 @@ func (s *Server) firstList(held map[string]Held, had map[string][]Pair, knows bo
 	s.mu.Unlock()
 	r := s.list.Load()
 	if was := s.takePairs(r); !r.empty && len(was) > 0 {
-		s.sayChanges(r, r, was, ". The server saw that as it started")
+		s.sayChanges(r, r, was, ". The Upkeep server saw that as it started")
 	} else if n := len(r.expected()); n > 0 { // a database that knows of none: nobody can say when they came
 		what := fmt.Sprintf("the Upkeep server notes from now on which keys its agents have had, and begins with %s", count(n, "key"))
 		s.log.Info(what)
@@ -491,9 +491,9 @@ func (s *Server) logTurned(all ...turned) {
 			where = " from several addresses"
 		}
 		if t.agent == "" {
-			what := fmt.Sprintf("somebody at %s refused the server", t.from)
+			what := fmt.Sprintf("somebody at %s refused the Upkeep server", t.from)
 			if t.times > 1 {
-				what = fmt.Sprintf("the server was refused %s%s, the last from %s", count(t.times, "more time"), where, t.from)
+				what = fmt.Sprintf("the Upkeep server was refused %s%s, the last from %s", count(t.times, "more time"), where, t.from)
 			}
 			s.log.Warn(what, "from", t.from, "error", t.why, "times", t.times)
 			continue

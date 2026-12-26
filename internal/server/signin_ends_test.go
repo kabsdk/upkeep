@@ -369,7 +369,7 @@ func TestProviderNamesAddressWithoutTLS(t *testing.T) {
 		defer front.Close()
 		in, _, _ := signInAt(t, w, p, front.URL, front.Client())
 		in.look(t.Context())
-		w.expectLog("nobody can sign in to the page for now: its discovery document names " + key + " http://sso.example.com/" + key + ", which is not https")
+		w.expectLog("nobody can sign in to the web interface for now: its discovery document names " + key + " http://sso.example.com/" + key + ", which is not https")
 	}
 	away := httptest.NewTLSServer(http.RedirectHandler("http://sso.example.com/doc", http.StatusFound))
 	defer away.Close()

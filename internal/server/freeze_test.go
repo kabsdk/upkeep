@@ -189,7 +189,7 @@ func TestFreezeAfterAStart(t *testing.T) {
 		w.stop()
 		w.sleepTo("2000-01-02 00:30")
 		w = newSched(t, w.f, w.st)
-		if st := w.is("n", 0, "2000-01-04 23:00"); st.Missed == nil || st.Missed.Start != clockOn(t, "2000-01-01 23:00") || st.Missed.Why != "the server was down or busy then, or its clock was set forward" {
+		if st := w.is("n", 0, "2000-01-04 23:00"); st.Missed == nil || st.Missed.Start != clockOn(t, "2000-01-01 23:00") || st.Missed.Why != "the Upkeep server was down or busy then, or its clock was set forward" {
 			t.Errorf("%+v", st.Missed)
 		}
 	})
@@ -398,8 +398,8 @@ func TestCheckFreezes(t *testing.T) {
 		{[]Freeze{{"2026-12-23", "2027-01-03", " "}}, "freeze 1: it needs a reason, as everybody wonders why nothing starts"},
 		{[]Freeze{{"2026-12-23", "2027-01-03", "two\nlines"}}, "freeze 1: its reason: "},
 		{make([]Freeze, 30), "there may be more: put these right first"},
-		{make([]Freeze, 101), "101 freezes, and the server keeps at most 100"},
-		{nil, "the change says nothing of the freezes, and there is one from 2026-12-23 to 2027-01-03 (Christmas): load the page again, or update upkeepctl and get the schedules again. An empty list of freezes ends them"},
+		{make([]Freeze, 101), "101 freezes, and the Upkeep server keeps at most 100"},
+		{nil, "the change says nothing of the freezes, and there is one from 2026-12-23 to 2027-01-03 (Christmas): load the web interface again, or update upkeepctl and get the schedules again. An empty list of freezes ends them"},
 	} {
 		out, _, problems := checkFreezes(x.in, []Freeze{good}, now, time.UTC)
 		if got := strings.Join(problems, "\n"); (x.wrong == "") != (got == "") || !strings.Contains(got, x.wrong) || len(problems) > maxProblems+1 {
@@ -413,7 +413,7 @@ func TestCheckFreezes(t *testing.T) {
 		t.Errorf("without one it may be left out: %v, %v", out, problems)
 	}
 	out, over, _ := checkFreezes([]Freeze{{"2026-12-20", "2026-12-22", "x"}, good}, nil, now, time.UTC)
-	if !slices.Equal(out, []Freeze{good}) || !slices.Equal(over, []string{"the freeze from 2026-12-20 to 2026-12-22 is over, as it is 2026-12-23 by the server's clock, so it is left out"}) {
+	if !slices.Equal(out, []Freeze{good}) || !slices.Equal(over, []string{"the freeze from 2026-12-20 to 2026-12-22 is over, as it is 2026-12-23 by the Upkeep server's clock, so it is left out"}) {
 		t.Errorf("%+v, %q", out, over)
 	}
 }
@@ -533,8 +533,8 @@ func TestFreezesOnTheAPI(t *testing.T) {
 		rev = answerOf[SchedulesAnswer](pp, "/schedules").Revision
 	}
 	const three = `,"freezes":[{"from":"2027-01-10","to":"2027-01-14","reason":"past"},{"from":"2027-01-15","to":"2027-01-16","reason":"the move"},{"from":"2027-01-30","to":"2027-01-31","reason":"later"}]`
-	ask("POST", "/schedules/check", "{"+scs+three+"}", 200, `"froze 2027-01-15 to 2027-01-16: the move"`, `"the freeze from 2027-01-10 to 2027-01-14 is over, as it is 2027-01-15 by the server's clock, so it is left out"`)
-	put(three, 200, `"froze 2027-01-30 to 2027-01-31: later"`, `"the freeze from 2027-01-10 to 2027-01-14 is over, as it is 2027-01-15 by the server's clock, so it is left out"`)
+	ask("POST", "/schedules/check", "{"+scs+three+"}", 200, `"froze 2027-01-15 to 2027-01-16: the move"`, `"the freeze from 2027-01-10 to 2027-01-14 is over, as it is 2027-01-15 by the Upkeep server's clock, so it is left out"`)
+	put(three, 200, `"froze 2027-01-30 to 2027-01-31: later"`, `"the freeze from 2027-01-10 to 2027-01-14 is over, as it is 2027-01-15 by the Upkeep server's clock, so it is left out"`)
 	got := answerOf[SchedulesAnswer](pp, "/schedules")
 	if want := []Freeze{{"2027-01-15", "2027-01-16", "the move"}, {"2027-01-30", "2027-01-31", "later"}}; !reflect.DeepEqual(got.Freezes, want) {
 		t.Errorf("%+v", got.Freezes)
@@ -551,7 +551,7 @@ func TestFreezesOnTheAPI(t *testing.T) {
 	put(three, 200, `"what":[]`)
 	put(`,"freezes":{}`, 400, "the freezes are not a list")
 	put(`,"freezes":[{"from":"2027-01-15","to":"2027-01-16","reason":"x","days":1}]`, 400, `unknown field`)
-	put(`,"freezes":[`+strings.Repeat(`{},`, 100)+`{}]`, 400, "more than 100 freezes, which is the most that the server keeps")
+	put(`,"freezes":[`+strings.Repeat(`{},`, 100)+`{}]`, 400, "more than 100 freezes, which is the most that the Upkeep server keeps")
 
 	pp.srv.sched.mu.Lock()
 	pp.srv.sched.state("m").Blocked = &Block{Run: 1, Failed: []Failure{{Agent: "a.example.com", Why: "x"}}}

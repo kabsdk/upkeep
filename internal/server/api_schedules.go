@@ -136,7 +136,7 @@ func oneByOne[T any](data []byte, what string, most int) ([]T, error) {
 	all := []T{}
 	for d.More() {
 		if len(all) == most {
-			return nil, fmt.Errorf("more than %d %s, which is the most that the server keeps", most, what)
+			return nil, fmt.Errorf("more than %d %s, which is the most that the Upkeep server keeps", most, what)
 		}
 		var v T
 		if err := d.Decode(&v); err != nil {
@@ -412,7 +412,7 @@ func (s *Server) apiSchedRun(w http.ResponseWriter, r *http.Request, _ caller) {
 	case run == nil:
 		why := fmt.Sprintf("there is no schedule %s #%d", name, n)
 		if newest, _ := s.store.SchedRuns(name, 0, 1); len(newest) > 0 && n < newest[0].N {
-			why = fmt.Sprintf("schedule %s #%d is not kept any more: the server has the last %d of each schedule. Its agents' runs are still on their own pages", name, n, keptRuns)
+			why = fmt.Sprintf("schedule %s #%d is not kept any more: the Upkeep server has the last %d of each schedule. Its agents' runs are still on their own pages", name, n, keptRuns)
 		}
 		fail(w, http.StatusNotFound, why)
 	default:

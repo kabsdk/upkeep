@@ -207,7 +207,7 @@ func TestTurnsInAGroup(t *testing.T) {
 		first   string // the turns then
 		then    string // and once c has ended
 	}{
-		{"a quarantined member of whose config the server has nothing", map[string]*AgentConfig{agentA: says(agentA, agentB)},
+		{"a quarantined member of whose config the Upkeep server has nothing", map[string]*AgentConfig{agentA: says(agentA, agentB)},
 			[]string{agentC, "group:lb"}, agentB, "c running, a running, b waiting", "c succeeded, a running, b waiting"},
 		{"a quarantined member that last said no group", map[string]*AgentConfig{agentA: says(agentA, agentB), agentB: {Jobs: jobs}},
 			[]string{agentC, "group:lb"}, agentB, "c running, a running, b waiting", "c succeeded, a running, b waiting"},

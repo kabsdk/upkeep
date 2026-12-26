@@ -30,7 +30,7 @@ func (s *Server) writeMetrics(ctx context.Context) {
 	for {
 		why := ""
 		if err := durable.WriteReadable(s.metricsFile, s.metrics()); errors.Is(err, fs.ErrNotExist) {
-			why = err.Error() + "; " + filepath.Dir(s.metricsFile) + " is not there. The server's unit makes it " +
+			why = err.Error() + "; " + filepath.Dir(s.metricsFile) + " is not there. The Upkeep server's unit makes it " +
 				"(RuntimeDirectory=upkeep-server). An older unit in /etc/systemd/system is used instead of the package's: remove " +
 				"it, then systemctl daemon-reload, and restart upkeep-server"
 		} else if err != nil {
@@ -39,9 +39,9 @@ func (s *Server) writeMetrics(ctx context.Context) {
 		switch {
 		case why == failed:
 		case why != "":
-			s.log.Warn("the server cannot write its metrics: "+why, "file", s.metricsFile)
+			s.log.Warn("the Upkeep server cannot write its metrics: "+why, "file", s.metricsFile)
 		default:
-			s.log.Info("the server writes its metrics again", "file", s.metricsFile)
+			s.log.Info("the Upkeep server writes its metrics again", "file", s.metricsFile)
 		}
 		failed = why
 		select {

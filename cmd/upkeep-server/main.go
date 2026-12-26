@@ -46,7 +46,7 @@ import (
 )
 
 const usage = `Usage:
-  upkeep-server daemon                run the server; the service upkeep-server does this
+  upkeep-server daemon                run the Upkeep server; the service upkeep-server does this
   upkeep-server check-config [FILE]   check the server's config (default ` + server.DefaultPath + `; - for stdin)
   upkeep-server key                   print the server's line for the lists of the agents, and make its key if there is
                                       none
@@ -166,7 +166,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, usage)
 		return 0
 	case "register":
-		fmt.Fprintln(stderr, "upkeep-server: an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the server's, sudo upkeep-server key prints that command")
+		fmt.Fprintln(stderr, "upkeep-server: an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the Upkeep server's, sudo upkeep-server key prints that command")
 		return 2
 	default:
 		fmt.Fprintf(stderr, "upkeep-server: unknown command %q\n%s", args[0], usage)
@@ -204,7 +204,7 @@ func daemon(ctx context.Context, m setup.Machine, log *slog.Logger) error {
 	defer st.Close()
 	if st.Made {
 		log.Warn("the Upkeep server made a new, empty database: it knows of no schedule and no run, and of nobody who is paused or quarantined. "+
-			"If this server had one before, stop it, and put a copy back: sudo upkeep-server restore FILE", "file", filepath.Join(dataDir, server.DBFile))
+			"If this Upkeep server had one before, stop it, and put a copy back: sudo upkeep-server restore FILE", "file", filepath.Join(dataDir, server.DBFile))
 	}
 	s.UseStore(st)
 	s.UseMetricsFile(scrape.Server.Path)
@@ -247,7 +247,7 @@ func daemon(ctx context.Context, m setup.Machine, log *slog.Logger) error {
 // forRoot opens root's socket, and gives what closes it: while the lock is still this server's, or it could take away the next one's.
 // The agents and people do not wait for it: without it, the server goes on.
 func forRoot(ctx context.Context, stop context.CancelFunc, s *server.Server, log *slog.Logger) func() {
-	const without = "sudo upkeepctl cannot ask the server on this machine without an address"
+	const without = "sudo upkeepctl cannot ask the Upkeep server on this machine without an address"
 	l, err := server.ListenRoot(socket)
 	if err != nil {
 		log.Error(without, "error", err)
@@ -362,7 +362,7 @@ func closedPorts(c *server.Config) (problems, warnings []string) {
 func checkDataDir(dir string) error {
 	fi, err := os.Stat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%s does not exist: the server keeps its database there. Its unit makes it, with "+
+		return fmt.Errorf("%s does not exist: the Upkeep server keeps its database there. Its unit makes it, with "+
 			"StateDirectory=upkeep-server", dir)
 	}
 	if err != nil {
@@ -371,11 +371,11 @@ func checkDataDir(dir string) error {
 	st, _ := fi.Sys().(*syscall.Stat_t)
 	switch {
 	case !fi.IsDir():
-		return fmt.Errorf("%s is not a directory: the server keeps its database there", dir)
+		return fmt.Errorf("%s is not a directory: the Upkeep server keeps its database there", dir)
 	case st == nil || st.Uid != uint32(os.Getuid()):
-		return fmt.Errorf("%s does not belong to the user that the server runs as, who alone may use its database", dir)
+		return fmt.Errorf("%s does not belong to the user that the Upkeep server runs as, who alone may use its database", dir)
 	case fi.Mode().Perm()&0o077 != 0:
-		return fmt.Errorf("%s has mode %04o: only the server's own user may use its database, 0700", dir, fi.Mode().Perm())
+		return fmt.Errorf("%s has mode %04o: only the Upkeep server's own user may use its database, 0700", dir, fi.Mode().Perm())
 	}
 	return nil
 }
@@ -425,7 +425,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	if re := (*server.ReadError)(nil); errors.As(err, &re) {
 		switch {
 		case errors.Is(err, agentconfig.ErrNotExist) || errors.Is(err, fs.ErrNotExist):
-			fmt.Fprintf(stderr, "%s does not exist; the server cannot start without its config\n", path)
+			fmt.Fprintf(stderr, "%s does not exist; the Upkeep server cannot start without its config\n", path)
 		case errors.Is(err, fs.ErrPermission):
 			fmt.Fprintf(stderr, "%s cannot be read as user %d; run this as root\n", path, os.Geteuid())
 		default:
@@ -487,7 +487,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		}
 	}
 	if n := len(problems); n > 0 {
-		fmt.Fprintf(stderr, "%s: %s; the server cannot use it\n", path, count(n, "problem"))
+		fmt.Fprintf(stderr, "%s: %s; the Upkeep server cannot use it\n", path, count(n, "problem"))
 		for _, p := range problems {
 			fmt.Fprintf(stderr, "  %s\n", p)
 		}
@@ -500,16 +500,16 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	if p := c.People; p != nil {
 		fmt.Fprintf(stdout, "  people  on %s, %s\n", p.Listen, count(len(p.Tokens), "token"))
 		if p.SignIn != nil {
-			can := "it can only look, as there is no people.sign_in.second_factor"
+			can := "people can only look, as there is no people.sign_in.second_factor"
 			if p.SignIn.SecondFactor != nil {
 				can = "changes after a second factor"
 			}
-			fmt.Fprintf(stdout, "  page    sign-in with %s, at %s; %s\n", p.SignIn.Issuer, p.SignIn.URL, can)
+			fmt.Fprintf(stdout, "  sign-in with %s, at %s; %s\n", p.SignIn.Issuer, p.SignIn.URL, can)
 		} else {
-			fmt.Fprintf(stdout, "  page    nobody can sign in: no people.sign_in\n")
+			fmt.Fprintf(stdout, "  sign-in none: no people.sign_in, and so no web interface\n")
 		}
 	} else {
-		fmt.Fprintf(stdout, "  people  none: no page and no API, and upkeepctl only for root on the server's machine\n")
+		fmt.Fprintf(stdout, "  people  none: no web interface and no API, and upkeepctl only for root on the Upkeep server's machine\n")
 	}
 	if abs, _ := filepath.Abs(path); abs == server.DefaultPath {
 		scrape.Server.Report(context.Background(), stdout, stderr)
@@ -531,7 +531,7 @@ func count(n int, thing string) string {
 
 func printOther(w io.Writer, problems []string) {
 	if len(problems) > 0 {
-		fmt.Fprintln(w, "the server could not start again, or would let nobody in:")
+		fmt.Fprintln(w, "the Upkeep server could not start again, or would let nobody in:")
 	}
 	for _, p := range problems {
 		fmt.Fprintf(w, "  %s\n", p)
@@ -591,7 +591,7 @@ func (a account) cannotRead(paths ...string) []string {
 				if at != p {
 					of = p + ": "
 				}
-				problems = append(problems, fmt.Sprintf("%suser %s cannot %s %s, %s; the server runs as that user", of, server.User, need, at, why))
+				problems = append(problems, fmt.Sprintf("%suser %s cannot %s %s, %s; the Upkeep server runs as that user", of, server.User, need, at, why))
 				break
 			}
 		}

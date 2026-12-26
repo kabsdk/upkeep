@@ -191,8 +191,8 @@ says "^$host +online" "$out" "root's upkeepctl"
 out=$(on upkeepctl agent pause $host --reason "to try it" 2>&1) || fail "root cannot pause an agent: $out"
 out=$(on sh -c "echo \$(id -u nobody) >/proc/self/loginuid && exec upkeepctl agent resume $host --reason 'tried it'" 2>&1) || fail "root who logged in cannot resume an agent: $out"
 out=$(on journalctl -u upkeep-server -o cat --no-pager)
-says "^$host: root on the server paused the agent$" "$out" "the server's log"
-says "^$host: nobody as root on the server resumed the agent$" "$out" "the server's log"
+says "^$host: root on the server's machine paused the agent$" "$out" "the server's log"
+says "^$host: nobody as root on the server's machine resumed the agent$" "$out" "the server's log"
 if out=$(docker exec -u nobody "$name" upkeepctl agents 2>&1); then fail "somebody who is not root asks the server: $out"; fi
 says "Root needs neither for the one on this machine: sudo upkeepctl$" "$out" "upkeepctl for somebody who is not root"
 if on sh -c 'command -v curl' >/dev/null; then
@@ -228,7 +228,7 @@ for p in upkeep-agent upkeep-server; do
 done
 on chmod 0600 /etc/upkeep/machines
 if out=$(on upkeep-server check-config 2>&1); then fail "check-config passes with a list that the server cannot read: $out"; fi
-says "^  user upkeep-server cannot read /etc/upkeep/machines, which has mode 0600" "$out" "check-config of a list that the server cannot read"
+says "^  user upkeep-server cannot read /etc/upkeep/machines, which has mode 0600" "$out" "check-config of a list that the Upkeep server cannot read"
 on chmod 0644 /etc/upkeep/machines
 on chown root /etc/upkeep/server.key
 [ "$(on upkeep-server check-config 2>&1 | grep -c '^  .*/etc/upkeep/server\.key')" = 1 ] || fail "check-config of root's own server.key: $(on upkeep-server check-config 2>&1)"
@@ -261,7 +261,7 @@ for when in "is stopped" "has started without it" "tries to start without both";
 	"tries to start without both") # systemd says that it is activating, again and again
 		on mv /etc/upkeep/server.key /root/server.key
 		on systemctl start --no-block upkeep-server
-		until_ok "the server without its key does not say why it cannot start" 30 on sh -c 'journalctl -u upkeep-server -o cat --no-pager | grep -q "there is no /etc/upkeep/server.key, and agents may know this server by the key that it had"' ;;
+		until_ok "the server without its key does not say why it cannot start" 30 on sh -c 'journalctl -u upkeep-server -o cat --no-pager | grep -q "there is no /etc/upkeep/server.key, and agents may know this Upkeep server by the key that it had"' ;;
 	esac
 	if out=$(on upkeep-server check-config 2>&1); then fail "check-config passes without the list while the server $when: $out"; fi
 	says "^  /etc/upkeep/machines has no line that counts, and the last one that the Upkeep server could use had a key for $host\. " "$out" "check-config without the list while the server $when"
@@ -270,7 +270,7 @@ for when in "is stopped" "has started without it" "tries to start without both";
 	on test ! -e /etc/upkeep/machines || fail "upkeep-server add wrote a new list while the server $when"
 	on test ! -e /etc/upkeep/server.key || on mv /etc/upkeep/server.key /root/server.key
 	if out=$(on upkeep-server key 2>&1); then fail "another key is made while the server $when: $out"; fi
-	says "agents may know this server by the key that it had" "$out" "upkeep-server key without key and list while the server $when"
+	says "agents may know this Upkeep server by the key that it had" "$out" "upkeep-server key without key and list while the server $when"
 	on test ! -e /etc/upkeep/server.key || fail "upkeep-server key made another key while the server $when"
 	on mv /root/server.key /etc/upkeep/server.key
 	on mv /root/machines /etc/upkeep/machines
@@ -301,11 +301,11 @@ out=$(on upkeepctl agent quarantine "$host" --end --reason "another key" 2>&1) |
 on systemctl start upkeep-agent
 until_ok "the agent is not connected with its new key" 60 status_says '^Server:   connected since '
 on cp -p /root/old.machines /etc/upkeep/machines
-putback="the server refuses $host: the list of machines has an old key for it again, sha256//.*\. Its key is $(cut -c1-16 <<<"${line##* }" | sed 's/+/[+]/g')…(, which the list had until .*)?: put that line back, which sudo upkeep-agent key prints on that machine, and see what wrote the old one" # without it while the server has not looked yet
+putback="the Upkeep server refuses $host: the list of machines has an old key for it again, sha256//.*\. Its key is $(cut -c1-16 <<<"${line##* }" | sed 's/+/[+]/g')…(, which the list had until .*)?: put that line back, which sudo upkeep-agent key prints on that machine, and see what wrote the old one" # without it while the server has not looked yet
 out=$(on upkeep-server check-config 2>&1) || fail "check-config fails for an old line: $out"
 says "$putback" "$out" "check-config with an old line"
 out=$(on upkeep-server add agent another.test.example none 2>&1) || fail "another line is not added: $out"
-says "^warning: the server refuses 1 more of the list's agents, whose keys a quarantine put out\. " "$out" "upkeep-server add beside an old line"
+says "^warning: the Upkeep server refuses 1 more of the list's agents, whose keys a quarantine put out\. " "$out" "upkeep-server add beside an old line"
 on sed -i '/^agent another\.test\.example /d' /etc/upkeep/machines
 says "^$host .*the list of machines has an old key for it again that a quarantine put out" "$(on upkeepctl agents)" "upkeepctl agents with an old line"
 on systemctl stop upkeep-agent
@@ -404,7 +404,7 @@ kept=$(sed -n 's/^What was there before is \([^ ,]*\),.*/\1/p' <<<"$out")
 says "sudo rm $kept$" "$out" "a restore"
 says "^As in the database that was here, gone.test.example is still quarantined.$" "$out" "a restore"
 says "^Agents that are quarantined now: gone.test.example. Paused: none.$" "$out" "a restore"
-says "^Then start the server: sudo systemctl enable --now upkeep-server$" "$out" "a restore"
+says "^Then start the Upkeep server: sudo systemctl enable --now upkeep-server$" "$out" "a restore"
 [ -z "$(on find /var/lib/upkeep-server -name 'upkeep.db.*' ! -path "$kept")" ] || fail "a restore left something: $(on ls -la /var/lib/upkeep-server)"
 [ -z "$(on find /var/lib/upkeep-server ! -user upkeep-server)" ] || fail "root owns files in the server's directory: $(on ls -la /var/lib/upkeep-server)"
 # Root takes only a file that nobody else can swap, and whoever has the server's user gets nothing of root's.
@@ -527,7 +527,7 @@ ok "an upgrade opens the metrics' ports at an address that nobody had put in use
 on sh -ec 'cp -p /etc/upkeep/agent.yaml /root/good; cp -p /etc/upkeep/server.yaml /root/good-server; echo "colour: red" | tee -a /etc/upkeep/server.yaml >>/etc/upkeep/agent.yaml'
 out=$(on "${again[@]}" "$(file upkeep-agent 0.0.2)" "$(file upkeep-server 0.0.2)" 2>&1) || fail "a config that cannot be used fails the package: $out"
 says "upkeep-agent: the agent does not run" "$out" "with a config that cannot be used"
-says "upkeep-server: the server does not run" "$out" "with a server.yaml that cannot be used"
+says "upkeep-server: the Upkeep server does not run" "$out" "with a server.yaml that cannot be used"
 [ "$(grep -c colour <<<"$out")" -ge 2 ] || fail "it does not name the key in both configs: $out"
 on sh -ec 'cp -p /root/good /etc/upkeep/agent.yaml; cp -p /root/good-server /etc/upkeep/server.yaml
 	systemctl stop upkeep-agent upkeep-server; cp -p /var/lib/upkeep/agent.json /root/; echo "not JSON" >/var/lib/upkeep/agent.json
@@ -549,7 +549,7 @@ listen :443
 if out=$(on upkeep-server check-config 2>&1); then fail "check-config takes a port that the server may not open: $out"; fi
 says "people.listen: upkeep-server.service has no right to open :443" "$out" "check-config"
 out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "a port that it may not open fails the package: $out"
-says "upkeep-server: the server does not run" "$out" "with port 443 and no right to it"
+says "upkeep-server: the Upkeep server does not run" "$out" "with port 443 and no right to it"
 says "people.listen: upkeep-server.service has no right to open :443" "$out" "with port 443 and no right to it"
 on test ! -e $right || fail "the package gives a right that the server did not have"
 port=

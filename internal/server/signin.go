@@ -213,10 +213,10 @@ func (in *signIn) known() (*oidc.Provider, error) {
 // without holding up the start.
 func (in *signIn) look(ctx context.Context) {
 	if _, err := in.discover(ctx); err != nil {
-		in.log.Warn("nobody can sign in to the page for now: "+err.Error(), "issuer", in.cfg.Issuer)
+		in.log.Warn("nobody can sign in to the web interface for now: "+err.Error(), "issuer", in.cfg.Issuer)
 		return
 	}
-	in.log.Info("people can sign in to the page with the OIDC provider "+in.cfg.Issuer, "issuer", in.cfg.Issuer)
+	in.log.Info("people can sign in to the web interface with the OIDC provider "+in.cfg.Issuer, "issuer", in.cfg.Issuer)
 }
 
 // brief is at most 300 bytes of an error, on one line, for the log: a provider's answer may be long.
@@ -380,13 +380,13 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := r.Cookie(pendingCookie)
 	if err != nil {
-		refuse("it did not start in this browser at %s, or took longer than %d minutes; open the page there and sign in again",
+		refuse("it did not start in this browser at %s, or took longer than %d minutes; open the web interface there and sign in again",
 			in.cfg.URL, int(pendingFor.Minutes()))
 		return
 	}
 	o, ok := in.fromCookie(c.Value)
 	if !ok || o.state != q.Get("state") {
-		refuse("it is not the one that this browser started; open the page at %s and sign in again", in.cfg.URL)
+		refuse("it is not the one that this browser started; open the web interface at %s and sign in again", in.cfg.URL)
 		return
 	}
 	if o.second {
@@ -467,7 +467,7 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 			refuse("your session ended meanwhile; sign in again")
 			return
 		case was.sub != who.sub:
-			refuse("you signed in to the page as %s, and with a second factor as %s: sign out of the page, and sign in as one of them", was.name, who.name)
+			refuse("you signed in to the web interface as %s, and with a second factor as %s: sign out, and sign in as one of them", was.name, who.name)
 			return
 		case !who.strong:
 			refuse("the provider did not say that you used a second factor: %s. Whoever runs the provider "+
@@ -508,7 +508,7 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	if who.strong {
 		with = ", with a second factor"
 	}
-	in.log.Info(fmt.Sprintf("%s signed in to the page, as %s%s", who.name, who.role, with), "person", who.name, "sub", who.sub, "role", who.role,
+	in.log.Info(fmt.Sprintf("%s signed in to the web interface, as %s%s", who.name, who.role, with), "person", who.name, "sub", who.sub, "role", who.role,
 		"second_factor", who.strong, "from", r.RemoteAddr)
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", MaxAge: int(p.until.Sub(now).Seconds()), Secure: true,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode})
@@ -537,7 +537,7 @@ type lastRole struct {
 // saysEnded logs that a new session ended an older one, if it did.
 func (in *signIn) saysEnded(whose string) {
 	if whose != "" {
-		in.log.Info(fmt.Sprintf("ended a session of %s, the oldest: they have %d or the server has %d", whose, perPerson, maxSessions), "person", whose)
+		in.log.Info(fmt.Sprintf("ended a session of %s, the oldest: they have %d or the Upkeep server has %d", whose, perPerson, maxSessions), "person", whose)
 	}
 }
 
@@ -744,7 +744,7 @@ func (in *signIn) fromPage(r *http.Request) bool {
 // out ends the session, unless another site asks for it.
 func (in *signIn) out(w http.ResponseWriter, r *http.Request) {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
-		say(w, http.StatusForbidden, "Not signed out", "Another site asked for it. To sign out, use the page.")
+		say(w, http.StatusForbidden, "Not signed out", "Another site asked for it. To sign out, use the web interface.")
 		return
 	}
 	if c, err := r.Cookie(sessionCookie); err == nil {
@@ -757,7 +757,7 @@ func (in *signIn) out(w http.ResponseWriter, r *http.Request) {
 		}
 		in.mu.Unlock()
 		if ok {
-			in.log.Info(p.name+" signed out of the page", "person", p.name, "sub", p.sub, "from", r.RemoteAddr)
+			in.log.Info(p.name+" signed out of the web interface", "person", p.name, "sub", p.sub, "from", r.RemoteAddr)
 		}
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})

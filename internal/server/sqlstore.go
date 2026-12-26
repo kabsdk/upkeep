@@ -106,7 +106,7 @@ func none(path string) (bool, error) {
 	case err == nil && fi.Size() > 0:
 		return false, nil
 	case err == nil:
-		return false, fmt.Errorf("the database %s is empty, 0 bytes: what it had is lost, and the server does not start as a new one. %s. "+
+		return false, fmt.Errorf("the database %s is empty, 0 bytes: what it had is lost, and the Upkeep server does not start as a new one. %s. "+
 			"If this server has never run before, delete the file", path, back)
 	case !errors.Is(err, fs.ErrNotExist):
 		return false, err
@@ -125,7 +125,7 @@ func none(path string) (bool, error) {
 	if len(left) == 0 {
 		return true, nil
 	}
-	return false, fmt.Errorf("the database %s is not there, and what one leaves is: %s. So it was lost, and the server does not start as a new "+
+	return false, fmt.Errorf("the database %s is not there, and what one leaves is: %s. So it was lost, and the Upkeep server does not start as a new "+
 		"one. %s. One named %s.old-DATE-TIME is what a restore replaced then. For a new, empty database, move those files somewhere else",
 		path, strings.Join(left, ", "), back, DBFile)
 }
@@ -138,7 +138,7 @@ func (st *SQLStore) init() error {
 	if err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	} else if format != dbFormat && format != olderFormat { // before anything in it changes
-		return fmt.Errorf("its format is %s, and this server knows only %s: it is from another version of the Upkeep server", short(format), dbFormat)
+		return fmt.Errorf("its format is %s, and this Upkeep server knows only %s: it is from another version of the Upkeep server", short(format), dbFormat)
 	}
 	// Tables that a later version adds are made here too: an older server's database takes them.
 	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema + namesSchema + configsSchema + pairsSchema); err != nil {

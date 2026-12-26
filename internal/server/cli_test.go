@@ -76,7 +76,7 @@ func TestSignInWithUpkeepctl(t *testing.T) {
 			t.Errorf("a code for %s: %d", name, status)
 		}
 	}
-	pp.expectLog(`refused kabs a code for upkeepctl: the request is not from the page" person=kabs sub=u-1 origin=https://evil.example.net`)
+	pp.expectLog(`refused kabs a code for upkeepctl: the request is not from the web interface" person=kabs sub=u-1 origin=https://evil.example.net`)
 	if status, _ := pp.ask("POST", "/api/v1/sign-in/code", "", bearer("op-token-of-at-least-32-characters")); status != http.StatusForbidden {
 		t.Errorf("a code for an API token: %d", status)
 	}

@@ -17,7 +17,7 @@ groups:
           summary: "No agent is connected to the Upkeep server {{ $labels.server }}"
           description: >-
             Every agent of {{ $labels.server }} has been cut off from it for 10 minutes. No job that needs a group's
-            lease starts meanwhile, as members ask each other through the server. On the server: systemctl status
+            lease starts meanwhile, as members ask each other through the server. On its machine: systemctl status
             upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says what
             that one sees.
 
@@ -44,9 +44,9 @@ groups:
         annotations:
           summary: "The Upkeep server on {{ $labels.instance }} cannot use its list of machines"
           description: >-
-            /etc/upkeep/machines is missing, cannot be read, or has no line that counts. The server goes on with the list
-            that it had, so a line that was changed or taken out since does not count. If it has been restarted since, it
-            knows no agent and refuses them all. Its log, its page and upkeepctl agents say what is wrong.
+            /etc/upkeep/machines is missing, cannot be read, or has no line that counts. The Upkeep server goes on with
+            the list that it had, so a line that was changed or taken out since does not count. If it has been restarted since, it
+            knows no agent and refuses them all. Its log, the web interface and upkeepctl agents say what is wrong.
 
       - alert: UpkeepServerMetricsMissing
         # No job on the left: agents that Prometheus scrapes by another name have this alert too. And a server that it has
@@ -101,7 +101,7 @@ groups:
           description: >-
             Nothing of Upkeep's has answered it for 20 minutes. Prometheus's page of targets says why. If the connection is
             refused, the machine is up, and the port is not open there: systemctl status upkeep-metrics.socket, or
-            upkeep-server-metrics.socket on the server's machine. If it times out, the machine is off, a firewall does not
+            upkeep-server-metrics.socket on the Upkeep server's machine. If it times out, the machine is off, a firewall does not
             let Prometheus through, or what answers there cannot start: systemctl status upkeep-metrics.service, or
             upkeep-server-metrics.service. If it is another error, or none, another program answers on the port.
 
@@ -125,7 +125,7 @@ groups:
           summary: "{{ $labels.instance }} lost its connection to the Upkeep server {{ $value | printf \"%.0f\" }} times in an hour"
           description: >-
             The Upkeep server lets the newer connection of an agent's name count, so two machines with the same name and
-            key, such as a copy of this one, take turns. On the server, journalctl -u upkeep-server says where each
+            key, such as a copy of this one, take turns. On the server's machine, journalctl -u upkeep-server says where each
             connection comes from. If every agent of the server alerts, the server keeps restarting: systemctl status
             upkeep-server. Or the network between them is unsteady.
 
@@ -196,7 +196,7 @@ groups:
             someone resumes it anyway. upkeepctl schedules says in which run, and why. If that agent is blocked,
             repair the machine and run there: sudo upkeep-agent resume. Else repair what failed, then run
             the job: upkeepctl run {{ $labels.agent }} {{ $labels.upkeep_job }} --reason TEXT. Or, if the next
-            agent may go on anyway: upkeepctl schedule resume {{ $labels.schedule }} --anyway --reason TEXT. If the server
+            agent may go on anyway: upkeepctl schedule resume {{ $labels.schedule }} --anyway --reason TEXT. If the Upkeep server
             has stopped or cannot be reached, this is what it said last. If its machine is gone for good, take it out of
             Prometheus's targets: an hour later this ends.
 
@@ -272,6 +272,6 @@ groups:
         annotations:
           summary: "The certificate of the people port on {{ $labels.instance }} expires in {{ $value | humanizeDuration }}"
           description: >-
-            It is the one that browsers see, people.tls in the server's config. Renew it as it was set up: the server
+            It is the one that browsers see, people.tls in the Upkeep server's config. Renew it as it was set up: the server
             reads it again within a minute of a change, without a restart. If this stays, the server's log says why it
             did not take the new one.

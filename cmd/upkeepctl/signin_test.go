@@ -82,7 +82,7 @@ func TestSignIn(t *testing.T) {
 		}
 	}
 	page = "none"
-	if out := do(1, "", "sign-in"); !strings.Contains(out, "nobody can sign in to this server") || strings.Contains(out, "choose") {
+	if out := do(1, "", "sign-in"); !strings.Contains(out, "nobody can sign in to this Upkeep server") || strings.Contains(out, "choose") {
 		t.Errorf("a server without a sign-in: %s", out)
 	}
 	page = ""

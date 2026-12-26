@@ -412,7 +412,7 @@ func TestEndOfAQuarantine(t *testing.T) {
 	end(409, "the list of machines has another key for it than before the quarantine: "+short()+", since "+when()+". So it cannot be ended with the same key", `{"reason":"x","same_key":true}`)
 	os := w.path("machines")
 	w.write("machines", nil)
-	end(409, "the quarantine goes on, as the server has to look at the list of machines first: "+os+" has no line that counts", `{"reason":"x"}`)
+	end(409, "the quarantine goes on, as the Upkeep server has to look at the list of machines first: "+os+" has no line that counts", `{"reason":"x"}`)
 	if w.srv.heldOf("a.example.com").Quarantined == nil {
 		t.Fatal("it is not quarantined any more")
 	}
@@ -450,7 +450,7 @@ func TestEndOfAQuarantine(t *testing.T) {
 	if n := strings.Count(w.logs.String(), out); n != 1 {
 		t.Errorf("%d lines in the log say why", n)
 	}
-	if got := w.srv.putOutInList(); len(got) != 1 || got[0] != "the server refuses a.example.com: "+out {
+	if got := w.srv.putOutInList(); len(got) != 1 || got[0] != "the Upkeep server refuses a.example.com: "+out {
 		t.Errorf("the page: %q", got)
 	}
 	r := w.roots()
@@ -462,8 +462,8 @@ func TestEndOfAQuarantine(t *testing.T) {
 		t.Errorf("and check-config: %d %s", status, body)
 	}
 	feed := w.inFeed()
-	if want := "a.example.com: root on the server gave the agent another key in the list of machines, " + first + " in place of " + was.Hash().Short() +
-		". A quarantine put that key out on " + start + ", so the server refuses it"; feed[len(feed)-1] != want {
+	if want := "a.example.com: root on the server's machine gave the agent another key in the list of machines, " + first + " in place of " + was.Hash().Short() +
+		". A quarantine put that key out on " + start + ", so the Upkeep server refuses it"; feed[len(feed)-1] != want {
 		t.Errorf("the feed has\n%s\nwant\n%s", feed[len(feed)-1], want)
 	}
 	// Another quarantine, as for a false alarm, is not a way back for the old one: it is not the key that the machine had when this one began.
@@ -529,7 +529,7 @@ func TestKeyComesBack(t *testing.T) {
 	w.looks()
 	w.connect("a.example.com")
 	feed := w.inFeed()
-	if want := "a.example.com: root on the server gave the agent another key in the list of machines, " + was + " in place of " + between + ". It had that key before, until " + until; feed[len(feed)-1] != want {
+	if want := "a.example.com: root on the server's machine gave the agent another key in the list of machines, " + was + " in place of " + between + ". It had that key before, until " + until; feed[len(feed)-1] != want {
 		t.Errorf("the feed has %q, want %s", feed, want)
 	}
 }
@@ -550,7 +550,7 @@ func TestLookWhileItStarts(t *testing.T) {
 		if err := <-looked; err != nil {
 			t.Fatal(err)
 		}
-		if got := w.inFeed(); len(got) > 1 || len(got) == 1 && got[0] != "b.example.com: root on the server took the agent out of the list of machines" {
+		if got := w.inFeed(); len(got) > 1 || len(got) == 1 && got[0] != "b.example.com: root on the server's machine took the agent out of the list of machines" {
 			t.Fatalf("the feed has %q", got)
 		}
 	}
@@ -664,7 +664,7 @@ func TestQuarantineLooksAtTheList(t *testing.T) {
 			w.srv.saveKeys()
 		}
 		if late {
-			w.expectLog("a.example.com is quarantined, and the server cannot look at the list of machines now. The key that the next one has for it counts as the one from before: ")
+			w.expectLog("a.example.com is quarantined, and the Upkeep server cannot look at the list of machines now. The key that the next one has for it counts as the one from before: ")
 			w.write("machines", list)
 			w.looks()
 		}
@@ -825,12 +825,12 @@ func TestListChangedWhileOff(t *testing.T) {
 	w.lists("a.example.com", "b.example.com", "d.example.com")
 	w.wait(3600e9)
 	w.again()
-	const seen = ". The server saw that as it started"
+	const seen = ". The Upkeep server saw that as it started"
 	want := []string{
 		"a.example.com: kabs quarantined the agent",
-		"b.example.com: root on the server gave the agent another key in the list of machines, " + w.key("b.example.com").Hash().Short() + " in place of " + was + seen,
-		"c.example.com: root on the server took the agent out of the list of machines" + seen,
-		"d.example.com: root on the server gave the agent the key " + w.key("d.example.com").Hash().Short() + " in the list of machines" + seen, // it may have been there without one
+		"b.example.com: root on the server's machine gave the agent another key in the list of machines, " + w.key("b.example.com").Hash().Short() + " in place of " + was + seen,
+		"c.example.com: root on the server's machine took the agent out of the list of machines" + seen,
+		"d.example.com: root on the server's machine gave the agent the key " + w.key("d.example.com").Hash().Short() + " in the list of machines" + seen, // it may have been there without one
 	}
 	if got := w.inFeed(); !slices.Equal(got, want) {
 		t.Errorf("the feed has\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -854,7 +854,7 @@ func TestListChangedWhileOff(t *testing.T) {
 	if err := w.srv.lookAtList(); err != nil {
 		t.Fatal(err)
 	}
-	if got := w.inFeed(); len(got) != len(want)+1 || got[len(want)] != "d.example.com: root on the server took the agent out of the list of machines" {
+	if got := w.inFeed(); len(got) != len(want)+1 || got[len(want)] != "d.example.com: root on the server's machine took the agent out of the list of machines" {
 		t.Errorf("once it is there again: %q", got[len(want):])
 	}
 }
@@ -885,18 +885,18 @@ func TestKeysOnAFullDisk(t *testing.T) {
 	w.looks()
 	expectEnd(t, a, nil, codes.Unauthenticated, "it is not in the list of machines")
 	w.srv.saveKeys()
-	const cant = "cannot be written down: database or disk is full. The list counts all the same, and the server tries again every 30 seconds"
+	const cant = "cannot be written down: database or disk is full. The list counts all the same, and the Upkeep server tries again every 30 seconds"
 	if n := strings.Count(w.logs.String(), cant); n != 1 {
 		t.Errorf("the log says it %d times", n)
 	}
 	if kept, _ := disk.Pairs(); kept["a.example.com"][0].Gone != 0 || len(w.inFeed()) != 0 {
 		t.Error("it is written down")
 	}
-	w.expectLog("a.example.com: root on the server took the agent out of the list of machines")
+	w.expectLog("a.example.com: root on the server's machine took the agent out of the list of machines")
 	disk.full = false
 	w.srv.saveKeys()
 	w.srv.saveKeys()
-	if got := w.inFeed(); len(got) != 1 || got[0] != "a.example.com: root on the server took the agent out of the list of machines" {
+	if got := w.inFeed(); len(got) != 1 || got[0] != "a.example.com: root on the server's machine took the agent out of the list of machines" {
 		t.Errorf("the feed has %q", got)
 	}
 	w.expectLog("which keys the agents have in the list of machines is written down now")
@@ -909,7 +909,7 @@ func TestKeysOnAFullDisk(t *testing.T) {
 	w.looks()
 	disk.full = false
 	w.again()
-	if got := w.inFeed(); len(got) != 2 || !strings.HasPrefix(got[1], "c.example.com: root on the server gave the agent the key ") || !strings.HasSuffix(got[1], " in the list of machines. The server saw that as it started") {
+	if got := w.inFeed(); len(got) != 2 || !strings.HasPrefix(got[1], "c.example.com: root on the server's machine gave the agent the key ") || !strings.HasSuffix(got[1], " in the list of machines. The Upkeep server saw that as it started") {
 		t.Errorf("after a restart the feed has %q", got)
 	}
 	// It does not keep more of that than it can.
@@ -1000,7 +1000,7 @@ func TestFormats(t *testing.T) {
 	do(`INSERT INTO agent_keys VALUES ('a.example.com', '` + keys.Hash{1}.String() + `', 1, 0, 0)`)
 	do(`DROP TABLE agent_keys`)
 	do(`UPDATE meta SET value = '3'`)
-	if _, err := OpenStore(path); err == nil || !strings.Contains(err.Error(), "its format is 3, and this server knows only 2") {
+	if _, err := OpenStore(path); err == nil || !strings.Contains(err.Error(), "its format is 3, and this Upkeep server knows only 2") {
 		t.Errorf("a later one: %v", err)
 	}
 	var n int
@@ -1283,7 +1283,7 @@ func TestKeyUnderAnotherName(t *testing.T) {
 	if code, body := w.quarantines(a); code != 200 {
 		t.Fatal(code, body)
 	}
-	if why := ended(t, stream, nil); why.Message() != "a quarantine put its key out" || !strings.Contains(w.logs.String(), c+": the quarantine of "+a+" put its key out, so the server refuses it") {
+	if why := ended(t, stream, nil); why.Message() != "a quarantine put its key out" || !strings.Contains(w.logs.String(), c+": the quarantine of "+a+" put its key out, so the Upkeep server refuses it") {
 		t.Errorf("c's stream: %v; the log: %s", why, w.logs.String())
 	}
 	const refused = "a quarantine on the Upkeep server put this machine's key out"
@@ -1297,7 +1297,7 @@ func TestKeyUnderAnotherName(t *testing.T) {
 		t.Errorf("a's key: %+v", k)
 	}
 	says := "the list of machines has a key for it, " + old.Hash().Short() + ", that a quarantine of " + a + " put out on "
-	if got := w.srv.putOutInList(); len(got) != 1 || !strings.HasPrefix(got[0], "the server refuses "+c+": "+says) {
+	if got := w.srv.putOutInList(); len(got) != 1 || !strings.HasPrefix(got[0], "the Upkeep server refuses "+c+": "+says) {
 		t.Errorf("of the list it says %q", got)
 	}
 	// Nobody can say of it that nobody else has it, but of a's.
@@ -1338,8 +1338,8 @@ func TestKeyUnderAnotherName(t *testing.T) {
 	if got := try("d.example.com"); !strings.Contains(got, refused) {
 		t.Errorf("under a new name it hears %q", got)
 	}
-	if got := strings.Join(w.inFeed()[from:], "\n"); !strings.Contains(got, "d.example.com: root on the server put the agent in the list of machines, with the key "+old.Hash().Short()+". A quarantine of ") ||
-		!strings.Contains(got, ", so the server refuses it") {
+	if got := strings.Join(w.inFeed()[from:], "\n"); !strings.Contains(got, "d.example.com: root on the server's machine put the agent in the list of machines, with the key "+old.Hash().Short()+". A quarantine of ") ||
+		!strings.Contains(got, ", so the Upkeep server refuses it") {
 		t.Errorf("Activity says %s", got)
 	}
 	w.start() // another server, on the same store
@@ -1380,7 +1380,7 @@ func TestQuarantineOfAKeyOfTwo(t *testing.T) {
 			}
 			ended(t, stream, nil)
 			if es := must(w.store.Entries(t.Context(), EntryQuery{Agent: a, Kinds: []string{actConnection}, Limit: 50})); !slices.ContainsFunc(es, func(e Entry) bool {
-				return e.Text == "the quarantine of b.example.com put its key out, so the server refuses it"
+				return e.Text == "the quarantine of b.example.com put its key out, so the Upkeep server refuses it"
 			}) {
 				t.Errorf("Activity has of a %+v", es)
 			}
@@ -1512,7 +1512,7 @@ func TestQuarantineBeforeTheNextLook(t *testing.T) {
 					t.Errorf("%d %s", code, body)
 				}
 			case "on a full disk":
-				if code != http.StatusInsufficientStorage || !strings.Contains(body, "quarantine it again. b.example.com had the same key, so the server refuses that there too") {
+				if code != http.StatusInsufficientStorage || !strings.Contains(body, "quarantine it again. b.example.com had the same key, so the Upkeep server refuses that there too") {
 					t.Errorf("%d %s", code, body)
 				}
 			default:

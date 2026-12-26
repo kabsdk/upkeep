@@ -28,14 +28,14 @@ Read the spec, and the decisions it points to, before changing anything.
 - **Files for deployment and registering agents.** Each machine's config and its list of machines, which says whose keys count,
   are files. There is no button, API call or join token that adds an agent.
 - **Upkeep does not know Ansible.** Ansible is how the owner writes those files today; Puppet or an editor would do as
-  well. No text in the UI, the API, the CLI or the agent's messages names such a tool, and nothing in Upkeep relies on
+  well. No text in the web interface, the API, the CLI or the agent's messages names such a tool, and nothing in Upkeep relies on
   one to be safe: the checks are in the programs (`check-config`, `add`, the agent's start). A
   change to Upkeep has no Ansible part. The role that rolls Upkeep out to the lab belongs in the owner's infrastructure repository and follows
   its rules; what using it shows is a reason to improve Upkeep. Upkeep comes as `.rpm` and `.deb`
   packages, made from `dist/` (decision 48).
-- **Schedules in the UI, `upkeepctl` or the API,** whichever suits. They are one document with a revision. Jobs stay
+- **Schedules in the web interface, `upkeepctl` or the API,** whichever suits. They are one document with a revision. Jobs stay
   in the agent's config.
-- **The UI first for day-to-day work.** Status, run now, abort, pause, quarantine, output and schedules. The UI and
+- **The web interface first for day-to-day work.** Status, run now, abort, pause, quarantine, output and schedules. It and
   `upkeepctl` are thin clients of the API: logic and checks live behind the API, never in a client.
 
 ## How to work
@@ -74,26 +74,26 @@ Read the spec, and the decisions it points to, before changing anything.
   timer can.
 - **Facts never change what the agent does.** Only exit codes do.
 - **Every action is audited**, on the server with who asked and why, and on the agent in the systemd journal.
-- **No secrets** in logs, argv, metrics, the UI, API or CLI output. Keys never leave the machine they were made on, except for
+- **No secrets** in logs, argv, metrics, the web interface, API or CLI output. Keys never leave the machine they were made on, except for
   the copy of the Upkeep server's that its owner keeps.
 - **Each way in takes one kind of credential** (decision 19): agents their machine's key on the agent port; people
   OIDC or an API token on the people port; root its user ID on the local socket, and `upkeep-connect` its own on the
   other. The metrics' ports take none: there is nothing to do there but read them (decision 62).
 
-## The page and its demo
+## The web interface and its demo
 
-- **There is one page** (decision 64). The demo in `website/demo/` is the server's own `index.html`, `page.js`, `page.css` and font, on a
+- **There is one web interface** (decision 64), one HTML page whose script draws every view. The demo in `website/demo/` is the server's own `index.html`, `page.js`, `page.css` and font, on a
   made-up API in `demo.js`. `make demo` copies them, and adds the line that loads `demo.js`, and the server's content
-  security policy with nothing allowed out. The page itself has no code for the demo. Never write a second version of anything that the page draws.
+  security policy with nothing allowed out. The web interface itself has no code for the demo. Never write a second version of anything that it draws.
 - **Change `internal/server/page/`, run `make demo`, and commit both together.** Never edit the copies in `website/demo/`:
   `make check` fails when one is not what `make demo` makes.
 - **`demo.js` answers the API, and has the demo's own controls. It draws nothing else.** What the demo should show, the
-  page has to show first.
+  web interface has to show first.
 - **The demo answers as the server does:** the same fields, the same limits, the same order. When the API changes,
   `test/page/api.json` and `demo.js` change in the same commit. A demo that can do more than the product hides what the
   product lacks.
 - **The demo is in UTC,** so that a link into it shows the same run to everybody.
-- **A new link of the page gets a row in `LINKS`** in `test/page/ui_test.js`. A kind of page that no link leads to goes into `KINDS`.
+- **A new link in the web interface gets a row in `LINKS`** in `test/page/ui_test.js`. A kind of page that no link leads to goes into `KINDS`.
 - **A difference between the two that a change makes is a must-fix in its review.** One that was there before holds up neither a
   merge nor a release, but it gets an issue on GitHub.
 
@@ -104,8 +104,8 @@ Read the spec, and the decisions it points to, before changing anything.
   name leads to its run, decision 57.) What has a reason behind it, such as a skipped turn, can be clicked.
 - **No link inside a link.** A search result is a link, so what it shows has none.
 - **A run is named with its machine:** "patch #9 on backup01.infra.example.com". Every machine has a patch #9.
-- **One word for one thing,** the one in the guide's list of terms (`#words`) and results (`#results`), in the page, the API,
-  `upkeepctl` and the documents.
+- **One word for one thing,** the one in the guide's list of terms (`#words`) and results (`#results`), in the web interface, the API,
+  `upkeepctl` and the documents. The words for the server are under *Every text*.
 - **A label names the thing.** No "it" or "its" where the thing is not named in the same sentence or heading.
 - **A list that stops says so:** how far back it goes, and how to go on. A filter that only looks at what is loaded says that too.
 - **Bars under each other have one scale,** or the page says that they do not.
@@ -127,7 +127,13 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## Every text
 
-- **No contractions:** `do not`, `cannot` and `it is`, in the guide, on the page, in what the programs say, in the documents and in comments. What another
+- **What the server is called** (decision 86). `TestWordsForTheServer` finds the words that are not among these.
+  - **Upkeep server:** the program `upkeep-server`. In the guide and the README each section has the full name first, and then "the server". So has each text that is read by
+    itself: a line of a log, an answer of a program or of the API, an alert. The web interface says "the server".
+  - **The server's machine:** the computer that it runs on. A **machine** is any computer that Upkeep maintains, and an **agent** is the program there.
+  - **Web interface:** everything that the server shows in a browser. A **page** is one view in it, and has its name: the Schedules page, the run's page.
+  - **Web server** and **website:** only nginx in the guide's example, and what it serves.
+- **No contractions:** `do not`, `cannot` and `it is`, in the guide, in the web interface, in what the programs say, in the documents and in comments. What another
   program printed or a person said is quoted as it was. `TestNoContractions` looks at every file in git, and has the list of those quotations.
 
 ## Before you propose something
@@ -135,12 +141,12 @@ Read the spec, and the decisions it points to, before changing anything.
 - Look for it in `docs/decisions.md` first, also under *Rejected*. Facts as columns on the agents' list are (decision 50).
 - The test for a new feature is in decision 25: does it make it safer to take a machine out of service and put it back?
 - A change that goes against a decision changes that decision in the same pull request, and only if the owner said so.
-- `make check` does not run the page's own tests. `make page-test` and `make ui-test` do.
+- `make check` does not run the web interface's own tests. `make page-test` and `make ui-test` do.
 
 ## Repository
 
 - The product is at the repository root: `cmd/`, `internal/`, the documentation
-  site in `website/`, with the UI demo in `website/demo/`, the design in `docs/`, the files that go with the
+  site in `website/`, with the demo in `website/demo/`, the design in `docs/`, the files that go with the
   programs, and the packages, in `dist/`.
 - Go 1.27, static binaries (`CGO_ENABLED=0`). Anything linked into a program must be under MIT, BSD, ISC, Apache-2.0
   or MPL-2.0. The GPL family, the SSPL and the BUSL are not allowed.

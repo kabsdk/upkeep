@@ -130,7 +130,7 @@ func (s *Server) heldOf(agent string) Held {
 }
 
 // pausedAgain is what the feed says when a pause holds again whose end it had already.
-const pausedAgain = "the server's clock went back, and it is paused again"
+const pausedAgain = "the Upkeep server's clock went back, and it is paused again"
 
 // endPauses says of the agents' pauses that have come to their end that they have, once, or that they hold again, and when the next one ends.
 func (s *Server) endPauses(now time.Time) (next time.Time) {
@@ -159,7 +159,7 @@ func (s *Server) endPauses(now time.Time) (next time.Time) {
 			continue // it counts all the same, and the next look says so
 		}
 		if !p.over(now) {
-			s.log.Warn(fmt.Sprintf("%s is paused again%s, as %s had it: the server's clock went back to before that", a, s.sched.untilT(p.Until), p.By), "agent", a)
+			s.log.Warn(fmt.Sprintf("%s is paused again%s, as %s had it: the Upkeep server's clock went back to before that", a, s.sched.untilT(p.Until), p.By), "agent", a)
 			s.note(Entry{Kind: actAlert, Text: pausedAgain + s.sched.untilT(p.Until) + ", as " + p.By + " had it", Agent: a})
 			continue
 		}
@@ -183,10 +183,10 @@ func (h Held) word() (string, *Action) {
 // away is why an agent without a stream has none, for a person who asks something of it.
 func (s *Server) away(agent string) string {
 	if q := s.heldOf(agent).Quarantined; q != nil {
-		return fmt.Sprintf("%s is quarantined, by %s on %s: %s. The server refuses it until an admin ends that", agent, q.By, s.sched.when(q.At), q.Reason)
+		return fmt.Sprintf("%s is quarantined, by %s on %s: %s. The Upkeep server refuses it until an admin ends that", agent, q.By, s.sched.when(q.At), q.Reason)
 	}
 	if m, ok := s.list.Load().agents[agent]; ok && m.Key == nil {
-		return agent + " has no key (none) in the server's list of machines, so it cannot connect"
+		return agent + " has no key (none) in the Upkeep server's list of machines, so it cannot connect"
 	}
 	return agent + " is not connected to the Upkeep server"
 }
@@ -232,7 +232,7 @@ func (s *Server) saveHeld() {
 		s.mu.Lock()
 		delete(s.unsaved, a)
 		s.mu.Unlock()
-		s.log.Info(fmt.Sprintf("%s's quarantine is written down now: a restart of the server keeps it", a), "agent", a)
+		s.log.Info(fmt.Sprintf("%s's quarantine is written down now: a restart of the Upkeep server keeps it", a), "agent", a)
 		s.noteQuarantine(a, h.Quarantined)
 	}
 }
@@ -314,7 +314,7 @@ func (s *Server) holdAndKeep(agent string, change func(h *Held) ([]keys.Hash, er
 		s.noteQuarantine(agent, was)
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %s is quarantined now, and the server refuses it, but that cannot be written down: %w. Make "+
+		return fmt.Errorf("%w: %s is quarantined now, and the Upkeep server refuses it, but that cannot be written down: %w. Make "+
 			"room: the server then writes it down by itself, and its log says so. A restart before that forgets it. So until then take its line out of the list of machines too, and after a restart quarantine it again", errUnsaved, agent, err)
 	}
 	return nil
@@ -349,7 +349,7 @@ func (s *Server) lookAfterQuarantine(agent string) {
 	s.listing.Lock()
 	defer s.listing.Unlock()
 	if err := s.look(); err != nil { // as when it is being written
-		s.log.Warn(fmt.Sprintf("%s is quarantined, and the server cannot look at the list of machines now. The key that the next one has for it counts as the one from before: %v", agent, err), "agent", agent)
+		s.log.Warn(fmt.Sprintf("%s is quarantined, and the Upkeep server cannot look at the list of machines now. The key that the next one has for it counts as the one from before: %v", agent, err), "agent", agent)
 		return
 	}
 	s.knowNow()
@@ -418,7 +418,7 @@ func (s *Server) apiHold(quarantine, begin bool) handler {
 			s.lookAfterQuarantine(a)
 			said := strings.TrimPrefix(err.Error(), errUnsaved.Error()+": ")
 			if also := s.cutOff(a, now.UnixMilli()); len(also) > 0 {
-				said += ". " + someOf(also) + " had the same key, so the server refuses that there too"
+				said += ". " + someOf(also) + " had the same key, so the Upkeep server refuses that there too"
 			}
 			fail(w, http.StatusInsufficientStorage, said)
 			return
@@ -487,7 +487,7 @@ func (s *Server) apiEndQuarantine(w http.ResponseWriter, r *http.Request, who ca
 	defer s.listing.Unlock()
 	if s.heldOf(a).Quarantined != nil {
 		if err := s.look(); err != nil {
-			fail(w, http.StatusConflict, "the quarantine goes on, as the server has to look at the list of machines first: "+err.Error())
+			fail(w, http.StatusConflict, "the quarantine goes on, as the Upkeep server has to look at the list of machines first: "+err.Error())
 			return
 		}
 		s.knowNow()

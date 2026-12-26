@@ -170,7 +170,7 @@ func TestLastChange(t *testing.T) {
 		{"failed once it had patched", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": saying(10, "succeeded", true),
 			"patch-2": saying(20, "failed", true), "patch-3": saying(30, "nothing to do", false)}, "patch-3", "patch-2", "patch-3"},
 		{"no job needs the lease", &AgentConfig{Jobs: jobs[2:]}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
-		{"the server does not know its jobs", nil, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
+		{"the Upkeep server does not know its jobs", nil, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			pp := newPeople(t, "a.example.com")
@@ -307,7 +307,7 @@ func TestLastReboot(t *testing.T) {
 		want      string
 	}{
 		{"nothing, since the server started", "patch", nil, ""},
-		{"what the server cannot use", "patch", &agentStatus{at: end + 9, refused: "x"}, ""},
+		{"what the Upkeep server cannot use", "patch", &agentStatus{at: end + 9, refused: "x"}, ""},
 		{"what was so before the run ended", "patch", &agentStatus{at: end - 1}, ""},
 		{"no reboot", "patch", &agentStatus{at: end + 9}, "done"},
 		{"one that another job's run asked for before", "patch", &agentStatus{at: end + 9, reboot: waits(end - 9)}, "waits"},

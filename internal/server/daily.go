@@ -59,7 +59,7 @@ func (s *Server) mayBegin(agent string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if d := s.dayOf(agent); d.runs >= dayRuns {
-		return fmt.Errorf("the agent began %d runs since %s, so the server takes no new one until %s", d.runs,
+		return fmt.Errorf("the agent began %d runs since %s, so the Upkeep server takes no new one until %s", d.runs,
 			s.sched.when(d.since.UnixMilli()), s.sched.when(d.since.Add(aDay).UnixMilli()))
 	}
 	return nil
@@ -120,7 +120,7 @@ func (s *Server) keep(agent string, r *upkeepv1.RunMsgs) (uint64, error) {
 	say := d.full && !was
 	s.mu.Unlock()
 	if say {
-		what := fmt.Sprintf("it has sent more than %d MiB of output since %s: until %s the server keeps only how its runs end. See which job writes that much: "+
+		what := fmt.Sprintf("it has sent more than %d MiB of output since %s: until %s the Upkeep server keeps only how its runs end. See which job writes that much: "+
 			"a script of it may be in a loop", dayBytes>>20, since, until)
 		s.log.Warn(agent+": "+what, "agent", agent, "run", r.GetRun())
 		s.noteConnection(Entry{Agent: agent, Text: what})

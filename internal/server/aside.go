@@ -423,7 +423,7 @@ const asidesAnHour = 20
 
 // errAsides is for a run that would have to put another aside when that may not be. A run whose name is free is taken all the same: a
 // machine that was rebuilt, and has a job every minute, has others too.
-var errAsides = errors.New("the server has another run of that name, and has put aside as many of this agent's as it does within an hour")
+var errAsides = errors.New("the Upkeep server has another run of that name, and has put aside as many of this agent's as it does within an hour")
 
 // born notes when an agent's run began, by its first message or, not sure, by an answer that names it.
 func (s *Server) born(agent, run string, at int64, sure bool) error {
@@ -440,7 +440,7 @@ func (s *Server) putAside(agent, run string, do func(may bool) (old string, err 
 	s.mu.Unlock()
 	old, err := do(n.n < asidesAnHour)
 	if errors.Is(err, errAsides) {
-		return fmt.Errorf("the agent began %d runs within an hour under names that older ones have, so the server takes no other one of that kind for a while", n.n)
+		return fmt.Errorf("the agent began %d runs within an hour under names that older ones have, so the Upkeep server takes no other one of that kind for a while", n.n)
 	}
 	if old == "" {
 		return err

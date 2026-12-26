@@ -169,7 +169,7 @@ func (s *Server) keepVersion(agent string, c *upkeepv1.AgentConfig) {
 	hash, file := configHash(c.GetFileSha256()), shown(c.GetFile(), link.MaxConfigFile)
 	if sum := sha256.Sum256([]byte(c.GetFile())); hash != "" && file != "" && configHash(sum[:]) != hash {
 		if s.agentSays(agent, aboutStream) {
-			s.log.Warn(fmt.Sprintf("%s says that its config file has the hash %s, and sent one that has another: the server does not keep it for the runs that begin with it",
+			s.log.Warn(fmt.Sprintf("%s says that its config file has the hash %s, and sent one that has another: the Upkeep server does not keep it for the runs that begin with it",
 				agent, hash), "agent", agent)
 		}
 		hash = ""
@@ -191,7 +191,7 @@ func (s *Server) keepVersion(agent string, c *upkeepv1.AgentConfig) {
 		dropped, err = s.store.SaveVersion(agent, hash, file, s.now().UnixMilli())
 	}
 	if say {
-		s.oddConfigs(agent, fmt.Sprintf("it came with more than %d new versions of its config since %s: until %s the server keeps no other one, and of the runs that begin "+
+		s.oddConfigs(agent, fmt.Sprintf("it came with more than %d new versions of its config since %s: until %s the Upkeep server keeps no other one, and of the runs that begin "+
 			"with one only its hash", dayConfigs, s.sched.when(since.UnixMilli()), s.sched.when(until.UnixMilli())))
 	}
 	s.mu.Lock()
@@ -199,7 +199,7 @@ func (s *Server) keepVersion(agent string, c *upkeepv1.AgentConfig) {
 	d.dropped = d.dropped || dropped
 	s.mu.Unlock()
 	if say {
-		s.oddConfigs(agent, fmt.Sprintf("the server keeps %d versions of its config, and dropped the oldest that a run began with", keptConfigs))
+		s.oddConfigs(agent, fmt.Sprintf("the Upkeep server keeps %d versions of its config, and dropped the oldest that a run began with", keptConfigs))
 	}
 	if err != nil && s.agentSays(agent, aboutStream) {
 		s.log.Warn(fmt.Sprintf("cannot keep %s's config on the disk for the runs that begin with it; it tries again when the agent connects", agent),
@@ -233,8 +233,8 @@ type PassedConfig struct {
 }
 
 const (
-	whyUnsaid = "nobody noted which config it was, as when the agent or the server is of an older version: update both, and the runs that begin after that have it"
-	whyGone   = "the server does not have this version of the file: it never got it, or did not keep it"
+	whyUnsaid = "nobody noted which config it was, as when the agent or the Upkeep server is of an older version: update both, and the runs that begin after that have it"
+	whyGone   = "the Upkeep server does not have this version of the file: it never got it, or did not keep it"
 	whyUnsent = "the file is longer than %d KiB, so the agent did not send it"
 )
 

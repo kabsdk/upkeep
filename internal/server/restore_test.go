@@ -918,15 +918,15 @@ func TestRestoreKeepsKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := strings.Join(did.Said, "\n")
-	for _, says := range []string{"By the copy, a key of b.example.com is out, and the database that was here did not say so. The server refuses it now: a quarantine put its key, " + k(1).Short() + ", out on ",
-		"By the copy, a key of k.example.com is out, and the database that was here did not say so. The server refuses it now: the list of machines has an old key for it again, " + k(11).Short() + ", which a quarantine put out on ",
+	for _, says := range []string{"By the copy, a key of b.example.com is out, and the database that was here did not say so. The Upkeep server refuses it now: a quarantine put its key, " + k(1).Short() + ", out on ",
+		"By the copy, a key of k.example.com is out, and the database that was here did not say so. The Upkeep server refuses it now: the list of machines has an old key for it again, " + k(11).Short() + ", which a quarantine put out on ",
 		". Its key is " + k(12).Short() + ", which the list had until ",
 		"In the database that was here, a key that g.example.com has had cannot be read: the key's hash has ", "If a quarantine had put it out, that is not known any more: see that no old line is in /etc/upkeep/machines."} {
 		if !strings.Contains(said, says) {
 			t.Errorf("it does not say %q:\n%s", says, said)
 		}
 	}
-	if n := strings.Count(said, "The server refuses it now"); n != 2 {
+	if n := strings.Count(said, "The Upkeep server refuses it now"); n != 2 {
 		t.Errorf("it says %d times that the server refuses a key, and only b's and k's are in the list and not in a quarantine:\n%s", n, said)
 	}
 	st = must(OpenStore(path))

@@ -442,8 +442,8 @@ func TestPeopleCertificate(t *testing.T) {
 	// there has to be one.
 	issue(10)
 	for _, c := range []struct{ listen, url, want string }{
-		{":9443", "https://upkeep.example.com", "people.sign_in.url's port is 443, and the server has the page on 9443"},
-		{"192.0.2.10:9443", "https://upkeep.example.com:8444", "people.sign_in.url's port is 8444, and the server has the page on 9443"},
+		{":9443", "https://upkeep.example.com", "people.sign_in.url's port is 443, and the Upkeep server has the web interface on 9443"},
+		{"192.0.2.10:9443", "https://upkeep.example.com:8444", "people.sign_in.url's port is 8444, and the Upkeep server has the web interface on 9443"},
 		{":9443", "https://upkeep.example.com:9443", ""},
 		{":443", "https://upkeep.example.com", ""},
 		{"127.0.0.1:9443", "https://upkeep.example.com", ""},

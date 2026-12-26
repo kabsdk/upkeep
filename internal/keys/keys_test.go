@@ -83,9 +83,9 @@ func TestReadRefuses(t *testing.T) {
 		"no name":                  {key, Agent, app01, "is not a key's file"},
 		"an empty first line":      {"\n" + key, Agent, app01, `its first line is not "agent app01.infra.example.com"`},
 		"another name":             {"agent app02.infra.example.com\n" + key, Agent, app01, "was made for app02.infra.example.com, and this is app01.infra.example.com"},
-		"another kind":             {string(agent), Server, app01, "it does not have the keys of a server"},
+		"another kind":             {string(agent), Server, app01, "it does not have the keys of an Upkeep server"},
 		"a server's":               {string(server), Agent, upkeep01, "it does not have the keys of an agent"},
-		"a server's with one":      {"server " + app01 + "\n" + key, Server, app01, "it does not have the keys of a server"},
+		"a server's with one":      {"server " + app01 + "\n" + key, Server, app01, "it does not have the keys of an Upkeep server"},
 		"an agent's as a server's": {"server " + app01 + "\n" + key, Agent, app01, `its first line is not "agent app01.infra.example.com"`},
 		"a secret as its name":     {"agent hunter2\n" + key, Agent, app01, `its first line is not "agent app01.infra.example.com"`},
 		"more on the first line":   {line + " hunter2\n" + key, Agent, app01, `its first line is not "agent app01.infra.example.com"`},
@@ -98,9 +98,9 @@ func TestReadRefuses(t *testing.T) {
 		"not a key":                {line + "\n" + string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("hunter2")})), Agent, app01, "the key in it is damaged"},
 		"ML-DSA-65":                {line + "\n" + block(small), Agent, app01, "is not an ML-DSA-87 key"},
 		"0.1.0's":                  {line + "\n" + block(p256), Agent, app01, "is not an ML-DSA-87 key"},
-		"a server's with P-256":    {"server " + upkeep01 + "\n" + block(k.Main) + block(p256), Server, upkeep01, "it does not have the keys of a server"},
+		"a server's with P-256":    {"server " + upkeep01 + "\n" + block(k.Main) + block(p256), Server, upkeep01, "it does not have the keys of an Upkeep server"},
 		"a server's the wrong way": {"server " + upkeep01 + "\n" + block(p384) + block(k.Main), Server, upkeep01, "is not an ML-DSA-87 key"},
-		"a server's with three":    {"server " + upkeep01 + "\n" + two + block(p384), Server, upkeep01, "it does not have the keys of a server"},
+		"a server's with three":    {"server " + upkeep01 + "\n" + two + block(p384), Server, upkeep01, "it does not have the keys of an Upkeep server"},
 		"far too long":             {string(agent) + strings.Repeat("\n", maxFile), Agent, app01, "is not a key's file"},
 	} {
 		got, err := Read([]byte(c.file), c.kind, c.is)

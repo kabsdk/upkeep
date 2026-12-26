@@ -47,7 +47,7 @@ NOTICES=$notices/copyright
 	echo
 	cat LICENSE
 	echo
-	echo "upkeep-server also has the font of its page, Manrope: its licence is the last one below."
+	echo "upkeep-server also has the font of its web interface, Manrope: its licence is the last one below."
 	echo
 	echo "The programs also contain the Go standard library, which has the same licence as golang.org/x/net below, and these:"
 	go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd/... | sort -u | grep . |
@@ -56,7 +56,7 @@ NOTICES=$notices/copyright
 			[ -n "$files" ] || { echo "$module $version has no licence file in $dir" >&2; exit 1; }
 			while read -r file; do printf '\n==== %s %s: %s\n\n' "$module" "$version" "$(basename "$file")"; cat "$file"; done <<<"$files"
 		done
-	printf '\n==== Manrope, the font of the page of upkeep-server\n\n'
+	printf '\n==== Manrope, the font of the web interface of upkeep-server\n\n'
 	cat internal/server/page/manrope-LICENSE.txt
 } >"$NOTICES"
 

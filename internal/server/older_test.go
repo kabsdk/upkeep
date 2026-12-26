@@ -720,7 +720,7 @@ func TestScheduleRunNotKept(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for n, want := range map[int]string{1: "schedule nightly #1 is not kept any more: the server has the last 1000 of each schedule. Its agents' runs are still on their own pages",
+	for n, want := range map[int]string{1: "schedule nightly #1 is not kept any more: the Upkeep server has the last 1000 of each schedule. Its agents' runs are still on their own pages",
 		keptRuns + 2: "there is no schedule nightly #1002"} {
 		if resp, body := pp.get("GET", fmt.Sprintf("/api/v1/schedules/nightly/runs/%d", n), viewerToken); resp.StatusCode != http.StatusNotFound || !strings.Contains(body, want) {
 			t.Errorf("#%d: %d %s", n, resp.StatusCode, body)

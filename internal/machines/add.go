@@ -255,7 +255,7 @@ func Add(data []byte, add []Machine, here Here, replace bool) ([]byte, []Change,
 	why = append(why, twice...)
 	for _, m := range add {
 		if o, ok := after.Agents[m.Name]; m.Kind == keys.Agent && (!ok || !o.same(m)) {
-			why = append(why, m.Name+"'s line has the key of the server in it")
+			why = append(why, m.Name+"'s line has the key of the Upkeep server in it")
 		}
 	}
 	for name := range before.Agents {

@@ -31,7 +31,7 @@ func (pp *people) calledAs(sub, called string) string {
 func TestNamesMeanOne(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	pp.srv.UseStore(openStore(t))
-	for _, called := range []string{"schedule nightly", "Schedule nightly", "root", "Root", "kabs as root", "root on the server", "Kabs as root on the server", "Kabs as root on the server on the server", "upkeep-server restore", "the Upkeep server, for kabs",
+	for _, called := range []string{"schedule nightly", "Schedule nightly", "root", "Root", "kabs as root", "root on the server's machine", "Kabs as root on the server's machine", "Kabs as root on the server's machine on the server's machine", "upkeep-server restore", "the Upkeep server, for kabs",
 		"the agent, which says: root", "ci", "CI", "ann (signed in)"} {
 		if got := pp.calledAs("u-1", called); got != called+" (signed in)" {
 			t.Errorf("somebody whose name at the provider is %q is %q in the record", called, got)
@@ -109,13 +109,13 @@ func TestAgentDoesNotNameWhoAsked(t *testing.T) {
 		at := pp.clock().UnixMilli()
 		says := map[string]string{"patch-1": "the Upkeep server, for kabs", "patch-2": "the Upkeep server, for kabs", "patch-3": "root", "patch-4": "kabs as root",
 			"patch-5": "kabs", "patch-6": "the Upkeep server, for kabs as root", "patch-7": "root", "patch-8": "the Upkeep server, for ann", "patch-9": "",
-			"patch-10": "root on the server", "patch-11": "kabs as root on the server", "patch-12": "the Upkeep server, for kabs as root on the server"}
+			"patch-10": "root on the server's machine", "patch-11": "kabs as root on the server's machine", "patch-12": "the Upkeep server, for kabs as root on the server's machine"}
 		for run, by := range says {
 			if _, err := st.Add("a.example.com", run, 1, []*upkeepv1.RunMsg{startedBy(at, by), event(at, "done", "failed")}, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
-		for _, x := range [][2]string{{"patch-2", "kabs"}, {"patch-7", "kabs"}, {"patch-8", "kabs"}, {"patch-8", "ann"}, {"patch-12", "kabs as root on the server"}} {
+		for _, x := range [][2]string{{"patch-2", "kabs"}, {"patch-7", "kabs"}, {"patch-8", "kabs"}, {"patch-8", "ann"}, {"patch-12", "kabs as root on the server's machine"}} {
 			if err := st.Asked("a.example.com", x[0], x[1], at, 0); err != nil {
 				t.Fatal(err)
 			}
@@ -141,8 +141,8 @@ func TestAgentDoesNotNameWhoAsked(t *testing.T) {
 		for run, want := range map[string]string{"patch-1": "the agent, which says: the Upkeep server, for kabs", "patch-2": "the Upkeep server, for kabs",
 			"patch-3": "root", "patch-4": "kabs as root", "patch-5": "the agent, which says: kabs", "patch-6": "the agent, which says: the Upkeep server, for kabs as root",
 			"patch-7": "the Upkeep server, for kabs", "patch-8": "the Upkeep server, for ann", "patch-9": "",
-			"patch-10": "the agent, which says: root on the server", "patch-11": "the agent, which says: kabs as root on the server",
-			"patch-12": "the Upkeep server, for kabs as root on the server"} {
+			"patch-10": "the agent, which says: root on the server's machine", "patch-11": "the agent, which says: kabs as root on the server's machine",
+			"patch-12": "the Upkeep server, for kabs as root on the server's machine"} {
 			if got[run] != want {
 				t.Errorf("%s: %s, of which the agent says %q, is by %q and not %q", name, run, says[run], got[run], want)
 			}

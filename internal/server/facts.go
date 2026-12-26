@@ -176,7 +176,7 @@ func factsByStep(db *sql.DB) error {
 	if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('facts') WHERE name = 'before')`).Scan(&old); err != nil || !old {
 		return err
 	}
-	slog.Info("the facts in the database are put by step, once after an upgrade. That can take minutes with a large one, and the server answers after it")
+	slog.Info("the facts in the database are put by step, once after an upgrade. That can take minutes with a large one, and the Upkeep server answers after it")
 	began := time.Now()
 	tx, err := db.Begin()
 	if err != nil {

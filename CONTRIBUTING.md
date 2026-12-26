@@ -18,9 +18,9 @@ make systemd-test   # commands, jobs and the agent's service against a real syst
 make packages-test  # the packages, installed, upgraded and removed in a container with systemd
 make trial          # the container trial: a group of three killed, restored and cut off at random; no two down at once
 make alerts-test    # the alerts in monitoring/ with promtool, in a container, against the metrics that the agent writes
-make page-test      # what the page's script shows when it does not know something, and the UI demo against the API, with Node in a container
-make ui-test        # the page in a browser, on the UI demo: nothing is cut off, no page fails, and its main links lead where they should; one to two minutes, after a download of 1 GB
-make demo           # the UI demo in website/demo/, from the server's page: after every change of internal/server/page/
+make page-test      # what the web interface's script shows when it does not know something, and the demo against the API, with Node in a container
+make ui-test        # the web interface in a browser, on the demo: nothing is cut off, no page fails, and its main links lead where they should; one to two minutes, after a download of 1 GB
+make demo           # the demo in website/demo/, from the server's web interface: after every change of internal/server/page/
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
 
@@ -45,7 +45,7 @@ Nothing is pushed to `main` or `dev` directly.
 2. **Build.** Code with its tests, and the documents: `docs/architecture.md`,
    `docs/agent.yaml` when the config changes, `website/index.html` and a line under *Unreleased* in `CHANGELOG.md`.
 3. **Check.** `make check` passes, and `make systemd-test` when anything that
-   starts units did. `make packages-test` when `dist/` or `tools/packages.sh` changed. `make alerts-test` when the metrics or the alerts changed. `make page-test` and `make ui-test` when the page, the demo or the API changed. `make trial` when the lease, the agent's
+   starts units did. `make packages-test` when `dist/` or `tools/packages.sh` changed. `make alerts-test` when the metrics or the alerts changed. `make page-test` and `make ui-test` when the web interface, the demo or the API changed. `make trial` when the lease, the agent's
    runs or the connection changed, and before `dev` goes to `main`. A failed trial prints `TRIAL_SEED`, and keeps the
    witness and each machine's journal in the folder that it names. The same seed draws the same numbers
    at each tick, but what they lead to also depends on the machines, so it repeats a run only as far as they are in the
@@ -78,5 +78,5 @@ agent and a server of the two versions cannot work together. The owner makes a r
 ## Dependencies
 
 A dependency linked into a program must be under MIT, BSD, ISC, Apache-2.0 or MPL-2.0. Prefer the standard library;
-each new dependency is named, with its licence and why it is needed, in the pull request. The page's font is not linked
+each new dependency is named, with its licence and why it is needed, in the pull request. The web interface's font is not linked
 code: it is a file under the SIL Open Font License, which goes with it (decision 49).

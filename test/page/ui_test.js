@@ -240,7 +240,7 @@ test("the end of a quarantine shows the key that it lets in, and the one from be
   assert.match(await pg.evaluate(`api("/activity").then((x) => x.entries.find((e) => /ended/.test(e.text)).text)`), /^ended the agent's quarantine: it keeps its key, sha256/);
 
   // Another key, as after the machine was rebuilt, and none.
-  const at = "#/agents/ldap02" + M + "?tab=connection", list = () => pg.evaluate(`demo.press(demo.controls["What people do outside this page"].key)`);
+  const at = "#/agents/ldap02" + M + "?tab=connection", list = () => pg.evaluate(`demo.press(demo.controls["What people do outside the web interface"].key)`);
   await pg.evaluate(`send("POST", "/agents/ldap02${M}/quarantine", { reason: "a break-in" })`);
   await list();
   await go(pg, at);
@@ -1811,7 +1811,7 @@ test("a pause has an end only if somebody chooses one, by the server's clock", a
   await pick(3);
   assert.deepEqual([await pg.isVisible("#m-own"), await pg.innerText("#m-time-l"), await pg.inputValue("#m-time"), await pg.evaluate("document.activeElement.id")], [true, "Day and time", "2026-12-24T02:00", "m-time"]);
   await pg.fill("#m-time", "2026-12-22T08:00");
-  assert.equal(await says(pg, "passed"), "2026-12-22 08:00 has passed, by the server's clock, UTC.");
+  assert.equal(await says(pg, "passed"), "2026-12-22 08:00 has passed, by the Upkeep server's clock, UTC.");
   await pg.fill("#m-reason", "a new switch");
   await pg.click("#m-ok"); // which the server says too
   await pg.locator("#m-err", { hasText: "has passed" }).waitFor();
@@ -1900,7 +1900,7 @@ test("a time that somebody chooses is one of the server's clock, also abroad", a
   await pg.fill("#m-time", "2026-12-24T09:00");
   assert.equal(await says(pg, "Schedules"), "Schedules include it again from tomorrow 00:00, your time.");
   await pg.fill("#m-time", "2026-12-20T09:00");
-  assert.match(await says(pg, "has passed"), /^At: 2026-12-20 09:00 has passed, by the server's clock, Asia\/Tokyo\.$/);
+  assert.match(await says(pg, "has passed"), /^At: 2026-12-20 09:00 has passed, by the Upkeep server's clock, Asia\/Tokyo\.$/);
   await pg.done();
 });
 test("a schedule skips its next start, and only that, until somebody undoes that", async () => {
@@ -2245,7 +2245,7 @@ test("whoever removes a freeze hears which of its days stay frozen", async () =>
   await pg.done();
 });
 test("the page says that nothing was frozen if the server's clock is past those days", async () => {
-  const pg = await open("#/schedules"), over = "the freeze from 2026-12-24 to 2027-01-03 is over, as it is 2027-01-24 by the server's clock, so it is left out";
+  const pg = await open("#/schedules"), over = "the freeze from 2026-12-24 to 2027-01-03 is over, as it is 2027-01-24 by the Upkeep server's clock, so it is left out";
   await pg.evaluate((over) => { const all = fetch; fetch = (path, o) => (o?.body?.includes("2026-12-24") && /\/schedules(\/check)?$/.test(path) ? Promise.resolve(new Response(JSON.stringify({ revision: 5, what: [], warnings: ["schedule x: y", over] }))) : all(path, o)); }, over);
   await pg.locator("#x-acts button", { hasText: "Freeze…" }).click();
   await pg.fill("#m-from", "2026-12-24");
