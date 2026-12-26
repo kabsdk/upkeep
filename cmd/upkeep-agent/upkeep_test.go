@@ -74,28 +74,28 @@ func TestShow(t *testing.T) {
 		{"blocked", "run", false, []agent.Message{{Kind: agent.Ended, Run: run, Text: "blocked after 3m", Result: jobs.Blocked, Folder: "/runs/patch-15"}}, 1,
 			"patch #15 blocked after 3m\nThe output of each command is in /runs/patch-15\n", ""},
 		{"with an older config", "run", false, []agent.Message{{Kind: agent.Notice, Text: "agent.yaml has changed"}, ended(jobs.Succeeded)}, 0,
-			"patch #15 succeeded after 3m\n", "upkeep: note: agent.yaml has changed\n"},
+			"patch #15 succeeded after 3m\n", "upkeep-agent: note: agent.yaml has changed\n"},
 		{"somebody aborts it", "run", false, []agent.Message{ended(jobs.Aborted)}, 1, "patch #15 aborted after 3m\n", ""},
 		{"an abort", "abort", false, []agent.Message{ended(jobs.Aborted)}, 0, "patch #15 aborted after 3m\n", ""},
 		{"an abort that came too late", "abort", false, []agent.Message{ended(jobs.Succeeded)}, 1, "patch #15 succeeded after 3m\n", ""},
-		{"refused", "run", false, []agent.Message{{Kind: agent.Refused, Text: "refused: it is blocked"}}, 1, "", "upkeep: refused: it is blocked\n"},
+		{"refused", "run", false, []agent.Message{{Kind: agent.Refused, Text: "refused: it is blocked"}}, 1, "", "upkeep-agent: refused: it is blocked\n"},
 		{"an unblock", "unblock", false, []agent.Message{ended(jobs.Succeeded)}, 0, "patch #15 succeeded after 3m\n", ""},
 		{"an unblock that somebody aborts", "unblock", false, []agent.Message{ended(jobs.Aborted)}, 1, "patch #15 aborted after 3m\n", ""},
 		{"the agent stops", "run", true, []agent.Message{started}, 2, "TIME patch #15 started, asked for by root\n",
-			"upkeep: the agent has stopped answering, as when it restarts; patch #15 goes on if its first command had started\n" +
-				"To see whether it does: sudo upkeep status\nTo see it again:        sudo upkeep watch\n" +
+			"upkeep-agent: the agent has stopped answering, as when it restarts; patch #15 goes on if its first command had started\n" +
+				"To see whether it does: sudo upkeep-agent status\nTo see it again:        sudo upkeep-agent watch\n" +
 				"Why it stopped:         sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
 		{"the machine reboots", "run", true, []agent.Message{started, {Kind: agent.Happened, Run: run, Text: "it reboots", Reboots: true}}, 2,
-			"TIME patch #15 started, asked for by root\nTIME it reboots\n", "upkeep: the machine reboots, and patch #15 goes on after the boot\n" +
-				"To see it then:          sudo upkeep watch\nTo see how it has ended: sudo upkeep status\n"},
+			"TIME patch #15 started, asked for by root\nTIME it reboots\n", "upkeep-agent: the machine reboots, and patch #15 goes on after the boot\n" +
+				"To see it then:          sudo upkeep-agent watch\nTo see how it has ended: sudo upkeep-agent status\n"},
 		{"the agent stops after a reboot that was skipped", "run", true, []agent.Message{{Kind: agent.Happened, Run: run, Text: "it reboots", Reboots: true}, step}, 2,
-			"TIME patch #15 it reboots\nTIME step patch passed in 3m\n", "upkeep: the agent has stopped answering, as when it restarts; patch #15 goes on if its first command had started\n" +
-				"To see whether it does: sudo upkeep status\nTo see it again:        sudo upkeep watch\n" +
+			"TIME patch #15 it reboots\nTIME step patch passed in 3m\n", "upkeep-agent: the agent has stopped answering, as when it restarts; patch #15 goes on if its first command had started\n" +
+				"To see whether it does: sudo upkeep-agent status\nTo see it again:        sudo upkeep-agent watch\n" +
 				"Why it stopped:         sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
-		{"the agent stops before it answers an abort", "abort", true, nil, 2, "", "upkeep: the agent has stopped answering, as when it restarts\n" +
-			"If the job still runs, abort it again: sudo upkeep abort\nWhy it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
-		{"the agent stops before it answers", "run", true, nil, 2, "", "upkeep: the agent has stopped answering, as when it restarts\n" +
-			"If patch hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n" +
+		{"the agent stops before it answers an abort", "abort", true, nil, 2, "", "upkeep-agent: the agent has stopped answering, as when it restarts\n" +
+			"If the job still runs, abort it again: sudo upkeep-agent abort\nWhy it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
+		{"the agent stops before it answers", "run", true, nil, 2, "", "upkeep-agent: the agent has stopped answering, as when it restarts\n" +
+			"If patch hasn't started yet, it won't now. To see whether it has: sudo upkeep-agent status\n" +
 			"Why it stopped:  sudo journalctl -t upkeep-agent _UID=0 -n 20\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -112,8 +112,8 @@ func TestShow(t *testing.T) {
 func TestStopWatching(t *testing.T) {
 	socket := answering(t, false, agent.Message{Kind: agent.Happened, Run: "patch #15", Text: "started"})
 	for do, want := range map[string]string{
-		"run":   "\nupkeep: stopped watching; patch #15 goes on\nTo see it again: sudo upkeep watch\nTo stop it:      sudo upkeep abort\n",
-		"abort": "\nupkeep: stopped watching; patch #15 goes on\nTo see it again: sudo upkeep watch\n",
+		"run":   "\nupkeep-agent: stopped watching; patch #15 goes on\nTo see it again: sudo upkeep-agent watch\nTo stop it:      sudo upkeep-agent abort\n",
+		"abort": "\nupkeep-agent: stopped watching; patch #15 goes on\nTo see it again: sudo upkeep-agent watch\n",
 	} {
 		ctx, interrupt := context.WithCancel(t.Context())
 		var stderr bytes.Buffer
@@ -124,10 +124,10 @@ func TestStopWatching(t *testing.T) {
 	}
 	// Before the agent has said anything, nobody can tell whether the job has started.
 	for do, want := range map[string]string{
-		"run":     "\nupkeep: stopped waiting; the agent hasn't answered yet\nIf patch hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n",
-		"unblock": "\nupkeep: stopped waiting; the agent hasn't answered yet\nIf the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n",
-		"abort":   "\nupkeep: stopped waiting; the agent hasn't answered yet\nIt may still abort the job once it answers again. If the agent restarts first, abort it again\n",
-		"watch":   "\nupkeep: stopped watching; what runs goes on\nTo see it again: sudo upkeep watch\nTo stop it:      sudo upkeep abort\n",
+		"run":     "\nupkeep-agent: stopped waiting; the agent hasn't answered yet\nIf patch hasn't started yet, it won't now. To see whether it has: sudo upkeep-agent status\n",
+		"unblock": "\nupkeep-agent: stopped waiting; the agent hasn't answered yet\nIf the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep-agent status\n",
+		"abort":   "\nupkeep-agent: stopped waiting; the agent hasn't answered yet\nIt may still abort the job once it answers again. If the agent restarts first, abort it again\n",
+		"watch":   "\nupkeep-agent: stopped watching; what runs goes on\nTo see it again: sudo upkeep-agent watch\nTo stop it:      sudo upkeep-agent abort\n",
 	} {
 		ctx, interrupt := context.WithCancel(t.Context())
 		interrupt()
@@ -138,7 +138,7 @@ func TestStopWatching(t *testing.T) {
 	}
 	var stderr bytes.Buffer
 	if code := ask(t.Context(), socket+".gone", agent.Request{Do: "abort"}, shows, &stderr, &stderr); code != 2 ||
-		!strings.HasPrefix(stderr.String(), "upkeep: the agent doesn't answer") || !strings.HasSuffix(stderr.String(), "See sudo journalctl -t upkeep-agent _UID=0 -n 20\n") {
+		!strings.HasPrefix(stderr.String(), "upkeep-agent: the agent doesn't answer") || !strings.HasSuffix(stderr.String(), "See sudo journalctl -t upkeep-agent _UID=0 -n 20\n") {
 		t.Errorf("%d, %q", code, stderr.String())
 	}
 }
@@ -190,7 +190,7 @@ patch  never
           step dump since 2026-12-16 02:01:04
 Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patch: exit code 1
           and since 2026-12-16 01:30:04, by backup #309: its run.json is empty
-          Look at the machine, do what is left, and then: sudo upkeep unblock
+          Look at the machine, do what is left, and then: sudo upkeep-agent unblock
 Reboot:   pending since 2026-12-14 02:00:04, asked for by step patch of patch #15
 Changed:  /etc/upkeep/agent.yaml has changed
 
@@ -220,14 +220,14 @@ JOB  LAST RUN  ENDED  RESULT
 		`Running:  nothing
 Blocked:  no
 Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
-          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,
+          The next run that gets to a reboot step does it. To do it now: sudo upkeep-agent run JOB --ignore-reboot-limit,
           with a job that has one, or sudo systemctl reboot
 
 JOB  LAST RUN  ENDED  RESULT
 `: needsReboot,
 		`Running:  nothing
 Blocked:  since 2026-12-16 02:00:04, by patch #15: exit code 1
-          Look at the machine, do what is left, and then: sudo upkeep unblock
+          Look at the machine, do what is left, and then: sudo upkeep-agent unblock
 Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
           To do it now: sudo systemctl reboot
 
@@ -274,8 +274,8 @@ Blocked:  no
 Lease:    this machine doesn't have the lease of group app
           another member may have it: app02.example.com, since 2026-12-16 02:00:04, for patch #7, asked for by root. This machine said yes to that, and hasn't heard that it is over
 Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
-          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,
-          with a job that has one, or sudo upkeep lease take, and then sudo systemctl reboot
+          The next run that gets to a reboot step does it. To do it now: sudo upkeep-agent run JOB --ignore-reboot-limit,
+          with a job that has one, or sudo upkeep-agent lease take, and then sudo systemctl reboot
 
 JOB  LAST RUN  ENDED  RESULT
 `: {Status: jobs.Status{Reboot: pending, Lease: &jobs.Lease{Group: "app", Others: []jobs.Other{
@@ -307,7 +307,7 @@ func TestShowLease(t *testing.T) {
 	const dropped = "A machine that was taken out of the group may have it: app03.example.com, since 2026-12-16 02:00:04, for patch #7, asked for " +
 		"by root. This machine said yes to that, and hasn't heard that it is over. It may be down in the middle of its run, so no job that needs " +
 		"the lease runs here, and no other member gets it from this machine, until it says that it is over. If it can't, put it back in the " +
-		"group, or if it will never come back: sudo upkeep lease forget app03.example.com\n"
+		"group, or if it will never come back: sudo upkeep-agent lease forget app03.example.com\n"
 	at := time.Date(2026, 12, 16, 2, 0, 4, 0, time.Local)
 	patch := &lease.Lease{ID: "a", Run: runner.RunID{Job: "patch", Number: 7}, By: "root", Since: at}
 	byHand := &lease.Lease{ID: "b", Run: runner.RunID{Job: lease.JobByHand, Number: 3}, By: "kabs as \x1b[1mroot", Since: at}
@@ -316,25 +316,25 @@ func TestShowLease(t *testing.T) {
 		"This machine doesn't have the lease of group app\nNo server\n":                                        {Group: "app", Down: "no server"},
 		"This machine has the lease of group app since 2026-12-16 02:00:04, for patch #7, asked for by root\n": {Group: "app", Mine: patch, Held: true},
 		"This machine has the lease of group app since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root\n" +
-			"When the machine is well again: sudo upkeep lease release\n": {Group: "app", Mine: byHand, Held: true},
+			"When the machine is well again: sudo upkeep-agent lease release\n": {Group: "app", Mine: byHand, Held: true},
 		"This machine had the lease of group app, to work on it by hand, asked for by kabs as root, before it booted, its group changed or it lost its files. " +
 			"It isn't sure of it, and asks the others again: app02 didn't answer\n" +
-			"Don't go on before this says that the machine has it. Or give it up: sudo upkeep lease release\n": {Group: "app", Mine: byHand, Again: true, Waits: "app02 didn't answer"},
+			"Don't go on before this says that the machine has it. Or give it up: sudo upkeep-agent lease release\n": {Group: "app", Mine: byHand, Again: true, Waits: "app02 didn't answer"},
 		"This machine has every other member's yes to the lease of group app, to work on it by hand, asked for by kabs as root, and checks now whether they are well. " +
 			"Don't start yet\n": {Group: "app", Mine: byHand, Held: true, Checks: jobs.ChecksRun},
 		"This machine has the lease of group app since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root\n" +
-			"But the checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down: sudo upkeep lease release, " +
-			"and then sudo upkeep lease take\n": {Group: "app", Mine: byHand, Held: true, Checks: jobs.ChecksCut},
+			"But the checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down: sudo upkeep-agent lease release, " +
+			"and then sudo upkeep-agent lease take\n": {Group: "app", Mine: byHand, Held: true, Checks: jobs.ChecksCut},
 		"This machine is in no group any more, and root has the lease since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root. Until it is over, " +
-			"no job runs that needs it\nWhen the machine is well again: sudo upkeep lease release\n": {Mine: byHand, Held: true},
+			"no job runs that needs it\nWhen the machine is well again: sudo upkeep-agent lease release\n": {Mine: byHand, Held: true},
 		"This machine doesn't have the lease of group app\nThis machine answers no other member, so none of them gets the lease: no space left\n": {Group: "app", Mute: "no space left"},
 		"This machine asks for the lease of group app, for patch #7: app02 didn't answer\n":                                                       {Group: "app", Mine: patch, Waits: "app02 didn't answer"},
 		"This machine doesn't have the lease of group app\nA lease message that says it is from app02, at 2026-12-16 02:00:04, has another key, " + (keys.Hash{1}).Short() + ", than this machine has for it, " +
-			"so it got no answer. If that machine has a new key, nobody in the group gets the lease until this one has its line: sudo upkeep key there prints it, and here: sudo upkeep add --new, " +
+			"so it got no answer. If that machine has a new key, nobody in the group gets the lease until this one has its line: sudo upkeep-agent key there prints it, and here: sudo upkeep-agent add --new, " +
 			"and then restart the agent\n": {Group: "app", OtherKeys: []jobs.OtherKey{{Member: "app02", Key: keys.Hash{1}, At: at}}},
 		"This machine doesn't have the lease of group app\nA lease message from app02, at 2026-12-16 02:00:04, is for another key, " + (keys.Hash{1}).Short() + ", than this machine has, " +
-			"so it got no answer. If app02 still has that one for this machine, nobody in the group gets the lease until it has the new line: sudo upkeep key here prints it, and there: " +
-			"sudo upkeep add --new, and then restart the agent\n": {Group: "app", OtherKeys: []jobs.OtherKey{{Member: "app02", Key: keys.Hash{1}, Mine: true, At: at}}},
+			"so it got no answer. If app02 still has that one for this machine, nobody in the group gets the lease until it has the new line: sudo upkeep-agent key here prints it, and there: " +
+			"sudo upkeep-agent add --new, and then restart the agent\n": {Group: "app", OtherKeys: []jobs.OtherKey{{Member: "app02", Key: keys.Hash{1}, Mine: true, At: at}}},
 		"This machine doesn't have the lease of group app\n" + dropped: {Group: "app", Dropped: []jobs.Other{{Member: "app03.example.com", Lease: *patch}}},
 		"This machine is in no group any more\n" + dropped:             {Dropped: []jobs.Other{{Member: "app03.example.com", Lease: *patch}}},
 	} {
@@ -346,8 +346,8 @@ func TestShowLease(t *testing.T) {
 	}
 	var out bytes.Buffer
 	showLease(&out, agent.Status{Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: byHand, Held: true}, Blocked: []jobs.Block{{Run: patch.Run, Since: at, Why: "exit code 1"}}}})
-	if want := "\nThe agent is blocked too, by patch #7. The machine keeps the lease until you have run both, in this order: sudo upkeep unblock, and then " +
-		"sudo upkeep lease release\n"; !strings.HasSuffix(out.String(), want) {
+	if want := "\nThe agent is blocked too, by patch #7. The machine keeps the lease until you have run both, in this order: sudo upkeep-agent unblock, and then " +
+		"sudo upkeep-agent lease release\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("got\n%s, want\n%s", out.String(), want)
 	}
 }
@@ -358,7 +358,7 @@ func TestShowPendingReboot(t *testing.T) {
 	pending := &jobs.PendingReboot{Run: runner.RunID{Job: "patch", Number: 15}, Step: "patch", Since: at}
 	mine := &lease.Lease{ID: "b", Run: runner.RunID{Job: lease.JobByHand, Number: 3}, By: "root", Since: at}
 	blocked := []jobs.Block{{Run: pending.Run, Since: at, Why: "exit code 1"}}
-	const now, take, not = "To do it now: sudo systemctl reboot\n", "or sudo upkeep lease take, and then sudo systemctl reboot\n",
+	const now, take, not = "To do it now: sudo systemctl reboot\n", "or sudo upkeep-agent lease take, and then sudo systemctl reboot\n",
 		"Don't do it before the machine has the lease: another member may be down\n"
 	for _, c := range []struct {
 		name string
@@ -390,7 +390,7 @@ type writer func([]byte)
 
 func (w writer) Write(b []byte) (int, error) { w(b); return len(b), nil }
 
-func TestUpkeepArguments(t *testing.T) {
+func TestArguments(t *testing.T) {
 	for _, c := range []struct {
 		args string
 		code int
@@ -400,11 +400,11 @@ func TestUpkeepArguments(t *testing.T) {
 		{"help", 0}, {"--help", 0}, {"version", 0},
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := run("upkeep", strings.Fields(c.args), nil, &stdout, &stderr); code != c.code || (stdout.Len() > 0) != (code == 0) || (stderr.Len() > 0) == (code == 0) {
-			t.Errorf("upkeep %s: %d, %q, %q", c.args, code, stdout.String(), stderr.String())
+		if code := run(strings.Fields(c.args), nil, &stdout, &stderr); code != c.code || (stdout.Len() > 0) != (code == 0) || (stderr.Len() > 0) == (code == 0) {
+			t.Errorf("upkeep-agent %s: %d, %q, %q", c.args, code, stdout.String(), stderr.String())
 		}
-		if unknown := strings.HasPrefix(stderr.String(), `upkeep: there is no command "start"`); unknown != (c.args == "start patch") {
-			t.Errorf("upkeep %s: %q", c.args, stderr.String())
+		if unknown := strings.HasPrefix(stderr.String(), `upkeep-agent: there is no command "start"`); unknown != (c.args == "start patch") {
+			t.Errorf("upkeep-agent %s: %q", c.args, stderr.String())
 		}
 	}
 	if os.Geteuid() == 0 {
@@ -413,24 +413,24 @@ func TestUpkeepArguments(t *testing.T) {
 	for _, args := range []string{"lease", "lease take", "lease release", "lease forget app02.example.com", "run patch --ignore-reboot-limit",
 		"run --ignore-reboot-limit patch"} {
 		var stdout, stderr bytes.Buffer
-		if code := run("upkeep", strings.Fields(args), nil, &stdout, &stderr); code != 2 || stderr.String() != "upkeep: only root may do this: sudo upkeep "+args+"\n" {
-			t.Errorf("upkeep %s: %d, %q", args, code, stderr.String())
+		if code := run(strings.Fields(args), nil, &stdout, &stderr); code != 2 || stderr.String() != "upkeep-agent: only root may do this: sudo upkeep-agent "+args+"\n" {
+			t.Errorf("upkeep-agent %s: %d, %q", args, code, stderr.String())
 		}
 	}
 }
 
-// Whoever gives upkeep what upkeepctl takes is told so, with the command to use.
+// Whoever gives upkeep-agent what upkeepctl takes is told so, with the command to use.
 func TestForUpkeepctl(t *testing.T) {
 	for args, want := range map[string]string{
 		"agents":                                           "which asks the Upkeep server: upkeepctl agents\n",
 		"schedule pause nightly --reason x":                "upkeepctl schedule\n",
-		"config":                                           "upkeep: for the config of the machine that you are on: sudo upkeep check-config. What the Upkeep server knows of another's: upkeepctl config AGENT\n",
-		"run app01 patch --reason x":                       "sudo upkeep run patch. Through the Upkeep server, on another one: upkeepctl run app01 patch --reason TEXT\n",
+		"config":                                           "upkeep-agent: for the config of the machine that you are on: sudo upkeep-agent check-config. What the Upkeep server knows of another's: upkeepctl config AGENT\n",
+		"run app01 patch --reason x":                       "sudo upkeep-agent run patch. Through the Upkeep server, on another one: upkeepctl run app01 patch --reason TEXT\n",
 		"run app01 patch":                                  "upkeepctl run app01 patch --reason TEXT\n",
 		"run --reason x app01 patch":                       "upkeepctl run app01 patch --reason TEXT\n",
 		"run --reason=x --detach app01 patch":              "upkeepctl run app01 patch --reason TEXT\n",
 		"run app01 patch --reason x --ignore-reboot-limit": "upkeepctl run app01 patch --reason TEXT\n",
-		"abort app01 patch-5":                              "sudo upkeep abort. Through the Upkeep server, for another one: upkeepctl abort AGENT RUN\n",
+		"abort app01 patch-5":                              "sudo upkeep-agent abort. Through the Upkeep server, for another one: upkeepctl abort AGENT RUN\n",
 		"watch app01":                                      "upkeepctl watch AGENT RUN\n",
 		"abort --reason x patch-5":                         "upkeepctl abort AGENT RUN\n",
 		"run patch --reason x":                             "",
@@ -438,16 +438,16 @@ func TestForUpkeepctl(t *testing.T) {
 		"unblock app01":                                    "",
 	} {
 		var stdout, stderr bytes.Buffer
-		if code := run("upkeep", strings.Fields(args), nil, &stdout, &stderr); want != "" && (code != 2 || stdout.Len() > 0 || !strings.HasSuffix(stderr.String(), want)) {
-			t.Errorf("upkeep %s: %d, %q", args, code, stderr.String())
+		if code := run(strings.Fields(args), nil, &stdout, &stderr); want != "" && (code != 2 || stdout.Len() > 0 || !strings.HasSuffix(stderr.String(), want)) {
+			t.Errorf("upkeep-agent %s: %d, %q", args, code, stderr.String())
 		}
 		if strings.Contains(stderr.String(), "upkeepctl") != (want != "") {
-			t.Errorf("upkeep %s: %q", args, stderr.String())
+			t.Errorf("upkeep-agent %s: %q", args, stderr.String())
 		}
 	}
 }
 
-// upkeep lease forget says what the machine forgot, and then what it knows of the lease now.
+// upkeep-agent lease forget says what the machine forgot, and then what it knows of the lease now.
 func TestForget(t *testing.T) {
 	socket := answering(t, false, agent.Message{Kind: agent.Notice, Text: "this machine has forgotten that app02.example.com has the lease"},
 		agent.Message{Kind: agent.State, Status: &agent.Status{Status: jobs.Status{Lease: &jobs.Lease{Group: "app"}}}})
@@ -459,7 +459,7 @@ func TestForget(t *testing.T) {
 	}
 	socket = answering(t, false, agent.Message{Kind: agent.Refused, Text: "this machine has noted no lease of app02.example.com"})
 	stdout.Reset()
-	if code := ask(t.Context(), socket, req, showLease, &stdout, &stderr); code != 1 || stderr.String() != "upkeep: this machine has noted no lease of app02.example.com\n" {
+	if code := ask(t.Context(), socket, req, showLease, &stdout, &stderr); code != 1 || stderr.String() != "upkeep-agent: this machine has noted no lease of app02.example.com\n" {
 		t.Errorf("%d, %q, %q", code, stdout.String(), stderr.String())
 	}
 }

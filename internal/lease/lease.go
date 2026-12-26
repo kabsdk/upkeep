@@ -572,7 +572,7 @@ func (m *Machine) answered(msg Message) Out {
 	has := msg.Has
 	switch {
 	case has == nil:
-		why := fmt.Sprintf("the group block in the config of %s, or the key of a member in its list of machines, isn't the same as here. `upkeep check-config` shows "+
+		why := fmt.Sprintf("the group block in the config of %s, or the key of a member in its list of machines, isn't the same as here. `upkeep-agent check-config` shows "+
 			"one hash of both, to compare; an agent uses new ones once it has been restarted", msg.From)
 		if !m.State.Again {
 			return Out{Refused: why}

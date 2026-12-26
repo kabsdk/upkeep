@@ -1070,7 +1070,7 @@ func (*RunMsg_Event) isRunMsg_Msg() {}
 func (*RunMsg_Line) isRunMsg_Msg() {}
 
 // An event of a run, as the agent's job log says it. result is set only on the run's last one. unblocks is set on each
-// event of a run of upkeep unblock: the run that blocked the agent, such as patch-14. Its success doesn't say that the job
+// event of a run of upkeep-agent unblock: the run that blocked the agent, such as patch-14. Its success doesn't say that the job
 // did its work, so it doesn't clear a blocked schedule (decision 23).
 type RunEvent struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -1416,11 +1416,11 @@ func (x *Welcome) GetTakesStatus() bool {
 	return false
 }
 
-// What the agent says of its own state, as upkeep status does: after each Welcome, and when it changes (decision 47). The
+// What the agent says of its own state, as upkeep-agent status does: after each Welcome, and when it changes (decision 47). The
 // server shows it, and decides nothing by it: only the agent's config and its runs do.
 type AgentStatus struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
-	Blocked          []*Blocked             `protobuf:"bytes,1,rep,name=blocked,proto3" json:"blocked,omitempty"`                                              // the runs that blocked the agent, the one that upkeep unblock takes first
+	Blocked          []*Blocked             `protobuf:"bytes,1,rep,name=blocked,proto3" json:"blocked,omitempty"`                                              // the runs that blocked the agent, the one that upkeep-agent unblock takes first
 	MoreBlocked      uint32                 `protobuf:"varint,2,opt,name=more_blocked,json=moreBlocked,proto3" json:"more_blocked,omitempty"`                  // how many more blocked it than it tells
 	Reboot           *PendingReboot         `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"`                                                // the reboot that the machine still needs, if it does
 	Lease            *LeaseState            `protobuf:"bytes,4,opt,name=lease,proto3" json:"lease,omitempty"`                                                  // the lease that this machine has in its group, or asks for

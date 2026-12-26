@@ -51,9 +51,9 @@ func inUse(files agentconfig.Files, dir string) error {
 	case err != nil:
 		return fmt.Errorf("whether the lease is in use can't be read: %w", err)
 	case s.Mine != nil:
-		return errors.New("this machine has its group's lease, or asks for it. See sudo upkeep lease")
+		return errors.New("this machine has its group's lease, or asks for it. See sudo upkeep-agent lease")
 	case len(s.Notes) > 0:
-		return fmt.Errorf("%s has the group's lease, or may have it. See sudo upkeep lease", strings.Join(slices.Sorted(maps.Keys(s.Notes)), ", "))
+		return fmt.Errorf("%s has the group's lease, or may have it. See sudo upkeep-agent lease", strings.Join(slices.Sorted(maps.Keys(s.Notes)), ", "))
 	}
 	return nil
 }

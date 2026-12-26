@@ -27,7 +27,7 @@ tests:
               description: >-
                 web01 has been cut off from a for 10 minutes, while other agents are connected. If it is in a group,
                 its runs that need the lease are deferred meanwhile, and so are the other members'. On the machine:
-                sudo upkeep status.
+                sudo upkeep-agent status.
       - eval_time: 11m
         alertname: UpkeepServerDown
         exp_alerts:
@@ -37,7 +37,7 @@ tests:
               description: >-
                 Every agent of b has been cut off from it for 10 minutes. Runs that need the lease are deferred
                 meanwhile, as members ask each other through the server. On the server: systemctl status
-                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep status on an agent says
+                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says
                 what that one sees.
 
   # web01 loses its connection every 2 minutes, and web02 lost it 3 times before the test began.
@@ -311,7 +311,7 @@ tests:
               description: >-
                 Every agent of a has been cut off from it for 10 minutes. Runs that need the lease are deferred
                 meanwhile, as members ask each other through the server. On the server: systemctl status
-                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep status on an agent says
+                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says
                 what that one sees.
 
   # The server can't use its list for 3 minutes, and later for good. Another job's metric with that name counts for nothing.
@@ -352,7 +352,7 @@ tests:
               summary: Step post-check of patch on web01 has run for 42m 0s
               description: >-
                 That is 30 minutes longer than its timeout and retry allow. The run waits for something that doesn't
-                come, such as room on the disk. On the machine: sudo upkeep status.
+                come, such as room on the disk. On the machine: sudo upkeep-agent status.
 
   # web01 is blocked at 1 minute, and unblocked at 10. Then it reboots, from 20 to 23, and web02 has never been blocked.
   - interval: 1m
@@ -379,9 +379,9 @@ tests:
               summary: patch blocked the agent on web01
               description: &blocked >-
                 A step with the lease failed, so the machine may be down or half changed. In a group the agent keeps
-                the lease, and no other member goes down until it is unblocked. On the machine, sudo upkeep status
+                the lease, and no other member goes down until it is unblocked. On the machine, sudo upkeep-agent status
                 says which run blocked it, and why. Look at the machine, do by hand what is left, and then: sudo
-                upkeep unblock. If the agent has stopped or can't be reached, this is what it said last. If the machine is
+                upkeep-agent unblock. If the agent has stopped or can't be reached, this is what it said last. If the machine is
                 gone for good, take it out of Prometheus's targets: an hour later this ends.
       - eval_time: 9m
         alertname: UpkeepBlocked
@@ -746,7 +746,7 @@ tests:
               description: &nosuccess >-
                 Neither succeeded nor had nothing to do in 14 days, or since the agent first had the job. A run that
                 waits for a reboot doesn't count, and nor does an unblock. The next run that succeeds ends this
-                alert. On the machine: sudo upkeep status, and the job's last run.
+                alert. On the machine: sudo upkeep-agent status, and the job's last run.
       - eval_time: 16d
         alertname: UpkeepNoSuccess
         exp_alerts:
@@ -787,7 +787,7 @@ tests:
               description: >-
                 Their group blocks differ, or /etc/upkeep/machines doesn't give each of them the same key everywhere. They
                 say no to each other, so no member of web goes down until they agree again. Each agent and the hash of
-                the two: web01 aaa; web02 bbb; web03 aaa; An agent uses a new file once it has been restarted, and sudo upkeep status says so when it doesn't yet.
+                the two: web01 aaa; web02 bbb; web03 aaa; An agent uses a new file once it has been restarted, and sudo upkeep-agent status says so when it doesn't yet.
 
   # web01 has had the lease since the start, and web02 has noted it since then.
   - interval: 10m
@@ -811,8 +811,8 @@ tests:
               summary: web01 has had the lease of web for 4h 11m 0s
               description: >-
                 No other member of web goes down until it gives it back. If root took it to work on the machine
-                (upkeep_job is lease): sudo upkeep lease release, once the machine is well. On the machine: sudo
-                upkeep lease.
+                (upkeep_job is lease): sudo upkeep-agent lease release, once the machine is well. On the machine: sudo
+                upkeep-agent lease.
       - {eval_time: 4h11m, alertname: UpkeepLeaseNotedLong, exp_alerts: []}
 
   # db01 had the lease, and is off: its metrics are gone. db02 and db03 have noted that lease since the start, and
@@ -834,8 +834,8 @@ tests:
               description: >-
                 They said yes to that lease. Until they hear that it is over, they say no to every other member, and
                 run no job that needs the lease. They ask db01 every five minutes, and it doesn't say that it has the
-                lease: it may be off or cut off, or not have them among its members any more. On db01: sudo upkeep
-                lease. If it is gone for good: sudo upkeep lease forget db01 on each machine that said yes, and take it
+                lease: it may be off or cut off, or not have them among its members any more. On db01: sudo upkeep-agent
+                lease. If it is gone for good: sudo upkeep-agent lease forget db01 on each machine that said yes, and take it
                 out of the group's members.
 
   # db02 was left in no group while it had noted the lease of db01, which is off.
@@ -853,8 +853,8 @@ tests:
               description: >-
                 They said yes to that lease. Until they hear that it is over, they say no to every other member, and
                 run no job that needs the lease. They ask db01 every five minutes, and it doesn't say that it has the
-                lease: it may be off or cut off, or not have them among its members any more. On db01: sudo upkeep
-                lease. If it is gone for good: sudo upkeep lease forget db01 on each machine that said yes, and take it
+                lease: it may be off or cut off, or not have them among its members any more. On db01: sudo upkeep-agent
+                lease. If it is gone for good: sudo upkeep-agent lease forget db01 on each machine that said yes, and take it
                 out of the group's members.
 
   # The people port's certificate expires 15 days after the start, which is in time until 14 days are left.

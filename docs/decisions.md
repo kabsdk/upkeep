@@ -66,7 +66,7 @@ run and the time they came from.
 
 When a step with the lease fails, the agent is **blocked**. It keeps the
 lease, alerts, and takes no more jobs that need it until root on the machine
-runs `upkeep unblock`. That runs the job's closing check again, and releases
+runs `upkeep-agent unblock`. That runs the job's closing check again, and releases
 the lease if it passes.
 
 - **Why:** a real rollback isn't available on these machines. `dnf history
@@ -282,7 +282,7 @@ the owner: Upkeep doesn't know Ansible at all, and its collection is gone.
   in the UI: see what is going on, run a job now, abort, pause, quarantine,
   read output, change a schedule. The UI is a client of the API, so each of
   these is also in `upkeepctl`.
-- **Root on the machine** keeps what only root may do: `upkeep unblock`,
+- **Root on the machine** keeps what only root may do: `upkeep-agent unblock`,
   taking the lease by hand and ignoring the reboot limit (decisions 4, 30, 33).
 - **Why:**
   - What Upkeep may run, and on which machines, is decided in files that root
@@ -457,7 +457,7 @@ them on 15 December 2026. The full text is in
 4. **The closing check** is the last step with the lease, with `retry`, which
    also says that it may run again. Once a step with the lease has started a
    command, the lease never ends without this check: not at the end, not when a
-   run ends early, and not by `upkeep unblock`, which runs the same step. The
+   run ends early, and not by `upkeep-agent unblock`, which runs the same step. The
    owner added on 16 December 2026: if the config
    has lost the check that the job had when it blocked the agent, the unblock is
    refused. Only if the job had none when it blocked the agent is it unblocked
@@ -510,7 +510,7 @@ Decided by the owner, 15 December 2026.
   Or a person presses Resume anyway, with a reason. Taking the agent out of
   the schedule, or turning the switch off, clears it too. Starts that were
   missed aren't made up.
-- **What doesn't,** changed by the owner on 16 December 2026: `upkeep unblock`,
+- **What doesn't,** changed by the owner on 16 December 2026: `upkeep-agent unblock`,
   which cleared it at first. And, decided by the owner on 17 December 2026, a run
   with nothing to do or with a reboot pending. They say that the machine is
   healthy, not that the update is good. Somebody who holds a bad package back on
@@ -603,24 +603,24 @@ Upkeep never gets:
   does harm, and whoever controls the server can start one. Until then
   `remote: false` lets only root on the machine start such a job.
 
-### 26. Root on the machine runs, watches and aborts with `upkeep`
+### 26. Root on the machine runs, watches and aborts with `upkeep-agent`
 
-Decided by the owner, 16 December 2026.
+Decided by the owner, 16 December 2026. The command was called `upkeep` until 26 December ([decision 80](#80-the-agents-command-is-called-upkeep-agent)).
 
-- **`upkeep run <job>`** starts a job through the local socket and shows its
+- **`upkeep-agent run <job>`** starts a job through the local socket and shows its
   output until it ends. Ctrl+C only stops watching, and so does a dropped SSH
-  connection: the job carries on, and `upkeep run` says so and how to abort it.
-- **`upkeep abort`** stops the run that is going on, and what was done is put
+  connection: the job carries on, and `upkeep-agent run` says so and how to abort it.
+- **`upkeep-agent abort`** stops the run that is going on, and what was done is put
   back, with the same rules as Abort in the UI. It is refused after the point
   of no return.
 - **Why:** a command lives in its own unit (decision 17), so a lost terminal
   never stopped one. Ctrl+C that does would make two ways to leave behave
   differently, and people press it out of habit.
-- **`upkeep watch`** shows the run that is going on again, after Ctrl+C or from
-  another terminal. **`upkeep status`** says what is running, whether the agent is
+- **`upkeep-agent watch`** shows the run that is going on again, after Ctrl+C or from
+  another terminal. **`upkeep-agent status`** says what is running, whether the agent is
   blocked and why, and how each job ended last. Until the UI is there, nothing
   else shows that in one place.
-- **`upkeep unblock`** runs the closing check as a run of its own. If `patch #15`
+- **`upkeep-agent unblock`** runs the closing check as a run of its own. If `patch #15`
   blocked the agent, `patch #16` is the unblock: only that check, marked as such,
   and not counted as a patch. `patch #15` stays Blocked in the history.
 - **Rejected:** Ctrl+C aborts the job. The unblock as a part of `patch #15`: a run
@@ -641,7 +641,7 @@ Decided by the owner, 16 December 2026.
 - **Why:** those files say whether the machine is blocked and which run is going
   on. With a setting, a change of config could make the agent lose a run that was
   going on, or forget that it was blocked and patch again.
-- **Why the socket:** `upkeep` took its place from the config on the disk, which
+- **Why the socket:** the command took its place from the config on the disk, which
   the agent may have refused or not read yet. Then it asked in the wrong place.
   And a path that was too long passed `check-config`, but the agent couldn't
   listen on it.
@@ -707,7 +707,7 @@ Decided by the owner, 17 December 2026.
   may be wrong right after a boot.
 - **What is blocked:** a machine that is still up `boot_timeout` after the agent
   asked for the reboot, if the agent still runs. Nobody knows what state it is in.
-- **`upkeep run <job> --ignore-reboot-limit`** is how root reboots sooner than the
+- **`upkeep-agent run <job> --ignore-reboot-limit`** is how root reboots sooner than the
   limit allows. It counts for that run only, and the job log says who asked for it.
   The Upkeep server has no way to ask for it.
 - **Rejected:** `upkeep reboot-limit override`, a command of its own. It would stay
@@ -804,9 +804,9 @@ from another member.
 
 ### 33. Root takes the lease to work on a machine by hand
 
-`sudo upkeep lease take` gets the lease as a job does, with the peer and shared checks.
-The machine has it until `sudo upkeep lease release`. After a reboot it asks for it again,
-like any other (decision 31). `sudo upkeep lease` shows whether this machine has it, and
+`sudo upkeep-agent lease take` gets the lease as a job does, with the peer and shared checks.
+The machine has it until `sudo upkeep-agent lease release`. After a reboot it asks for it again,
+like any other (decision 31). `sudo upkeep-agent lease` shows whether this machine has it, and
 which leases of others it has noted. Who has it is in the UI: a note may be of a lease
 that is over.
 
@@ -818,7 +818,7 @@ that is over.
 - **Meanwhile** every job on that machine that needs the lease is refused, and says who took
   it and when. So are those on the other members.
 - **Only root on that machine** can do either. The Upkeep server can't ask for it.
-- **If a job blocked the agent too,** the release is refused until `upkeep unblock` has passed.
+- **If a job blocked the agent too,** the release is refused until `upkeep-agent unblock` has passed.
   Otherwise it would let the next member go while this machine is half changed.
 
 ### 34. Groups come first, and have to prove themselves on one pair
@@ -884,7 +884,7 @@ Upkeep server that doesn't fit. Root on the machine isn't bound by it.
   clock may jump right after a boot, and a count can't.
 - **A failure starts the count again,** and `for` still says when to give up.
 - **What it costs:** at least one more try per member and run, so a minute, or `every` if that
-  is longer. `upkeep unblock` waits for it as well. A single has no next member, so there it
+  is longer. `upkeep-agent unblock` waits for it as well. A single has no next member, so there it
   is off.
 - **`check-config` warns** about a group without a `peer_check`, and about a peer check without
   `{peer}`. Without one, the lease keeps two members from being down for a job at once, but
@@ -908,7 +908,7 @@ step. It warned before. On a single it still warns.
   it: right after a machine is back, the service as clients see it may need a moment. Without
   that step they would have no timeout and no second try, and a machine would be Blocked over
   a service that was well a minute later.
-- **`upkeep unblock` needs it:** a job without one is unblocked with nothing checked, and in a
+- **`upkeep-agent unblock` needs it:** a job without one is unblocked with nothing checked, and in a
   group the next member could go right after that.
 - **What it costs:** a job such as a plain restart of a service needs one more step in a group,
   with a check that the peers use already.
@@ -1020,13 +1020,13 @@ proposed until 7b is merged.
   if the kernel says that it is user `upkeep-connect` (`SO_PEERCRED`). One that is only in
   the group is refused, and the journal says so. The file modes are a second fence.
 - **Without that user and its group there is no socket,** nor when either has ID 0, which
-  is root's. The agent runs root's jobs all the same, and `upkeep status` and the journal
+  is root's. The agent runs root's jobs all the same, and `upkeep-agent status` and the journal
   say why it can't connect. It looks for them when it starts, and again for each caller:
   one that was made anew may have other IDs, and its old ones another user. Then the caller
-  is refused, and `upkeep status` asks for a restart in its `Changed:` line.
+  is refused, and `upkeep-agent status` asks for a restart in its `Changed:` line.
 - **The agent gives `upkeep-connect` its settings** when it connects: the names, the
   address, the timings, the keys that the server may have and this machine's public key, as the
-  agent read them when it started. After a new key or list of machines, `upkeep status`
+  agent read them when it started. After a new key or list of machines, `upkeep-agent status`
   asks for a restart in its `Changed:` line, as after a new config.
 - **`upkeep-connect` never gets a key.** It asks for a signature for each connection (decision 82).
 - **The agent seals each lease message it sends,** with its key, and opens each one
@@ -1155,13 +1155,13 @@ the program stays static, and it and what it links are under BSD and MIT license
 When a config takes a machine out of the group, or the group out of the config, while
 this machine has said yes to that one's lease and hasn't heard that it is over,
 `check-config` refuses the config. It names the machine, since when it has had the lease,
-for what, and the command to run: `sudo upkeep lease forget NAME`, on every member that is
+for what, and the command to run: `sudo upkeep-agent lease forget NAME`, on every member that is
 left, for a member that is gone for good.
 
 An agent that starts with such a config all the same, after a hand edit, runs: it can't
-refuse to start, or `upkeep lease forget` would have nobody to ask. Until it hears that
+refuse to start, or `upkeep-agent lease forget` would have nobody to ask. Until it hears that
 the lease is over, or root forgets it, it runs no job that needs the lease, also as a
-single, and says no to every member that asks. `upkeep status`, `upkeep lease`, the run's
+single, and says no to every member that asks. `upkeep-agent status`, `upkeep-agent lease`, the run's
 reason and the journal say why and what to run.
 
 - **Why:** in the trial on the first pair, lbext01 went on as a single as soon as the
@@ -1309,7 +1309,7 @@ what the spec left open.
 - **What the agent's job log says:** asked for by `schedule NAME`, or `schedule NAME,
   run now by WHO`, for `schedule NAME #N` (decision 67), with the person's reason after it.
 - **An unblock run is marked as one on the wire,** so that its success doesn't clear a
-  block: decision 23 says that `upkeep unblock` doesn't, and only the agent knows which
+  block: decision 23 says that `upkeep-agent unblock` doesn't, and only the agent knows which
   run was one. An older agent doesn't mark them, so no success of one clears a block,
   and the journal says so: a person resumes the schedule anyway, or updates the agent.
 - **What else clears a block,** besides decision 23: changing the schedule's job, since
@@ -1587,7 +1587,7 @@ waits, its part in the group's lease, and that it asked for a reboot. The server
     from the machine, or a lease from before the server had the runs, would be wrong, and
     the agent knows.
   - The whole list of runs that block it: 16 tell the operator what to look at, and the
-    number says how many more there are; `sudo upkeep status` on the machine has them all.
+    number says how many more there are; `sudo upkeep-agent status` on the machine has them all.
   - Statuses by facts, such as a kernel that differs from the running one: facts never
     change what the agent does, and a status that the agent's own checks don't back would
     say more than Upkeep knows.
@@ -1596,7 +1596,7 @@ waits, its part in the group's lease, and that it asked for a reboot. The server
 
 Decided by Claude, 21 December 2026, as the owner asked. It answers open question 1. There was a fourth, `upkeep-ca`, until decision 82.
 
-`make packages` makes an `.rpm` and a `.deb` of each: `upkeep-agent`, with `upkeep` and
+`make packages` makes an `.rpm` and a `.deb` of each: `upkeep-agent`, with
 `upkeep-connect`; `upkeep-server`; and `upkeepctl`. Each is named after its
 program, and goes where that program runs. `upkeep-agent` and `upkeep-connect` are in one
 package, as they must be one version (decision 47).
@@ -1633,7 +1633,7 @@ package, as they must be one version (decision 47).
   with every later run of apt. The package's replaces it.
 - **The services are in `/usr/lib/systemd/system`.** One in `/etc/systemd/system`, from an
   install by hand, is used in its place and would stay old for good, so the package says
-  so. It doesn't remove it: somebody may have written it on purpose. `upkeep status` watches
+  so. It doesn't remove it: somebody may have written it on purpose. `upkeep-agent status` watches
   the one that systemd uses for the agent, and the places that systemd looks in before it.
 - **The `.rpm` requires `rpm-plugin-systemd-inhibit`,** which was a line in the guide.
   Without it the agent may reboot the machine in the middle of a `dnf upgrade`.
@@ -2039,7 +2039,7 @@ Decided by Claude, 21 December 2026. An independent reviewer, an OpenAI model, f
 - **Before its first command with the lease, the run is Deferred.** It has changed nothing with the lease, and what its earlier steps did
   is put back. The next run has the job as it is now.
 - **With the lease it goes on, and is Blocked at its last step with it.** Stopping it sooner would leave the machine half changed.
-  `upkeep unblock` runs the closing check that the job has by now. If it has none, as no step of it needs the lease any more, the
+  `upkeep-agent unblock` runs the closing check that the job has by now. If it has none, as no step of it needs the lease any more, the
   unblock is refused in a group: until now that ended the lease unchecked too.
 - **Rejected:** taking the closing check from the new config into the run. Its other steps may have changed too, and a run does what
   was there when it began.
@@ -2218,20 +2218,20 @@ three reviews agreed. All three did. It replaces decision 12 and the files of de
 - **Nobody gets the port while it is in use.** It is over 1024, so any user of the machine can take it while it is closed, and answer Prometheus with what they
   like. So an upgrade restarts the program and not the socket, whose unit counts from the next boot if it has changed. When its address has changed, systemd
   has closed the old port by itself, and an upgrade restarts the socket too. The port is also closed before somebody
-  enables it, and for a moment when root restarts the socket. If another program has it then, the socket fails, and `check-config` and `upkeep status` say so.
+  enables it, and for a moment when root restarts the socket. If another program has it then, the socket fails, and `check-config` and `upkeep-agent status` say so.
 - **Nobody keeps Prometheus out by being slow.** 256 connections may be open, and one more ends the oldest. What waits in the kernel for a slow client is
   limited in the socket's unit, as it counts as the service's memory, also for a while after a connection was ended. Whoever a firewall lets in can still keep
   Prometheus out with thousands of connections: then the service is out of memory, and starts again. The agent and the server don't notice.
 - **Off until somebody turns it on,** and then for the machine itself alone. Whoever wants Prometheus on another machine to get in gives the socket's unit
   another address. There is no setting in `agent.yaml` or `server.yaml`: the port is systemd's, and one place says where it is. `check-config` and
-  `upkeep status` say what it is, as systemd has it.
+  `upkeep-agent status` say what it is, as systemd has it.
 - **No sign-in and no encryption.** It says nothing that is worth a password: names, versions, times and states, and no reasons, output or people. With TLS,
   every machine would have one more key, and the part that anybody can reach would have the most code. A firewall says who gets in, or a proxy in front, if the network
   between them isn't trusted. systemd's own filter by address (`IPAddressAllow=`) is a second fence and not the first: where the kernel can't do it, systemd leaves it out
-  and goes on. So `check-config` and `upkeep status` say what systemd was told, and that a firewall is what counts.
+  and goes on. So `check-config` and `upkeep-agent status` say what systemd was told, and that a firewall is what counts.
 - **What was so before the program stopped is never said as new.** When the file is over 90 seconds old, or isn't there, the answer is
   `upkeep_agent_up 0` and nothing else. It isn't an error, so these stay apart: an agent that has stopped (`upkeep_agent_up` is 0), a port that isn't
-  open (refused), and no answer: the machine is off or behind a firewall, or what answers can't start, which `check-config` and `upkeep status` say there.
+  open (refused), and no answer: the machine is off or behind a firewall, or what answers can't start, which `check-config` and `upkeep-agent status` say there.
 - **Alerts:**
   - They read the jobs `upkeep-agent` and `upkeep-server` and no others, and Prometheus must use these names. If it doesn't, the two alerts for
     missing metrics say so. An old file that something else still gives Prometheus counts for nothing.
@@ -2253,7 +2253,7 @@ three reviews agreed. All three did. It replaces decision 12 and the files of de
   - The program asks the agent over a local socket: it would be a way to root's process, for what a file does.
   - A push to a gateway or by remote write: every machine would need an address and a credential for it, and nothing would say that a machine is gone.
   - 503 when the program has stopped: Prometheus couldn't tell it from a machine that is off.
-  - A port under 1024, which only root can take, also while it is closed: exporters aren't looked for there, and `upkeep status` shows when another program has the port.
+  - A port under 1024, which only root can take, also while it is closed: exporters aren't looked for there, and `upkeep-agent status` shows when another program has the port.
 
 ### 63. The rules for whoever changes Upkeep are in `AGENTS.md`, with new ones for the page, its demo and the guide
 
@@ -2544,18 +2544,17 @@ and no admin's token at hand, nobody could quarantine a machine.
   - A socket that systemd opens: one more unit, and while the server is down a command would hang where it now says so.
   - A port on the loopback address: every user of the machine reaches it.
 
-### 80. An agent's machine has one command
+### 80. The agent's command is called `upkeep-agent`
 
-25 December 2026, the owner. A machine with an agent had four of Upkeep's programs in `/usr/bin`: `upkeep`, `upkeep-agent`, `upkeep-connect` and `upkeep-metrics`. A person types one of them on most days, needed another for two
-commands, and never types the others.
+25 December 2026, the owner, and changed by the owner on 26 December. A machine with an agent had four of Upkeep's programs in `/usr/bin`: `upkeep`, `upkeep-agent`, `upkeep-connect` and `upkeep-metrics`. On 25 December `upkeep` got every command, and `upkeep-agent`
+took the same ones. Two names for one thing had to be explained wherever one of them stood, and `upkeep` beside `upkeep-server` and `upkeepctl` didn't say which of the parts it was.
 
-- **`upkeep` has every command:** what root asks the agent for, `check-config`, `key`, `add` and `version`. Everything that a person reads names it so.
-- **`/usr/bin/upkeep-agent` takes the same commands, and stays,** so what a script or a deployment tool calls today goes on working. Only it has the two that systemd and the package call, so a rule of sudo's for `upkeep` doesn't give them. It is the program's file, `upkeep` is the link to it, and the services run it by that name: a list of processes
-  then shows the agent apart from somebody's `upkeep watch`.
+- **There is one name for each program:** `upkeep-agent` on a machine with an agent, `upkeep-server` on the server's, and `upkeepctl` for people. Each has all commands for its own part: the agent's are what root asks it for, `register`, `add`, `key`, `check-config` and `version`.
+- **`upkeep` is gone,** without a link that goes on working. A name that still works is one that people go on using, and that the guide has to explain.
+- **An agent registers, and the server adds it.** `sudo upkeep-agent register --server NAME HASH` says what it is for, and with whom. `add` takes any line of the list, also from standard input. The programs and the guide name it for the members of a group, and `register` for the server.
 - **`upkeep-connect` and `upkeep-metrics` are in `/usr/libexec/upkeep-agent/`.** They stay programs of their own: the one talks to the network and isn't root (decision 32), and the other is all that whoever breaks into it can start (decision 62).
+- **A rule of sudo's has to name the commands,** such as `/usr/bin/upkeep-agent status`. One for the whole program gives `add` and `register`, which decide whom the machine believes, and what systemd calls for a job's commands.
 - **Rejected:**
-  - Making `upkeep` the file and `upkeep-agent` the link. Nobody would gain anything, and on the way back to 0.1.0 with rpm each of the two is a link to the other for a millisecond or two. The unit of a job's command calls `upkeep-agent` when the command ends: if that is
-    then, the run is lost and the agent blocked.
   - One program for all three. The part that talks to the network would then contain what root's part can do, and the other way round.
   - Links in `/usr/bin` to the two that moved: a unit that somebody copied to `/etc/systemd/system` calls them there, and the package says at each upgrade that such a unit can't connect any more, and what to change.
 
@@ -2573,7 +2572,7 @@ What the CA said, "this key is app01's", that list can say itself.
 - **The name comes from the config, and the key's file has it.** A copied machine would otherwise be app01 a second time, without anybody noticing. Now its key isn't used once it has a config of its own.
 - **`none` is a line too.** A machine that is off, or not set up yet, holds up no deployment, and whoever puts a machine out sees that it is out.
 - **What is wrong with a line is a warning,** and stops no other line. A tool that refuses the whole file for one machine would keep a revocation from the others.
-- **`add` instead of a join code.** It is one command on each side, with one line to copy, and it makes the key and prints the next command. Nothing in it is secret, so nothing in it can leak.
+- **`register` and `add` instead of a join code.** That is one command on each side, with one line to copy: `upkeep-agent register --server NAME HASH` makes the agent's key too, and prints the server's command, `upkeep-server add agent NAME HASH`. Nothing in it is secret, so nothing in it can leak.
 - **Another key for a name needs `--new`,** which is what a person sees who is about to let a stranger in under a known name. Each line is taken from the terminal of the machine that it is about.
 - **Only the server's key has a copy elsewhere,** where its owner keeps passwords. Without it, a server that is rebuilt has another key, and every agent needs a new line. An agent's key is never copied: a machine that is rebuilt makes another, and only the server and its
   group need the new line.

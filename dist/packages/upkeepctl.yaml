@@ -12,7 +12,7 @@ description: |
   Upkeep's command for people: agents, runs and schedules, through the server
   For the machine that you work on. It asks the Upkeep server, with an API token or signed in.
   Root on the server's own machine needs neither. Root on a machine with an agent has the
-  command upkeep instead, in the package upkeep-agent.
+  command upkeep-agent instead, in the package of that name.
 contents:
   - {src: "${BIN}/upkeepctl", expand: true, dst: /usr/bin/upkeepctl, file_info: {mode: 0755}}
   - {src: "${NOTICES}", expand: true, dst: /usr/share/doc/upkeepctl/copyright, file_info: {mode: 0644}}

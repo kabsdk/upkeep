@@ -177,7 +177,7 @@ func TestByHandCutShort(t *testing.T) {
 			time.Sleep(500 * time.Millisecond)
 			m.boots(time.Minute)
 			time.Sleep(time.Second)
-		}, Failed, "failed: the machine rebooted, and not because the agent rebooted it, and may have had the lease. To see whether the machine has the lease: sudo upkeep lease",
+		}, Failed, "failed: the machine rebooted, and not because the agent rebooted it, and may have had the lease. To see whether the machine has the lease: sudo upkeep-agent lease",
 			"to work on it by hand"},
 		{"the machine goes down while it gives it back", Release, func(t *testing.T, _ *network, m *member) {
 			time.Sleep(500 * time.Millisecond)
@@ -303,7 +303,7 @@ func TestGroupCantWrite(t *testing.T) {
 		one.Wait()
 		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com didn't answer. Nobody gets the lease until every member answers: see whether "+
 			"each is up and its agent runs, and take one that is gone for good out of the group's members. One that is up may have an old key of this machine, "+
-			"or this machine an old one of its: sudo upkeep lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep key on each prints its line for the other", "pre-check")
+			"or this machine an old one of its: sudo upkeep-agent lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep-agent key on each prints its line for the other", "pre-check")
 		mute(true)
 		two.room()
 		time.Sleep(10 * time.Second)
@@ -342,7 +342,7 @@ func TestByHandRefused(t *testing.T) {
 		refuses(t, err, "it is running patch #1, and runs one job at a time")
 		one.Wait()
 		_, err = one.Take("root", here)
-		refuses(t, err, "the machine has the lease already, because patch #1 blocked the agent. It keeps it until upkeep unblock")
+		refuses(t, err, "the machine has the lease already, because patch #1 blocked the agent. It keeps it until upkeep-agent unblock")
 		_, err = one.Release("root", here)
 		refuses(t, err, "the machine has the lease for patch #1, and not to work on it by hand")
 		if s, err := one.Status(); err != nil || s.Lease == nil || !s.Lease.Held || s.Lease.Mine.Run.Job != "patch" {
@@ -351,8 +351,8 @@ func TestByHandRefused(t *testing.T) {
 	})
 }
 
-// Root has the lease, and a job blocked the agent: the machine doesn't know of one of the two until later. Neither upkeep
-// unblock nor upkeep lease release alone ends both.
+// Root has the lease, and a job blocked the agent: the machine doesn't know of one of the two until later. Neither
+// upkeep-agent unblock nor upkeep-agent lease release alone ends both.
 func TestByHandAndBlocked(t *testing.T) {
 	blocks := func(m *member) {
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1} })
@@ -400,7 +400,7 @@ func TestByHandAndBlocked(t *testing.T) {
 				_, err := one.Start("patch", "root", false, here)
 				refuses(t, err, c.job)
 				_, err = one.Release("root", here)
-				refuses(t, err, c.job+" blocked the agent, so the machine keeps the lease. First: sudo upkeep unblock")
+				refuses(t, err, c.job+" blocked the agent, so the machine keeps the lease. First: sudo upkeep-agent unblock")
 				defers := func() {
 					t.Helper()
 					id := two.start("patch")
@@ -415,7 +415,7 @@ func TestByHandAndBlocked(t *testing.T) {
 				if s, _ := one.Status(); len(s.Blocked) > 0 {
 					t.Errorf("%+v", s.Blocked)
 				}
-				if !strings.HasSuffix(one.told(), "Root has the lease too, until sudo upkeep lease release\n") {
+				if !strings.HasSuffix(one.told(), "Root has the lease too, until sudo upkeep-agent lease release\n") {
 					t.Error(one.told())
 				}
 				one.has("to work on it by hand")

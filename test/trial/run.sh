@@ -20,7 +20,7 @@
 #   - restore a second member before the group has been quiet since the first was restored;
 #   - restore a copy before it is older than boot_timeout, as it may be of the moment that the agent rebooted it;
 #   - boot a machine without a boot ID of its own, or change members.
-# A member that is blocked is unblocked at once, as the person who looks would: its service started, and upkeep unblock.
+# A member that is blocked is unblocked at once, as the person who looks would: its service started, and upkeep-agent unblock.
 # The peer check asks a second service that the job never stops, so that it doesn't hold back a member that the lease
 # lets go by mistake.
 # Usage: test/trial/run.sh (make trial). A failure keeps the witness and each machine's journal in the folder that it
@@ -87,8 +87,8 @@ fail() {
 	echo "--- The witness, its last 40 lines:" >&2
 	tail -n 40 "$witness" >&2
 	for m in "${machines[@]}"; do
-		echo "--- upkeep status on $m:" >&2
-		on "$m" upkeep status >&2 2>&1 || true
+		echo "--- upkeep-agent status on $m:" >&2
+		on "$m" upkeep-agent status >&2 2>&1 || true
 		on "$m" journalctl -o short-precise --no-pager >"$failed/$m.journal" 2>&1 || true
 	done
 	echo "TRIAL_SEED=$seed" >&2
@@ -184,14 +184,14 @@ join() { act "$1" join "$2"; dk network connect --alias "$1.test.example" "$(way
 hold() { on "$1" mkdir -p /run/trial; on "$1" touch /run/trial/hold; } # the member's step stop waits until let_go
 let_go() { on "$1" rm -f /run/trial/hold; }
 plain() { on "$1" rm -f /run/trial/hold /run/trial/pause /run/trial/reboot; } # its next run neither waits nor reboots
-start_run() { # start_run MEMBER: its job, in the background; what upkeep run says is in /tmp/run.out there
-	docker exec -d "$net-$1" sh -c 'rm -f /tmp/run.code; upkeep run patch >/tmp/run.out 2>&1; echo $? >/tmp/run.code'
+start_run() { # start_run MEMBER: its job, in the background; what upkeep-agent run says is in /tmp/run.out there
+	docker exec -d "$net-$1" sh -c 'rm -f /tmp/run.code; upkeep-agent run patch >/tmp/run.out 2>&1; echo $? >/tmp/run.code'
 }
 unblock() { # unblock MEMBER: what the person who looks at it does
 	local out
 	act "$1" unblock
 	on "$1" systemctl start trial-web.service
-	out=$(on "$1" upkeep unblock 2>&1) || { echo "$out"; return 1; }
+	out=$(on "$1" upkeep-agent unblock 2>&1) || { echo "$out"; return 1; }
 }
 
 # What the trial reads.
@@ -207,14 +207,14 @@ until_ok() { # until_ok WHAT SECONDS COMMAND...
 	for _ in $(seq $((seconds * 2))); do "$@" && return 0; sleep 0.5; done
 	fail "$what"
 }
-until_says() { # until_says MACHINE SECONDS PATTERN WHAT: wait until upkeep status says it
+until_says() { # until_says MACHINE SECONDS PATTERN WHAT: wait until upkeep-agent status says it
 	local m=$1 seconds=$2 want=$3 what=$4 out=""
 	for _ in $(seq $((seconds * 2))); do
-		out=$(on "$m" upkeep status 2>&1 || true)
+		out=$(on "$m" upkeep-agent status 2>&1 || true)
 		grep -q -- "$want" <<<"$out" && return 0
 		sleep 0.5
 	done
-	fail "$what: upkeep status on $m says:
+	fail "$what: upkeep-agent status on $m says:
 $out"
 }
 ended() { # ended MEMBER MARK WHAT: its closing check has passed since the mark, and then its run ended well
@@ -224,21 +224,21 @@ ended() { # ended MEMBER MARK WHAT: its closing check has passed since the mark,
 }
 refused() { # refused MEMBER PATTERN WHAT: its run doesn't end well, and says why so
 	local out
-	if out=$(on "$1" upkeep run patch 2>&1); then fail "$3: $1's run ended well: $out"; fi
+	if out=$(on "$1" upkeep-agent run patch 2>&1); then fail "$3: $1's run ended well: $out"; fi
 	grep -qE -- "$2" <<<"$out" || fail "$3: $1's run didn't end well, but doesn't say /$2/: $out"
 }
 runs_well() { # runs_well MEMBER SECONDS WHAT: its job, again until it ends well
 	local m=$1 end=$((SECONDS + $2)) what=$3 out
-	until out=$(on "$m" upkeep run patch 2>&1); do
+	until out=$(on "$m" upkeep-agent run patch 2>&1); do
 		[ "$SECONDS" -lt "$end" ] || fail "$what: $m's run doesn't end well: $out"
 		sleep 2
 	done
 }
 quiet() { # quiet MEMBER: nothing runs, it isn't blocked, and it neither has nor wants the lease, nor knows of another's
 	local out
-	out=$(on "$1" upkeep status 2>&1) || return 1
+	out=$(on "$1" upkeep-agent status 2>&1) || return 1
 	grep -q '^Running:  nothing' <<<"$out" && grep -q '^Blocked:  no' <<<"$out" || return 1
-	out=$(on "$1" upkeep lease 2>&1) || return 1
+	out=$(on "$1" upkeep-agent lease 2>&1) || return 1
 	[ "$out" = "This machine doesn't have the lease of group web" ]
 }
 all_quiet() { for m in "${members[@]}"; do running "$m" && quiet "$m" || return 1; done; }
@@ -292,8 +292,8 @@ install() { # install MACHINE: as the guide does it, up to its key, whose line i
 	stage "$m"
 	tar -C "$work/root-$m" --owner=0 --group=0 --numeric-owner -cf - etc usr | docker exec -i "$net-$m" tar -C / -xf - --no-overwrite-dir ||
 		fail "0: $m: its files can't be copied"
-	out=$(on "$m" upkeep check-config 2>&1) || fail "0: $m: its config can't be used: $out"
-	on "$m" upkeep key >>"$work/lines" 2>"$work/key.err" || fail "0: $m: it can't make its key: $(cat "$work/key.err")"
+	out=$(on "$m" upkeep-agent check-config 2>&1) || fail "0: $m: its config can't be used: $out"
+	on "$m" upkeep-agent key >>"$work/lines" 2>"$work/key.err" || fail "0: $m: it can't make its key: $(cat "$work/key.err")"
 	if [ "$m" = upkeep ]; then
 		out=$(on "$m" upkeep-server check-config 2>&1) || fail "0: $m: the server's config can't be used: $out"
 		on "$m" upkeep-server key >>"$work/lines" 2>"$work/key.err" || fail "0: $m: the server can't make its key: $(cat "$work/key.err")"
@@ -301,9 +301,9 @@ install() { # install MACHINE: as the guide does it, up to its key, whose line i
 }
 start() { # start MACHINE: it gets everybody's line, and its services start
 	local m=$1 out
-	out=$(docker exec -i "$net-$m" upkeep add <"$work/lines" 2>&1) || fail "0: $m: upkeep add failed: $out"
+	out=$(docker exec -i "$net-$m" upkeep-agent add <"$work/lines" 2>&1) || fail "0: $m: upkeep-agent add failed: $out"
 	[ "$m" != upkeep ] || out=$(docker exec -i "$net-$m" upkeep-server add <"$work/lines" 2>&1) || fail "0: $m: upkeep-server add failed: $out"
-	out=$(on "$m" upkeep check-config 2>&1) || fail "0: $m: its config can't be used: $out"
+	out=$(on "$m" upkeep-agent check-config 2>&1) || fail "0: $m: its config can't be used: $out"
 	! grep '^warning: .*/etc/upkeep/' <<<"$out" || fail "0: $m: its key or its list isn't right"
 	on "$m" systemctl daemon-reload
 	on "$m" systemctl enable -q --now trial-machine.service trial-web.service trial-peer.service
@@ -316,7 +316,7 @@ for m in "${members[@]}" upkeep; do install "$m"; done
 for m in "${members[@]}" upkeep; do start "$m"; done
 installed=1
 for m in "${machines[@]}"; do until_says "$m" 90 '^Server:   connected since ' "0: $m isn't connected"; done
-out=$(on upkeep upkeep run patch 2>&1) || fail "0: the server's own job didn't end well: $out"
+out=$(on upkeep upkeep-agent run patch 2>&1) || fail "0: the server's own job didn't end well: $out"
 witness_ok "0"
 # The server's metrics, in the directory that its unit makes, for upkeep-server-metrics, which isn't its user.
 out=$(on upkeep stat -c '%U %a' /run/upkeep-server /run/upkeep-server/upkeep-server.prom 2>&1 | tr '\n' ' ')
@@ -496,7 +496,7 @@ heal() {
 				rejoin[$m-$n]=0
 			fi
 		done
-		if running "$m" && out=$(on "$m" upkeep status 2>&1) && grep -q '^Blocked:  since ' <<<"$out" && grep -q '^Running:  nothing' <<<"$out"; then
+		if running "$m" && out=$(on "$m" upkeep-agent status 2>&1) && grep -q '^Blocked:  since ' <<<"$out" && grep -q '^Running:  nothing' <<<"$out"; then
 			say "part 2, tick $tick: unblock $m"
 			count[unblock]=$((${count[unblock]:-0} + 1))
 			unblock "$m" || say "part 2, tick $tick: $m's unblock failed"
@@ -560,8 +560,8 @@ settle() { # settle WHAT: no new runs, and nothing done to the machines, until t
 		heal
 		# A member that has noted a lease of another asks about it when it wants the lease, or after five minutes.
 		for m in "${members[@]}"; do
-			if running "$m" && out=$(on "$m" upkeep lease 2>&1) && grep -q '^Another member may have it' <<<"$out" &&
-				on "$m" upkeep status 2>/dev/null | grep -q '^Running:  nothing'; then
+			if running "$m" && out=$(on "$m" upkeep-agent lease 2>&1) && grep -q '^Another member may have it' <<<"$out" &&
+				on "$m" upkeep-agent status 2>/dev/null | grep -q '^Running:  nothing'; then
 				plain "$m"
 				start_run "$m"
 				break
@@ -599,7 +599,7 @@ ok "2: $minutes minutes at random, $tick ticks: members went down $(($(downs) - 
 # 3. The end.
 witness_ok "3" end
 for m in "${machines[@]}"; do
-	out=$(on "$m" upkeep check-config 2>&1) || fail "3: $m's config can't be used: $out"
+	out=$(on "$m" upkeep-agent check-config 2>&1) || fail "3: $m's config can't be used: $out"
 	! grep '^warning: .*/etc/upkeep/' <<<"$out" || fail "3: $m's key or its list isn't right"
 done
 for m in "${members[@]}"; do runs_well "$m" 120 "3"; done

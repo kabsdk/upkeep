@@ -126,7 +126,7 @@ type Step struct {
 func (s *Step) NeedsLease() bool { return s.Lease != nil && *s.Lease }
 
 // ClosingCheck is the index of the step that decides whether the lease may be given back, or -1 when the job has none:
-// the last step with the lease. It may run again, when a run ends early and for upkeep unblock, so it must have a
+// the last step with the lease. It may run again, when a run ends early and for upkeep-agent unblock, so it must have a
 // retry, which says that it can. It is never a reboot, the point of no return or a step that puts things back.
 func (j *Job) ClosingCheck() int {
 	_, to := j.LeaseSteps()

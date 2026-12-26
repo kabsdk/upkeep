@@ -15,14 +15,14 @@ import (
 // remote says why the Upkeep server may not start this job now, or nothing if it may (decisions 35 and 52).
 func (e *Engine) remote(job string, j *agentconfig.Job) error {
 	if !j.RemoteAllowed() {
-		return refused("the config has remote: false for %s, so only root on this machine can start it: sudo upkeep run %s", job, job)
+		return refused("the config has remote: false for %s, so only root on this machine can start it: sudo upkeep-agent run %s", job, job)
 	}
 	l := j.RemoteLimit
 	if l == nil {
 		l = &agentconfig.RemoteLimit{}
 	}
 	no := func(why string) error {
-		return refused("the config doesn't let the Upkeep server start %s now: %s. Root on this machine can: sudo upkeep run %s", job, why, job)
+		return refused("the config doesn't let the Upkeep server start %s now: %s. Root on this machine can: sudo upkeep-agent run %s", job, why, job)
 	}
 	now, err := localTime(time.Now(), e.zone)
 	if err != nil && (*l != (agentconfig.RemoteLimit{}) || j.NeedsLease()) { // as before the count: no other job was refused for it
@@ -35,7 +35,7 @@ func (e *Engine) remote(job string, j *agentconfig.Job) error {
 	many := func(what, free string) error {
 		return refused("%s isn't started: the Upkeep server started %s in the last hour, and the agent takes no more than %d an hour from it, so not "+
 			"before %s by this machine's clock. No setting changes that. If nobody meant to start that many, the server's journal says who asked. "+
-			"Root on this machine can: sudo upkeep run %s", job, what, agentconfig.StartsAnHour, free, job)
+			"Root on this machine can: sudo upkeep-agent run %s", job, what, agentconfig.StartsAnHour, free, job)
 	}
 	if began := e.started(job, j, time.Now()); len(began) >= agentconfig.StartsAnHour {
 		free := began[len(began)-agentconfig.StartsAnHour].Add(time.Hour).In(now.Location()).Format(time.DateTime + " MST")

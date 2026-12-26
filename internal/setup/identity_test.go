@@ -10,7 +10,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/keys"
 )
 
-// Who a machine is and whom it believes, and why it can't talk to the server or to its group: the words that upkeep status has.
+// Who a machine is and whom it believes, and why it can't talk to the server or to its group: the words that upkeep-agent status has.
 func TestIdentity(t *testing.T) {
 	const its, second = "server " + server + " " + one + "\n", "agent " + app02 + " " + two + "\n"
 	others := []string{app02, app03}
@@ -22,8 +22,8 @@ func TestIdentity(t *testing.T) {
 		servers            int
 		agents             string // whose keys it knows
 	}{
-		{"nothing yet", "-", true, nil, "there is no /agent.key: sudo upkeep key makes it", "/machines has no line that counts for the Upkeep server, " + server, "no line that counts for " + app02 + " and " + app03, 0, ""},
-		{"alone with its server", its, false, nil, "", "", "no line that counts for " + app02 + " and " + app03 + ", from this machine's group. On each machine, sudo upkeep key prints its line. Until then nobody", 1, app01},
+		{"nothing yet", "-", true, nil, "there is no /agent.key: sudo upkeep-agent key makes it", "/machines has no line that counts for the Upkeep server, " + server, "no line that counts for " + app02 + " and " + app03, 0, ""},
+		{"alone with its server", its, false, nil, "", "", "no line that counts for " + app02 + " and " + app03 + ", from this machine's group. On each machine, sudo upkeep-agent key prints its line. Until then nobody", 1, app01},
 		{"all of them", its + second + "agent " + app03 + " " + three, false, nil, "", "", "", 1, app01 + " " + app02 + " " + app03},
 		{"one is out", its + second + "agent " + app03 + " none", false, nil, "", "", "no key (none) for " + app03 + ", from this machine's group. Until then nobody", 1, app01 + " " + app02},
 		{"one is out and one is missing", its + "agent " + app03 + " none", false, nil, "", "", app02, 1, app01},
@@ -74,7 +74,7 @@ func TestIdentity(t *testing.T) {
 func TestPrograms(t *testing.T) {
 	a, s := Agent(), Server("/etc/upkeep/server.yaml", 4711)
 	if a.Config != "/etc/upkeep/agent.yaml" || a.Other != s.Config || s.Other != a.Config || a.List != s.List || a.AgentKey != s.AgentKey || a.ServerKey != s.ServerKey || a.Lock != s.Lock ||
-		a.keyFile() != "/etc/upkeep/agent.key" || s.keyFile() != "/etc/upkeep/server.key" || s.ServerUser != 4711 || a.Program != "upkeep" || s.Program != "upkeep-server" || s.InUse() != nil {
+		a.keyFile() != "/etc/upkeep/agent.key" || s.keyFile() != "/etc/upkeep/server.key" || s.ServerUser != 4711 || a.Program != "upkeep-agent" || s.Program != "upkeep-server" || s.InUse() != nil {
 		t.Errorf("%+v\n%+v", a, s)
 	}
 }

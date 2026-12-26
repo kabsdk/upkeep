@@ -455,7 +455,7 @@ var (
 // gone are the keys of version 0.1 that aren't there any more.
 var gone = map[string]string{
 	"tls":    "there are no certificates any more: take it out. sudo upkeep-server key makes this server's key, and says what comes next",
-	"agents": "the agents are in " + machines.Path + " now, each with its key: take it out. On an agent's machine, sudo upkeep key prints its line",
+	"agents": "the agents are in " + machines.Path + " now, each with its key: take it out. On an agent's machine, sudo upkeep-agent key prints its line",
 }
 
 // inWords says what the YAML library found as the agent's check-config says it: an unknown key with the keys that are

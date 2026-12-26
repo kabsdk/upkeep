@@ -165,6 +165,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
+	case "register":
+		fmt.Fprintln(stderr, "upkeep-server: an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the server's, sudo upkeep-server key prints that command")
+		return 2
 	default:
 		fmt.Fprintf(stderr, "upkeep-server: unknown command %q\n%s", args[0], usage)
 		return 2

@@ -13,7 +13,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
-// The agent's report of its own state to the Upkeep server (decision 47): what upkeep status says of the runs that blocked
+// The agent's report of its own state to the Upkeep server (decision 47): what upkeep-agent status says of the runs that blocked
 // it, the reboot that the machine needs and the lease, and that it has asked for the machine's reboot. It goes to
 // upkeep-connect after each event of a run and every 30 seconds, when it has changed, also while the stream is down:
 // upkeep-connect keeps the last one, and sends it after each Welcome.

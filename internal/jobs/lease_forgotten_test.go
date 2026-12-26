@@ -78,7 +78,7 @@ func TestAbortedTakeSaysThatTheMachineHasTheLease(t *testing.T) {
 		one.room()
 		one.Wait()
 		last := one.events[len(one.events)-1]
-		if last.Run != id || strings.HasPrefix(last.Text, "the machine doesn't have the lease") && !strings.Contains(last.Text, "sudo upkeep lease") {
+		if last.Run != id || strings.HasPrefix(last.Text, "the machine doesn't have the lease") && !strings.Contains(last.Text, "sudo upkeep-agent lease") {
 			t.Errorf("root is told: %s", last.Text)
 		}
 	})
@@ -175,7 +175,7 @@ func TestRunsCountFromTheMachinesOwn(t *testing.T) {
 	})
 }
 
-// A member asks about a lease that never was, of a job that this machine's config doesn't have. upkeep unblock says to
+// A member asks about a lease that never was, of a job that this machine's config doesn't have. upkeep-agent unblock says to
 // put the job back, and a job of that name with a closing check is the way out: nothing else has to be deleted.
 func TestMadeUpLeaseOfAnUnknownJob(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

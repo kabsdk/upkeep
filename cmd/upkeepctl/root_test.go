@@ -518,28 +518,29 @@ func TestTokenIsForItsServer(t *testing.T) {
 	}
 }
 
-// Whoever gives upkeepctl what upkeep takes is told so, with the command to use.
+// Whoever gives upkeepctl what upkeep-agent takes is told so, with the command to use.
 func TestForUpkeep(t *testing.T) {
 	for args, want := range map[string]string{
-		"status":                          "upkeepctl status: upkeepctl agents has the status of each machine. On the machine itself, root asks the agent: sudo upkeep status\n",
-		"status app01":                    "upkeepctl status: upkeepctl agents has the status of each machine. On the machine itself, root asks the agent: sudo upkeep status\n",
-		"unblock":                         "upkeepctl unblock: the Upkeep server can't do this. On the machine itself, root asks the agent: sudo upkeep unblock\n",
-		"lease take":                      "upkeepctl lease: the Upkeep server can't do this. On the machine itself, root asks the agent: sudo upkeep lease take\n",
-		"unblock app01":                   "upkeepctl unblock: the Upkeep server can't do this. On the machine itself, root asks the agent: sudo upkeep unblock\n",
-		"run patch --ignore-reboot-limit": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep run patch --ignore-reboot-limit\n",
-		"run --ignore-reboot-limit app01 patch --reason x": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep run patch --ignore-reboot-limit\n",
-		"run patch":                           "upkeepctl run: takes AGENT and JOB. On the machine itself, root asks the agent: sudo upkeep run patch\n",
-		"check-config /etc/upkeep/agent.yaml": "upkeepctl check-config: each machine does this for itself. On an agent's machine: sudo upkeep check-config. On the server's: sudo upkeep-server check-config\n",
-		"add --new agent app01 none":          "upkeepctl add: each machine does this for itself. On an agent's machine: sudo upkeep add. On the server's: sudo upkeep-server add\n",
-		"key --pem":                           "upkeepctl key: each machine does this for itself. On an agent's machine: sudo upkeep key. On the server's: sudo upkeep-server key\n",
-		"abort":                               "upkeepctl abort: takes AGENT and RUN. On the machine itself, root asks the agent: sudo upkeep abort\n",
+		"status":                          "upkeepctl status: upkeepctl agents has the status of each machine. On the machine itself, root asks the agent: sudo upkeep-agent status\n",
+		"status app01":                    "upkeepctl status: upkeepctl agents has the status of each machine. On the machine itself, root asks the agent: sudo upkeep-agent status\n",
+		"unblock":                         "upkeepctl unblock: the Upkeep server can't do this. On the machine itself, root asks the agent: sudo upkeep-agent unblock\n",
+		"lease take":                      "upkeepctl lease: the Upkeep server can't do this. On the machine itself, root asks the agent: sudo upkeep-agent lease take\n",
+		"unblock app01":                   "upkeepctl unblock: the Upkeep server can't do this. On the machine itself, root asks the agent: sudo upkeep-agent unblock\n",
+		"run patch --ignore-reboot-limit": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",
+		"run --ignore-reboot-limit app01 patch --reason x": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",
+		"run patch":                           "upkeepctl run: takes AGENT and JOB. On the machine itself, root asks the agent: sudo upkeep-agent run patch\n",
+		"check-config /etc/upkeep/agent.yaml": "upkeepctl check-config: each machine does this for itself. On an agent's machine: sudo upkeep-agent check-config. On the server's: sudo upkeep-server check-config\n",
+		"register --server upkeep01 none":     "upkeepctl register: an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the server's, sudo upkeep-server key prints that command\n",
+		"add --new agent app01 none":          "upkeepctl add: each machine does this for itself. On an agent's machine: sudo upkeep-agent add. On the server's: sudo upkeep-server add\n",
+		"key --pem":                           "upkeepctl key: each machine does this for itself. On an agent's machine: sudo upkeep-agent key. On the server's: sudo upkeep-server key\n",
+		"abort":                               "upkeepctl abort: takes AGENT and RUN. On the machine itself, root asks the agent: sudo upkeep-agent abort\n",
 	} {
 		if out := try(t, 2, strings.Fields(args)...); out != want {
 			t.Errorf("upkeepctl %s: %q", args, out)
 		}
 	}
 	for _, args := range []string{"run", "watch app01", "frobnicate", "run a b c"} {
-		if out := try(t, 2, strings.Fields(args)...); strings.Contains(out, "sudo upkeep ") || !strings.Contains(out, "Usage:") {
+		if out := try(t, 2, strings.Fields(args)...); strings.Contains(out, "sudo upkeep-agent ") || !strings.Contains(out, "Usage:") {
 			t.Errorf("upkeepctl %s: %q", args, out)
 		}
 	}

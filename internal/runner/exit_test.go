@@ -176,8 +176,25 @@ func TestUnitCommand(t *testing.T) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := ended(base, env("", "", ""), time.Now()); err == nil || !strings.Contains(err.Error(), "only systemd runs this") {
-		t.Errorf("by hand: %v", err)
+	// By hand while the command runs, or before it.
+	for _, ext := range []string{cmdExt, todoExt} {
+		file := base + "." + ext
+		if err := os.WriteFile(file, []byte(`["/bin/x"]`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, what := range []string{"stopping", "ended"} {
+			for _, pid := range []string{"", "4711"} {
+				var errs strings.Builder
+				if code := UnitCommand([]string{what, base}, files, func(name string) string { return map[string]string{"MAINPID": pid}[name] }, &errs); code != 1 ||
+					!strings.Contains(errs.String(), "only systemd runs this") {
+					t.Errorf("%s by hand, MAINPID %q: exit %d, %q", what, pid, code, errs.String())
+				}
+			}
+		}
+		if left, err := os.ReadDir(dir); len(left) != 1 || left[0].Name() != filepath.Base(file) || err != nil {
+			t.Errorf("by hand it left %v, %v", left, err)
+		}
+		os.Remove(file)
 	}
 	// A program that can't be run: the exit file says why, and ended doesn't write over it.
 	if err := os.WriteFile(base+".todo", []byte(`["/does/not/exist"]`), 0o600); err != nil {

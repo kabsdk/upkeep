@@ -143,7 +143,7 @@ message RunMsg {
 }
 
 // An event of a run, as the agent's job log says it. result is set only on the run's last one. unblocks is set on each
-// event of a run of upkeep unblock: the run that blocked the agent, such as patch-14. Its success doesn't say that the job
+// event of a run of upkeep-agent unblock: the run that blocked the agent, such as patch-14. Its success doesn't say that the job
 // did its work, so it doesn't clear a blocked schedule (decision 23).
 message RunEvent {
   string step = 1;
@@ -191,12 +191,12 @@ message Welcome {
   bool takes_status = 2;
 }
 
-// What the agent says of its own state, as upkeep status does: after each Welcome, and when it changes (decision 47). The
+// What the agent says of its own state, as upkeep-agent status does: after each Welcome, and when it changes (decision 47). The
 // server shows it, and decides nothing by it: only the agent's config and its runs do.
 message AgentStatus {
   reserved 6;
   reserved "certificates";
-  repeated Blocked blocked = 1;        // the runs that blocked the agent, the one that upkeep unblock takes first
+  repeated Blocked blocked = 1;        // the runs that blocked the agent, the one that upkeep-agent unblock takes first
   uint32 more_blocked = 2;             // how many more blocked it than it tells
   PendingReboot reboot = 3;            // the reboot that the machine still needs, if it does
   LeaseState lease = 4;                // the lease that this machine has in its group, or asks for

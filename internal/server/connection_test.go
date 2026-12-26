@@ -173,7 +173,7 @@ func TestPutOut(t *testing.T) {
 				t.Fatal(err)
 			}
 			a.Send(leaseTo("b.example.com", "from whoever has the old key"))
-			code := codes.Unauthenticated // so that upkeep status there has the command that lets it in
+			code := codes.Unauthenticated // so that upkeep-agent status there has the command that lets it in
 			if c.says == "quarantined" {
 				code = codes.Unavailable
 			}

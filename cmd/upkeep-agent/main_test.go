@@ -178,7 +178,7 @@ func TestGuideCheckConfig(t *testing.T) {
 	if code := checkConfig(path, files, noLeases, &out, &errs); code != 0 || errs.Len() > 0 {
 		t.Fatalf("exit %d\n%s%s", code, &out, &errs)
 	}
-	shown := printed["sudo upkeep check-config && sudo systemctl enable --now upkeep-agent"]
+	shown := printed["sudo upkeep-agent check-config && sudo systemctl enable --now upkeep-agent"]
 	if want, _, ok := strings.Cut(shown, "  metrics off; "); !ok || strings.ReplaceAll(out.String(), path, etc) != want {
 		t.Errorf("it says\n%s\nand the guide has\n%s", &out, shown)
 	}
@@ -264,7 +264,7 @@ func TestCheckConfigStdin(t *testing.T) {
 	}
 	out.Reset()
 	errs.Reset()
-	if code := run("upkeep", []string{"check-config", "-"}, strings.NewReader("version: 1\nbogus: 1\n"), &out, &errs); code != 1 {
+	if code := run([]string{"check-config", "-"}, strings.NewReader("version: 1\nbogus: 1\n"), &out, &errs); code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	if !strings.HasPrefix(errs.String(), "stdin: ") || !strings.Contains(errs.String(), "unknown key bogus") {
@@ -275,61 +275,51 @@ func TestCheckConfigStdin(t *testing.T) {
 func TestUsage(t *testing.T) {
 	var out, errs bytes.Buffer
 	for _, args := range [][]string{nil, {"bogus"}, {"check-config", "a", "b"}, {"check-config", "--json"}} {
-		if code := run("upkeep", args, nil, &out, &errs); code != 2 {
+		if code := run(args, nil, &out, &errs); code != 2 {
 			t.Errorf("%v: exit %d, want 2", args, code)
 		}
 	}
-	for _, name := range []string{"upkeep", "upkeep-agent"} {
-		out.Reset()
-		if code := run(name, []string{"version"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), name+" ") {
-			t.Errorf("%s version: exit %d, %q", name, code, out.String())
-		}
+	out.Reset()
+	if code := run([]string{"version"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "upkeep-agent ") {
+		t.Errorf("version: exit %d, %q", code, out.String())
 	}
 	out.Reset()
-	if code := run("upkeep", []string{"check-config", "--help"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "Usage") {
+	if code := run([]string{"check-config", "--help"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "Usage") {
 		t.Errorf("check-config --help: exit %d, %q", code, out.String())
 	}
 }
 
-// Decision 80: upkeep has every command, and upkeep-agent takes the same ones.
-func TestBothNames(t *testing.T) {
-	commands := regexp.MustCompile(`(?m)^  upkeep ([a-z-]+)`).FindAllStringSubmatch(usage, -1)
-	var names []string
-	for _, c := range commands {
+// commands are those in the usage.
+func commands() (names []string) {
+	for _, c := range regexp.MustCompile(`(?m)^  upkeep-agent ([a-z-]+)`).FindAllStringSubmatch(usage, -1) {
 		names = append(names, c[1])
 	}
-	names = slices.Compact(names)
-	if want := []string{"status", "run", "watch", "abort", "unblock", "lease", "check-config", "key", "add", "daemon", "version"}; !slices.Equal(names, want) {
+	return slices.Compact(names)
+}
+
+// The usage has every command, and each that it has is one.
+func TestCommands(t *testing.T) {
+	names := commands()
+	if want := []string{"status", "run", "watch", "abort", "unblock", "lease", "register", "add", "key", "check-config", "daemon", "version"}; !slices.Equal(names, want) {
 		t.Errorf("the usage has %q, want %q", names, want)
 	}
-	for _, args := range []string{"status", "run patch", "watch", "abort", "unblock", "lease", "lease take", "check-config /none.yaml", "check-config -",
-		"daemon now", "help", "frobnicate"} {
-		said := map[string]string{}
-		for _, name := range []string{"upkeep", "upkeep-agent"} {
-			var out, errs bytes.Buffer
-			code := run(name, strings.Fields(args), strings.NewReader("version: 2\n"), &out, &errs)
-			said[name] = fmt.Sprintf("%d %s %s", code, out.String(), errs.String())
-		}
-		if said["upkeep"] != said["upkeep-agent"] {
-			t.Errorf("%s: upkeep says\n%s\nand upkeep-agent\n%s", args, said["upkeep"], said["upkeep-agent"])
-		}
-		if asked := args != "daemon now" && args != "help" && args != "frobnicate"; asked == strings.Contains(said["upkeep"], "Usage") {
-			t.Errorf("upkeep %s: %s", args, said["upkeep"])
-		}
-	}
-	// What systemd and the package call isn't for whoever may run upkeep by a rule of sudo's.
-	for _, args := range []string{"unit stopping " + t.TempDir() + "/01", "metrics-port"} {
+	for _, args := range []string{"status", "run patch", "watch", "abort", "unblock", "lease", "lease take", "register --server upkeep01 none", "add", "key",
+		"check-config /none.yaml", "check-config -", "daemon now", "help", "frobnicate"} {
 		var out, errs bytes.Buffer
-		if code := run("upkeep", strings.Fields(args), nil, &out, &errs); code != 2 || !strings.Contains(errs.String(), "there is no command") {
-			t.Errorf("upkeep %s: %d, %s", args, code, errs.String())
+		run(strings.Fields(args), strings.NewReader("version: 2\n"), &out, &errs)
+		said := out.String() + errs.String()
+		if known := args != "daemon now" && args != "help" && args != "frobnicate"; known == strings.Contains(said, "Usage") {
+			t.Errorf("upkeep-agent %s: %s", args, said)
 		}
 	}
 }
 
-// What a person reads names an agent's commands upkeep, also where the name and the command are on two lines.
-func TestTextsSayUpkeep(t *testing.T) {
+// No text has the command upkeep, which there was until 0.1.0, also where the name and what it does are on two lines.
+func TestNoTextSaysUpkeep(t *testing.T) {
 	between := regexp.MustCompile("\"\\s*\\+\\s*\"|</?[a-z][^>]*>|`|\\s+")
-	old, looked := regexp.MustCompile(`upkeep-agent (check-config|key|add)\b`), 0
+	old, looked := regexp.MustCompile(`(^|[^-/\w.])upkeep (`+strings.Join(commands(), "|")+`)\b|/usr/bin/upkeep([^-\w*]|$)`), 0
+	// The steps for the upgrade say what 0.1.0 had.
+	was := map[string]int{"website/index.html": 2}
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
 		name := filepath.ToSlash(strings.TrimPrefix(path, "../../"))
 		switch {
@@ -340,8 +330,8 @@ func TestTextsSayUpkeep(t *testing.T) {
 				return fs.SkipDir
 			}
 			return nil
-		case strings.HasSuffix(name, "_test.go"), name == "CHANGELOG.md", name == "docs/decisions.md", name == "docs/roadmap.md", // what was
-			!slices.Contains([]string{".go", ".md", ".html", ".js", ".yaml", ".yml", ".postinstall", ".preremove", ".service"}, filepath.Ext(name)):
+		case name == "cmd/upkeep-agent/main_test.go", name == "CHANGELOG.md", name == "docs/decisions.md", name == "docs/roadmap.md", // what was
+			!slices.Contains([]string{".go", ".md", ".html", ".js", ".yaml", ".yml", ".sh", ".conf", ".postinstall", ".preremove", ".service"}, filepath.Ext(name)):
 			return nil
 		}
 		b, err := os.ReadFile(path)
@@ -355,7 +345,11 @@ func TestTextsSayUpkeep(t *testing.T) {
 			}
 			return " "
 		})), " ")
-		if at := old.FindStringIndex(words); at != nil {
+		found := old.FindAllStringIndex(words, -1)
+		if len(found) == was[name] {
+			return nil
+		}
+		for _, at := range found {
 			t.Errorf("%s: …%s…", name, words[max(0, at[0]-60):min(len(words), at[1]+20)])
 		}
 		return nil
@@ -368,7 +362,7 @@ func TestTextsSayUpkeep(t *testing.T) {
 // systemd runs this; a person who tries it changes nothing, also when sudo lets them run it as root.
 func TestUnit(t *testing.T) {
 	var out, errs bytes.Buffer
-	if code := run("upkeep-agent", []string{"unit"}, nil, &out, &errs); code != 2 || !strings.Contains(errs.String(), "systemd runs this") {
+	if code := run([]string{"unit"}, nil, &out, &errs); code != 2 || !strings.Contains(errs.String(), "systemd runs this") {
 		t.Errorf("exit %d, %s", code, errs.String())
 	}
 	dir := t.TempDir()
@@ -377,7 +371,7 @@ func TestUnit(t *testing.T) {
 	}
 	t.Setenv("SERVICE_RESULT", "success")
 	errs.Reset()
-	if code := run("upkeep-agent", []string{"unit", "ended", filepath.Join(dir, "04")}, nil, &out, &errs); code != 1 ||
+	if code := run([]string{"unit", "ended", filepath.Join(dir, "04")}, nil, &out, &errs); code != 1 ||
 		!strings.Contains(errs.String(), "it must") {
 		t.Errorf("exit %d, %s", code, errs.String())
 	}
@@ -409,7 +403,7 @@ func TestCheckConfigDropsNotedMember(t *testing.T) {
 	}
 	said := "This machine said yes to its lease since " + since.Local().Format(time.DateTime+" MST") + ", for patch #3, asked for by root, and " +
 		"hasn't heard that it is over, so it may be down in the middle of its run. Keep it in the group until that is over, or if it will never " +
-		"come back, first, on this machine: sudo upkeep lease forget web02.infra.example.com"
+		"come back, first, on this machine: sudo upkeep-agent lease forget web02.infra.example.com"
 	third := strings.Replace(config, "web02.infra.example.com]", "web03.infra.example.com]", 1)
 	single := config[:strings.Index(config, "group:")]
 	for _, c := range []struct {

@@ -13,14 +13,14 @@ import (
 	"github.com/kabsdk/upkeep/internal/setup"
 )
 
-// key and add work on this machine's files, under both names of the program.
+// key, add and register work on this machine's files.
 func TestKeyAndAdd(t *testing.T) {
 	dir, files := machine(t)
 	os.Chmod(dir, 0o755)
 	was := thisMachine
 	defer func() { thisMachine = was }()
 	real := thisMachine()
-	if real.Program != "upkeep" || real.Kind != "agent" || real.Config != "/etc/upkeep/agent.yaml" || real.AgentKey != "/etc/upkeep/agent.key" ||
+	if real.Program != "upkeep-agent" || real.Kind != "agent" || real.Config != "/etc/upkeep/agent.yaml" || real.AgentKey != "/etc/upkeep/agent.key" ||
 		real.ServerKey != "/etc/upkeep/server.key" || real.List != "/etc/upkeep/machines" || real.Other != "/etc/upkeep/server.yaml" || real.Lock != "/run/upkeep-machines.lock" || real.Files.Owner != 0 || real.Files.Top != "/" {
 		t.Errorf("this machine is %+v", real)
 	}
@@ -28,30 +28,47 @@ func TestKeyAndAdd(t *testing.T) {
 	real.AgentKey, real.ServerKey, real.List = filepath.Join(dir, "agent.key"), filepath.Join(dir, "server.key"), filepath.Join(dir, "machines")
 	real.Lock, real.Runs = filepath.Join(dir, "lock"), func() (bool, error) { return false, nil }
 	thisMachine = func() setup.Machine { return real }
+	do := func(stdin string, args ...string) (code int, out, errs string) {
+		var o, e bytes.Buffer
+		code = run(args, strings.NewReader(stdin), &o, &e)
+		return code, o.String(), e.String()
+	}
 	line := ""
-	for _, name := range []string{"upkeep", "upkeep-agent"} {
-		var out, errs bytes.Buffer
-		if code := run(name, []string{"key"}, nil, &out, &errs); code != 0 || !strings.HasPrefix(out.String(), "agent web01.infra.example.com sha256//") ||
-			line != "" && out.String() != line {
-			t.Errorf("%s key: %d, %s%s", name, code, out.String(), errs.String())
+	for range 2 {
+		code, out, errs := do("", "key")
+		if code != 0 || !strings.HasPrefix(out, "agent web01.infra.example.com sha256//") || line != "" && out != line {
+			t.Errorf("key: %d, %s%s", code, out, errs)
 		}
-		line = out.String()
-		out.Reset()
-		if code := run(name, []string{"add"}, strings.NewReader("agent web02.infra.example.com none\n"), &out, &errs); code != 0 {
-			t.Errorf("%s add: %d, %s", name, code, errs.String())
+		line = out
+	}
+	if code, _, errs := do("agent web02.infra.example.com none\n", "add"); code != 0 {
+		t.Errorf("add: %d, %s", code, errs)
+	}
+	hash := "sha256//" + strings.Repeat("A", 42) + "E="
+	if code, out, errs := do("", "register", "--server", "upkeep01.infra.example.com", hash); code != 0 ||
+		!strings.HasPrefix(out, "server upkeep01.infra.example.com is added.\n") || !strings.Contains(out, "sudo upkeep-server add "+line) {
+		t.Errorf("register: %d, %s%s", code, out, errs)
+	}
+	for _, args := range []string{"add --help", "register --help", "key -h"} {
+		if code, out, errs := do("", strings.Fields(args)...); code != 0 || out != usage {
+			t.Errorf("%s: %d, %s", args, code, errs)
 		}
-		out.Reset()
-		errs.Reset()
-		if code := run(name, []string{"add", "--help"}, nil, &out, &errs); code != 0 || out.String() != usage {
-			t.Errorf("%s add --help: %d, %s", name, code, errs.String())
+	}
+	for _, args := range []string{"key --pem", "key web01", "add --force"} {
+		if code, out, errs := do("", strings.Fields(args)...); code != 2 || errs != usage || out != "" {
+			t.Errorf("%s: %d, %s", args, code, errs)
 		}
-		out.Reset()
-		for _, args := range [][]string{{"key", "--pem"}, {"key", "web01"}, {"add", "--force"}} {
-			errs.Reset()
-			if code := run(name, args, nil, &out, &errs); code != 2 || errs.String() != usage || out.Len() != 0 {
-				t.Errorf("%s %q: %d, %s", name, args, code, errs.String())
-			}
+	}
+	list, _ := os.ReadFile(real.List)
+	for _, args := range [][]string{nil, {"upkeep02", hash}, {"--server", "upkeep02"}, {"--server", "--new", hash}, {"--server=upkeep02", hash}, {hash, "--server", "upkeep02"},
+		{"--server", "upkeep02", hash, "more"}, {"--agent", "web03", hash}, {"--server", "upkeep02 " + hash + " agent web03", hash}, {"--server", "upkeep02", hash + "\nagent web03 " + hash}} {
+		if code, out, errs := do("", append([]string{"register"}, args...)...); code != 2 || out != "" ||
+			errs != "upkeep-agent: register takes --server NAME HASH. On the server, sudo upkeep-server key prints the whole command\n" {
+			t.Errorf("register %q: %d, %s", args, code, errs)
 		}
+	}
+	if now, _ := os.ReadFile(real.List); !bytes.Equal(now, list) {
+		t.Errorf("a wrong call changed the list to\n%s", now)
 	}
 }
 
@@ -71,10 +88,10 @@ func TestInUse(t *testing.T) {
 		{"new", "", "", ""},
 		{"quiet", `{"format":1,"numbers":{"patch":3}}`, state(lease.State{Past: []string{"abc"}}), ""},
 		{"a run", `{"format":1,"numbers":{"patch":3},"current":{"job":"patch","number":3}}`, "", "patch #3 is running. Wait for its end"},
-		{"its lease", "", state(lease.State{Mine: &l, Held: true}), "this machine has its group's lease, or asks for it. See sudo upkeep lease"},
-		{"asks for it", "", state(lease.State{Mine: &l}), "this machine has its group's lease, or asks for it. See sudo upkeep lease"},
+		{"its lease", "", state(lease.State{Mine: &l, Held: true}), "this machine has its group's lease, or asks for it. See sudo upkeep-agent lease"},
+		{"asks for it", "", state(lease.State{Mine: &l}), "this machine has its group's lease, or asks for it. See sudo upkeep-agent lease"},
 		{"another's lease", "", state(lease.State{Notes: map[string]lease.Lease{"web03.example.com": l, "web02.example.com": l}}),
-			"web02.example.com, web03.example.com has the group's lease, or may have it. See sudo upkeep lease"},
+			"web02.example.com, web03.example.com has the group's lease, or may have it. See sudo upkeep-agent lease"},
 		{"another version's run", `{"format":2}`, "", "whether a job is running can't be read: "},
 		{"no JSON", `{`, "", "whether a job is running can't be read: "},
 		{"no lease state", "", `{"format":1,"mine":{}}`, "whether the lease is in use can't be read: "},

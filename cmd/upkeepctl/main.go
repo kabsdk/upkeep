@@ -292,9 +292,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-const there = "On the machine itself, root asks the agent: sudo upkeep "
+const there = "On the machine itself, root asks the agent: sudo upkeep-agent "
 
-// forLimit is forUpkeep for the flag that only upkeep has.
+// forLimit is forUpkeep for the flag that only upkeep-agent has.
 func forLimit(args []string) string {
 	const flag = "--ignore-reboot-limit"
 	job := "JOB"
@@ -309,10 +309,10 @@ func forLimit(args []string) string {
 	return "the Upkeep server can't go over a machine's reboot limit. " + there + "run " + job + " " + flag
 }
 
-// ownCommands are those that upkeep and upkeep-server have, each about its own files.
-var ownCommands = []string{"check-config", "key", "add"}
+// ownCommands are those that upkeep-agent and upkeep-server have, each about its own files. Only an agent has register.
+var ownCommands = []string{"check-config", "key", "add", "register"}
 
-// forUpkeep says how root on a machine asks its agent, to somebody who gives upkeepctl the arguments of upkeep.
+// forUpkeep says how root on a machine asks its agent, to somebody who gives upkeepctl the arguments of upkeep-agent.
 func forUpkeep(cmd string, pos []string) string {
 	switch {
 	case cmd == "status":
@@ -321,8 +321,10 @@ func forUpkeep(cmd string, pos []string) string {
 		return "the Upkeep server can't do this. " + there + cmd
 	case cmd == "lease":
 		return "the Upkeep server can't do this. " + there + strings.Join(append([]string{cmd}, pos...), " ")
+	case cmd == "register":
+		return "an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the server's, sudo upkeep-server key prints that command"
 	case slices.Contains(ownCommands, cmd):
-		return "each machine does this for itself. On an agent's machine: sudo upkeep " + cmd + ". On the server's: sudo upkeep-server " + cmd
+		return "each machine does this for itself. On an agent's machine: sudo upkeep-agent " + cmd + ". On the server's: sudo upkeep-server " + cmd
 	case cmd == "run" && len(pos) == 1:
 		return "takes AGENT and JOB. " + there + "run " + pos[0]
 	case (cmd == "watch" || cmd == "abort") && len(pos) == 0:
@@ -805,7 +807,7 @@ func (c *client) endQuarantine(agent, why string, same bool, stdout io.Writer) e
 			fmt.Fprintf(stdout, "so may %s\n", strings.Join(is.Also, ", "))
 		}
 	default:
-		fmt.Fprintf(stdout, "%s may connect again, with the key %s, which the list of machines has had%s; those that it had before stay out. sudo upkeep key prints on that machine the one that it really has\n", agent, is.Key, since(is.Since))
+		fmt.Fprintf(stdout, "%s may connect again, with the key %s, which the list of machines has had%s; those that it had before stay out. sudo upkeep-agent key prints on that machine the one that it really has\n", agent, is.Key, since(is.Since))
 	}
 	return nil
 }
@@ -1000,7 +1002,7 @@ func says(a server.AgentInfo) []string {
 		also("quarantined", "quarantined", "by "+q.By+since(q.At)+": "+q.Reason)
 	}
 	if k := a.Key; k != nil && k.Of != "" {
-		then := ": put in the line that sudo upkeep key prints on that machine; if that has the same key, it needs another one"
+		then := ": put in the line that sudo upkeep-agent key prints on that machine; if that has the same key, it needs another one"
 		if a.Quarantined != nil {
 			then = ", which stays out"
 		}
@@ -1010,7 +1012,7 @@ func says(a server.AgentInfo) []string {
 		if a.Quarantined == nil {
 			until = " that a quarantine put out"
 		}
-		parts = append(parts, "the list of machines has an old key for it again"+until+", "+k.Hash.Short()+since(k.Since)+": put the line with "+k.Newer.Key.Short()+" back, which sudo upkeep key prints on that machine")
+		parts = append(parts, "the list of machines has an old key for it again"+until+", "+k.Hash.Short()+since(k.Since)+": put the line with "+k.Newer.Key.Short()+" back, which sudo upkeep-agent key prints on that machine")
 	} else if k != nil && k.Out != 0 && a.Quarantined != nil && !k.Before {
 		parts = append(parts, "the list of machines has an old key for it, "+k.Hash.Short()+since(k.Since)+", which stays out")
 	} else if k != nil && k.Out != 0 && a.Quarantined != nil && k.Since > a.Quarantined.At {

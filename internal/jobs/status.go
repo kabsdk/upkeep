@@ -13,7 +13,7 @@ import (
 // Status is what the agent is doing, and how its jobs ended last.
 type Status struct {
 	Running *Running       `json:"running,omitempty"`
-	Blocked []Block        `json:"blocked,omitempty"` // by what, if it is; upkeep unblock takes the first
+	Blocked []Block        `json:"blocked,omitempty"` // by what, if it is; upkeep-agent unblock takes the first
 	Lease   *Lease         `json:"lease,omitempty"`   // nil on a machine that is in no group
 	Reboot  *PendingReboot `json:"reboot,omitempty"`  // the one that the machine still needs, if it does
 	Jobs    []LastRun      `json:"jobs"`              // every job of the config, by name

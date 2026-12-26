@@ -79,7 +79,7 @@ func (m Machine) check(n named, replaced bool, lines []machines.Machine) (all, p
 				problems = append(problems, fmt.Sprintf("%s has no line that counts, and the last one that the Upkeep server could use had a key for %s. "+
 					"Put the file back, or nobody can connect", m.List, some(agents)))
 			} else {
-				say("%s has no agent that counts, so none can connect. On an agent's machine, sudo upkeep key prints its line", m.List)
+				say("%s has no agent that counts, so none can connect. On an agent's machine, sudo upkeep-agent key prints its line", m.List)
 			}
 		}
 		var without []string

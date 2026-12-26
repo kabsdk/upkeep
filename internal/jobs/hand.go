@@ -54,7 +54,7 @@ func (r *Run) byHand(now time.Time) {
 	}
 }
 
-const seeLease = "To see whether the machine has the lease: sudo upkeep lease"
+const seeLease = "To see whether the machine has the lease: sudo upkeep-agent lease"
 
 // leaseOver is what a run says once the machine doesn't have the lease any more.
 const leaseOver = "the lease is over, and another member can have it"
@@ -66,7 +66,7 @@ func (r *Run) handVerdict() string {
 	case r.Result == Aborted && r.Hand == Release:
 		return r.Why + keeps
 	case r.Hand == Take && r.Result == Succeeded:
-		return "the machine has the lease, and no other member goes down for a job until it is over. When the machine is well again: sudo upkeep lease release"
+		return "the machine has the lease, and no other member goes down for a job until it is over. When the machine is well again: sudo upkeep-agent lease release"
 	case r.Result == Succeeded:
 		return leaseOver
 	case r.Hand == Take && r.Held: // it went down meanwhile, or had it before
@@ -91,9 +91,9 @@ func (e *Engine) Take(by string, there func() bool) (runner.RunID, error) {
 			return refused("%s", e.dropped())
 		case mine != nil && !v.Held: // also if the agent is blocked
 			return refused("this machine had the lease %s, and isn't sure of it since it booted, its group changed or it lost its files. Don't take it down before "+
-				"sudo upkeep lease says that it has it. Now: %s", mine.Purpose(), e.whyNot(v))
+				"sudo upkeep-agent lease says that it has it. Now: %s", mine.Purpose(), e.whyNot(v))
 		case b != nil:
-			return refused("the machine has the lease already, because %s blocked the agent. It keeps it until upkeep unblock", b.Run.Title())
+			return refused("the machine has the lease already, because %s blocked the agent. It keeps it until upkeep-agent unblock", b.Run.Title())
 		case mine != nil:
 			return refused("the machine has the lease already, %s, since %s, asked for by %s", mine.Purpose(), mine.Since.Local().Format(time.DateTime+" MST"), mine.By)
 		}
@@ -112,10 +112,10 @@ func (e *Engine) Release(by string, there func() bool) (runner.RunID, error) {
 		case l == nil:
 			return refused("the machine doesn't have the lease")
 		case !l.ByHand():
-			return refused("the machine has the lease %s, and not to work on it by hand. It is over once the closing check has passed: upkeep unblock runs "+
+			return refused("the machine has the lease %s, and not to work on it by hand. It is over once the closing check has passed: upkeep-agent unblock runs "+
 				"that", l.Purpose())
 		case b != nil:
-			return refused("%s blocked the agent, so the machine keeps the lease. First: sudo upkeep unblock. Then end the lease", b.Run.Title())
+			return refused("%s blocked the agent, so the machine keeps the lease. First: sudo upkeep-agent unblock. Then end the lease", b.Run.Title())
 		}
 		return nil
 	})

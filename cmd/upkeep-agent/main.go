@@ -1,13 +1,12 @@
-// Command upkeep-agent is Upkeep's agent, and the command upkeep, with which root on the machine asks it for something. They are one
-// program file, so that they can't be of two versions, and take the same commands under both names (decision 80): see usage.
+// Command upkeep-agent is Upkeep's agent, and what root on the machine asks it with: see usage. They are one program, so that they can't be
+// of two versions (decision 80).
 //
 // check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
 // read the file, as when it isn't run as root. The deployment runs it on every new config before putting it in place: it
 // also refuses one that takes a machine out of the group whose lease this machine said yes to (decision 43).
 //
-// Two commands aren't in the usage, and only upkeep-agent has them: nobody types them, and whoever may run upkeep by a rule of sudo's
-// must not get them with it. The units of a job's commands run upkeep-agent unit: see internal/runner. And the package runs
-// upkeep-agent metrics-port: see scrape.Source.Port.
+// Two commands aren't in the usage, as nobody types them. The units of a job's commands run upkeep-agent unit: see internal/runner. And
+// the package runs upkeep-agent metrics-port: see scrape.Source.Port.
 package main
 
 import (
@@ -35,28 +34,23 @@ import (
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
-// program is the name of the file, and upkeep that of the link to it.
 const program = "upkeep-agent"
 
 func main() {
-	os.Exit(run(filepath.Base(os.Args[0]), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-// run does what the arguments ask for. name is what the program was called by.
-func run(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// run does what the arguments ask for.
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	if name != "upkeep" {
-		switch args[0] {
-		case "metrics-port":
-			return scrape.Agent.Port(context.Background(), program, stderr)
-		case "unit":
-			return runner.UnitCommand(args[1:], agentconfig.Machine, os.Getenv, stderr)
-		}
-	}
 	switch args[0] {
+	case "metrics-port":
+		return scrape.Agent.Port(context.Background(), program, stderr)
+	case "unit":
+		return runner.UnitCommand(args[1:], agentconfig.Machine, os.Getenv, stderr)
 	case "check-config":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 			fmt.Fprint(stdout, usage)
@@ -88,7 +82,7 @@ func run(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			}
 		}
 		return code
-	case "key", "add":
+	case "register", "key", "add":
 		if slices.Contains(args, "-h") || slices.Contains(args, "--help") {
 			fmt.Fprint(stdout, usage)
 			return 0
@@ -115,7 +109,7 @@ func run(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		}
 		return 0
 	case "version", "--version":
-		fmt.Fprintln(stdout, name, version.Version)
+		fmt.Fprintln(stdout, program, version.Version)
 		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
@@ -182,7 +176,7 @@ func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
 		}
 		r.Problems = append(r.Problems, agentconfig.Problem{Field: field, Msg: fmt.Sprintf("%s. This machine said yes to its lease since %s, %s, "+
 			"asked for by %s, and hasn't heard that it is over, so it may be down in the middle of its run. Keep it in the group until that "+
-			"is over, or if it will never come back, first, on this machine: sudo upkeep lease forget %s", what, l.Since.Local().Format(time.DateTime+" MST"),
+			"is over, or if it will never come back, first, on this machine: sudo upkeep-agent lease forget %s", what, l.Since.Local().Format(time.DateTime+" MST"),
 			l.Purpose(), l.By, o)})
 	}
 }

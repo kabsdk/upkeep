@@ -42,7 +42,7 @@ type FactNews struct {
 }
 
 // ThenUnblock is what to do once a run has blocked the agent.
-const ThenUnblock = "Look at the machine, do what is left, and then: sudo upkeep unblock"
+const ThenUnblock = "Look at the machine, do what is left, and then: sudo upkeep-agent unblock"
 
 // Watcher gets what happens in the runs. Neither may take long: the run waits for it.
 type Watcher interface {

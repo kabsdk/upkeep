@@ -99,7 +99,7 @@ func usable(path string, s State, err error) error {
 	}
 	if err != nil {
 		return fmt.Errorf("%w. This file says whether this machine has its group's lease, and whose it said yes to. If a newer version of "+
-			"the agent wrote it, install that one. If it is damaged, look at the machine first, and see with sudo upkeep lease on the others "+
+			"the agent wrote it, install that one. If it is damaged, look at the machine first, and see with sudo upkeep-agent lease on the others "+
 			"that none of them has the lease, also one that was taken out of the group. Then delete the file: if this machine had the lease, "+
 			"the other members tell it", err)
 	}

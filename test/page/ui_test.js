@@ -252,7 +252,7 @@ test("the end of a quarantine shows the key that it lets in, and the one from be
   await pg.click("#m-ok");
   await pg.waitForFunction(() => document.querySelector("#m-err").textContent);
   assert.match(await no(), /^The list of machines has a key for it now: sha256\S+, since .+\. Look again$/);
-  assert.match(await pg.locator("#m-body").innerText(), /^It may connect again, with the key sha256\S+, which the list of machines has had since .+\. Those that it had before stay refused\.\s+On the machine, sudo upkeep key prints the one that it really has\.$/);
+  assert.match(await pg.locator("#m-body").innerText(), /^It may connect again, with the key sha256\S+, which the list of machines has had since .+\. Those that it had before stay refused\.\s+On the machine, sudo upkeep-agent key prints the one that it really has\.$/);
   assert.equal(await pg.locator("#m-tick").count(), 0);
   assert.deepEqual(await pg.evaluate(tooWide), []);
   await pg.click("#m-ok"); // the reason is still there
@@ -262,7 +262,7 @@ test("the end of a quarantine shows the key that it lets in, and the one from be
   // An old list is put back: the key that was there before is wanted, and no third one. It can't end, whatever the person says.
   await pg.evaluate(`send("POST", "/agents/ldap02${M}/quarantine", { reason: "a break-in" }), (() => { const m = demo.agents.get("ldap02${M}"), k = { ...m.key, hash: "sha256//" + "b".repeat(43) + "=", out: undefined, gone: demo.now() }; m.key.since = k.gone; m.keys.push(k); m.before = undefined; })()`);
   await pg.clock.runFor(30_000);
-  assert.match(await ends(), /^The list of machines has an old key for it: sha256\S+ An old list has been put back: until .+ it had sha256\/\/bbbbbbbb…\. Put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one\.$/);
+  assert.match(await ends(), /^The list of machines has an old key for it: sha256\S+ An old list has been put back: until .+ it had sha256\/\/bbbbbbbb…\. Put that line back, which sudo upkeep-agent key prints on that machine, and see what wrote the old one\.$/);
   assert.equal(await pg.locator("#m-tick").count(), 0);
   await pg.fill("#m-reason", "x");
   await pg.click("#m-ok");
@@ -278,7 +278,7 @@ test("the end of a quarantine shows the key that it lets in, and the one from be
   assert.equal(await pg.locator("#m-tick").count(), 1);
   // The key is out because another agent had it too.
   await pg.evaluate((of) => { const was = (globalThis.apiWas = api); api = async (path, ...more) => { const x = await was(path, ...more); return path === "/agents" ? { ...x, agents: x.agents.map((a) => (a.name.startsWith("ldap02") ? { ...a, key: { ...a.key, before: undefined, of } } : a)) } : x; }; }, "ci01" + M);
-  assert.match(await again(""), /^The list of machines has a key for it that a quarantine of ci01\S+ put out: sha256\S+ Put in the line that sudo upkeep key prints on that machine\. If that has the same key, it needs another one\./);
+  assert.match(await again(""), /^The list of machines has a key for it that a quarantine of ci01\S+ put out: sha256\S+ Put in the line that sudo upkeep-agent key prints on that machine\. If that has the same key, it needs another one\./);
   assert.equal(await pg.locator("#m-tick").count(), 0);
   await pg.evaluate(() => { api = globalThis.apiWas; });
   await again("m.before = undefined; m.key.since = m.keys.at(-1).gone");
@@ -2668,7 +2668,7 @@ test("Copy has what is shown, with what is folded, and Download has everything",
   assert.equal(fs.readFileSync(await file.path(), "utf8"), all);
   for (const [hash, where] of [[back + "/runs/patch-10", ".note"], [back, ".note"], ["#/schedules/apps/runs/11", ".why"]]) {
     await go(pg, hash);
-    assert.deepEqual(await copy(where + " [data-act=copy]"), ["Copied sudo upkeep unblock", "sudo upkeep unblock"]);
+    assert.deepEqual(await copy(where + " [data-act=copy]"), ["Copied sudo upkeep-agent unblock", "sudo upkeep-agent unblock"]);
   }
   await pg.done();
 });
@@ -3098,7 +3098,7 @@ test("the guide's pictures can be read at any width, in light and dark, and by a
   for (const [width, colorScheme] of [[1280, "light"], [1280, "dark"], [1110, "light"], [390, "light"], [390, "dark"]]) {
     const c = await browser.newContext({ viewport: { width, height: 900 }, colorScheme }), pg = await c.newPage();
     await pg.goto(new URL("..", at).href);
-    for (const [name, says] of [["The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its closing check", /blocked[^]*sudo upkeep unblock/]]) {
+    for (const [name, says] of [["The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its closing check", /blocked[^]*sudo upkeep-agent unblock/]]) {
       const svg = pg.getByRole("img", { name, exact: true });
       assert.match(await svg.locator("desc").textContent(), says);
       if (name === "The parts of Upkeep") assert.match((await svg.locator("text").allTextContents()).join(" "), /each agent opens a connection, and keeps it open/);

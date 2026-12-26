@@ -204,7 +204,7 @@ func (s *Server) admits(c *agentConn) error {
 	if out != nil {
 		s.turnAway(c.name, c.from, out.Why(s.sched.when))
 		return status.Errorf(codes.PermissionDenied, "a quarantine on the Upkeep server put this machine's key out, so it needs another one: "+
-			"sudo upkeep key --new here, once the agent is stopped")
+			"sudo upkeep-agent key --new here, once the agent is stopped")
 	}
 	return nil
 }
@@ -571,14 +571,14 @@ func (s *Server) mayEnd(agent string, key *keys.Hash, pairs []Pair, others *setu
 	case shown != "" && shown != is:
 		return "the list of machines has another key for it now than the one that you were shown: " + has + ". Look again", 0
 	case newer != nil && !(same && is == before):
-		return fmt.Sprintf("the list of machines has an old key for %s again, %s. Until %s it had %s: put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one",
+		return fmt.Sprintf("the list of machines has an old key for %s again, %s. Until %s it had %s: put that line back, which sudo upkeep-agent key prints on that machine, and see what wrote the old one",
 			agent, has, s.sched.when(newer.Until), newer.Key.Short()), 0
 	case others != nil:
 		stays := "It stays out"
 		if others.Goes {
 			stays = "If that was a false alarm too, end that one first, with the same key. Else it stays out"
 		}
-		return fmt.Sprintf("the list of machines has a key for %s, %s, that a quarantine of %s put out on %s. "+stays+". Put in the line that sudo upkeep key prints on that machine. If that has the same key, t"+next, agent, has, others.Of, s.sched.when(others.At), ""), 0
+		return fmt.Sprintf("the list of machines has a key for %s, %s, that a quarantine of %s put out on %s. "+stays+". Put in the line that sudo upkeep-agent key prints on that machine. If that has the same key, t"+next, agent, has, others.Of, s.sched.when(others.At), ""), 0
 	case p.Out != 0 && is != before:
 		return fmt.Sprintf("the list of machines has an old key for %s, %s. It stays out. If the machine is gone for good, take its line out. Else t"+next, agent, has, ""), 0
 	case p.Out != 0 && !same && p.Since > h.Quarantined.At:

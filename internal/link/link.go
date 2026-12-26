@@ -113,7 +113,7 @@ type RunMsg struct {
 	By      string `json:"by,omitempty"`
 	// With Result, whether the run may have changed the machine; nil if the agent can't tell.
 	Changed *bool `json:"changed,omitempty"`
-	// On each event of a run of upkeep unblock: the run that blocked the agent.
+	// On each event of a run of upkeep-agent unblock: the run that blocked the agent.
 	Unblocks string `json:"unblocks,omitempty"`
 	// The facts that the step has just reported.
 	Facts []Fact `json:"facts,omitempty"`
@@ -223,7 +223,7 @@ type Lease struct {
 	sealed.Message
 }
 
-// Status is what the agent says of its own state, as upkeep status does: whether it is blocked, needs a reboot, has the
+// Status is what the agent says of its own state, as upkeep-agent status does: whether it is blocked, needs a reboot, has the
 // lease or asks for it, and whether it has just asked for the machine's reboot (decision 47).
 // Times are Unix milliseconds. upkeep-connect keeps the last one, and sends it after each Welcome of a server that takes
 // it.

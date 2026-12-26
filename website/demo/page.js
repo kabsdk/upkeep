@@ -603,7 +603,7 @@ const crumbs = (...parts) => h("p", { class: "bc" }, parts.filter(Boolean).flatM
 const COPIES = !!globalThis.navigator?.clipboard;
 const toRunH = (cmd) => [h("code", {}, cmd), COPIES ? [" ", h("button", { type: "button", class: "btn sm", "data-act": "copy", "data-v": cmd, "aria-label": "Copy " + cmd }, "Copy")] : null];
 // An agent's sentence, and in it the command that ends a block.
-const withRun = (text) => text.split(/(sudo upkeep unblock)/).map((x, i) => (i % 2 ? toRunH(x) : x));
+const withRun = (text) => text.split(/(sudo upkeep-agent unblock)/).map((x, i) => (i % 2 ? toRunH(x) : x));
 const note = (c, ...kids) => h("div", { class: ("note " + c).trim() }, h("div", {}, kids));
 const noteWith = (button, ...of) => { const n = note(...of); if (button) n.append(button); return n; };
 // The way to the guide: to its part with this id, named by its heading.
@@ -806,12 +806,12 @@ function notesOf(a, c, said = []) {
     a.never_connected ? null : [h("br"), "What it was running carries on, and its output arrives when it is back."]));
   if (a.no_key) out.push(note("bad", h("b", {}, "The server's list of machines has no key for it"), ", so it can't connect.", a.refused ? [" Somebody with its name was last refused ", agoH(a.refused.at), `, from ${a.refused.from}.`] : null, guideA("keys", "Keys")));
   else if (a.key?.out && !a.quarantined) out.push(note("bad", h("b", {}, "The server refuses its key"), ", which a quarantine", a.key.of ? [" of ", agentA(a.key.of)] : null, " put out ", agoH(a.key.out), ". ",
-    a.key.newer ? [oldAgainH(a.key), " "] : [a.key.of ? ["Put in the line that ", h("code", {}, "sudo upkeep key"), " prints on that machine. If that has the same key, it needs another one. Once the agent there is stopped: ", toRunH("sudo upkeep key --new")] : ["If the machine is gone for good, take its line out. Else it needs another key. Once the agent there is stopped: ", toRunH("sudo upkeep key --new")]], guideA(a.key.of ? "one-key-twice" : "machine-broken-into", "Somebody has broken into a machine")));
+    a.key.newer ? [oldAgainH(a.key), " "] : [a.key.of ? ["Put in the line that ", h("code", {}, "sudo upkeep-agent key"), " prints on that machine. If that has the same key, it needs another one. Once the agent there is stopped: ", toRunH("sudo upkeep-agent key --new")] : ["If the machine is gone for good, take its line out. Else it needs another key. Once the agent there is stopped: ", toRunH("sudo upkeep-agent key --new")]], guideA(a.key.of ? "one-key-twice" : "machine-broken-into", "Somebody has broken into a machine")));
   else if (a.refused) out.push(note(a.connected ? "warn" : "bad", h("b", {}, "The server refused ", a.connected ? "" : "it, or ", "somebody with its name"), " ", agoH(a.refused.at), `, from ${a.refused.from}: ${a.refused.why}.`, guideA("keys", "Keys")));
   if (a.status === "down") out.push(note("bad", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
   if (a.said_at && (a.blocked || a.reboot || a.lease)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
   for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), run(b.run), ": ", b.why, " ",
-    h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), "Look at the machine, do what is left, and then run there: ", toRunH("sudo upkeep unblock"), guideA("failures", "When something fails")));
+    h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), "Look at the machine, do what is left, and then run there: ", toRunH("sudo upkeep-agent unblock"), guideA("failures", "When something fails")));
   if (a.more_blocked) out.push(note("bad", plural(a.more_blocked, "more run") + " blocked it"));
   if (a.outside) out.push(note("bad", h("b", {}, "It says that it is in group ", groupA(a.differs_in), ", and none of that group's members names it."), " It gets no lease there, and the group's schedules leave it out.", guideA("lease-rules", "How the lease works")));
   else if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), ` have ${differsT(a.differs_in)}.`), " None of them can take the lease until they are the same.", guideA("lease-rules", "How the lease works")));
@@ -957,7 +957,7 @@ function factsH(facts, over, two, keyH) {
 }
 
 // oldAgainH says of an old key what is wrong if the list had a newer one: not the machine, but the list.
-const oldAgainH = (k) => ["An old list has been put back: until ", at(k.newer.until), " it had ", keyH({ hash: k.newer.key }), ". Put that line back, which ", h("code", {}, "sudo upkeep key"), " prints on that machine, and see what wrote the old one."];
+const oldAgainH = (k) => ["An old list has been put back: until ", at(k.newer.until), " it had ", keyH({ hash: k.newer.key }), ". Put that line back, which ", h("code", {}, "sudo upkeep-agent key"), " prints on that machine, and see what wrote the old one."];
 const keyH = (k) => h("code", { title: k.hash }, k.hash.slice(0, 16) + "…"); // as the server's log and upkeepctl have it
 function connectionH(a, feed) {
   const v = [["Connection", a.connected ? S("ok", "Connected", a.connected_since ? ["for ", forH(a.connected_since)] : null) : S("bad", cap(a.status), a.lost_since || a.down_since ? ["for ", forH(a.lost_since || a.down_since)] : null)],
@@ -1320,14 +1320,14 @@ function runDraw() {
   const asked = v.aborting || Date.now() - (v.asked || 0) < 30000; // an older agent doesn't say that it refuses
   put($("x-acts"), byHand(cur.job) ? null : end ? runBtn(a, v.c, cur.job, "Run again…") : v.first ? btn(asked && !late ? "Aborting…" : "Abort", "abort", { a: a.name, r: cur.run },
     barred() || (late && "The change has started, so stopping now could leave the machine half done") || (!a.connected && "It isn't connected") || (asked && "It was asked to"), "red") : null);
-  const here = end && (a.blocked || []).some((b) => b.run === cur.run) && !/sudo upkeep unblock/.test(end.text), said = failed?.said;
+  const here = end && (a.blocked || []).some((b) => b.run === cur.run) && !/sudo upkeep-agent unblock/.test(end.text), said = failed?.said;
   const same = cur.run.replace(/\.\d+$/, ""), taken = same !== cur.run, lost = taken && gone; // whose name another took: patch-1.1
   put($("x-res"),
     taken ? note(lost ? "bad" : "", h("b", {}, lost ? "Its end never came:" : "An older run:"), ` the machine was rebuilt or restored ${lost ? "in the middle of it" : "since"}, and there is another `, runA(cur.agent, same), ".") : null,
     v.cut && !end ? note("warn", h("b", {}, "Its output stopped here:"), ` ${v.cut}. It goes on by itself once the server answers.`) : null,
     v.refused && !end ? note("warn", h("b", {}, "Not aborted:"), ` ${v.refused}.`) : null,
     end && !lost && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " ", withRun(cap(failed ? whyOf(end.text).replace(`Step ${failed.name}: `, "") : whyOf(end.text))), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
-      here ? [h("br"), "It still blocks the agent. Look at the machine, and then run there: ", toRunH("sudo upkeep unblock")] : null) : null,
+      here ? [h("br"), "It still blocks the agent. Look at the machine, and then run there: ", toRunH("sudo upkeep-agent unblock")] : null) : null,
     !end && offline(a) ? note("bad", h("b", {}, "It isn't connected."), " The run carries on there, and its output arrives when it is back.") : null);
   // The steps: those it came to, and those of the config that it didn't. What the config was in an old run isn't known: with
   // a step that the config hasn't any more, only the run's own are listed; and a run that passed came to all it had to.
@@ -1923,10 +1923,10 @@ const DO = {
     return { title: `End the quarantine of ${host(a)}?`, ok: "End it", path: agentDo(a, "quarantine/end"), more: { key: k?.hash || "none" }, said: ({ also }) => (!k ? "Ended" : also?.length ? `It may connect again, and so may ${also.map(host).join(", ")}` : "It may connect again"), anew: true,
       tick: k?.before ? { field: "same_key", text: "Nobody else can have this key" } : null, body: !k ? h("p", {}, "The list of machines has no key for it, so it can't connect until there is one. The keys that it had stay refused.")
         : k.newer ? h("p", {}, h("b", {}, "The list of machines has an old key for it: "), keyH(k), " ", oldAgainH(k))
-        : k.out && !k.before ? h("p", {}, h("b", {}, k.of ? `The list of machines has a key for it that a quarantine of ${k.of} put out: ` : "The list of machines has an old key for it: "), keyH(k), k.of ? (k.first ? " If that was a false alarm too, end that one first. Else put in the line that" : " Put in the line that") + " sudo upkeep key prints on that machine. If that has the same key, it needs another one." : " It stays out, so this can't end before the list has another one, or none.", guideA("machine-broken-into", "Somebody has broken into a machine"))
+        : k.out && !k.before ? h("p", {}, h("b", {}, k.of ? `The list of machines has a key for it that a quarantine of ${k.of} put out: ` : "The list of machines has an old key for it: "), keyH(k), k.of ? (k.first ? " If that was a false alarm too, end that one first. Else put in the line that" : " Put in the line that") + " sudo upkeep-agent key prints on that machine. If that has the same key, it needs another one." : " It stays out, so this can't end before the list has another one, or none.", guideA("machine-broken-into", "Somebody has broken into a machine"))
         : k.out ? [h("p", {}, h("b", {}, k.since > agentOf(a).quarantined.at ? "The list of machines got this key after the quarantine had begun, and it counts as the one from before: " : "It still has the key from before the quarantine: "), keyH(k), since, " If somebody may have taken it, the machine needs another one before this ends.", guideA("machine-broken-into", "Somebody has broken into a machine")),
           k.also ? h("p", {}, `With the box ticked, ${k.also.map(host).join(", ")} may connect again too.`) : null]
-        : [h("p", {}, "It may connect again, with the key ", keyH(k), since, " Those that it had before stay refused."), h("p", { class: "mu" }, "On the machine, ", h("code", {}, "sudo upkeep key"), " prints the one that it really has.")] };
+        : [h("p", {}, "It may connect again, with the key ", keyH(k), since, " Those that it had before stay refused."), h("p", { class: "mu" }, "On the machine, ", h("code", {}, "sudo upkeep-agent key"), " prints the one that it really has.")] };
   },
   spause: (s) => ({ title: `Pause schedule ${s}?`, ok: "Pause", path: schedDo(s, "pause"), said: "Paused", when: { ...UNTIL, says: async (t) => { const { first, past } = await firstFrom(s, t); return stateOf(s).blocked ? "It stays blocked." : `Its first start from then on: ${at(first)}${yours()}${past ? `, as there is a freeze ${freezeT(past)}` : ""}. No start before that is made up.`; } },
     body: [h("p", {}, "It starts no new run until then."), askedRun(stateOf(s)) ? h("p", {}, h("b", {}, `If the pause goes past ${onceT(s)}, that run isn't made.`)) : null, goesOn(s)] }),

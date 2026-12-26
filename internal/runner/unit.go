@@ -61,6 +61,8 @@ var (
 	// errWritten is an error that the exit file tells already.
 	errWritten = errors.New("the exit file says why")
 	errTwice   = errors.New("it was started or stopped before, and no command is started twice")
+	// errByHand is for a person who types what systemd runs: one could note an end that never was.
+	errByHand = errors.New("SERVICE_RESULT isn't set: only systemd runs this")
 )
 
 // UnitCommand is what upkeep-agent unit does, and gives its exit code. systemd runs it, never a person. When it starts
@@ -174,6 +176,9 @@ func readArgv(base string) ([]string, error) {
 // command has failed: systemd says itself that the time was up, and Stop notes its own stop. A systemctl stop or a
 // shutdown has no other trace.
 func stopping(base string, getenv func(string) string) error {
+	if getenv("SERVICE_RESULT") == "" {
+		return errByHand
+	}
 	if getenv("MAINPID") == "" {
 		_, err := move(base, cmdExt, doneExt)
 		return err
@@ -212,7 +217,7 @@ const (
 func ended(base string, getenv func(string) string, now time.Time) error {
 	rec := record{Result: getenv("SERVICE_RESULT"), Code: getenv("EXIT_CODE"), Status: getenv("EXIT_STATUS"), At: now.UTC()}
 	if rec.Result == "" {
-		return errors.New("SERVICE_RESULT isn't set: only systemd runs this, when a command has ended")
+		return errByHand
 	}
 	if _, err := os.Lstat(base + ".exit"); err == nil {
 		return nil // it couldn't be run, and the file says why

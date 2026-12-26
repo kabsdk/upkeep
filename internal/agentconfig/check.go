@@ -324,7 +324,7 @@ func checkJobs(c *Config, f Files, r *Report) {
 				"digits and hyphens", name)
 		}
 		if name == jobByHand {
-			r.problem(field, "that name is taken: the runs of upkeep lease have it. Give the job another one")
+			r.problem(field, "that name is taken: the runs of upkeep-agent lease have it. Give the job another one")
 		}
 		if j == nil {
 			r.problem(field, "empty; a job is a list of steps")

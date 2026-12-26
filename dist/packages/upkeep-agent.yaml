@@ -12,14 +12,13 @@ description: |
   Upkeep's agent: runs this machine's maintenance jobs, one group member at a time
   Upkeep runs the maintenance jobs that you define on each Linux machine, one
   group member at a time, and doesn't let the next one start until the last has
-  passed its checks. This is the agent, with its command, upkeep. It also has
+  passed its checks. This is the agent, and the command to ask it with. It also has
   upkeep-connect, which keeps the connection to the Upkeep server, and
   upkeep-metrics, which answers Prometheus.
 
   Installing it starts nothing: it first needs its config and its key.
 contents:
   - {src: "${BIN}/upkeep-agent", expand: true, dst: /usr/bin/upkeep-agent, file_info: {mode: 0755}}
-  - {src: upkeep-agent, dst: /usr/bin/upkeep, type: symlink}
   - {dst: /usr/libexec/upkeep-agent, type: dir, file_info: {mode: 0755}}
   - {src: "${BIN}/upkeep-connect", expand: true, dst: /usr/libexec/upkeep-agent/upkeep-connect, file_info: {mode: 0755}}
   - {src: "${BIN}/upkeep-metrics", expand: true, dst: /usr/libexec/upkeep-agent/upkeep-metrics, file_info: {mode: 0755}}

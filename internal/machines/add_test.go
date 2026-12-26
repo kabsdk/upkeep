@@ -25,8 +25,8 @@ func TestAdd(t *testing.T) {
 	own := []Own{{Kind: keys.Agent, Name: app03, Key: hash("own")}}
 	server := []Own{{Kind: keys.Server, Name: upkeep01, Key: hash("s1")}}
 	short := func(key string) string { return hash(key).Short() }
-	const rightOne = ". On that machine, sudo upkeep key prints the right one"
-	const eachOwn = " would have the same key here, and each machine has one of its own. On each of them, sudo upkeep key prints the right one: give all their lines to a single add --new"
+	const rightOne = ". On that machine, sudo upkeep-agent key prints the right one"
+	const eachOwn = " would have the same key here, and each machine has one of its own. On each of them, sudo upkeep-agent key prints the right one: give all their lines to a single add --new"
 	a3 := line("agent", app03, "a3")
 	for name, c := range map[string]struct {
 		file    string
@@ -69,7 +69,7 @@ func TestAdd(t *testing.T) {
 		"a remark with the name":                     {file: "# agent " + app01 + " was here\n", add: []string{a1}, want: "# agent " + app01 + " was here\n" + a1 + "\n"},
 		"two keys of one":                            {file: "", add: []string{a1, a1new}, replace: true, want: app01 + " is given twice, with two keys"},
 		"this machine's own line":                    {file: "", add: []string{line("agent", app03, "own")}, own: own, want: header + line("agent", app03, "own") + "\n"},
-		"this machine's name, another key":           {file: "", add: []string{line("agent", app03, "a1")}, own: own, replace: true, want: app03 + " is this machine, and the line doesn't have this machine's own key, which begins with " + short("own") + ". Leave the line out here, and give the others what sudo upkeep key prints"},
+		"this machine's name, another key":           {file: "", add: []string{line("agent", app03, "a1")}, own: own, replace: true, want: app03 + " is this machine, and the line doesn't have this machine's own key, which begins with " + short("own") + ". Leave the line out here, and give the others what sudo upkeep-agent key prints"},
 		"this machine with none, as everywhere":      {file: "", add: []string{line("agent", app03, none), a1}, own: own, want: header + line("agent", app03, none) + "\n" + a1 + "\n"},
 		"this machine's good line, and none":         {file: line("agent", app03, "own") + "\n", add: []string{line("agent", app03, none)}, own: own, want: app03 + " has the key " + short("own") + " here, and with none it would be out", asks: true},
 		"this machine's old line, and its new one":   {file: line("agent", app03, "a1") + "\n", add: []string{line("agent", app03, "own")}, own: own, want: app03 + " has the key " + short("a1") + " here, and the new line has " + short("own") + rightOne, asks: true},

@@ -286,7 +286,7 @@ func (e *Engine) dropped() string {
 	var all []string
 	for _, o := range v.Gone {
 		all = append(all, lease.Gone(o, v.Notes[o])+". It may be down in the middle of its run, and this machine waits until it says that it "+
-			"is over. If it can't, put it back in the group, or if it will never come back: sudo upkeep lease forget "+o)
+			"is over. If it can't, put it back in the group, or if it will never come back: sudo upkeep-agent lease forget "+o)
 	}
 	return strings.Join(all, "; ")
 }
@@ -380,7 +380,7 @@ func (e *Engine) getLease(ctx context.Context, r *Run) bool {
 			r.finish(Deferred, now)
 			return true
 		case v.Mine == nil || v.Mine.Run != r.ID:
-			r.notNow(needsLease, "the machine has it for something else: see upkeep status", now)
+			r.notNow(needsLease, "the machine has it for something else: see upkeep-agent status", now)
 			return true
 		case v.Held:
 			e.tell(Event{Run: r.ID, At: now, Text: "every other member says yes to the lease", Lease: link.LeaseTaken})
@@ -415,16 +415,16 @@ func (e *Engine) silent() (why, then string) {
 		var forget []string
 		for _, o := range v.Mute {
 			if _, ok := v.Notes[o]; ok {
-				forget = append(forget, "sudo upkeep lease forget "+o)
+				forget = append(forget, "sudo upkeep-agent lease forget "+o)
 			}
 		}
 		then = ". Nobody gets the lease until every member answers. One that has the lease may be down in the middle of its run: bring it " +
-			"back, and see with upkeep status on it whether its run goes on or it is blocked. Only if it will never come back, run on this " +
+			"back, and see with upkeep-agent status on it whether its run goes on or it is blocked. Only if it will never come back, run on this " +
 			"machine and on every other member that is left: " + strings.Join(forget, ", and ") + ", and then take it out of the group's members"
 	case len(v.Mute) > 0:
 		then = ". Nobody gets the lease until every member answers: see whether each is up and its agent runs, and take one that is gone for good " +
 			"out of the group's members. One that is up may have an old key of this machine, or this machine an old one of its: " +
-			"sudo upkeep lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep key on each prints its line for the other"
+			"sudo upkeep-agent lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep-agent key on each prints its line for the other"
 	}
 	return v.Waits, then
 }
@@ -570,7 +570,7 @@ func (e *Engine) write(r *Run) error {
 		return nil
 	}
 	// The lease is this run's if it names the run, and the machine hadn't forgotten it: one that another member told it of
-	// isn't, also if its run had the same number, as on a machine that was restored. Only upkeep unblock or upkeep lease
+	// isn't, also if its run had the same number, as on a machine that was restored. Only upkeep-agent unblock or upkeep-agent lease
 	// release ends that one. By its ID, which is another one once the machine hears of a lease that it had forgotten: so
 	// what the view says of it is still true when it ends.
 	v := e.lease.View()

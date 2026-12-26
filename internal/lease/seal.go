@@ -122,11 +122,11 @@ type OtherKeyError struct {
 
 func (e *OtherKeyError) Error() string {
 	if e.Mine {
-		return fmt.Sprintf("a lease message from %s is for another key, %s, than this machine has, %s. If %[1]s still has that one for this machine, sudo upkeep key here "+
-			"prints the line for it, and there: sudo upkeep add --new, and a restart of the agent", e.Member, e.Shown.Short(), e.Known.Short())
+		return fmt.Sprintf("a lease message from %s is for another key, %s, than this machine has, %s. If %[1]s still has that one for this machine, sudo upkeep-agent key here "+
+			"prints the line for it, and there: sudo upkeep-agent add --new, and a restart of the agent", e.Member, e.Shown.Short(), e.Known.Short())
 	}
-	return fmt.Sprintf("a lease message that says it is from %s is signed with another key, %s, than this machine has for it, %s. If it has a new one, sudo upkeep key "+
-		"there prints its line, and here: sudo upkeep add --new, and a restart of the agent", e.Member, e.Shown.Short(), e.Known.Short())
+	return fmt.Sprintf("a lease message that says it is from %s is signed with another key, %s, than this machine has for it, %s. If it has a new one, sudo upkeep-agent key "+
+		"there prints its line, and here: sudo upkeep-agent add --new, and a restart of the agent", e.Member, e.Shown.Short(), e.Known.Short())
 }
 
 func anyOf(all map[string]keys.Hash, is func(keys.Hash) bool) bool {

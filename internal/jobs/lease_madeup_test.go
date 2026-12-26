@@ -10,7 +10,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
-// Only upkeep lease release ends a lease that root took. A machine was restored and has forgotten it, so root's next run to
+// Only upkeep-agent lease release ends a lease that root took. A machine was restored and has forgotten it, so root's next run to
 // take it has the same number. That run is aborted while its files can't be written, and before they can, another member
 // says that root had the lease. What the aborted run gives back is its own, and not that one.
 func TestAbortedTakeKeepsForgottenLease(t *testing.T) {
@@ -49,7 +49,7 @@ func TestAbortedTakeKeepsForgottenLease(t *testing.T) {
 }
 
 // A member asks about a lease that never was, for a run with the highest number there is. That blocks this machine, as is
-// known. Once that member is out of the group, root can put this machine right with upkeep's own commands.
+// known. Once that member is out of the group, root can put this machine right with upkeep-agent's own commands.
 func TestMadeUpLeaseCanBeCleared(t *testing.T) {
 	for _, job := range []string{"k3s", lease.JobByHand} {
 		t.Run(job, func(t *testing.T) {
