@@ -3,6 +3,7 @@
 const { chromium } = require("playwright-core"), assert = require("assert"), fs = require("fs"), http = require("http"), path = require("path");
 const { test, before, after } = require("node:test"), { answers } = require("./api.json");
 const site = path.join(__dirname, "../../website"), M = ".infra.example.com", ZONE = "America/Argentina/Buenos_Aires";
+const PAGES = [...fs.readFileSync(path.join(site, "all.html"), "utf8").matchAll(/<li><a href="([a-z0-9.-]+\.html)">/g)].map((m) => m[1]), GUIDE = PAGES.map((p) => fs.readFileSync(path.join(site, p), "utf8")).join("\n");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
 
 let browser, at;
@@ -3028,17 +3029,14 @@ test("nothing is wrong in the search, or in what asks for a reason", async () =>
 });
 
 test("each link of the guide into the demo leads to what it is about", async () => {
-  const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), links = [...new Set([...guide.matchAll(/href="demo\/(#\/[^"]+)"/g)].map((m) => m[1].replaceAll("&amp;", "&")))];
+  const links = [...new Set([...GUIDE.matchAll(/href="demo\/(#\/[^"]+)"/g)].map((m) => m[1].replaceAll("&amp;", "&")))];
   const app = "#/agents/app01" + M, shows = { // what the text at the link says is there
     [app + "/runs/patch-11"]: ["main", /patch #11[\s\S]*dnf-patch/],
-    ["#/agents/media01" + M + "/runs/patch-11?view=facts"]: ["main table", /^pre-check\s[\s\S]*updates\.pending\s+9\s[\s\S]*patch\s[\s\S]*updates\.pending\s+0\s/],
     [back + "/runs/patch-10?view=config"]: ["#x-cf", /What changed since patch #9, the last run that passed before this one[\s\S]*What has changed since this run began[\s\S]*The config that this run began with/],
     "#/agents": ["#x-b", /app01[\s\S]*wrk05/],
     "#/agents?f=needs": ["#x-b", /(^|\n)backup01\S*\s+single\s+Blocked[\s\S]*Reboot pending/],
     "#/agents?job=patch&sort=-success": ["main", /Last success ↓[\s\S]*?backup01/],
     [back]: ["main", /Look at the machine, repair what is wrong[\s\S]*Job and steps\s+Last run\s+Reported\s+Earlier runs\s+Next[\s\S]*Run…/],
-    [back + "?tab=activity"]: ["main", /People[\s\S]*find-updates #91 by schedule/],
-    [back + "?tab=connection"]: ["main", /version [\s\S]*Back after a reboot/],
     [back + "?tab=config"]: ["main", /agent_name: backup01/],
     [app + "/jobs/patch"]: ["main", /Each bar shows how that run's time was divided[\s\S]*#11/],
     [app + "/jobs/patch?view=facts"]: ["main table", /updates\.pending/],
@@ -3065,7 +3063,7 @@ test("each link of the guide into the demo leads to what it is about", async () 
   await pg.done();
 });
 test("what the guide names on the page is there", async () => {
-  const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), section = [...guide.matchAll(/<div class="sub" id="page(?:-[a-z-]+)?">[\s\S]*?\n  <\/div>/g)].join("").replaceAll("&amp;", "&");
+  const section = [...GUIDE.matchAll(/<div class="sub" id="page(?:-[a-z-]+)?">[\s\S]*?\n  <\/div>/g)].join("").replaceAll("&amp;", "&");
   const pg = await open("#/agents"), all = new Set(), named = (x) => [...x.matchAll(/<em>(.*?)<\/em>/g)].map((m) => m[1]);
   const look = async () => {
     const seen = await pg.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility()).flatMap((e) => [e.placeholder, ...[...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data)]).filter(Boolean).map((x) => x.replace(/[↑↓✓]/g, "").trim()));
@@ -3087,10 +3085,10 @@ test("what the guide names on the page is there", async () => {
   await pg.fill("#pal-q", "run patch");
   await pg.clock.runFor(1500);
   assert.match(await pg.innerText("#pal-r"), /Run patch/i);
-  const names = new Set(named(section)), js = fs.readFileSync(path.join(site, "demo", "page.js"), "utf8"), rare = ["more than 30 days ago", "may have it"]; // which none of the demo's machines has
-  assert.ok(names.size > 20, [...names].join());
-  assert.deepEqual([...names].filter((x) => !all.has(x)), rare);
-  for (const x of rare) assert.match(js, new RegExp(`["\`] ?${x}`));
+  const names = new Set(named(section)), js = fs.readFileSync(path.join(site, "demo", "page.js"), "utf8"), rare = "more than 30 days ago"; // which none of the demo's machines has
+  assert.ok(names.size > 10, [...names].join());
+  assert.deepEqual([...names].filter((x) => !all.has(x)), [rare]);
+  assert.match(js, new RegExp(`["\`] ?${rare}`));
   await pg.done();
 });
 
@@ -3120,7 +3118,7 @@ test("a press lands where it was aimed at after a group was chosen or typed for 
 });
 
 test("the guide's steps make a schedule on the page", async () => {
-  const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), steps = /id="new-schedule"[\s\S]*?<\/ol>/.exec(guide)[0];
+  const steps = /id="new-schedule"[\s\S]*?\n  <\/div>/.exec(GUIDE)[0];
   const pg = await open("#/schedules");
   assert.equal(await click(pg, pg.locator("main a", { hasText: /^New schedule$/ })), "#/new-schedule");
   const editor = (await pg.innerText("main")).toLowerCase();
@@ -3148,14 +3146,11 @@ test("the guide's steps make a schedule on the page", async () => {
   await pg.done();
 });
 
-test("the guide begins with its introduction, the warning in view, and its name is there for a screen reader", async () => {
+test("the guide begins with what Upkeep is, the warning in view", async () => {
   for (const width of [1440, 1221, 1100]) {
     const c = await browser.newContext({ viewport: { width, height: 800 } }), pg = await c.newPage();
     await pg.goto(new URL("..", at).href);
-    assert.deepEqual((await pg.getByRole("heading").allInnerTexts()).slice(0, 3), ["Upkeep documentation", "Introduction", "What Upkeep is"]);
-    const h1 = pg.getByRole("heading", { level: 1 });
-    assert.deepEqual([await h1.count(), (await h1.boundingBox()).width], [1, 1]);
-    assert.equal(await pg.evaluate(() => [...document.querySelector("main").children].map((e) => e.id || e.className).slice(0, 2).join(" ")), "unseen introduction");
+    assert.deepEqual((await pg.getByRole("heading").allInnerTexts()).slice(0, 2), ["Upkeep", "Introduction"]);
     const early = pg.locator("#what .warn");
     assert.match(await early.innerText(), /^Upkeep is early\. Nobody outside the project has reviewed its security yet/);
     const { y, height } = await early.boundingBox();
@@ -3165,11 +3160,38 @@ test("the guide begins with its introduction, the warning in view, and its name 
   }
 });
 
+test("each page of the guide fits, an old address leads to the page that has the place now, and all.html has every page", async () => {
+  const c = await browser.newContext(), pg = await c.newPage(), errors = [], site = new URL("..", at).href;
+  pg.on("pageerror", (e) => errors.push(String(e)));
+  pg.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  for (const width of [1280, 390]) {
+    await pg.setViewportSize({ width, height: 900 });
+    for (const p of [...PAGES, "all.html"]) {
+      await pg.goto(site + p);
+      if (p === "all.html") await pg.locator("#api").waitFor();
+      assert.deepEqual(await pg.evaluate(() => [document.documentElement.scrollWidth > innerWidth, [...document.querySelectorAll("main *")].filter((e) => !e.closest("pre, .tw, svg") && e.getBoundingClientRect().right > innerWidth).map((e) => e.textContent)]), [false, []], `${p}, ${width}`);
+    }
+  }
+  for (const [old, now] of [["#recover", "trouble.html#recover"], ["#config", "reference.html#config"], ["#what", "#what"], ["trouble.html#sign-in", "access.html#sign-in"], ["#nothing-has-this", "#nothing-has-this"]]) {
+    await pg.goto("about:blank");
+    await pg.goto(site + old);
+    await pg.waitForURL(site + now);
+    if (!old.includes("nothing")) await pg.waitForFunction(() => { const y = document.getElementById(location.hash.slice(1))?.getBoundingClientRect().y; return y >= -1 && y < innerHeight; });
+  }
+  await pg.goto(site + "all.html#recover");
+  await pg.waitForFunction(() => Math.abs(document.getElementById("recover")?.getBoundingClientRect().y) < 40);
+  const want = [...GUIDE.matchAll(/<h[123][^>]*>([^]*?)<\/h[123]>/g)].length;
+  assert.equal(await pg.locator("main h1, main h2, main h3").count(), want);
+  assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("main a[href^='#']")].filter((a) => !document.getElementById(a.hash.slice(1))).map((a) => a.outerHTML)), []);
+  assert.deepEqual(errors, []);
+  await c.close();
+});
+
 test("the guide's pictures can be read at any width, in light and dark, and by a screen reader", async () => {
   for (const [width, colorScheme] of [[1280, "light"], [1280, "dark"], [1110, "light"], [390, "light"], [390, "dark"]]) {
     const c = await browser.newContext({ viewport: { width, height: 900 }, colorScheme }), pg = await c.newPage();
-    await pg.goto(new URL("..", at).href);
-    for (const [name, says] of [["The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["app01 and app02 patch one after the other", /app02 serves the website all that time[^]*while app01 serves the website/], ["app01 fails its post-check, and app02 is not touched", /keeps the lease while you repair it[^]*app02 serves the website all the time/], ["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its post-check", /blocked[^]*sudo upkeep-agent resume/]]) {
+    for (const [where, name, says] of [["", "The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["", "app01 and app02 patch one after the other", /app02 serves the website all that time[^]*while app01 serves the website/], ["", "app01 fails its post-check, and app02 is not touched", /keeps the lease while you repair it[^]*app02 serves the website all the time/], ["jobs.html", "A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/]]) {
+      await pg.goto(new URL("../" + where, at).href);
       const svg = pg.getByRole("img", { name, exact: true });
       assert.match(await svg.locator("desc").textContent(), says);
       if (name === "The parts of Upkeep") assert.match((await svg.locator("text").allTextContents()).join(" "), /each agent opens a connection, and keeps it open/);

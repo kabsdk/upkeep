@@ -165,10 +165,10 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **No press is lost any more after a group or an agent was chosen for a schedule.** The list of them lies over the form now, and closes after a choice. It pushed the form down before, so the next press
   could miss, and leave the days or the time as they were.
 - **A blocked member's tile says for how long it has had the lease.**
-- **The guide is new from its first page to its last,** in shorter sentences and plainer words. It explains Upkeep before it sets anything up, goes from two machines to a first small job, and then builds one example: a patch
-  with a check of a web server, on `app01` and `app02`, as `docs/agent.yaml` has it too. Chapters on writing jobs, groups, using it, running it, security and what to do when something fails follow, each with a table of what is where, and a reference. Every link to a
-  part of the older guide still leads there.
-- **New in the guide:** pictures of the parts and of two nights of a group. Every page of the web interface, with a link into the demo. A schedule made step by step. An alert that you see fire. The API by example. Why a job was refused or deferred. The way back from
+- **The guide is new, and has several pages** instead of one (decision 87): what Upkeep is, getting started, jobs and groups, using it, running it, people and security, when something fails, a reference, and the upgrade from 0.1.0. It explains Upkeep before it sets
+  anything up, in shorter sentences and plainer words. *Getting started* goes from empty machines to two web servers that are patched every night, one at a time. *All on one page* has everything in one, to search and to print. Every link to a part of the older guide leads to
+  where its text is now.
+- **New in the guide:** pictures of the parts and of a night of a group. Every page of the web interface, with a link into the demo. An alert that you see fire. The API by example. Why a job was refused or deferred. The way back from
   a failure, and from a break-in into a machine or the server, with every command. What to do when a machine or a person leaves. A list of all words.
 - **`upkeep-agent check-config` says `known by 2 keys` behind the server** if the list has two lines for it, as with a spare key, or if somebody put one there. `upkeepctl agents` says so when the server's list has no agent, instead of nothing.
   "Which server?" has the hash in its example, and the last line of `upkeep-server restore` also has the server start after a boot.

@@ -45,7 +45,7 @@ func Unknown(t testing.TB, program, usage string) (bad []string, n int) {
 		}
 	}
 	called := regexp.MustCompile(`(?m)(?:^|[\s(])(?:/usr/bin/)?` + program + ` ([^\n;&|<>)]+)`)
-	for _, c := range code.FindAllStringSubmatch(page(t), -1) {
+	for _, c := range code.FindAllStringSubmatch(All(t), -1) {
 		for _, m := range called.FindAllStringSubmatch(Shown(c[1]), -1) {
 			args := argument.FindAllString(m[1], -1)
 			if i := slices.IndexFunc(args, func(a string) bool { return strings.HasSuffix(a, ",") }); i >= 0 { // the sentence goes on

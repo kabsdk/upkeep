@@ -540,7 +540,7 @@ until_ok "the agent does not come back once it is repaired" 60 status_says '^Ser
 ok "why a service cannot run is said, and it comes back once that is repaired"
 
 # The people port on 443, as the guide gives the server the right to it, and without that.
-guide=$(sed -n '/ id="port-443"/,/<\/div>/p' website/index.html | sed -n '/^<pre><code>upkeep01\$ /,/<\/code>/{p; /<\/code>/q}' | sed 's/<[^>]*>//g; s/^upkeep01\$ //; s/&lt;/</g; s/&gt;/>/g')
+guide=$(sed -n '/ id="port-443"/,/<\/div>/p' website/access.html | sed -n '/^<pre><code>upkeep01\$ /,/<\/code>/{p; /<\/code>/q}' | sed 's/<[^>]*>//g; s/^upkeep01\$ //; s/&lt;/</g; s/&gt;/>/g')
 right=/etc/systemd/system/upkeep-server.service.d/port.conf
 rights() { on sh -c "sed -n 's/^CapBnd:.//p' /proc/$(pid upkeep-server)/status"; }
 listen() { on sh -ec "sed -i '/^  listen:/d; s/^people:/&\n  listen: \"$1\"/' /etc/upkeep/server.yaml"; }

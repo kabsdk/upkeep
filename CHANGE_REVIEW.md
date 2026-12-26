@@ -49,7 +49,7 @@ answered "n/a".
    a state that is clear and safe? Does it need a person only when a person must decide?
 5. **Deployed with files.** Is everything the change needs a file or a setting that any tool, or an editor, can write?
    Does the program itself (`check-config`) refuse a bad one before it is used, so that no tool has to?
-6. **Documented.** Do `docs/architecture.md`, `docs/agent.yaml`, `website/index.html` and `CHANGELOG.md` say what
+6. **Documented.** Do `docs/architecture.md`, `docs/agent.yaml`, the guide in `website/` and `CHANGELOG.md` say what
    changed, in words an operator uses?
 7. **One web interface.** Is the demo still the server's own, with the server's fields and limits?
    Does the change keep *What every page keeps to* in AGENTS.md?

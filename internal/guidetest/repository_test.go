@@ -32,7 +32,7 @@ func TestNoContractions(t *testing.T) {
 			}
 		}
 	})
-	for _, name := range []string{"README.md", "website/index.html", "website/demo/demo.js", "internal/server/page/page.js", "internal/jobs/run.go", "docs/agent.yaml",
+	for _, name := range []string{"README.md", "website/index.html", "website/jobs.html", "website/guide.js", "website/demo/demo.js", "internal/server/page/page.js", "internal/jobs/run.go", "docs/agent.yaml",
 		"monitoring/alerts.yml", "proto/upkeep/v1/upkeep.proto", "dist/packages/upkeep-agent.postinstall", "test/packages/run.sh", ".github/workflows/ci.yml"} {
 		if !seen[name] {
 			t.Errorf("%s was not looked at", name)

@@ -43,7 +43,7 @@ Nothing is pushed to `main` or `dev` directly.
    and for the operator, and list what is unclear as questions. The owner answers questions; nobody else
    decides them.
 2. **Build.** Code with its tests, and the documents: `docs/architecture.md`,
-   `docs/agent.yaml` when the config changes, `website/index.html` and a line under *Unreleased* in `CHANGELOG.md`.
+   `docs/agent.yaml` when the config changes, the guide in `website/` and a line under *Unreleased* in `CHANGELOG.md`.
 3. **Check.** `make check` passes, and `make systemd-test` when anything that
    starts units did. `make packages-test` when `dist/` or `tools/packages.sh` changed. `make alerts-test` when the metrics or the alerts changed. `make page-test` and `make ui-test` when the web interface, the demo or the API changed. `make trial` when the lease, the agent's
    runs or the connection changed, and before `dev` goes to `main`. A failed trial prints `TRIAL_SEED`, and keeps the

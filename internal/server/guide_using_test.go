@@ -138,7 +138,7 @@ func TestGuideAPIExamples(t *testing.T) {
 			}
 		}
 	}
-	if asked < 9 || len(refusals) != 3 {
+	if asked < 8 || len(refusals) != 3 {
 		t.Fatalf("only %d requests are shown, and %d that are refused", asked, len(refusals))
 	}
 	if want := fmt.Sprintf("comes with a status of its own, here %d, %d and %d.", refusals[0], refusals[1], refusals[2]); !strings.Contains(guidetest.Shown(section), want) {
@@ -154,11 +154,16 @@ func TestGuideNights(t *testing.T) {
 	says := regexp.MustCompile(`runs patch on the group app, in the window (\S+), and waits (\d+) minutes between two agents:`).
 		FindStringSubmatch(guidetest.Shown(guidetest.Section(t, "schedules")))
 	if says == nil {
-		t.Fatal("the text above the tables does not say what the schedule is")
+		t.Fatal("the text above the table does not say what the schedule is")
 	}
-	for _, id := range []string{"good-night", "bad-night"} {
-		t.Run(id, func(t *testing.T) {
-			rows := guidetest.Table(t, id)
+	bad := guidetest.Table(t, "bad-night")
+	for name, rows := range map[string][][]string{"bad": bad, "good": {bad[0], // which the guide has in words
+		{"01:00", "patch starts", "Waits for its turn", "Running"},
+		{"01:08", "Succeeded", "Waits for 10 minutes", "Running"},
+		{"01:18", "", "patch starts", "Running"},
+		{"01:26", "", "Succeeded", "Succeeded, next tomorrow at 01:00"},
+	}} {
+		t.Run(name, func(t *testing.T) {
 			if want := []string{"Time", "app01", "app02", "The schedule"}; !slices.Equal(rows[0], want) {
 				t.Fatalf("the table has the columns %q", rows[0])
 			}
@@ -379,6 +384,33 @@ func TestGuideServerConfigs(t *testing.T) {
 	if all := parse("a token", token).People.Tokens; len(all) != 1 {
 		t.Errorf("there are %d tokens", len(all))
 	}
+}
+
+// Getting started puts a schedule by a command, and shows what that prints.
+func TestGuideFirstSchedule(t *testing.T) {
+	_, printed, order := guidetest.Console(t, "first-schedule")
+	var into Document
+	doc, said, ok := strings.Cut(printed[order[0]], "\nEOF\n")
+	if err := oneObject(strings.NewReader(doc), 1<<20, &into); err != nil || !ok || into.Revision != 0 || len(into.Schedules) != 1 {
+		t.Fatalf("%v: %+v\n%s", err, into, doc)
+	}
+	if want := "revision 1:\n  " + strings.Join(changes(nil, into.Schedules), "\n  ") + "\n"; said != want {
+		t.Errorf("it prints\n%s\nand the guide has\n%s", want, said)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet() // of its group lb, a is app01 and b is app02
+		w := newSched(t, f, NewMemoryStore())
+		into.Schedules[0].Targets = []string{"group:lb"}
+		w.put("ann", into.Schedules...)
+		if _, err := w.s.runNow("app-nightly", "ann", "to see it once"); err != nil { // outside the window
+			t.Fatal(err)
+		}
+		w.expect("app-nightly", 1, "a running, b waiting")
+		f.end(t, "a.example.com", "patch-1", "nothing to do")
+		w.expect("app-nightly", 1, "a nothing to do, b waiting")
+		time.Sleep(10 * time.Minute)
+		w.expect("app-nightly", 1, "a nothing to do, b running")
+	})
 }
 
 // The document of the schedules is one that the server takes, also with the freeze beside it.

@@ -124,23 +124,39 @@ func (rootsFile) Sys() any            { return &syscall.Stat_t{} }
 
 // Each job in the chapter can be used as it is, also in a group, and check-config has nothing to say about it.
 func TestGuideJobs(t *testing.T) {
-	for id, n := range map[string]int{"steps": 1, "early": 1, "facts": 1} {
-		jobs := jobsIn(t, id)
-		if len(jobs) != n {
-			t.Errorf("section %s has %d jobs, want %d", id, len(jobs), n)
-		}
-		for _, j := range jobs {
-			for _, group := range []string{"", appGroup} {
-				c := parsed(t, "app01.infra.example.com", group, j)
-				r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
-				for _, p := range slices.Concat(r.Problems, r.Warnings) {
-					if strings.HasPrefix(p.Field, "jobs") {
-						t.Errorf("%s, in a group %t: %s: %s\n%s", id, group != "", p.Field, p.Msg, j)
-					}
+	for _, j := range []string{theJob(t, "steps"), theJob(t, "out-of-service"), factsJob(t)} {
+		for _, group := range []string{"", appGroup} {
+			c := parsed(t, "app01.infra.example.com", group, j)
+			r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
+			for _, p := range slices.Concat(r.Problems, r.Warnings) {
+				if strings.HasPrefix(p.Field, "jobs") {
+					t.Errorf("in a group %t: %s: %s\n%s", group != "", p.Field, p.Msg, j)
 				}
 			}
 		}
 	}
+}
+
+// theJob is the only job that a section shows.
+func theJob(t *testing.T, id string) string {
+	t.Helper()
+	jobs := jobsIn(t, id)
+	if len(jobs) != 1 {
+		t.Fatalf("section %s has %d jobs", id, len(jobs))
+	}
+	return jobs[0]
+}
+
+// factsJob is the example's job with the two steps that the guide adds for facts, where it says that they belong.
+func factsJob(t *testing.T) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?s)\n?(      - name: facts-before +# after pre-check\n.*?)      …\n(      - name: facts-after +# after post-check\n(?:        [^\n]*\n)+)`).
+		FindStringSubmatch(guidetest.Shown(guidetest.Section(t, "facts")))
+	before, after, ok := strings.Cut(theJob(t, "steps"), "      - name: download\n")
+	if m == nil || !ok || !strings.Contains(after, "- name: post-check") {
+		t.Fatalf("it does not show the two steps, or the job has other steps: %q", m)
+	}
+	return before + m[1] + "      - name: download\n" + after + m[2]
 }
 
 // The limit that the guide shows is one for a job that runs every night: 24 hours, less the window's length.
@@ -200,14 +216,14 @@ func TestGuideExampleConfig(t *testing.T) {
 			t.Errorf("%s: %s", p.Field, p.Msg)
 		}
 	}
-	if shown := parsed(t, c.AgentName, "", jobsIn(t, "steps")[0]); !reflect.DeepEqual(c.Jobs, shown.Jobs) {
+	if shown := parsed(t, c.AgentName, "", theJob(t, "steps")); !reflect.DeepEqual(c.Jobs, shown.Jobs) {
 		t.Errorf("its job is not the one that Writing jobs shows:\n%+v\n%+v", c.Jobs["patch"], shown.Jobs["patch"])
 	}
 }
 
 // How it works shows the beginning of that job.
 func TestGuideFirstLook(t *testing.T) {
-	look, whole := parsed(t, "app01.infra.example.com", "", jobsIn(t, "a-job")[0]).Jobs["patch"].Steps, parsed(t, "app01.infra.example.com", "", jobsIn(t, "steps")[0]).Jobs["patch"].Steps
+	look, whole := parsed(t, "app01.infra.example.com", "", theJob(t, "a-job")).Jobs["patch"].Steps, parsed(t, "app01.infra.example.com", "", theJob(t, "steps")).Jobs["patch"].Steps
 	if len(look) != 3 {
 		t.Fatalf("it has %d steps", len(look))
 	}
@@ -242,7 +258,7 @@ func TestGuideExampleExitCodes(t *testing.T) {
 		}
 		synctest.Test(t, func(t *testing.T) {
 			m := newMachine(t)
-			m.cfg, m.upFor = parsed(t, "app01.infra.example.com", "", jobsIn(t, "steps")[0]), 100*time.Hour
+			m.cfg, m.upFor = parsed(t, "app01.infra.example.com", "", theJob(t, "steps")), 100*time.Hour
 			code, _ := strconv.Atoi(row[0])
 			m.cmds.exits = map[string][]int{w.step: {code}}
 			m.up()
@@ -325,7 +341,7 @@ exit ${!n:-0}
 func TestGuideFacts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
-		m.cfg, m.upFor = parsed(t, "app01.infra.example.com", "", jobsIn(t, "facts")[0]), 100*time.Hour
+		m.cfg, m.upFor = parsed(t, "app01.infra.example.com", "", factsJob(t)), 100*time.Hour
 		m.cmds.facts = map[string]string{}
 		var want []string
 		for _, row := range guidetest.Table(t, "facts")[1:] {
@@ -352,7 +368,7 @@ func TestGuideFacts(t *testing.T) {
 // balanced are app01 and app02 behind a load balancer, with the guide's job for them.
 func balanced(t *testing.T, change func(job string) string) *network {
 	t.Helper()
-	job := jobsIn(t, "early")[0]
+	job := theJob(t, "out-of-service")
 	if change != nil {
 		was := job
 		if job = change(job); job == was {
@@ -385,14 +401,9 @@ const (
 	goes   = begins + " take-out drained patch" + back + closes
 )
 
-// What happens to app01, what still runs then, and how the run ends.
+// How a run of the guide's job for a load balancer ends early, and what still runs then.
 func TestGuideEndsEarly(t *testing.T) {
-	type play struct {
-		exits map[string][]int
-		gone  string // the script that is missing
-		do    func(t *testing.T, one, two *member)
-		ran   string
-	}
+	const next, all = " drained patch" + back + closes, back + closes
 	abort := func(after time.Duration, refused string) func(*testing.T, *member, *member) {
 		return func(t *testing.T, one, _ *member) {
 			time.Sleep(after)
@@ -406,37 +417,28 @@ func TestGuideEndsEarly(t *testing.T) {
 			}
 		}
 	}
-	plays := map[string]play{
-		"pre-check fails":                          {exits: map[string][]int{"pre-check": {1}}, ran: "pre-check=1"},
-		"download exits 11":                        {exits: map[string][]int{"download": {11}}, ran: "pre-check download=11"},
-		"download exits 12":                        {exits: map[string][]int{"download": {12}}, ran: "pre-check download=12"},
-		"Somebody aborts during download":          {do: abort(1500*time.Millisecond, ""), ran: "pre-check download stopped"},
-		"app02 has the lease":                      {ran: "pre-check download", do: func(*testing.T, *member, *member) {}},
-		"The script of take-out cannot be started": {gone: "take-out", ran: begins},
-		"take-out fails":                           {exits: map[string][]int{"take-out": {1}}, ran: begins + " take-out=1"},
-		"drained fails until its retry runs out":   {exits: map[string][]int{"drained": slices.Repeat([]int{1}, 99)}, ran: begins + " take-out" + strings.Repeat(" drained=1", 30)},
-		"drained exits 12":                         {exits: map[string][]int{"drained": {12}}, ran: begins + " take-out drained=12"},
-		"patch fails":                              {exits: map[string][]int{"patch": {1}}, ran: begins + " take-out drained patch=1"},
-		"patch exits 11":                           {exits: map[string][]int{"patch": {11}}, ran: begins + " take-out drained patch=11"},
-		"Somebody aborts during take-out":          {do: abort(4500*time.Millisecond, "has begun its first step with the lease, take-out"), ran: begins + " take-out drained patch"},
-	}
-	rest := map[string]string{
-		"nothing":                          "",
-		"the next try, as after a failure": " drained patch" + back + closes,
-		"everything":                       back + closes,
-		"everything: the abort is refused": back + closes,
-	}
-	rows := guidetest.Table(t, "early")[1:]
-	if len(rows) != len(plays) {
-		t.Errorf("%d rows, and %d are played", len(rows), len(plays))
-	}
-	for _, row := range rows {
-		t.Run(row[0], func(t *testing.T) {
-			p, known := plays[row[0]]
-			still, said := rest[row[1]]
-			if !known || !said {
-				t.Fatalf("nobody plays the row %q", row)
-			}
+	for _, p := range []struct {
+		name  string
+		exits map[string][]int
+		gone  string // the script that is missing
+		do    func(t *testing.T, one, two *member)
+		ran   string
+		as    Result
+	}{
+		{name: "pre-check fails", exits: map[string][]int{"pre-check": {1}}, ran: "pre-check=1", as: Failed},
+		{name: "download exits 11", exits: map[string][]int{"download": {11}}, ran: "pre-check download=11", as: NothingToDo},
+		{name: "download exits 12", exits: map[string][]int{"download": {12}}, ran: "pre-check download=12", as: Deferred},
+		{name: "aborted in download", do: abort(1500*time.Millisecond, ""), ran: "pre-check download stopped", as: Aborted},
+		{name: "app02 has the lease", do: func(_ *testing.T, _, two *member) { two.start("patch"); time.Sleep(5 * time.Second) }, ran: "pre-check download", as: Deferred},
+		{name: "take-out cannot be started", gone: "take-out", ran: begins, as: Failed},
+		{name: "take-out fails", exits: map[string][]int{"take-out": {1}}, ran: begins + " take-out=1", as: Blocked},
+		{name: "drained fails until its retry runs out", exits: map[string][]int{"drained": slices.Repeat([]int{1}, 99)}, ran: begins + " take-out" + strings.Repeat(" drained=1", 30), as: Blocked},
+		{name: "drained exits 12", exits: map[string][]int{"drained": {12}}, ran: begins + " take-out drained=12" + next, as: Succeeded},
+		{name: "patch fails", exits: map[string][]int{"patch": {1}}, ran: begins + " take-out drained patch=1", as: Blocked},
+		{name: "patch exits 11", exits: map[string][]int{"patch": {11}}, ran: begins + " take-out drained patch=11" + all, as: Succeeded},
+		{name: "aborted in take-out", do: abort(4500*time.Millisecond, "has begun its first step with the lease, take-out"), ran: begins + " take-out drained patch" + all, as: Succeeded},
+	} {
+		t.Run(p.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				n := balanced(t, nil)
 				defer n.down()
@@ -444,17 +446,17 @@ func TestGuideEndsEarly(t *testing.T) {
 				if one.cmds.gone = p.gone; p.exits != nil {
 					one.cmds.exits = p.exits
 				}
-				if row[0] == "app02 has the lease" {
-					two.start("patch")
-					time.Sleep(5 * time.Second)
+				first := p.name == "app02 has the lease"
+				if first {
+					p.do(t, one, two)
 				}
 				id := one.start("patch")
-				if p.do != nil {
+				if p.do != nil && !first {
 					p.do(t, one, two)
 				}
 				one.Wait()
-				if r := one.read(id); !strings.EqualFold(string(r.Result), row[2]) || one.cmds.steps() != p.ran+still {
-					t.Errorf("%s, and it ran\n%s\nnot\n%s", r.Result, one.cmds.steps(), p.ran+still)
+				if r := one.read(id); r.Result != p.as || one.cmds.steps() != p.ran {
+					t.Errorf("%s, and it ran\n%s\nnot\n%s", r.Result, one.cmds.steps(), p.ran)
 				}
 				two.Wait()
 			})
@@ -462,14 +464,22 @@ func TestGuideEndsEarly(t *testing.T) {
 	}
 }
 
-// A check that comes after the last step with the lease: what becomes of the run, of the lease and of app02, row by row.
+// A check that comes after the last step with the lease, as the guide warns: what becomes of the run, of the lease and of app02.
 func TestGuideAfterTheLease(t *testing.T) {
-	jobs := jobsIn(t, "closing-check")
-	if len(jobs) != 1 || strings.Count(jobs[0], "        lease: false") != 1 {
-		t.Fatalf("the section has the jobs %q", jobs)
-	}
-	job := jobs[0]
-	unmarked := regexp.MustCompile(`(?m)^        lease: false.*\n`).ReplaceAllString(job, "")
+	const job, mark = `  patch:
+    steps:
+      - name: pre-check
+        run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
+      - name: download
+        run: [/usr/libexec/upkeep/jobs/dnf-download]
+      - name: patch
+        lease: true
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+      - name: post-check
+        lease: false
+        run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
+`, "        lease: false\n"
+	unmarked := strings.Replace(job, mark, "", 1)
 	const noCheck = "[patch]: is the last step with the lease."
 	for job, want := range map[string][]string{job: {noCheck}, unmarked: {"[post-check]: runs after the lease is given back", noCheck}} {
 		c := parsed(t, "app01.infra.example.com", appGroup, job)
@@ -483,43 +493,33 @@ func TestGuideAfterTheLease(t *testing.T) {
 			t.Errorf("check-config says %+v and %+v", r.Problems, about)
 		}
 	}
-	// What the plays below show, but for the point on schedules, which internal/server has.
-	points := []string{
-		"Of the group's checks, only the peer check can still stop app02. It runs before app02 goes down, and looks whether app01 works. If it notices what is wrong, the run on app02 is Deferred. If it does not, or the group has none, app02 goes down too.",
-		"The shared check does not notice it. It still runs at the end of patch. But it asks for the website as a whole, and app02 still serves that.",
-		"There is nothing to resume, as the agent on app01 is not blocked. Repair the machine, and free the schedule as for a job that has failed without blocking the agent.",
-		"check-config warns that patch does not look like a check. Without the line lease: false it also warns that post-check runs after the lease. That line says that you mean it so.",
-	}
-	says := append(guidetest.List(t, "closing-check"), guidetest.List(t, "early")...)
-	for _, p := range append(points, "After the last step with the lease, the lease is over. If a step fails there, the run has failed, and the agent is not blocked: see The last step with the lease.",
-		"From the first step with the lease to the last, the machine may be half changed. If a step fails, the agent is blocked. It waits for a person, who repairs the machine and runs upkeep-agent resume.") {
-		if !slices.Contains(says, p) {
+	// What the plays below show, but for the sentence on schedules, which internal/server has.
+	says := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, "closing-check")+guidetest.Section(t, "early"))), " ")
+	for _, p := range []string{
+		"Once patch has passed, the lease is over, and app02 may go down before the check on app01 has run. If the check then fails, the run has failed, but the agent on app01 is not blocked, " +
+			"there is nothing to resume, and the lease does not hold app02 back. Only the peer check of app02 can still stop it, if it notices what is wrong with app01.",
+		"It warns if that step does not look like a check, because it has no retry or is the only step with the lease. " +
+			"It also warns of a step that runs after the lease, until you write lease: false there, which says that you mean it so.",
+		"After the last step with the lease, the lease is over. If a step fails there, the run has failed, and the agent is not blocked:",
+		"From the first step with the lease to the last, the machine may be half changed. If a step fails, the agent is blocked. It waits for a person, who repairs the machine and runs upkeep-agent resume.",
+	} {
+		if !strings.Contains(says, p) {
 			t.Errorf("the guide does not say %q", p)
 		}
 	}
-	const passed = "The lease is over. app02 may go down before post-check has run, if its peer check passes"
 	plays := []struct {
-		row   []string
 		fails string
 		as    Result
 		ran   string
 		other Result // app02's run, once that of app01 has ended
 	}{
-		{[]string{"patch passes", "Goes on with post-check", passed}, "", Succeeded, begins + " patch shared post-check", Succeeded},
-		{[]string{"Then post-check fails", "Failed, and not Blocked",
-			"The lease does not hold app02 back, although app01 does not work. Somebody can start the job there, or another schedule can"}, "post-check", Failed, begins + " patch shared post-check=1", Succeeded},
-		{[]string{"patch fails", "Blocked, and post-check does not run", "app01 keeps the lease, so app02 stays up"}, "patch", Blocked, begins + " patch=1", Deferred},
-	}
-	rows := guidetest.Table(t, "after-the-lease")[1:]
-	if len(rows) != len(plays) {
-		t.Fatalf("%d rows, and %d are played", len(rows), len(plays))
+		{"", Succeeded, begins + " patch shared post-check", Succeeded},
+		{"post-check", Failed, begins + " patch shared post-check=1", Succeeded},
+		{"patch", Blocked, begins + " patch=1", Deferred},
 	}
 	for _, job := range []string{job, unmarked} { // the mark is only for check-config
-		for i, p := range plays {
-			t.Run(p.row[0], func(t *testing.T) {
-				if !slices.Equal(rows[i], p.row) {
-					t.Fatalf("the guide says %q, and this plays %q", rows[i], p.row)
-				}
+		for _, p := range plays {
+			t.Run(string(p.as), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					n := both(t, job)
 					defer n.down()
@@ -564,7 +564,7 @@ func TestGuideAfterTheLease(t *testing.T) {
 
 // The two ways on from a patch that failed. A resume from post-check runs nothing else, so that has to notice a machine that nobody has put back.
 func TestGuideWaysOn(t *testing.T) {
-	text := guidetest.Shown(guidetest.Section(t, "early"))
+	text := guidetest.Shown(guidetest.Section(t, "out-of-service"))
 	for _, c := range []struct{ command, from, ran string }{
 		{"sudo upkeep-agent resume runs patch again", "", " peer app02 patch" + back + closes},
 		{"sudo upkeep-agent resume --from-step put-back leaves out patch and reboot", "put-back", " peer app02" + back + closes},
@@ -751,14 +751,20 @@ func TestGuideTries(t *testing.T) {
 	}
 }
 
-// apps are the two members of the guide's group, with the config and the list of machines that it shows.
-func apps(t *testing.T) []*agentconfig.Config {
+// apps are the two members of the guide's group, with the example's job, the block group that a section shows, and the list of machines.
+func apps(t *testing.T, id string) []*agentconfig.Config {
 	t.Helper()
 	list := machines.Read([]byte(guidetest.Shown(regexp.MustCompile(`(?s)<pre><code>(server .*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, "machines"))[1])))
 	if len(list.Bad)+len(list.Odd) > 0 || len(list.Servers) != 1 || len(list.Agents) != 2 {
 		t.Fatalf("the guide's list of machines: %+v", list)
 	}
-	conf, configs := guidetest.Shown(regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, "group-config"))[1]), []*agentconfig.Config(nil)
+	block := regexp.MustCompile(`(?s)<pre><code>(group:.*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, id))
+	conf := written(t)["/etc/upkeep/agent.yaml"]
+	if block == nil || strings.Count(conf, "\njobs:\n") != 1 {
+		t.Fatalf("section %s has no block group, or the example no jobs", id)
+	}
+	conf = strings.Replace(conf, "\njobs:\n", "\n"+guidetest.Shown(block[1])+"\njobs:\n", 1)
+	var configs []*agentconfig.Config
 	for _, name := range []string{"app01.infra.example.com", "app02.infra.example.com"} {
 		const own = "agent_name: app01.infra.example.com\n" // all that differs, as the text says
 		if strings.Count(conf, own) != 1 {
@@ -777,8 +783,15 @@ func apps(t *testing.T) []*agentconfig.Config {
 	return configs
 }
 
+// Getting started has the block without a shared check, and the chapter on groups with one.
 func TestGuideGroup(t *testing.T) {
-	configs := apps(t)
+	for _, id := range []string{"first-group", "group-config"} {
+		t.Run(id, func(t *testing.T) { groupIsRight(t, id) })
+	}
+}
+
+func groupIsRight(t *testing.T, id string) {
+	configs := apps(t, id)
 	for _, c := range configs {
 		r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
 		for _, p := range slices.Concat(r.Problems, r.Warnings) {
@@ -790,7 +803,7 @@ func TestGuideGroup(t *testing.T) {
 	if configs[0].GroupHash() != configs[1].GroupHash() {
 		t.Error("the members' blocks differ")
 	}
-	if hash := "; hash " + configs[0].GroupHash()[:12] + "\n"; !strings.Contains(guidetest.Shown(guidetest.Section(t, "group-config")), hash) {
+	if hash := "hash " + configs[0].GroupHash()[:12]; !strings.Contains(guidetest.Shown(guidetest.Section(t, id)), hash) {
 		t.Errorf("check-config prints %q", hash)
 	}
 }
@@ -834,7 +847,7 @@ func newNight(t *testing.T) *night {
 		}
 		return atOnce(m)
 	}
-	for _, c := range apps(t) {
+	for _, c := range apps(t, "group-config") {
 		m := &member{machine: newMachine(t), name: c.AgentName}
 		m.cfg, m.upFor, m.machine.wire = c, 100*time.Hour, wire{n.network, m.name}
 		m.cmds.starts = func(c *fakeCommand) {
@@ -940,14 +953,19 @@ func TestGuideNormalNight(t *testing.T) {
 	}
 }
 
-// What app01 does on the other night goes as the picture says. TestGuideFailedNight in internal/server has the schedule.
+// What app01 does on the night of "A job has failed", and on the morning after it. TestGuideFailedNight in internal/server has the schedule.
 func TestGuideFailedNight(t *testing.T) {
-	var want []string
-	for _, l := range guidetest.Picture(t, "failed-night") {
-		if strings.Contains(l, "app01") && !strings.HasPrefix(l, "Upkeep server: ") || strings.HasSuffix(l, "has the lease") {
-			want = append(want, l)
-		}
-	}
+	const want = `* has the lease
+* app01: patch, reboot
+* app01: post-check fails, until its retry runs out
+* app01 > Upkeep server: patch failed: blocked
+* app01: you repair app01, and run sudo upkeep-agent resume
+* app01 > app02: do I still have the lease?
+* app02 > app01: yes
+* app01 > app02 directly: peer check
+* app01: post-check and shared check pass, three times in a row
+* app01 > app02: the lease is over
+app01 > Upkeep server: patch succeeded`
 	synctest.Test(t, func(t *testing.T) {
 		n := newNight(t)
 		defer n.down()
@@ -967,16 +985,10 @@ func TestGuideFailedNight(t *testing.T) {
 		n.add("app01 > Upkeep server: patch succeeded")
 
 		got := n.said(one, 0, "^app02:|^app02 > app01: (open|may|the lease)|: no$")
-		// What the first picture has is left out here.
+		// What the picture of a normal night has is left out here.
 		got = regexp.MustCompile(`(?s)^.*?(\* has the lease\n).*?\* app01: patch\n.*?\* app01: reboot\n.*?(\* app01: post-check fails)`).ReplaceAllString(got, "$1* app01: patch, reboot\n$2")
-		guidetest.Same(t, strings.Split(strings.TrimSpace(got), "\n"), want)
+		guidetest.Same(t, strings.Split(strings.TrimSpace(got), "\n"), strings.Split(want, "\n"))
 	})
-	if got, want := guidetest.Desc(t, "failed-night"), "app01 has the lease, and has patched and rebooted. Its post-check fails until its retry runs out. It tells the Upkeep server that patch failed, "+
-		"and that the agent is blocked. It keeps the lease. The schedule is blocked and skips app02, which stays up and serves. A person repairs app01 and runs sudo upkeep-agent resume. "+
-		"app01 asks app02 whether it still has the lease, and app02 says yes. app01 checks directly that app02 serves. The post-check and the shared check pass three times in a row, "+
-		"and app01 tells app02 that the lease is over, and the server that patch has succeeded. Now the schedule is free, and the next night is a normal one."; got != want {
-		t.Errorf("the picture is described as %q, and it goes %q", got, want)
-	}
 }
 
 // Each row of the table on the lease after a reboot, and what stands below it.
@@ -1139,7 +1151,7 @@ func TestGuideAfterABoot(t *testing.T) {
 // The limits in the guide's sentences on a run are those of the code.
 func TestGuideRunLimits(t *testing.T) {
 	for _, n := range []struct{ section, says string }{
-		{"early", fmt.Sprintf("a run that stood still for more than %.0f minutes", maxHeldUp.Minutes())},
+		{"early", fmt.Sprintf("the run stood still for more than %.0f minutes", maxHeldUp.Minutes())},
 		{"facts", "A key matches " + strings.Trim(factKey.String(), "^$") + ","},
 		{"facts", fmt.Sprintf("at most %d bytes. A run reports at most %d facts, and the same key of two steps is two. A command writes at most %d KiB", maxFactValue, maxFacts, maxFactsFile>>10)},
 	} {

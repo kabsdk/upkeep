@@ -4,6 +4,7 @@ package guidetest
 import (
 	"html"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -11,19 +12,50 @@ import (
 	"testing"
 )
 
-func page(t testing.TB) string {
+// Page is one page of the guide.
+type Page struct{ Name, Text string }
+
+// Pages are the pages of the guide, in the order of its contents. all.html has none of its own.
+func Pages(t testing.TB) (all []Page) {
 	t.Helper()
-	b, err := os.ReadFile("../../website/index.html")
-	if err != nil {
-		t.Fatal(err)
+	const dir = "../../website/"
+	read := func(name string) string {
+		b, err := os.ReadFile(dir + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
 	}
-	return string(b)
+	_, nav, _ := strings.Cut(read("all.html"), `<nav aria-label="Contents">`)
+	nav, _, _ = strings.Cut(nav, "</nav>")
+	for _, m := range regexp.MustCompile(`<a href="([^"#]+)"`).FindAllStringSubmatch(nav, -1) {
+		all = append(all, Page{m[1], read(m[1])})
+	}
+	files, err := filepath.Glob(dir + "*.html")
+	if err != nil || len(all) < 9 || len(files) != len(all)+1 {
+		t.Fatalf("the contents have %d pages, and website/ has %d beside all.html (%v)", len(all), len(files)-1, err)
+	}
+	return all
+}
+
+// All is what the pages of the guide say, without the header and the contents that each of them has.
+func All(t testing.TB) string {
+	t.Helper()
+	var b strings.Builder
+	for _, p := range Pages(t) {
+		_, text, ok := strings.Cut(p.Text, "<main>\n")
+		if !ok {
+			t.Fatalf("%s has no <main>", p.Name)
+		}
+		b.WriteString(text)
+	}
+	return b.String()
 }
 
 // Section is the HTML of one section of the guide.
 func Section(t testing.TB, id string) string {
 	t.Helper()
-	_, s, ok := strings.Cut(page(t), `<div class="sub" id="`+id+`">`)
+	_, s, ok := strings.Cut(All(t), `<div class="sub" id="`+id+`">`)
 	if !ok {
 		t.Fatalf("the guide has no section %s", id)
 	}
@@ -74,7 +106,7 @@ var (
 // Table is the first table of a section, or the one in the element with this id, with its first row, as a reader sees it.
 func Table(t testing.TB, id string) (rows [][]string) {
 	t.Helper()
-	_, s, ok := strings.Cut(page(t), ` id="`+id+`"`)
+	_, s, ok := strings.Cut(All(t), ` id="`+id+`"`)
 	if s, _, _ = strings.Cut(s, "</table>"); !ok || strings.Contains(s, `<div class="sub"`) {
 		t.Fatalf("%s has no table in the guide", id)
 	}

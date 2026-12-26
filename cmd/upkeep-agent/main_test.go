@@ -330,7 +330,7 @@ func TestNoTextSaysUpkeep(t *testing.T) {
 	between := regexp.MustCompile("\"\\s*\\+\\s*\"|</?[a-z][^>]*>|`|\\s+")
 	old := regexp.MustCompile(`(^|[^-/\w.])upkeep (` + strings.Join(commands(), "|") + `)\b|/usr/bin/upkeep([^-\w*]|$)`)
 	// The steps for the upgrade say what 0.1.0 had.
-	was := map[string]int{"website/index.html": 2}
+	was := map[string]int{"website/from-0.1.0.html": 2}
 	guidetest.Repository(t, func(name, text string) {
 		if slices.Contains([]string{"cmd/upkeep-agent/main_test.go", "CHANGELOG.md", "docs/decisions.md", "docs/roadmap.md"}, name) || // what was
 			!slices.Contains([]string{".go", ".md", ".html", ".js", ".yaml", ".yml", ".sh", ".conf", ".postinstall", ".preremove", ".service"}, filepath.Ext(name)) {

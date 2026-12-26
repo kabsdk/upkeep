@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reference – Upkeep</title>
+<meta name="description" content="Upkeep's words, results, commands, settings and API.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="guide.css">
+<script src="guide.js" defer></script>
+
+<header class="top"><div>
+  <a class="brand" href="index.html"><i aria-hidden="true"></i>Upkeep</a>
+  <nav aria-label="Site">
+    <a href="getting-started.html">Getting started</a>
+    <a href="trouble.html">When something fails</a>
+    <a href="all.html">All on one page</a>
+    <a href="demo/">Demo</a>
+    <a href="https://github.com/kabsdk/upkeep">Source</a>
+  </nav>
+</div></header>
+
+<div class="layout" id="top">
+<aside class="toc">
+  <nav aria-label="Contents"><ol>
+    <li><a href="index.html">What Upkeep is</a></li>
+    <li><a href="getting-started.html">Getting started</a></li>
+    <li><a href="jobs.html">Jobs and groups</a></li>
+    <li><a href="using.html">Using Upkeep</a></li>
+    <li><a href="running.html">Running Upkeep</a></li>
+    <li><a href="access.html">People and security</a></li>
+    <li><a href="trouble.html">When something fails</a></li>
+    <li><a href="reference.html" aria-current="page">Reference</a>
+      <ol><li class="ch"><a href="#reference">Words and results</a></li><li><a href="#words">List of terms</a></li><li><a href="#results">Results</a></li><li class="ch"><a href="#settings">Commands and configs</a></li><li><a href="#commands">upkeepctl</a></li><li><a href="#machine">upkeep-agent</a></li><li><a href="#server-commands">upkeep-server</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#refused">What the agent refuses in its config</a></li><li><a href="#server-config">The Upkeep server's config</a></li><li class="ch"><a href="#the-api">The API</a></li><li><a href="#api">Its requests</a></li><li><a href="#api-examples">By example</a></li></ol></li>
+    <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
+  </ol></nav>
+</aside>
+
+<main>
+<h1>Reference</h1>
+<p>For looking things up: words, results, commands, the keys of the two configs, and the API.</p>
+
+<section class="chapter" id="reference">
+  <h2>Words and results</h2>
+
+  <div class="sub" id="words">
+    <h3>List of terms</h3>
+<div class="tw wrap"><table>
+      <tr><th>Word</th><th>What it means</th></tr>
+      <tr><td>Abort</td><td>To stop a run, which works <a href="jobs.html#abort">until its first step with the lease has begun</a>.</td></tr>
+      <tr><td>Agent</td><td>The program <code>upkeep-agent</code> on a machine, which runs the jobs there. It goes by the full name of its machine, such as <code>app01.infra.example.com</code>.</td></tr>
+      <tr><td>Blocked</td><td>Of an agent: a job failed in a step with the lease, so it takes no more jobs that need the lease until root has <a href="trouble.html#recover">resumed the job</a>. Of a schedule: its job failed on an agent, so <a href="trouble.html#ends-a-block">it starts no more runs</a>.</td></tr>
+      <tr><td>Deferred</td><td>How a run ends that <a href="trouble.html#deferred">could not go on now</a>, for example because another member has the lease. It is not a failure.</td></tr>
+      <tr><td>Down</td><td>Of an agent: its machine reboots for a job, and still has time to come back.</td></tr>
+      <tr><td>Fact</td><td>A line <code>key=value</code> that a script <a href="jobs.html#facts">reports</a>, such as <code>updates.pending=12</code>.</td></tr>
+      <tr><td>Freeze</td><td>Whole days on which no schedule starts anything by itself, such as <a href="using.html#pause-until">over Christmas</a>.</td></tr>
+      <tr><td>Group</td><td>Machines that must <a href="index.html#a-group">never be down at the same time</a>, such as two web servers of one website. Each of them is a member.</td></tr>
+      <tr><td>Hash</td><td>A long word that stands for a key, and begins with <code>sha256//</code>. It is no secret. The hash that <code>check-config</code> shows for a group stands for its config and its keys.</td></tr>
+      <tr><td>Job</td><td>A named list of <a href="index.html#a-job">steps</a> in the agent's config, such as <code>patch</code>.</td></tr>
+      <tr><td>Key</td><td>What a machine proves with that it is the one with its name. Each machine <a href="running.html#keys">makes its own</a>, and it never leaves the machine.</td></tr>
+      <tr><td>Lease</td><td>The permission to take a member of a group down: a yes from every other member. Only one member has it at a time.</td></tr>
+      <tr><td>Line</td><td>A machine's name with the hash of its key, as it is in the list of machines.</td></tr>
+      <tr><td>List of machines</td><td>The file <code>/etc/upkeep/machines</code>, which says <a href="running.html#machines">whose key is which</a>.</td></tr>
+      <tr><td>Lost</td><td>Of an agent: it is not connected, and no reboot by Upkeep explains that. Of a run: <a href="#results">nobody knows how it ended</a>.</td></tr>
+      <tr><td>Machine</td><td>A computer that Upkeep maintains. The Upkeep server's machine is one too, if it has an agent.</td></tr>
+      <tr><td>Page</td><td>One view in the web interface, such as the page <em>Schedules</em>, or the page of a run.</td></tr>
+      <tr><td>Paused</td><td>Of a schedule: it starts nothing by itself. Of an agent: every schedule skips it.</td></tr>
+      <tr><td>Peer check, shared check</td><td>Commands with which a machine looks whether <a href="jobs.html#group-config">each other member works</a>, and whether the service of the whole group does.</td></tr>
+      <tr><td>Ports</td><td>The Upkeep server has two: the agent port, 8443, for agents alone, and the people port, 9443, for the web interface, the API and <code>upkeepctl</code>. <a href="running.html#metrics">Metrics</a> can have one on each machine.</td></tr>
+      <tr><td>Quarantine</td><td>The Upkeep server refuses the agent until an admin ends that, for example because <a href="trouble.html#machine-broken-into">somebody may have broken into its machine</a>.</td></tr>
+      <tr><td>Reboot pending</td><td>A step asked for a reboot, and the machine <a href="jobs.html#reboots">has not rebooted since</a>.</td></tr>
+      <tr><td>Resume</td><td>Of a job: to go on with it after it has blocked its agent, with <a href="trouble.html#recover"><code>upkeep-agent resume</code></a>. Of a schedule or an agent: to end its pause.</td></tr>
+      <tr><td>Role</td><td>What somebody may do in the web interface and with <code>upkeepctl</code>: <a href="using.html#roles">viewer, operator or admin</a>.</td></tr>
+      <tr><td>Run</td><td>One job on one agent, with a number, such as <code>app02.infra.example.com › patch #15</code>.</td></tr>
+      <tr><td>Schedule</td><td>It starts a job by itself on a list of groups and agents. <a href="using.html#schedules">Its own runs</a> have numbers too, such as <code>schedule apps #10</code>.</td></tr>
+      <tr><td>Server's machine</td><td>The computer that the Upkeep server runs on, such as <code>upkeep01</code>.</td></tr>
+      <tr><td>Single</td><td>An agent in no group.</td></tr>
+      <tr><td>Skipped</td><td>Of an agent in a schedule's run: at its turn, <a href="using.html#coming-up">the schedule did not start the job there</a>.</td></tr>
+      <tr><td>Step</td><td>One part of a job, with a name that you choose. It runs commands, or reboots the machine.</td></tr>
+      <tr><td>Turn</td><td>An agent's place in a schedule's run.</td></tr>
+      <tr><td>Upkeep server</td><td>The program <code>upkeep-server</code>, or "the server" for short. It has the schedules, the web interface, and the runs with their output. There is one for all machines.</td></tr>
+      <tr><td>Web interface</td><td>Everything that the Upkeep server shows in a browser. People follow, start and schedule jobs <a href="using.html#page">there</a>.</td></tr>
+      <tr><td>Web server, website</td><td>Only in the examples: nginx on <code>app01</code>, and what it serves. They are not a part of Upkeep.</td></tr>
+    </table></div>
+  </div>
+
+
+  <div class="sub" id="results">
+    <h3>Results</h3>
+    <p>A run ends with one result, which stays. It also does something to its agent, and to the schedule that asked for the run:</p>
+<div class="tw wrap" id="states"><table>
+      <tr><th>Result</th><th>What it means</th><th>Its agent</th><th>The schedule</th></tr>
+      <tr><td>Succeeded</td><td>Everything passed. If the job has a reboot step, no reboot is pending either</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
+      <tr><td>Succeeded, reboot pending</td><td>Everything passed, but the machine still needs a reboot, for this run or an earlier one. It <a href="jobs.html#reboots">could not reboot now</a>, or the job has no reboot step after the one that asked. The next run that gets to a reboot step tries again</td><td>Is <b>reboot pending</b> until the machine has booted</td><td>Goes on with the next agent</td></tr>
+      <tr><td>Nothing to do</td><td>A script ended the run with exit code 11. If the job has a reboot step, no reboot is pending either</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
+      <tr><td>Deferred, Refused</td><td>The run could not go on now, or the job did not start: see <a href="trouble.html#deferred">Refused or Deferred</a></td><td>Stays as it was</td><td>Goes on with the next agent, and does not ask this one again in the same run</td></tr>
+      <tr><td>Aborted</td><td>A person <a href="jobs.html#abort">stopped it</a></td><td>Stays as it was</td><td>As after Deferred</td></tr>
+      <tr><td>Failed</td><td>A step without the lease failed. Or the first step with the lease could not be started at all, for example because its script is missing</td><td>Stays as it was, and takes other jobs</td><td>Starts no more agents and is <b>blocked</b>, unless it is set to continue if an agent fails</td></tr>
+      <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. A run also ends so if the machine was <a href="jobs.html#group-changes">put into a group</a> meanwhile, and the job's last step with the lease is a reboot</td><td>Is <b>blocked</b>: it keeps the lease, and takes no more jobs that need it until root has <a href="trouble.html#recover">resumed the job</a></td><td>As after Failed</td></tr>
+      <tr><td>Lost</td><td>The Upkeep server never heard how the run ended, and nobody can know it any more: the machine was rebuilt or restored, or the agent's files of the run are gone or damaged</td><td>Stays as it was, but a rebuilt or restored machine that had its group's lease is <b>blocked</b></td><td>As after Failed</td></tr>
+    </table></div>
+    <p>Whatever the result, once a step has ended with exit code 10, the agent is also <b>reboot pending</b> until the machine has booted. An agent has a status too, which says <a href="trouble.html#agent-status">how it is now</a>. How a blocked agent and a blocked schedule get free is under <a href="trouble.html#ends-a-block">What ends a block</a>.</p>
+    <p id="schedule-results"><b>A schedule's own run</b> ends as one of these: <b>Succeeded</b>, if every agent passed. <b>Failed</b>, if the job failed on an agent. <b>Stopped</b>, if somebody stopped it. <b>Not all passed</b>, if nothing failed, but not every agent has done the job: one was Deferred, Refused, Aborted or skipped, a group's members did not agree, or the schedule found no agent. The API and <code>upkeepctl</code> call that <code>incomplete</code>.</p>
+  </div>
+</section>
+
+<section class="chapter" id="settings">
+  <h2>Commands and configs</h2>
+
+  <div class="sub" id="commands">
+    <h3>upkeepctl</h3>
+    <p>For people and scripts, from anywhere, and for <a href="using.html#root-on-the-server">root on the Upkeep server's machine</a>: see <a href="using.html#upkeepctl">how to set it up</a>. Each command that changes something needs <code>--reason TEXT</code>. All options are in <code>upkeepctl --help</code>.</p>
+<div class="tw"><table>
+      <tr><td><code>upkeepctl agents</code></td><td>The agents with their status. With <code>--job patch</code>: when that job last ran on each, when it last succeeded, and when it runs next</td></tr>
+      <tr><td><code>upkeepctl run AGENT JOB</code></td><td>Starts a job, and shows its output as it comes. With <code>--detach</code> it only starts it</td></tr>
+      <tr><td><code>upkeepctl watch AGENT RUN</code>, <code>abort</code></td><td>Shows a run from its start, or stops it</td></tr>
+      <tr><td><code>upkeepctl runs AGENT</code></td><td>Its runs, the latest first, also by <code>--job</code> and <code>--result</code></td></tr>
+      <tr><td><code>upkeepctl facts</code></td><td>The latest <a href="using.html#find-by-fact">facts</a> of all agents, or of the one that you name</td></tr>
+      <tr><td><code>upkeepctl config AGENT</code></td><td>The agent's config, or with a run's name behind it, the one that this run began with</td></tr>
+      <tr><td><code>upkeepctl agent pause AGENT</code>, <code>resume</code></td><td>Has every schedule skip that agent, <code>--until</code> a time or until somebody resumes it</td></tr>
+      <tr><td><code>upkeepctl agent quarantine AGENT</code></td><td>Refuses the agent, or with <code>--end</code> lets it in again: see <a href="trouble.html#machine-broken-into">a break-in</a></td></tr>
+    </table></div>
+    <p id="schedule-commands">For <a href="using.html#using-schedules">schedules</a>:</p>
+<div class="tw"><table>
+      <tr><td><code>upkeepctl schedules</code></td><td>Each schedule, when it starts next, and whether it is paused, blocked or running, and the <a href="using.html#freezes">freezes</a></td></tr>
+      <tr><td><code>upkeepctl schedules get</code>, <code>check</code>, <code>put</code></td><td>Writes <a href="using.html#schedule-file">all schedules as one document</a>, says what a changed one would do, and puts it in place</td></tr>
+      <tr><td><code>upkeepctl schedules changes</code></td><td>Who changed the schedules, when, why and what, also <code>--before 2026-12-17</code></td></tr>
+      <tr><td><code>upkeepctl schedule runs NAME</code></td><td>Its runs, the latest first, with each agent's turn, also <code>--before 55</code></td></tr>
+      <tr><td><code>upkeepctl schedules coming</code></td><td>What starts in the next seven days, and what may be in its way: a window that is likely too short, or another schedule on the same agents or groups</td></tr>
+      <tr><td><code>upkeepctl schedule now NAME</code></td><td>On which agents a run would do its job now, on which it would only get as far as the first step with the lease, and why not on the others</td></tr>
+      <tr><td><code>upkeepctl schedule run NAME</code></td><td>Starts a run now, or once <a href="using.html#pause-until"><code>--at</code> a time</a>, outside its days and window, even while it is paused or blocked</td></tr>
+      <tr><td><code>upkeepctl schedule skip NAME</code></td><td>Leaves out its next start, or with <code>--undo</code> makes it after all</td></tr>
+      <tr><td><code>upkeepctl schedule stop NAME RUN</code></td><td>The agents that run finish, and no other starts</td></tr>
+      <tr><td><code>upkeepctl schedule stop-waiting NAME RUN</code></td><td>Of a run that is stopped: the Upkeep server waits no more for the agents that still run, and each counts as lost</td></tr>
+      <tr><td><code>upkeepctl schedule pause NAME</code>, <code>resume</code></td><td>Pauses it, also <code>--until</code> a time, or ends the pause</td></tr>
+      <tr><td><code>upkeepctl schedule resume NAME --anyway</code></td><td>Ends its block without the job's success</td></tr>
+    </table></div>
+    <p>What <code>now</code> says of an agent is as it is at that moment: each agent still decides at its turn. For the sign-in there are <code>upkeepctl sign-in</code>, <code>sign-out</code> and <a href="access.html#token"><code>token</code></a>.</p>
+    <p><b>Exit codes.</b> <code>run</code> and <code>watch</code> exit with 0 if the run succeeded, had nothing to do or waits for a reboot, and with 1 after any other result, even Deferred and Refused, or if the server stopped answering. <code>run --detach</code> and <code>abort</code> exit with 0 once the agent was asked, and <code>watch</code> says what became of it. The other commands exit with 0 if they did it, and with 1 if not. Each exits with 2 when it was called wrongly, or has no server or token that it can use.</p>
+  </div>
+
+  <div class="sub" id="machine">
+    <h3>upkeep-agent</h3>
+    <p>For root on the machine. It asks the agent directly, so it works even while the Upkeep server is down:</p>
+<div class="tw"><table>
+      <tr><td><code>upkeep-agent run &lt;job&gt;</code></td><td>Starts a job, and shows its output until it ends. With <code>--ignore-reboot-limit</code>, this run may reboot the machine whatever the reboot limit says</td></tr>
+      <tr><td><code>upkeep-agent watch</code></td><td>Shows the job that is running, from any terminal, with what it did before</td></tr>
+      <tr><td><code>upkeep-agent abort</code></td><td>Stops that job, if its first step with the lease <a href="jobs.html#abort">has not begun</a></td></tr>
+      <tr><td><code>upkeep-agent resume</code></td><td>Goes on with the job that has blocked the agent. It runs the step that failed again, and then every step after it: see <a href="trouble.html#recover">From a failure back to normal</a>. With <code>--from-step STEP</code> it begins at the step that you name. It takes <code>--ignore-reboot-limit</code> too</td></tr>
+      <tr><td><code>upkeep-agent status</code></td><td>What is running, why it does not get on if it does not, whether the agent is blocked and why, whether it is connected to the Upkeep server, whether the machine still needs a reboot, and how each job ended last</td></tr>
+      <tr><td><code>upkeep-agent lease</code></td><td>Whether this machine has its <a href="jobs.html#lease-rules">group's lease</a>, since when and for what, and which other member may have it</td></tr>
+      <tr><td><code>upkeep-agent lease take</code>, <code>release</code></td><td>Takes the lease before you <a href="using.html#by-hand">work on the machine by hand</a>, and gives it back afterwards</td></tr>
+      <tr><td><code>upkeep-agent lease forget NAME</code></td><td>Forgets the lease of a member that is gone for good, which this machine said yes to</td></tr>
+      <tr><td><code>upkeep-agent check-config</code></td><td>Says whether the agent <a href="#check-config">can use its config</a>, also of one that is not in place yet</td></tr>
+      <tr><td><code>upkeep-agent key</code></td><td>Prints this machine's line for the others' <a href="running.html#machines">lists</a>, and makes its key if there is none. With <code>--new</code> it makes another in its place</td></tr>
+      <tr><td><code>upkeep-agent register --server NAME HASH</code></td><td>Lets this machine's agent know its Upkeep server, makes the agent's key if there is none, and prints the command for the server's machine that lets the agent in. With <code>--new</code>, the hash that you give takes the place of every other one of that server. Or it takes a server with another name, and the other server's line stays in the list</td></tr>
+      <tr><td><code>upkeep-agent add LINE</code></td><td>Puts a line into this machine's list, such as that of another member of the group. Without <code>LINE</code> it reads any number of them from its input</td></tr>
+    </table></div>
+    <p><b>Ctrl+C only stops the watching,</b> and so does a lost connection. The job goes on, and <code>sudo upkeep-agent watch</code> shows it again. There is one exception: if the agent or its disk hangs, so that the job has not started yet, Ctrl+C cancels it.</p>
+    <p><b><code>resume</code> starts a run of its own,</b> with a number like the others. It says which run it goes on with, at which step, and which steps you left out. The run that was blocked stays Blocked in the history.</p>
+    <p id="machine-exit-codes">For a script that calls it:</p>
+<div class="tw"><table>
+      <tr><th>Exit code</th><th>What it means</th></tr>
+      <tr><td>0</td><td>It went well, even with a reboot pending or nothing to do</td></tr>
+      <tr><td>1</td><td>It did not go well, or was refused. For <code>run</code> also: the run was deferred or aborted. For <code>abort</code>: the run ended otherwise than as Aborted</td></tr>
+      <tr><td>2</td><td>The agent could not be asked, or stopped answering, as when the job reboots the machine. The agent has 30 seconds to begin its answer. Or the command was called wrongly, or not as root</td></tr>
+      <tr><td>130</td><td>You pressed Ctrl+C</td></tr>
+    </table></div>
+  </div>
+
+  <div class="sub" id="server-commands">
+    <h3>upkeep-server</h3>
+    <p>For root on the Upkeep server's machine. All of these work while the server is down too, and <code>restore</code> only then:</p>
+<div class="tw"><table>
+      <tr><td><code>upkeep-server check-config</code></td><td>Says whether the server <a href="running.html#server">can use its config</a>, its key and its list of machines, even a config that is not in place yet</td></tr>
+      <tr><td><code>upkeep-server key</code></td><td>Prints the server's line, and makes its key if there is none. With <code>--new</code> it makes <a href="running.html#replace-ca">another in its place</a>. With <code>--pem</code> it prints <a href="running.html#pem">what other programs need</a></td></tr>
+      <tr><td><code>upkeep-server add LINE</code></td><td>Puts an agent's line into <a href="running.html#machines">the server's list</a>. Without <code>LINE</code> it reads any number of them from its input</td></tr>
+      <tr><td><code>upkeep-server backup FILE</code>, <code>restore</code></td><td>Writes <a href="running.html#backup">a copy of the database</a>, or <a href="trouble.html#restore">puts one in its place</a></td></tr>
+    </table></div>
+    <p>They exit with 0 if all is well, with 1 if not, and with 2 if they were called wrongly or cannot read their input or config.</p>
+  </div>
+
+  <div class="sub" id="config">
+    <h3>The agent's config</h3>
+    <p>The file is <code>/etc/upkeep/agent.yaml</code>. A small one is in <a href="getting-started.html#example-job">the example</a>. One with every key, each with its default and what it is for, is on each agent's machine, <code>/usr/share/doc/upkeep-agent/agent.yaml</code>, and <a href="https://github.com/kabsdk/upkeep/blob/main/docs/agent.yaml">in the source</a>.</p>
+    <div class="tw"><table>
+      <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+      <tr><td><code>version</code></td><td></td><td>1</td></tr>
+      <tr><td><code>agent_name</code></td><td></td><td>The machine's full name, as in the Upkeep server's list of machines</td></tr>
+      <tr><td><code>upkeep_server.name</code></td><td></td><td>The server's full name, as in the server's config</td></tr>
+      <tr><td><code>upkeep_server.address</code></td><td>port 8443 of that name</td><td>Host and port, if the agent has to connect to another address</td></tr>
+      <tr><td><code>group</code></td><td>none</td><td>The group and its checks: see <a href="jobs.html#group-config">Setting up a group</a></td></tr>
+      <tr><td><code>check_timeout</code></td><td>2m</td><td>How long each of the group's peer and shared checks may take</td></tr>
+      <tr><td><code>jobs.&lt;name&gt;</code></td><td></td><td>A job, by its name. That has lower-case letters, digits and hyphens, begins with a letter, and is at most 63 long. It cannot be <code>lease</code></td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's steps, in order: see <a href="jobs.html#step-keys">What a step can have</a></td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.remote</code></td><td>true</td><td>false: only root on the machine can start the job. The Upkeep server cannot</td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>none</td><td><a href="jobs.html#remote-limit">When the Upkeep server may start the job</a>, by <code>window</code>, in the machine's local time, and <code>min_interval</code></td></tr>
+      <tr><td><code>reboot_limit.min_uptime</code></td><td>2h</td><td>No <a href="jobs.html#reboots">reboot</a> sooner after the last boot. 0 for no such limit</td></tr>
+      <tr><td><code>reboot_limit.window</code></td><td>none</td><td>Such as <code>"02:00-05:00"</code>: no reboot outside of it, in the machine's local time</td></tr>
+      <tr><td><code>reboot_limit.boot_timeout</code></td><td>15m</td><td>How long a reboot may take, before the agent counts as lost</td></tr>
+      <tr><td><code>runs.keep</code></td><td>30d</td><td>How long the agent keeps a <a href="running.html#kept">run</a></td></tr>
+      <tr><td><code>runs.max_output</code></td><td>5MB</td><td>How much of the output of a run it keeps</td></tr>
+      <tr><td><code>connection.keepalive</code></td><td>20s</td><td>How often the agent asks whether the server is still there</td></tr>
+      <tr><td><code>connection.reconnect_min</code></td><td>1s</td><td>The least that it waits before it connects again</td></tr>
+      <tr><td><code>connection.reconnect_max</code></td><td>60s</td><td>The most that it waits before it connects again</td></tr>
+      <tr><td><code>checks</code></td><td>none</td><td>A place for commands that several steps share, by a YAML anchor. The agent ignores it</td></tr>
+    </table></div>
+    <ul>
+      <li><b>A length of time</b> is written 30s, 15m, 2h or 30d, and <b>a size</b> 512KB, 5MB or 1GB.</li>
+      <li><b>A change counts</b> once <a href="jobs.html#apply">the agent has restarted</a>.</li>
+      <li><b>The agent's own files</b> are in <code>/var/lib/upkeep</code>: the output of each run, and whether the agent is blocked. To have them on another disk, mount it there. If the machine has run jobs, stop the agent and copy the files to that disk first. With an empty directory, the agent does not know that it is blocked.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="check-config">
+    <h3>check-config</h3>
+    <p><code>sudo upkeep-agent check-config</code> checks <code>/etc/upkeep/agent.yaml</code>. It also takes the name of another file, or <code>-</code> for stdin. Each problem names the field, what is wrong, and what is expected:</p>
+<pre><code>app01$ sudo upkeep-agent check-config
+/etc/upkeep/agent.yaml: ok
+  agent   app01.infra.example.com
+  server  upkeep01.infra.example.com at upkeep01.infra.example.com:8443
+  group   app: app01.infra.example.com, app02.infra.example.com; hash 8adee508b4e7
+  jobs    patch  pre-check, download; with the lease: patch, reboot (if requested), post-check (until well for 1m); the Upkeep server may start it 22:00-06:00 at most every 16h
+  metrics on 127.0.0.1:9138, for this machine only
+
+
+app01$ sudo upkeep-agent check-config
+/etc/upkeep/agent.yaml: 2 problems; the agent cannot use it
+  jobs.patch.steps[reboot].lease: needs lease: true; a reboot takes the machine down
+  jobs.patch.steps[patch].run: /usr/libexec/upkeep/jobs/dnf-patch is writable by its group (mode 0775); it must be writable by its owner only</code></pre>
+    <div class="tw"><table>
+      <tr><th>Exit code</th><th>What it means</th></tr>
+      <tr><td>0</td><td>The agent can use the config. There may be warnings</td></tr>
+      <tr><td>1</td><td>It cannot</td></tr>
+      <tr><td>2</td><td>The file could not be read</td></tr>
+    </table></div>
+    <ul>
+      <li><b>Repair what it says, and run it again.</b> It first reads the file, and then looks at what the values mean. So a key that it does not know, or a value of the wrong kind, hides other problems.</li>
+      <li><b>The members of a group must show the same hash.</b> If they do not, their blocks <code>group</code> differ, or one has another key for one of them.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="refused">
+    <h3>What the agent refuses in its config</h3>
+    <p>You do not have to know these rules by heart, because <code>check-config</code> names what breaks one. <b>In the file</b> it refuses:</p>
+    <ul>
+      <li>a key that it does not know, that is there twice, or that has no value; a value that it cannot read;</li>
+      <li>a second YAML document, and a YAML tag such as <code>!secret</code> or <code>!!binary</code>;</li>
+      <li>a command that is one string, and not a list;</li>
+      <li>a step that does nothing, or has another step's name;</li>
+      <li>a reboot without the lease, and a step without the lease between two that have it;</li>
+      <li>in a group, a reboot as the last step with the lease;</li>
+      <li><code>{peer}</code> anywhere but in the peer checks;</li>
+      <li>a group that this agent is not in.</li>
+    </ul>
+    <p><b>A program that runs another one,</b> as a command's program: a shell, an interpreter such as <code>python3</code>, or <code>env</code>, <code>nice</code> or <code>sudo</code>. The agent could not check what they run. Give the script's own path. Its <code>#!</code> line says what runs it.</p>
+    <p><b>Files with which somebody else than root could decide what root does.</b> These have to belong to root, and only root may be able to write them:</p>
+    <ul>
+      <li>a command's program, and every directory above it. Symbolic links are followed;</li>
+      <li>the program in a script's <code>#!</code> line, and a file that the line gives it. For <code>#!/usr/bin/env name</code>, also the program that <code>env</code> finds, and every directory in which it looks before that;</li>
+      <li>every directory on the commands' <code>PATH</code>, and <code>/root</code>, their <code>HOME</code>;</li>
+      <li>the key and the list of machines. Only root may be able to read the key;</li>
+      <li><code>/var/lib/upkeep</code>, the directory of the agent's socket, and every directory above these two.</li>
+    </ul>
+    <p><b>Warnings do not stop the agent.</b> It warns of:</p>
+    <ul>
+      <li><b>the key and the list of machines,</b> if one is not there yet or cannot be used, or if the Upkeep server or a member of the group has no line.;</li>
+      <li><b>files that others can change:</b> a directory above the config, or an argument that is a file. If the program runs that file, others decide what runs as root. If it is only data, leave it;</li>
+      <li><b>what looks forgotten:</b> <code>lease: true</code> or <code>retry</code>. Add it, or write <code>lease: false</code> on the step. An argument that is itself a program is also one, as you may have meant it as a second command. So is a group without a <code>peer_check</code>, or with one that has no <code>{peer}</code> and so checks no member;</li>
+      <li><b>a step with <code>retry</code></b> whose <code>timeout</code> is so long that one try that hangs is its only one;</li>
+      <li><b>a missing user</b> <code>upkeep-connect</code>, or a missing user or group <code>upkeep-metrics</code>.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="server-config">
+    <h3>The Upkeep server's config</h3>
+    <p>The file is <code>/etc/upkeep/server.yaml</code>. A small one is under <a href="running.html#server">The Upkeep server</a>. A change counts once <a href="running.html#apply-server">the Upkeep server has restarted</a>.</p>
+    <div class="tw"><table>
+      <tr><th>Key</th><th>Default</th><th>Meaning</th></tr>
+      <tr><td><code>version</code></td><td></td><td>1</td></tr>
+      <tr><td><code>name</code></td><td></td><td>The server's full name, as in its line in the agents' lists of machines</td></tr>
+      <tr><td><code>listen</code></td><td>:8443</td><td>Where agents connect: a port, and before it an IP address, if it is not to be all of the machine's</td></tr>
+      <tr><td><code>people</code></td><td>none</td><td>What people and scripts use. Without it there is no web interface and no API, and only <a href="using.html#root-on-the-server">root on the server's machine</a> can use <code>upkeepctl</code>. With it, give at least one of the next two, or nobody gets in</td></tr>
+      <tr><td><code>people.tokens</code></td><td>none</td><td>API tokens: <code>name</code>, <code>role</code>, <code>sha256</code> and <code>expires</code>. <code>upkeepctl token</code> <a href="access.html#token">prints the lines</a></td></tr>
+      <tr><td><code>people.sign_in</code></td><td>none</td><td>The sign-in to the web interface: see <a href="access.html#sign-in">Sign-in</a>, and <a href="access.html#second-factor">A second factor for changes</a></td></tr>
+      <tr><td><code>people.listen</code></td><td>:9443</td><td>Where people connect. For 443 the service needs <a href="access.html#port-443">a right of its own</a></td></tr>
+      <tr><td><code>people.tls</code></td><td>made by the server</td><td><code>cert</code> and <code>key</code> that browsers can check: see <a href="access.html#browser-certificate">A certificate for browsers</a></td></tr>
+    </table></div>
+  </div>
+</section>
+
+<section class="chapter" id="the-api">
+  <h2>The API</h2>
+
+  <div class="sub" id="api">
+    <h3>Its requests</h3>
+    <p>The web interface and <code>upkeepctl</code> use the same API, and so can a script of yours. It is JSON over HTTPS, on the port for people, under <code>/api/v1</code>. You need an <a href="access.html#token">API token</a>. Everything that changes something also needs a <code>reason</code>, one line of text of at most 1024 bytes:</p>
+<pre><code>$ auth() { printf 'Authorization: Bearer %s\n' "$(cat ~/.config/upkeep/token)"; }
+$ auth | curl -H @- https://upkeep.example.com:9443/api/v1/agents
+$ auth | curl -H @- -H "Content-Type: application/json" \
+    -d '{"reason": "new kernel"}' https://upkeep.example.com:9443/api/v1/agents/app01.infra.example.com/jobs/patch/run
+{"run":"patch-15"}</code></pre>
+    <ul>
+      <li><b>Never write the token among <code>curl</code>'s arguments:</b> every user of the machine can read those while it runs. Here <code>curl</code> reads it from its input, which it can from version 7.55 on.</li>
+      <li><b>If the web interface has no certificate of its own,</b> by <code>people.tls</code>, use the Upkeep server's own name in the address, and add <code>--cacert server.pem</code>. In that file is <a href="running.html#pem">what <code>upkeep-server key --pem</code> prints</a>.</li>
+    </ul>
+    <p>These are the requests. <code>A</code> is an agent, and <code>S</code> a schedule.</p>
+    <div class="tw"><table>
+      <tr><th>To look, as a viewer</th><th></th></tr>
+      <tr><td><code>GET /me</code></td><td>Who you are, your role, and whether you can change anything</td></tr>
+      <tr><td><code>GET /server</code></td><td>The server: version, since when, time zone, what is wrong with its list of machines, and whom it refused</td></tr>
+      <tr><td><code>GET /agents</code></td><td>Every agent: its status, what runs on it, its last run, the last one that may have changed the machine, and its next, by a schedule or asked for at a time. <code>?job=NAME</code> gives only the agents that have this job, with its last run and its last success. The others are in <code>without</code>, or in <code>unknown</code> if the server does not know</td></tr>
+      <tr><td><code>GET /agents/A/config</code></td><td>Its config, as the agent last said</td></tr>
+      <tr><td><code>GET /agents/A/facts</code>, <code>/facts</code></td><td>The latest facts of one agent, or of all. Each has the run that reported it, and when. <code>old</code> says that a later run of the job passed and did not report it</td></tr>
+      <tr><td><code>GET /agents/A/jobs/JOB/facts/KEY</code></td><td>One fact, in each run of the job that reported it, with a value for each step that did</td></tr>
+      <tr><td><code>GET /agents/A/runs</code>, <code>/runs</code></td><td>The runs of one agent, or of all. <code>?number=55</code> gives those with that number, and for one agent <code>?job=NAME</code> those of a job</td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN</code></td><td>One run. Also the runs of its job right before and after it, and the schedule's run that it was in</td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN/messages</code></td><td>A run's output, one JSON object a line. <code>?follow=1</code> goes on until the run ends, <code>?from=N</code> starts at message N, and <code>?last=N</code> gives only the last N</td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN/facts</code></td><td>What it reported, by step</td></tr>
+      <tr><td><code>GET /agents/A/runs/RUN/config</code></td><td>The config that it began with, and in <code>now</code> the one that the agent has now. If it did not pass, <code>passed</code> has that of the last run before it that did</td></tr>
+      <tr><td><code>GET /groups</code></td><td>The groups and their members</td></tr>
+      <tr><td><code>GET /schedules</code>, <code>/schedules/changes</code></td><td>The schedules with their revision, or who changed them. <code>next</code> is a schedule's next start by itself. <code>once</code> is a run that somebody asked for at a time</td></tr>
+      <tr><td><code>GET /schedules/coming</code>, <code>/schedules/S/now</code></td><td>What starts in the next seven days, and what a run of a schedule would do now, agent by agent</td></tr>
+      <tr><td><code>GET /schedules/S/first?from=TIME</code></td><td>The schedule's first start from a time on, such as the end of a pause. <code>2026-12-30%2008:00</code> is 08:00 on that day: <code>%20</code> stands for the space</td></tr>
+      <tr><td><code>GET /time?at=TIME</code></td><td>That time, by the server's clock, in Unix milliseconds. It has to be in the future</td></tr>
+      <tr><td><code>GET /schedules/S/runs</code>, <code>/schedules/S/runs/N</code></td><td>A schedule's runs, or one with each agent's turn</td></tr>
+      <tr><td><code>GET /activity</code></td><td>What happened: runs, connections, alerts, and what people did. A run that a schedule started and that passed is not listed here by itself. <code>/runs</code> has it</td></tr>
+      <tr><td><code>GET /find?q=TEXT</code></td><td>The latest runs with that text in their output</td></tr>
+      <tr><td><code>POST /schedules/check</code></td><td>What a change of the schedules would do, without making it</td></tr>
+    </table></div>
+    <div class="tw"><table>
+      <tr><th>To change something, as an operator</th><th></th></tr>
+      <tr><td><code>POST /agents/A/jobs/JOB/run</code></td><td>Run a job now. A 409 says that the agent refused it, and why. <code>frozen</code> in the answer is a freeze that there is now</td></tr>
+      <tr><td><code>POST /agents/A/runs/RUN/abort</code></td><td>Abort a run</td></tr>
+      <tr><td><code>POST /agents/A/pause</code>, <code>/resume</code></td><td>Have the schedules skip the agent, or not any more. <code>until</code> gives the pause an end</td></tr>
+      <tr><td><code>PUT /schedules</code></td><td>Send the whole document back, its <code>freezes</code> too, with the revision that you read. A 409 if somebody changed it since</td></tr>
+      <tr><td><code>POST /schedules/S/run</code>, <code>/pause</code>, <code>/resume</code>, <code>/resume-anyway</code></td><td>As the buttons of a schedule. <code>pause</code> also takes <code>until</code>, and <code>run</code> takes <code>at</code>: a time by the server's clock, such as <code>"2026-12-30 08:00"</code></td></tr>
+      <tr><td><code>POST /schedules/S/skip</code>, <code>/skip/undo</code>, <code>/run/undo</code></td><td>Skip the next start, make it after all, or take back a run that was asked for with <code>at</code>. <code>start</code> says which start you mean, as <code>/schedules</code> has it. If that is not the next one any more, you get a 409</td></tr>
+      <tr><td><code>POST /schedules/S/runs/N/stop</code>, <code>/stop-waiting</code></td><td>Stop a schedule's run, or wait no more for its agents</td></tr>
+      <tr><td><code>POST /agents/A/quarantine</code>, <code>/quarantine/end</code></td><td>As an admin: refuse the agent, or let it in again with the key that the list of machines has now. If that is still the key from before, it takes <code>"same_key": true</code></td></tr>
+    </table></div>
+    <ul>
+      <li><b>Times</b> are Unix milliseconds.</li>
+      <li><b>An error</b> has a status and <code>{"error": "..."}</code>, in words that say what to do.</li>
+      <li><b>A 429 says that nothing was done,</b> as there were too many requests. One token may ask for 300 changes at once, and then 120 a minute. On one agent it is 20 runs and aborts at once, and then 10 a minute.</li>
+      <li><b>Long lists come a part at a time,</b> the latest first: runs, changes, activity and a fact's values. If there is more, the answer has <code>more</code>. Send that as <code>?before=</code> for the next part, or as <code>&amp;before=</code> after another <code>?</code>. <code>before</code> also takes a time in Unix milliseconds, and for <code>/schedules/S/runs</code> a run's number.</li>
+      <li><b><code>?result=failed,blocked</code></b> gives only what ended so, in <code>/runs</code>, <code>/agents/A/runs</code> and <code>/activity</code>.</li>
+      <li><b>One agent cannot fill a list.</b> Of one agent, <code>/runs</code> has at most 150 runs in 24 hours, and <code>/activity</code> 50 runs and 50 connections. <code>left_out</code> says of whom there were more, and how many. <code>/agents/A/runs</code> and <code>/activity?agent=A</code> have all.</li>
+      <li><b>What each request answers</b> is in <a href="https://github.com/kabsdk/upkeep/blob/main/docs/architecture.md">the spec</a>, with every field.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="api-examples">
+    <h3>By example</h3>
+    <p>These are answers of an Upkeep server for tests, laid out for reading. A … stands for what is left out. <code>auth</code> is the function above, and this one saves typing the rest:</p>
+<pre><code>$ api() { auth | curl -sS -H @- "https://upkeep.example.com:9443/api/v1$1" "${@:2}"; }</code></pre>
+    <p>Without <code>people.tls</code>, write the server's own name there, and <code>--cacert server.pem</code> after <code>-sS</code>, as above.</p>
+    <p><b>Every agent, with its status.</b> A running step has no <code>to</code> yet, and <code>bad</code> says that its last try failed:</p>
+<pre><code>$ api /agents
+{"agents": [
+  {"name": "app01.infra.example.com", "connected": true, …, "status": "running", "group": "app", …,
+   "running": {"run": "patch-11", "job": "patch", "started": 1799075082515, "by": "the Upkeep server, …",
+               "steps": [{"name": "pre-check", "from": 1799075082524, "to": 1799075082736}, …,
+                         {"name": "post-check", "from": 1799075086409, "bad": true}],
+               …, "lease_taken": 1799075084163}, …,
+   "lease": {"run": "patch-11", "held": true, "since": 1799075084149}, …,
+   "next": [{"schedule": "app-nightly", "job": "patch", "lease": true, "at": 1799110800000}], …},
+  {"name": "app02.infra.example.com", "connected": true, "connected_since": 1799074859641, "status": "online", "group": "app", …,
+   "last": {"run": "patch-205", "job": "patch", "started": 1799074859037, "ended": 1799074859274,
+            "result": "succeeded"}, …,
+   "jobs": ["patch"], "lease_jobs": ["patch"]}]}</code></pre>
+    <p>Once <code>app01</code> is done with it, the next request starts it on <code>app02</code>. It updates the machine, and may reboot it.</p>
+    <p><b>Start a job, and follow its output.</b> <code>-N</code> has <code>curl</code> print each line as it comes:</p>
+<pre><code>$ api /agents/app02.infra.example.com/jobs/patch/run -H "Content-Type: application/json" -d '{"reason": "new kernel"}'
+{"run": "patch-206"}
+$ api "/agents/app02.infra.example.com/runs/patch-206/messages?follow=1" -N
+{"n": 1, "at": 1799075269151, "text": "started, asked for by the Upkeep server, for first-steps", …}
+{"n": 2, "at": 1799075269160, "step": "pre-check", "text": "step pre-check: command 01, …"}
+{"n": 3, "at": 1799075269368, "command": 1, "text": "http://localhost/ answers with 200"}
+{"n": 4, "at": 1799075269373, "step": "pre-check", "text": "step pre-check passed in 0s"}
+…
+{"n": 1015, "at": 1799075390718, "text": "succeeded after 2m1s", "result": "succeeded"}</code></pre>
+    <p>A line with <code>command</code> is what that command printed, and the others are the agent's. The last one has the <code>result</code>. If the connection is cut, go on with <code>&amp;from=</code> and the <code>n</code>
+      after the last that you have.</p>
+    <p><b>A long list</b> comes 200 runs at a time. This gets the next part:</p>
+<pre><code>$ api "/agents/app02.infra.example.com/runs?job=patch"
+{"runs": [
+  {"agent": "app02.infra.example.com", "run": "patch-206", "job": "patch", "started": 1799075269151,
+   "ended": 1799075390718, "result": "succeeded", …, "summary": "0 updates pending", …}, …],
+ "more": "1799074812013.1.app02.infra.example.com/patch-7"}
+$ more=1799074812013.1.app02.infra.example.com/patch-7
+$ api "/agents/app02.infra.example.com/runs?job=patch&amp;before=$more"
+{"runs": [{"agent": "app02.infra.example.com", "run": "patch-6", …}, …]}</code></pre>
+    <p><b>What is not done</b> comes with a status of its own, here 400, 409 and 404. Add <code>-w '%{http_code}\n'</code> to see it:</p>
+<pre><code>$ api /agents/app02.infra.example.com/jobs/patch/run -H "Content-Type: application/json" -d '{}'
+{"error": "every action needs a reason, for the audit log, of at most 1024 bytes"}
+$ api /agents/app02.infra.example.com/jobs/nope/run -H "Content-Type: application/json" -d '{"reason": "x"}'
+{"error": "the config has no job \"nope\"; its jobs are patch"}
+$ api /agents/nope/runs
+{"error": "nope is not in the Upkeep server's list of machines"}</code></pre>
+  </div>
+</section>
+
+<footer>Upkeep, under the Apache License 2.0. <a href="https://github.com/kabsdk/upkeep">The source</a>, with the design and its decisions in
+  <a href="https://github.com/kabsdk/upkeep/tree/main/docs">docs</a>. <a href="https://github.com/kabsdk/upkeep/blob/main/SECURITY.md">Reporting a vulnerability</a>.</footer>
+</main>
+</div>
