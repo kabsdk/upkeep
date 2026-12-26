@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -145,11 +146,11 @@ func TestGuideJobs(t *testing.T) {
 	}
 }
 
-// written is what Getting started has the reader write into files on app01: the whole config, and the two scripts.
+// written is what the example has the reader write into files on app01: the whole config, and the two scripts.
 func written(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	all, _, _ := guidetest.Console(t, "first-agent-config")
+	all, _, _ := guidetest.Console(t, "example-check", "example-patch", "example-job")
 	for path, f := range all {
 		mode := "0640"
 		if strings.HasPrefix(f.Text, "#!") {
@@ -165,7 +166,7 @@ func written(t *testing.T) map[string]string {
 	return files
 }
 
-func TestGuideFirstConfig(t *testing.T) {
+func TestGuideExampleConfig(t *testing.T) {
 	c, err := agentconfig.Parse([]byte(written(t)["/etc/upkeep/agent.yaml"]))
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +182,66 @@ func TestGuideFirstConfig(t *testing.T) {
 	}
 }
 
+// How it works shows the beginning of that job.
+func TestGuideFirstLook(t *testing.T) {
+	look, whole := parsed(t, "app01.infra.example.com", "", jobsIn(t, "a-job")[0]).Jobs["patch"].Steps, parsed(t, "app01.infra.example.com", "", jobsIn(t, "steps")[0]).Jobs["patch"].Steps
+	if len(look) != 2 {
+		t.Fatalf("it has %d steps", len(look))
+	}
+	for i, s := range look {
+		if w := whole[i]; s.Name != w.Name || s.NeedsLease() != w.NeedsLease() || !reflect.DeepEqual(s.Run, w.Run) {
+			t.Errorf("it has the step\n%+v\nand the example\n%+v", s, w)
+		}
+	}
+}
+
+// What the example says of its script's exit codes.
+func TestGuideExampleExitCodes(t *testing.T) {
+	want := map[string]struct {
+		does    string
+		result  Result
+		reboots int
+	}{
+		"0":  {"Goes on with the next step", Succeeded, 0},
+		"10": {"Goes on, and reboots in the step reboot", Succeeded, 1},
+		"12": {"Ends the run as deferred", Deferred, 0},
+	}
+	rows := guidetest.Table(t, "example-patch")[1:]
+	if len(rows) != len(want) {
+		t.Errorf("%d rows, and %d are played", len(rows), len(want))
+	}
+	for _, row := range rows {
+		w := want[row[0]]
+		if row[2] != w.does {
+			t.Errorf("exit code %s: %q isn't played", row[0], row[2])
+			continue
+		}
+		synctest.Test(t, func(t *testing.T) {
+			m := newMachine(t)
+			m.cfg, m.upFor = parsed(t, "app01.infra.example.com", "", jobsIn(t, "steps")[0]), 100*time.Hour
+			code, _ := strconv.Atoi(row[0])
+			m.cmds.exits = map[string][]int{"patch": {code}}
+			m.up()
+			defer m.down()
+			id := m.start("patch")
+			time.Sleep(time.Minute)
+			if m.cmds.mu.Lock(); m.cmds.reboots != w.reboots {
+				t.Errorf("exit code %d: %d reboots", code, m.cmds.reboots)
+			}
+			m.cmds.mu.Unlock()
+			if w.reboots > 0 {
+				m.boots(time.Minute)
+			}
+			m.Wait()
+			if r := m.read(id); r.Result != w.result {
+				t.Errorf("exit code %d: %s", code, r.Result)
+			}
+		})
+	}
+}
+
 // The two scripts that a reader copies, with a curl and a dnf that end as each case says.
-func TestGuideFirstScripts(t *testing.T) {
+func TestGuideExampleScripts(t *testing.T) {
 	files, dir := written(t), t.TempDir()
 	write := func(name, text string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o700); err != nil {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -67,15 +68,16 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := strings.Fields(`
-		after-a-boot agent agent-status api api-examples apply apply-server audit-log backup bad-night browser-certificate by-hand by-program certificates
-		check-config commands config contract copied early exit-codes facts failed-night failures find-by-fact first-agent
+		a-failure a-group a-job a-schedule after-a-boot agent agent-status api api-examples apply apply-server audit-log backup bad-night begin browser-certificate by-hand by-program certificates
+		check-config commands concepts config contract copied early example example-check example-job example-patch example-plan example-run
+		exit-codes facts failed-night failures find-by-fact first-agent
 		first-agent-config first-ca first-need first-next first-packages first-run first-script first-server first-server-config
-		first-token first-upkeepctl freezes from-0-1-0 getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
+		first-token first-upkeepctl fit freezes from-0-1-0 getting-started gone-for-good good-night group-changes group-config groups how install introduction jobs
 		journal keep-journal kept keys last-change lease-rules machine machine-broken-into machines meanwhile metrics move-server need new-schedule normal-night older
 		one-at-a-time one-key-twice other-system packages page parts patching pause-until pem port-443 reboots rebuilt recover reference remote-limit rename replace-ca restore restored
 		results retire retry revoke roles root-on-the-server running safe schedules second-factor security server server-agent server-broken-into
 		server-config server-crl server-zone setup sign-in spare-key stable states status steps three-steps token top units upgrades upkeepctl using
-		waysin what who wont words`)
+		waysin what who why wont words`)
 	for _, id := range ids {
 		if !strings.Contains(string(guide), ` id="`+id+`"`) {
 			t.Errorf("website/index.html has no place called %s any more: give the id to where its text is now", id)
@@ -150,7 +152,7 @@ func TestDocsNameThePorts(t *testing.T) {
 		"README.md":            {"listens, on " + agents + " for the agents and on " + people + " for people"},
 		"docs/architecture.md": {"listens, on " + agents + " and " + people, `  listen: ":` + people + `"`, "    url: https://upkeep.example.com:" + people + " "},
 		"docs/decisions.md":    {"| Agent port, " + agents + " |", "| People port, " + people + " |"},
-		"website/index.html": {"listens, on " + agents + " for the agents and on " + people + " for people", "the agent port, " + agents + ", for agents alone, and the people port, " + people + ",",
+		"website/index.html": {"the agent port, " + agents + ", for agents alone, and the people port, " + people + ",",
 			"  server  upkeep01.infra.example.com, on :" + agents + "\n", "<code>https://upkeep01.infra.example.com:" + people + " sha256//",
 			// Without one of these, nginx doesn't reach the server, takes any certificate, or holds back the output.
 			"    proxy_pass https://127.0.0.1:" + people + ";\n    proxy_ssl_protocols TLSv1.3;\n    proxy_ssl_verify on;\n", "    proxy_ssl_trusted_certificate /etc/upkeep/server.pem;\n", "    proxy_buffering off;\n",
@@ -190,6 +192,11 @@ func TestGuideContents(t *testing.T) {
 	}
 	for _, m := range regexp.MustCompile(`<(?:section class="chapter"|div class="sub") id="([^"]+)">\s*(?:<div class="eyebrow">\d+</div>\s*)?<h[23][^>]*>(.*?)</h[23]>`).FindAllStringSubmatch(page, -1) {
 		headings = append(headings, m[1]+": "+guidetest.Shown(m[2]))
+	}
+	for i, m := range regexp.MustCompile(`<div class="eyebrow">(\d+)</div>`).FindAllStringSubmatch(page, -1) {
+		if m[1] != strconv.Itoa(i+1) {
+			t.Errorf("the chapter in place %d has the number %s", i+1, m[1])
+		}
 	}
 	if len(listed) < 50 || !slices.Equal(listed, headings) {
 		t.Errorf("the contents have\n%s\nand the headings are\n%s", strings.Join(listed, "\n"), strings.Join(headings, "\n"))

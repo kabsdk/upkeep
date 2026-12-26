@@ -80,6 +80,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 44 | Old keys stay out | The server remembers which keys its agents have had. A quarantine puts them out, and its end shows the one that it lets in. Each change of the list of machines is in Activity (decision 83) |
 | 45 | A shorter start | *Getting started* takes two machines and 19 commands. What went from it is in the chapters that it leads to, and the chapter on keys begins with a table of what to do when |
 | 46 | One name for each program | The agent's command is `upkeep-agent`, and `upkeep` is gone. `upkeep-agent register --server NAME HASH` is how an agent gets to know its server (decision 80) |
+| 47 | First how it works | The guide explains the parts, a job, a group, the lease and a schedule before it sets anything up. The first job prints a greeting, and patching a web server is an example with a chapter of its own |
 
 ## Found on 21 December 2026
 
