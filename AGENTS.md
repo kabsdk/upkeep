@@ -118,7 +118,8 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## The guide
 
-- **It is static pages in `website/`,** without a generator, one for each kind of reader (decision 87). `guide.js` leads an address such as `/#recover` to the page that has it now, so an `id` can move to another page: put it into the list there. Never remove or rename one.
+- **It is static pages in `website/`,** without a generator, one for each kind of question (decision 87). `guide.js` leads an address such as `/#recover` to the page that has it now, so an `id` can move to another page: put it into the list there. Never remove or rename one.
+- **People come by the search and by the contents.** A heading says what one looks for, in its reader's words. If people call the thing something else, put that into `data-find` on the section.
 - **Each fact has one home,** and other places link to it. A page is not longer than its reader needs: before you add a paragraph, look for one that says it already.
 - **What it shows is real.** A complete config passes `check-config`. An output is what a program printed in a run, and never the demo's. Names, addresses and people in it are always changed, a key or token is never shown, and nothing else is changed. When a change makes one wrong, the same change puts it right.
 - **It has one example:** the job `patch` with `dnf-patch` and the check `web-answers`, on `app01`, and in a group with `app02`, under `infra.example.com`. Only *Getting started* has another job, `hello`, of one step that needs no script. No second distribution's commands, and none for a firewall:

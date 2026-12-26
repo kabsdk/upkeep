@@ -269,7 +269,7 @@ func FuzzAdd(f *testing.F) {
 // What the guide says of another key: without --new it is refused, of an agent and of the server, and a second line of the server stays.
 func TestGuideAnotherKey(t *testing.T) {
 	s1, s2, s3, a1, a2 := line("server", upkeep01, "s1"), line("server", upkeep01, "s2"), line("server", upkeep01, "s3"), line("agent", app01, "a1"), line("agent", app01, "a2")
-	text := guidetest.Shown(guidetest.Section(t, "keys"))
+	text := guidetest.Shown(guidetest.Section(t, "keys") + guidetest.Section(t, "spare-key"))
 	for _, c := range []struct{ says, file, add, without, with string }{
 		{"Without --new, both commands refuse any other key for a name that is in the list already.", s1 + "\n" + a1 + "\n", a2, "", s1 + "\n" + a2 + "\n"},
 		{"put the new line in the place of every line that the agent or the server had.", s1 + "\n" + s2 + "\n" + a1 + "\n", s3, "", s3 + "\n" + a1 + "\n"},

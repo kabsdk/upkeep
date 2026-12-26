@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Alerts, backup and history – Upkeep</title>
+<meta name="description" content="Metrics and alerts for Prometheus, the backup of the Upkeep server, and how long runs are kept.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="guide.css">
+<script src="guide.js" defer></script>
+
+<header class="top"><div>
+  <a class="brand" href="index.html"><i aria-hidden="true"></i>Upkeep</a>
+  <nav aria-label="Site">
+    <a href="demo/">Demo</a>
+    <a href="https://github.com/kabsdk/upkeep">Source</a>
+  </nav>
+</div></header>
+
+<div class="layout" id="top">
+<aside class="toc">
+  <details open><summary>Contents</summary>
+  <nav aria-label="Contents"><ol>
+    <li class="part">Start here</li>
+    <li><a href="index.html">What Upkeep is</a></li>
+    <li><a href="getting-started.html">Getting started</a></li>
+    <li class="part">Use it</li>
+    <li><a href="jobs.html">Jobs</a></li>
+    <li><a href="groups.html">Groups and the lease</a></li>
+    <li><a href="schedules.html">Schedules</a></li>
+    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li class="part">Look after it</li>
+    <li><a href="running.html">Installing and upgrading</a></li>
+    <li><a href="access.html">People and security</a></li>
+    <li><a href="alerts.html" aria-current="page">Alerts, backup and history</a>
+      <ol><li class="ch"><a href="#watching">Alerts and backup</a></li><li><a href="#metrics">Metrics and alerts</a></li><li><a href="#no-success">Alerts for jobs that run rarely</a></li><li><a href="#backup">Backing up the server</a></li><li class="ch"><a href="#history">History</a></li><li><a href="#kept">Run history and output</a></li><li><a href="#journal">The agent's log</a></li></ol></li>
+    <li><a href="keys.html">Keys</a></li>
+    <li class="part">When something fails</li>
+    <li><a href="trouble.html">When something fails</a></li>
+    <li><a href="break-in.html">After a break-in</a></li>
+    <li class="part">Look up</li>
+    <li><a href="reference.html">Reference</a></li>
+    <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
+  </ol></nav>
+  </details>
+</aside>
+
+<main>
+<h1>Alerts, backup and history</h1>
+<p>This is for whoever looks after Upkeep. Before you rely on it, set up <a href="#metrics">the alerts</a> and <a href="#backup">the backup</a>. The rest is to look up when you need it.</p>
+
+<section class="chapter" id="watching">
+  <h2>Alerts and backup</h2>
+
+  <div class="sub" id="metrics" data-find="e-mail email notification slack grafana monitoring">
+    <h3>Metrics and alerts</h3>
+    <p>Upkeep itself sends no mail and no message. Prometheus reads the metrics of each agent and of the Upkeep server, and finds out from them when something is wrong. <a href="https://prometheus.io/docs/alerting/latest/alertmanager/">An Alertmanager</a> then sends you the mail or the message. Prometheus asks each machine directly, so an alert about a machine comes even while the Upkeep server is down. The metrics are off until you turn them on:</p>
+<pre><code>app01$ sudo systemctl enable --now upkeep-metrics.socket           <span class="c"># and so on each agent's machine</span>
+upkeep01$ sudo systemctl enable --now upkeep-server-metrics.socket</code></pre>
+    <p>Now each machine has its metrics, but only for itself: an agent at <code>http://127.0.0.1:9138/metrics</code>, and the server at <code>http://127.0.0.1:9139/metrics</code>. These steps let a Prometheus on another machine have them, here at 192.0.2.30, and end with an alert that you see fire. The alerts need Prometheus 2.42 or later:</p>
+    <ol>
+      <li><b>Give each socket another address,</b> with <code>sudo systemctl edit upkeep-metrics.socket</code>. The empty line takes the first one away. The last two let in only this machine and your Prometheus:
+<pre><code>[Socket]
+ListenStream=
+ListenStream=9138
+IPAddressDeny=any
+IPAddressAllow=localhost 192.0.2.30</code></pre>
+        Then <code>sudo systemctl restart upkeep-metrics.socket</code>. The server's is <code>upkeep-server-metrics.socket</code>, with 9139. If another program has the port, <code>enable --now</code> only says that the socket could not be started. Then take another number, here and in Prometheus's targets.</li>
+      <li><b>Open the ports to your Prometheus alone,</b> 9138 on each agent's machine and 9139 on the server's. The metrics have no sign-in and no encryption, so this is what protects them. The last two lines in the socket only protect them a second time, and do nothing on some kernels. If you do not trust the network between them, leave the address as it was, and put a proxy with TLS in front that lets in your Prometheus alone.</li>
+      <li><b>Tell Prometheus.</b> Copy <code>/usr/share/doc/upkeep-server/alerts.yml</code> from the server's machine to Prometheus's, as <code>upkeep-alerts.yml</code> beside its config. Add these entries to your <code>prometheus.yml</code>, with these two names of jobs, which the alerts look for:
+<pre><code>rule_files:
+  - upkeep-alerts.yml
+scrape_configs:
+  - job_name: upkeep-agent
+    static_configs:
+      - targets: ['app01.infra.example.com:9138']         <span class="c"># and every other agent's machine</span>
+  - job_name: upkeep-server
+    static_configs:
+      - targets: ['upkeep01.infra.example.com:9139']</code></pre></li>
+      <li><b>Check it, and restart Prometheus.</b> A minute or two later both answer with 1. If one is missing, Prometheus cannot reach its port:
+<pre><code>prometheus$ promtool check config /etc/prometheus/prometheus.yml
+…
+  SUCCESS: 17 rules found
+prometheus$ promtool query instant http://localhost:9090 '{__name__=~"upkeep_(agent|server)_up"}'
+upkeep_agent_up{instance="app01.infra.example.com:9138", job="upkeep-agent"} =&gt; 1 …
+upkeep_server_up{instance="upkeep01.infra.example.com:9139", job="upkeep-server"} =&gt; 1 …</code></pre></li>
+      <li><b>Now see from a third machine that <code>curl</code> gets no answer</b> from either port. Do it only now, because before Prometheus got an answer, the port may have been closed to everybody. If <code>curl</code> gets one, the port is open to everybody. Close it with <code>sudo systemctl revert upkeep-metrics.socket</code> and the restart of step 1.</li>
+      <li><b>See one alert fire,</b> so that you know that they work. Stop an agent while no job runs on it, with <code>sudo systemctl stop upkeep-agent</code>. After about 7 minutes:
+<pre><code>prometheus$ promtool query instant http://localhost:9090 'ALERTS{alertstate="firing"}'
+ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:9138", …} =&gt; 1 …</code></pre>
+        Start the agent again, and the alert is over within a minute or two.</li>
+    </ol>
+    <p>The metrics have names, versions, times and states, but no reasons, no output and no people. What to do about each alert is under <a href="trouble.html#alerts">The alerts, and what to do</a>.</p>
+  </div>
+
+  <div class="sub" id="no-success" data-find="monthly quarterly">
+    <h3>Alerts for jobs that run rarely</h3>
+    <p>The alert <code>UpkeepNoSuccess</code> comes when a job's last success is more than 14 days ago, or if it never had one, 14 days after the agent first had the job. A run with nothing to do counts as a success here. For some jobs 14 days are too short:</p>
+    <ul>
+      <li><b>A job that runs less often</b> needs a rule of its own. Copy the rule, give the copy the job's name and a larger number, and take the job out of the first rule. The file says how.</li>
+      <li><b>A job without a schedule,</b> or with one that is paused, fires it 14 days after its last success.</li>
+      <li><b>A weekly job</b> can fire it because of a <a href="schedules.html#freezes">freeze</a>. A freeze of 8 days can hold back two starts, and then it is 21 days from one success to the next. Silence the alert until the first start after the freeze.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="backup">
+    <h3>Backing up the server</h3>
+    <p>To get the Upkeep server back you need three files:</p>
+<div class="tw wrap"><table>
+      <tr><th>File</th><th>What is in it</th><th>When to copy it</th></tr>
+      <tr><td><code>/var/lib/upkeep-server/upkeep.db</code></td><td>The schedules, who is paused or quarantined, and a year of runs with their output</td><td>Every night, with the command below</td></tr>
+      <tr><td><code>/etc/upkeep/machines</code></td><td><a href="keys.html#machines">The list of machines</a>. Without it the server lets nobody in</td><td>After each change</td></tr>
+      <tr><td><code>/etc/upkeep/server.key</code></td><td>The server's key. Without it every agent needs a new line. Whoever has it can pose as the server. <code>sudo cat /etc/upkeep/server.key</code> prints it: keep that text where your passwords are, and not with the other two</td><td>Once, and after you make another</td></tr>
+    </table></div>
+    <p>You also need what you wrote yourself: <code>server.yaml</code>, the files that it names, and the client secrets, <code>sign-in.secret</code> and <code>second-factor.secret</code>, if you have them.</p>
+    <p class="warn">Do not copy the database itself while the server runs: the copy may be broken.</p>
+    <p>This makes a copy that is whole, whether the server runs or not:</p>
+<pre><code>upkeep01$ sudo install -d -m 0755 /var/backups       <span class="c"># if it is not there; only root may write it</span>
+upkeep01$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
+    <p>Then have your backup take that file off the machine. Only root can read it. Keep it so, as it has everything that jobs have printed. While the copy is made, it needs the size of the database twice: once in <code>/var/lib/upkeep-server</code>, and once where the copy goes, beside the older one, which is replaced only once the new one is whole. To write it anywhere else, use <code>-</code>: <code>(umask 077; sudo upkeep-server backup - &gt; upkeep.db)</code>.</p>
+    <p><b>Every night by itself.</b> If <a href="running.html#server-agent">the server's machine has an agent</a>, Upkeep can do it. It is a job like any other. It saves only the database, so copy the other two files as the table says:</p>
+<pre><code>jobs:
+  backup-upkeep:
+    steps:
+      - name: backup
+        run: [/usr/bin/upkeep-server, backup, /var/backups/upkeep.db]
+        timeout: 15m</code></pre>
+    <p>If it fails one night, its schedule goes on, and the next night tries again. To hear of it, copy the rule <code>UpkeepNoSuccess</code> in the <a href="trouble.html#alerts">alerts</a>, with <code>upkeep_job="backup-upkeep"</code> and 2 days instead of 14. How to use a copy is under <a href="trouble.html#restore">Putting the server's database back</a>.</p>
+  </div>
+</section>
+
+<section class="chapter" id="history">
+  <h2>History</h2>
+
+  <div class="sub" id="kept" data-find="retention password credential">
+    <h3>Run history and output</h3>
+<div class="tw wrap"><table>
+      <tr><th>Who keeps it</th><th>What is kept</th><th>For how long</th></tr>
+      <tr><td>The agent</td><td>Its runs, with at most 5 MB of output each</td><td>30 days, and each job's last run for longer</td></tr>
+      <tr><td>The Upkeep server</td><td>The runs of all agents, with their output</td><td>A year, and each job's last run, last success and last change for longer</td></tr>
+      <tr><td>The Upkeep server</td><td>Each agent's config, and the older ones, at most 200 of each agent</td><td>As long as there is a run that began with it, or a year</td></tr>
+      <tr><td>The Upkeep server</td><td><em>Activity</em>. Of one agent at most the last 5,000 connections, and as many of what people did to it</td><td>A year. If there were more, <em>Activity</em> says since when it has them all</td></tr>
+    </table></div>
+    <p class="warn"><b>Never print a secret, and never write one into the config.</b> Let scripts read secrets from a file. Whoever can sign in can read what a script has printed, and every older config. You cannot delete a single run or an older config from the server. So if a secret was printed or written there, replace it.</p>
+    <p><b>To keep more or less on the machine,</b> set <code>runs.max_output</code> and <code>runs.keep</code>, at least 1d, in <a href="reference.html#config">the agent's config</a>. The agent deletes older runs by itself, but never the run that goes on, nor one that blocks the agent.</p>
+    <p><b>If a run prints more than its 5 MB,</b> the agent cuts out the middle, and a line in the output says so. So a script that loops does not fill the disk. The server gets the output as it comes, so it has the first 5 MB and not the end.</p>
+    <p><b>One agent can fill at most 512 MiB a day</b> of the server's disk. After that, the server only keeps how the agent's runs end, until the day is over, and <em>Activity</em> names the agent. Look at that agent then: a script may be stuck in a loop, or somebody else may be in control of it.</p>
+  </div>
+
+  <div class="sub" id="journal" data-find="syslog logfile">
+    <h3>The agent's log</h3>
+    <p>Each agent writes a log of its own to the systemd journal: every run, step and command, how it ended, who asked for it, and what was refused.</p>
+    <p id="keep-journal" class="warn"><b>Keep the journal on disk.</b> Some distributions keep it in memory, such as AlmaLinux, and then a reboot empties it. This command has it kept on disk: <code>sudo mkdir -p /var/log/journal &amp;&amp; sudo journalctl --flush</code></p>
+<div class="tw"><table>
+      <tr><th>You want</th><th>Command</th></tr>
+      <tr><td>All of it</td><td><code>sudo journalctl -t upkeep-agent _UID=0</code></td></tr>
+      <tr><td>Only since yesterday, 00:00</td><td><code>sudo journalctl -t upkeep-agent _UID=0 --since yesterday</code></td></tr>
+      <tr><td>What it refused</td><td><code>sudo journalctl -t upkeep-agent _UID=0 --grep "not started"</code></td></tr>
+      <tr><td>The runs of a job that failed</td><td><code>sudo journalctl _UID=0 UPKEEP_JOB=patch UPKEEP_RESULT=failed</code></td></tr>
+    </table></div>
+    <p><code>_UID=0</code> leaves out what other users wrote under the agent's name. A message is always one line, with a <code>;</code> where a script's or a person's text had a line break. What the commands printed is not there. It is on the run's page, and in the run's folder on the machine, such as <code>/var/lib/upkeep/runs/patch-5</code>. Both are still there if a reboot has emptied the journal.</p>
+  </div>
+</section>
+
+<footer>Upkeep, under the Apache License 2.0. <a href="https://github.com/kabsdk/upkeep">The source</a>, with the design and its decisions in
+  <a href="https://github.com/kabsdk/upkeep/tree/main/docs">docs</a>. <a href="https://github.com/kabsdk/upkeep/blob/main/SECURITY.md">Reporting a vulnerability</a>. <a href="all.html">The whole guide on one page</a>, to print.</footer>
+</main>
+</div>

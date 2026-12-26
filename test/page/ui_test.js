@@ -3058,7 +3058,7 @@ test("each link of the guide into the demo leads to what it is about", async () 
   await pg.done();
 });
 test("what the guide names on the page is there", async () => {
-  const section = [...GUIDE.matchAll(/<div class="sub" id="page(?:-[a-z-]+)?">[\s\S]*?\n  <\/div>/g)].join("").replaceAll("&amp;", "&");
+  const section = [...GUIDE.matchAll(/<div class="sub" id="page(?:-[a-z-]+)?"[^>]*>[\s\S]*?\n  <\/div>/g)].join("").replaceAll("&amp;", "&");
   const pg = await open("#/agents"), all = new Set(), named = (x) => [...x.matchAll(/<em>(.*?)<\/em>/g)].map((m) => m[1]);
   const look = async () => {
     const seen = await pg.evaluate(() => [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility()).flatMap((e) => [e.placeholder, ...[...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.data)]).filter(Boolean).map((x) => x.replace(/[↑↓✓]/g, "").trim()));
@@ -3145,7 +3145,7 @@ test("the guide begins with what Upkeep is, the warning in view", async () => {
   for (const width of [1440, 1221, 1100]) {
     const c = await browser.newContext({ viewport: { width, height: 800 } }), pg = await c.newPage();
     await pg.goto(new URL("..", at).href);
-    assert.deepEqual((await pg.getByRole("heading").allInnerTexts()).slice(0, 2), ["What Upkeep is", "Introduction"]);
+    assert.deepEqual((await pg.getByRole("heading").allInnerTexts()).slice(0, 2), ["What Upkeep is", "The problem it solves"]);
     const early = pg.locator("#what .warn");
     assert.match(await early.innerText(), /^Upkeep is early\. Nobody outside the project has reviewed its security yet/);
     const { y, height } = await early.boundingBox();
@@ -3192,8 +3192,8 @@ test("the guide's contents stand beside the text, or fold into a bar at the top 
   const list = pg.getByRole("navigation", { name: "Contents" }), bar = pg.locator(".toc summary"), section = list.getByRole("link", { name: "What ends a block" });
   await pg.goto(site + "trouble.html");
   assert.ok(await section.isVisible() && !(await bar.isVisible()));
-  assert.deepEqual(await list.locator(":scope > ol > li > a").evaluateAll((l) => l.map((a) => [getComputedStyle(a).fontWeight, getComputedStyle(a).borderLeftWidth])), PAGES.map((p) => ["800", p === "trouble.html" ? "3px" : "0px"]), "the pages stand out, and this one is marked");
-  for (const width of [1024, 390]) {
+  assert.deepEqual(await list.locator(":scope > ol > li > a").evaluateAll((l) => l.map((a) => [a.getAttribute("href"), a.getAttribute("aria-current")])), PAGES.map((p) => [p, p === "trouble.html" ? "page" : null]));
+  for (const width of [900, 390]) {
     await pg.setViewportSize({ width, height: 900 });
     await list.waitFor({ state: "hidden" }); // folded
     await pg.evaluate(() => scrollTo(0, 5000));
@@ -3218,6 +3218,81 @@ test("the guide's contents stand beside the text, or fold into a bar at the top 
   await pg.setViewportSize({ width: 718, height: 1000 }); // A4 without its margins
   assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("main pre, main .tw")].filter((e) => !e.querySelector("svg") && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.slice(0, 60))), []);
   assert.ok(!(await list.isVisible()));
+  await c.close();
+});
+
+test("the contents have the sections of every page, mark the one that is read, and each page leads to the next", async () => {
+  const c = await browser.newContext({ viewport: { width: 1280, height: 900 } }), pg = await c.newPage(), site = new URL("..", at).href, order = [];
+  const list = pg.getByRole("navigation", { name: "Contents" });
+  await pg.goto(site);
+  for (let p = "index.html"; p; ) {
+    order.push(p);
+    const next = pg.locator("main .next a");
+    p = (await next.count()) && (await next.getAttribute("href"));
+    if (p) { await next.click(); await pg.waitForURL(site + p); }
+  }
+  assert.deepEqual(order, PAGES);
+  await pg.goto(site + "jobs.html");
+  const opens = list.getByRole("button", { name: "Sections of Keys" }), section = list.getByRole("link", { name: "Renaming a machine" });
+  await opens.waitFor();
+  assert.equal(await list.getByRole("button", { name: /^Sections of / }).count(), PAGES.length - 1);
+  assert.ok(!(await section.isVisible()));
+  await opens.focus();
+  await pg.keyboard.press("Enter");
+  assert.equal(await opens.getAttribute("aria-expanded"), "true");
+  await section.click();
+  await pg.waitForURL(site + "keys.html#rename");
+  const marked = list.locator("[aria-current=location]");
+  await pg.waitForFunction(() => document.querySelector(".toc [aria-current=location]")?.getAttribute("href") === "#rename");
+  await pg.evaluate(() => document.getElementById("machine-keys").scrollIntoView({ behavior: "instant" }));
+  await pg.waitForFunction(() => document.querySelector(".toc [aria-current=location]")?.getAttribute("href") === "#machine-keys");
+  assert.equal(await marked.count(), 1);
+  await pg.goto(site + "reference.html"); // whose contents are longer than the window
+  await pg.evaluate(() => scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+  await pg.waitForFunction(() => { const a = document.querySelector(".toc [aria-current=location]")?.getBoundingClientRect(); return a && a.top > 0 && a.bottom < innerHeight; });
+  await c.close();
+});
+
+test("the guide's search finds what people look for, with the keyboard alone, and says when it cannot", async () => {
+  const c = await browser.newContext({ viewport: { width: 1280, height: 900 } }), pg = await c.newPage(), site = new URL("..", at).href;
+  const box = pg.getByRole("combobox", { name: "Search the guide" }), found = pg.locator("#found a"), says = pg.locator(".found [role=status]");
+  const look = async (q) => { await box.fill(q); await pg.waitForFunction((q) => document.querySelector("#find").value === q && !document.querySelector(".found").hidden, q); await pg.waitForTimeout(80); return found.evaluateAll((L) => L.map((a) => a.getAttribute("href"))); };
+  await pg.goto(site + "using.html");
+  await pg.keyboard.press("/");
+  assert.ok(await box.evaluate((e) => e === document.activeElement));
+  // Words of the text, words that the text does not use, and commands. What is named has to be among the first five.
+  for (const [q, to] of [["lease", "reference.html#words"], ["rename", "keys.html#rename"], ["boot_timeout", "jobs.html#reboots"], ["read-only", "access.html#roles"], ["cron", "schedules.html#schedules"], ["rollback", "from-0.1.0.html#back-to-0-1-0"], ["uninstall", "running.html#removing"],
+    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#freezes"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"]]) {
+    const L = await look(q);
+    assert.ok(L.slice(0, 5).some((x) => x.startsWith(to)), `${q}: ${L.slice(0, 8).join(" ")}`);
+  }
+  const first = await look("renaming");
+  assert.equal(first[0], "keys.html#rename");
+  assert.match(await found.first().innerText(), /Renaming a machine[^]*Keys/);
+  assert.equal(await found.first().locator("mark").first().innerText(), "Renaming");
+  await pg.keyboard.press("ArrowDown");
+  assert.equal(await box.getAttribute("aria-activedescendant"), first.length > 1 ? "found-1" : "found-0");
+  await pg.keyboard.press("ArrowUp");
+  await pg.keyboard.press("Enter");
+  await pg.waitForURL(site + "keys.html#rename");
+  assert.deepEqual(await look("xyzzy"), []);
+  assert.equal(await says.innerText(), "Nothing in the guide has this word.");
+  await look("machine (");
+  await look("[");
+  await pg.keyboard.press("Escape");
+  assert.ok(await says.isHidden());
+  // A page that cannot be read: it says so, and the next try reads it again.
+  await pg.route("**/access.html", (r) => r.abort());
+  await pg.goto(site + "jobs.html");
+  await box.fill("token");
+  await pg.getByText(/^The pages could not be read: /).waitFor();
+  await pg.unroute("**/access.html");
+  assert.ok((await look("token of a script")).length);
+  await pg.goto(site + "all.html"); // where everything is on this page
+  await pg.locator("#api").waitFor();
+  assert.ok((await look("rename")).includes("#rename"));
+  await found.locator("b", { hasText: "Renaming a machine" }).click();
+  await pg.waitForFunction(() => Math.abs(document.getElementById("rename").getBoundingClientRect().y) < 90);
   await c.close();
 });
 

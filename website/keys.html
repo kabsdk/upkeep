@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Keys – Upkeep</title>
+<meta name="description" content="The keys of the machines and of the Upkeep server: which there are, and how to replace, rename and copy.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="guide.css">
+<script src="guide.js" defer></script>
+
+<header class="top"><div>
+  <a class="brand" href="index.html"><i aria-hidden="true"></i>Upkeep</a>
+  <nav aria-label="Site">
+    <a href="demo/">Demo</a>
+    <a href="https://github.com/kabsdk/upkeep">Source</a>
+  </nav>
+</div></header>
+
+<div class="layout" id="top">
+<aside class="toc">
+  <details open><summary>Contents</summary>
+  <nav aria-label="Contents"><ol>
+    <li class="part">Start here</li>
+    <li><a href="index.html">What Upkeep is</a></li>
+    <li><a href="getting-started.html">Getting started</a></li>
+    <li class="part">Use it</li>
+    <li><a href="jobs.html">Jobs</a></li>
+    <li><a href="groups.html">Groups and the lease</a></li>
+    <li><a href="schedules.html">Schedules</a></li>
+    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li class="part">Look after it</li>
+    <li><a href="running.html">Installing and upgrading</a></li>
+    <li><a href="access.html">People and security</a></li>
+    <li><a href="alerts.html">Alerts, backup and history</a></li>
+    <li><a href="keys.html" aria-current="page">Keys</a>
+      <ol><li class="ch"><a href="#machine-keys">Keys and the list of machines</a></li><li><a href="#keys">When a key has to change</a></li><li><a href="#machines">The list of machines</a></li><li class="ch"><a href="#changing-keys">Changing them</a></li><li><a href="#revoke">Replacing a machine's key</a></li><li><a href="#rename">Renaming a machine</a></li><li><a href="#copied">Copying a machine</a></li><li><a href="#pem">A certificate for curl or a proxy</a></li><li><a href="#replace-ca">Replacing the server's key</a></li><li><a href="#spare-key">A spare key for the server</a></li></ol></li>
+    <li class="part">When something fails</li>
+    <li><a href="trouble.html">When something fails</a></li>
+    <li><a href="break-in.html">After a break-in</a></li>
+    <li class="part">Look up</li>
+    <li><a href="reference.html">Reference</a></li>
+    <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
+  </ol></nav>
+  </details>
+</aside>
+
+<main>
+<h1>Keys</h1>
+<p>This is for whoever looks after Upkeep. Each machine has a key of its own, and once Upkeep runs, you rarely have to do anything about it. If something has happened to a machine or to its key, begin with the table below, which leads to the steps. If somebody has broken in, go to <a href="break-in.html">After a break-in</a> at once.</p>
+
+<section class="chapter" id="machine-keys">
+  <h2>Keys and the list of machines</h2>
+
+  <div class="sub" id="keys" data-find="reinstalled fingerprint rotate">
+    <h3 id="certificates">When a key has to change</h3>
+    <p>With its key, a machine proves who it is. The others know the key by its hash, the word that begins with <code>sha256//</code>. The machine's name together with that hash is its <b>line</b>, which <code>sudo upkeep-agent key</code> and <code>sudo upkeep-server key</code> print. These are the cases in which you have to do something:</p>
+<div class="tw wrap"><table>
+      <tr><th>What happened</th><th>What to do</th></tr>
+      <tr><td>A machine was rebuilt</td><td>It has <a href="#revoke">another key</a>, so the others need its new line</td></tr>
+      <tr><td>A machine gets another name, or was made as a copy of another one</td><td><a href="#rename">Rename it</a>, or <a href="#copied">give the copy its own key</a></td></tr>
+      <tr><td>A machine is gone for good</td><td><a href="running.html#retire">Take it out</a> of its group, the schedules and the lists</td></tr>
+      <tr><td>The Upkeep server's machine is broken</td><td>With copies of its key, its list and its database, <a href="running.html#move-server">move the server</a>, and nothing changes on the agents</td></tr>
+      <tr><td>The server's key is lost and has no copy, or somebody else may have it</td><td><a href="#replace-ca">Replace the server's key</a>, and its line on every agent's machine. After a break-in, <a href="break-in.html#server-broken-into">more than that</a></td></tr>
+      <tr><td>Somebody may have read a machine's key, or the machine was stolen</td><td>First <a href="break-in.html#machine-broken-into">a quarantine</a>, which keeps the old key out for good. Then give the machine <a href="#revoke">another key</a>, or if it is gone, <a href="running.html#retire">take it out</a></td></tr>
+      <tr><td>Somebody has broken into a machine</td><td>First a quarantine, then rebuild it, and only then another key: <a href="break-in.html#machine-broken-into">the steps</a></td></tr>
+    </table></div>
+    <p><b>To replace a key, use <code>--new</code>.</b> <code>key --new</code> makes another key in the place of the old one. <code>register --new</code> and <code>add --new</code> put the new line in the place of every line that the agent or the server had. Without <code>--new</code>, both commands refuse any other key for a name that is in the list already.</p>
+    <p><b>Where the keys are:</b> the agent's is <code>/etc/upkeep/agent.key</code>, which only root can read. The server's is <code>/etc/upkeep/server.key</code>, which only root and the server's own user can read. Keys do not expire, and Upkeep never sends one anywhere. A backup or a snapshot of the whole machine has the key too, so guard it as you would the key, or leave an agent's key out of it.</p>
+  </div>
+
+  <div class="sub" id="machines">
+    <h3>The list of machines</h3>
+    <p>The file <code>/etc/upkeep/machines</code> says whose key is which. It has a line for each machine, with its name and the hash of its key:</p>
+<pre><code>server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=
+agent app01.infra.example.com sha256//ZeBdPgvLr+TunYR1yY2zdeaMKvRNyG3PZd222/zMAGg=
+agent app02.infra.example.com sha256//Q4KgAvWlrnld/LtHTD1G4920VFfEemsY1pdnAusvnZY=</code></pre>
+    <ul>
+      <li id="server-crl"><b>On the Upkeep server's machine</b> it has every agent. The server refuses all others, and its log and the web interface say whom and why. It reads the file every 30 seconds. If a line has gone or has another key, it ends that agent's connection.</li>
+      <li><b>On an agent's machine</b> it has the server and the other members of its group. The agent reads it when it starts. Other lines change nothing there, so the same file can go to every machine.</li>
+      <li><b>Only root may change it:</b> its mode is 0644. The hashes are not secret. But whoever can change a line, even while you copy it to a machine, can let in a key of their own.</li>
+      <li><b><code>none</code> in the place of a hash</b> says that no key is accepted for that name.</li>
+      <li><b>A line that cannot be used</b> counts for nobody. <code>check-config</code> names it.</li>
+    </ul>
+    <p><b>If the file is missing or empty on the server's machine,</b> a server that runs goes on with what it had. Its log, the foot of every page and <code>upkeepctl agents</code> say so. Put the file back before the server restarts, or it knows nobody. <code>add</code> does not begin a new file then, unless you add <code>--new</code>.</p>
+    <p><b>An old copy of the list</b> still has the lines that you have deleted since, and lets those machines in again. Read it before you put it back. A key that <a href="break-in.html#machine-broken-into">a quarantine</a> put out stays out. In the web interface, <a href="demo/#/activity"><em>Activity</em></a> has each line that came, went or changed in the server's list.</p>
+  </div>
+</section>
+
+<section class="chapter" id="changing-keys">
+  <h2>Changing them</h2>
+
+  <div class="sub" id="revoke">
+    <h3>Replacing a machine's key</h3>
+    <p><b>A machine that was rebuilt</b> makes a new key when you <a href="running.html#install">register it</a>. The others still have its old line, so add <code>--new</code> to the commands that <code>register</code> prints for them.</p>
+    <p><b>On any other machine,</b> stop the agent, and make the new key yourself:</p>
+<pre><code>app01$ sudo systemctl stop upkeep-agent
+app01$ sudo upkeep-agent key --new</code></pre>
+    <ol>
+      <li>That prints commands for the Upkeep server's machine and for each other member of the group. Run them there. After that, the server refuses the old key.</li>
+      <li>Restart the agents of those members, because until then they accept only the old key. Then start this one.</li>
+      <li>If you began with a quarantine, compare the hashes and end it, as under <a href="break-in.html#machine-broken-into">Somebody has broken into a machine</a>.</li>
+    </ol>
+    <p class="warn">If somebody else may have read the old key, <a href="break-in.html#machine-broken-into">quarantine the machine</a> before you begin. The server then refuses that key for good. If somebody broke into the machine, or may still get in, rebuild it first, or they have the new key too.</p>
+  </div>
+
+  <div class="sub" id="rename">
+    <h3>Renaming a machine</h3>
+    <p>Do this while no job runs on it and, in a group, <a href="groups.html#group-changes">no member has the lease</a>:</p>
+    <ol>
+      <li>Stop its agent, and write the new name in <code>agent_name</code>, and in <code>members</code> on every member of its group.</li>
+      <li>Run <code>sudo upkeep-agent key --new</code> on it, because a key is made for one name.</li>
+      <li>Run what that prints for the Upkeep server's machine and for the other members, and delete the line with the old name there.</li>
+      <li>Start its agent, and restart those of the other members.</li>
+      <li>Write the new name in the schedules and in Prometheus's targets.</li>
+    </ol>
+    <p>The web interface does not show the runs any more that the machine had under its old name.</p>
+  </div>
+
+  <div class="sub" id="copied">
+    <h3>Copying a machine</h3>
+    <p>Each machine needs a key of its own. So make a copy or a template before you set Upkeep up in it. If a copy has it already, start it without a network, or it poses as the first machine. Then:</p>
+    <ol>
+      <li>Stop the agent, and give <code>agent_name</code> the new name.</li>
+      <li>Delete <code>/etc/upkeep/agent.key</code> and everything in <code>/var/lib/upkeep</code>. Then it is a new machine.</li>
+      <li><a href="running.html#install">Register it</a>.</li>
+    </ol>
+    <p>For a machine that comes back from a backup, see <a href="trouble.html#restored">After a restore or a rebuild</a>.</p>
+  </div>
+
+  <div class="sub" id="pem">
+    <h3>A certificate for curl or a proxy</h3>
+    <p>Programs such as <code>curl</code> or a proxy cannot check a hash and need a certificate. <code>sudo upkeep-server key --pem</code> prints two, which the Upkeep server makes of its key and shows on the port for people. Put both in one file, and give the program that file as its CA. It is good for as long as the key.</p>
+  </div>
+
+  <div class="sub" id="replace-ca">
+    <h3>Replacing the server's key</h3>
+    <ol>
+      <li>Run <code>sudo upkeep-server key --new</code> on the Upkeep server's machine. It prints a command, <code>sudo upkeep-agent register --new …</code>.</li>
+      <li>Run that on every agent's machine. If you have <a href="#spare-key">a spare key</a>, this takes its line out too. Write it in again by hand before the next step, unless somebody else may have the spare key as well: then make another one.</li>
+      <li>Restart every agent.</li>
+      <li>Restart the server: <code>sudo systemctl restart upkeep-server</code>. Until then it goes on with the old key, and an agent is not connected until both have been restarted.</li>
+      <li>Give the new hash to each <a href="using.html#upkeepctl"><code>upkeepctl</code></a>, and the new certificates to <a href="#pem">other programs</a>.</li>
+    </ol>
+    <p><b>For many agents,</b> do steps 2 and 3 from a computer that reaches all of them with <code>ssh</code>, as under <a href="running.html#three-steps">Many machines at once</a>. Write the hash that <code>key</code> printed in the place of <code>HASH</code>:</p>
+<pre><code>$ server=upkeep01.infra.example.com agents=(app01.infra.example.com app02.infra.example.com)
+$ for name in "${agents[@]}"; do ssh -n $name sudo upkeep-agent register --new --server $server HASH; done
+$ for name in "${agents[@]}"; do ssh -n $name sudo systemctl restart upkeep-agent; done</code></pre>
+  </div>
+
+  <div class="sub" id="spare-key">
+    <h3>A spare key for the server</h3>
+    <p>Without a spare key, another key for the Upkeep server means a new line on every agent's machine. An agent may have two lines for the server, and accepts either key. So if there are machines that you cannot reach quickly, prepare a spare key before you give anybody the server's line:</p>
+    <ol>
+      <li>Make the spare one on another machine, so that nobody who breaks into the server's can have it. Install <code>upkeep-server</code> there, write a <code>server.yaml</code> with the same <code>name</code>, and run <code>sudo upkeep-server key</code>. It prints the line for the agents.</li>
+      <li>There, <code>sudo cat /etc/upkeep/server.key</code> prints the key itself. Keep that text where your passwords are. Then delete <code>server.key</code> and <code>server.yaml</code> on that machine, and remove the package.</li>
+      <li>On the server's machine, <code>sudo upkeep-server key</code> makes the key that the server uses.</li>
+      <li>Write both lines into the list on every agent's machine, by hand. Both begin with <code>server upkeep01.infra.example.com</code>, and each has another hash.</li>
+    </ol>
+    <p><b>To use the spare one day,</b> put it back and restart the server. The first command waits for the key: paste it, and end with Enter and Ctrl-D:</p>
+<pre><code>upkeep01$ (umask 077; cat &gt; spare.key)
+upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server spare.key /etc/upkeep/server.key
+upkeep01$ rm spare.key
+upkeep01$ sudo systemctl restart upkeep-server</code></pre>
+    <p><b>If somebody else may have the other key,</b> its line has to go from every agent too. <code>sudo upkeep-server key</code> prints the spare key's hash now, and <code>--new</code> takes the other line out:</p>
+<pre><code>app01$ sudo upkeep-agent register --new --server upkeep01.infra.example.com HASH
+app01$ sudo systemctl restart upkeep-agent</code></pre>
+    <p>Without <code>--new</code>, giving one of them again leaves the other in place, and the command says so. <code>upkeepctl</code> and other programs know only one key, and need the new one all the same.</p>
+  </div>
+</section>
+
+<footer>Upkeep, under the Apache License 2.0. <a href="https://github.com/kabsdk/upkeep">The source</a>, with the design and its decisions in
+  <a href="https://github.com/kabsdk/upkeep/tree/main/docs">docs</a>. <a href="https://github.com/kabsdk/upkeep/blob/main/SECURITY.md">Reporting a vulnerability</a>. <a href="all.html">The whole guide on one page</a>, to print.</footer>
+</main>
+</div>

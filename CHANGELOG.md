@@ -165,8 +165,8 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **No press is lost any more after a group or an agent was chosen for a schedule.** The list of them lies over the form now, and closes after a choice. It pushed the form down before, so the next press
   could miss, and leave the days or the time as they were.
 - **A blocked member's tile says for how long it has had the lease.**
-- **The guide is new, and has several pages** instead of one (decision 87): what Upkeep is, getting started, jobs and groups, using it, running it, people and security, when something fails, a reference, and the upgrade from 0.1.0. It explains Upkeep before it sets
-  anything up, in shorter sentences and plainer words. *Getting started* goes from empty machines to two web servers that are patched every night, one at a time. *All on one page* has everything in one, to search and to print. Every link to a part of the older guide leads to
+- **The guide is new, and has fourteen pages** instead of one, with a search over all of them: press `/` (decision 87). The contents beside each page have the sections of every page. It explains Upkeep before it sets
+  anything up, in shorter sentences and plainer words. *Getting started* goes from empty machines to two web servers that are patched every night, one at a time. A link at the foot of each page has the whole guide on one page, to print. Every link to a part of the older guide leads to
   where its text is now.
 - **New in the guide:** pictures of the parts and of a night of a group. Every page of the web interface, with a link into the demo. An alert that you see fire. The API by example. Why a job was refused or deferred. The way back from
   a failure, and from a break-in into a machine or the server, with every command. What to do when a machine or a person leaves. A list of all words.

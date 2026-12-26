@@ -91,13 +91,13 @@ func TestGuideTimes(t *testing.T) {
 	says := guidetest.List(t, "schedules")
 	for _, p := range []string{
 		"An exact time, such as every night at 01:00. The schedule goes on until every agent has had its turn, however late that gets, even into the day. Only a failure, a freeze, a restart of the Upkeep server or a person ends it sooner.",
-		"A time window, such as 01:00 to 05:00. It starts when the window opens. Once the window has closed, no other agent starts. A job that runs by then goes on to its end. A machine can have windows of its own, which count too.",
+		"A time window, such as 01:00 to 05:00. The schedule starts when the window opens. Once the window has closed, no other agent starts, but a job that already runs goes on to its end. A machine can have windows of its own, which count too.",
 	} {
 		if !slices.Contains(says, p) {
 			t.Errorf("the guide does not say %q", p)
 		}
 	}
-	guidetest.Says(t, "schedules", "If the Upkeep server is down at an exact time, that start is missed. With a window the schedule still starts, if the server is back before the window closes.")
+	guidetest.Says(t, "schedules", "If the Upkeep server is down for more than a minute after an exact time, that start is missed. With a window the schedule still starts, if the server is back before the window closes.")
 	for _, at := range []Schedule{{At: "01:00"}, {Window: "01:00-05:00"}} {
 		at.Name, at.Job, at.Targets = "app", "patch", []string{"group:lb"}
 		synctest.Test(t, func(t *testing.T) { // the server is down from midnight to half past one, and restarts at two

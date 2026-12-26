@@ -3,7 +3,7 @@
    rail beside one reading column on wide screens; one column on phones. Tables and code scroll in their own boxes. */
 :root{color-scheme:light dark;--bg:light-dark(#fff,#101418);--ink:light-dark(#101418,#e8ecf0);--sl:light-dark(#56636f,#9ca9b6);
   --ln:light-dark(#e2e6ea,#2a333c);--pn:light-dark(#f4f6f8,#182028);--bd:light-dark(#c4ccd3,#3a4652);--hd:#101418;--y:#ffd84a;
-  --ok:light-dark(#1d7a3e,#5fd08a);--warn:light-dark(#8a5a00,#f0bf55);--bad:light-dark(#b42318,#ff8a80);--info:light-dark(#1d5fa8,#7db7ff);
+  --ok:light-dark(#1d7a3e,#5fd08a);--warn:light-dark(#8a5a00,#f0bf55);--bad:light-dark(#b42318,#ff8a80);--info:light-dark(#1d5fa8,#7db7ff);--mk:light-dark(#e0b400,#ffd84a);
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -13,13 +13,13 @@ a{color:inherit;text-decoration-color:var(--bd);text-underline-offset:3px}
 a:hover{text-decoration-color:currentColor}
 a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:2px}
 .top{background:var(--hd);color:#fff;padding:0 max(16px,env(safe-area-inset-left,0px))}
-.top div{max-width:1180px;margin:0 auto;display:flex;align-items:center;gap:18px;min-height:56px;flex-wrap:wrap}
+.top div{max-width:1232px;margin:0 auto;display:flex;align-items:center;gap:18px;min-height:56px;flex-wrap:wrap}
 .brand{font-size:23px;font-weight:800;text-decoration:none;color:#fff;display:flex;align-items:center;gap:10px}
 .brand i{display:inline-block;width:10px;height:22px;background:var(--y);border-radius:2px}
 .top nav{display:flex;gap:4px;flex-wrap:wrap;margin-left:auto}
 .top nav a{color:#b9c3cc;text-decoration:none;font-weight:700;padding:8px 10px;border-radius:6px}
 .top nav a:hover{color:#fff;background:#1d252d}
-.layout{max-width:1180px;margin:0 auto;padding:32px max(16px,env(safe-area-inset-left,0px)) 64px;display:grid;grid-template-columns:minmax(0,1fr);gap:40px}
+.layout{max-width:1232px;margin:0 auto;padding:32px max(16px,env(safe-area-inset-left,0px)) 64px;display:grid;grid-template-columns:minmax(0,1fr);gap:40px}
 main{display:grid;gap:16px;min-width:0;max-width:860px}
 main>.chapter,main>footer{margin-top:40px}
 main>h1+.chapter{margin-top:8px}
@@ -31,6 +31,7 @@ p,ul,ol{margin:0;max-width:70ch}
 ul,ol{padding-left:1.3em;display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 section{display:grid;gap:16px;scroll-margin-top:16px;min-width:0}
 section.chapter{border-top:3px solid var(--ink);padding-top:24px;gap:18px}
+section.chapter:not(:has(>h2)){border:0;padding:0}
 .sub{display:grid;gap:12px;scroll-margin-top:16px;min-width:0}
 .eyebrow{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--sl)}
 .muted{color:var(--sl)}
@@ -64,36 +65,63 @@ td:first-child{font-weight:700;white-space:nowrap}
 .flow span{border:1px solid var(--bd);border-radius:6px;padding:4px 10px;background:var(--pn)}
 .flow em{font-style:normal;color:var(--sl)}
 aside.toc{font-size:14.5px;min-width:0}
-aside.toc .eyebrow{margin-bottom:8px}
 aside.toc ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-aside.toc nav>ol>li{margin-top:8px}
-aside.toc nav>ol>li>a{font-weight:800;color:var(--ink)}
-aside.toc ol ol{padding-left:12px;margin-top:2px;border-left:2px solid var(--ln)}
-aside.toc .ch{margin-top:6px}
-aside.toc .ch a{color:var(--ink);font-weight:700}
-aside.toc .ch~li:not(.ch) a{padding-left:10px}
-aside.toc a{text-decoration:none;color:var(--sl);display:block;padding:1px 0}
-aside.toc a:hover{color:var(--ink)}
+aside.toc nav>ol>li{position:relative}
+aside.toc nav>ol>li>a{font-weight:800;color:var(--ink);padding:3px 28px 3px 8px}
+aside.toc .part{font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--sl);margin:14px 0 2px;padding-left:8px}
+aside.toc .part:first-child{margin-top:4px}
+aside.toc ol ol{margin:2px 0 6px 8px;border-left:2px solid var(--ln)}
+aside.toc ol ol[hidden]{display:none}
+aside.toc ol ol a{padding:2px 0 2px 20px;border-left:3px solid transparent;margin-left:-2px}
+aside.toc ol ol .ch{margin-top:6px}
+aside.toc ol ol .ch a{color:var(--ink);font-weight:700;padding-left:9px}
+aside.toc a{text-decoration:none;color:var(--sl);display:block}
+aside.toc a:hover{color:var(--ink);text-decoration:underline}
+aside.toc a[aria-current=page]{background:var(--pn);border-radius:6px}
+aside.toc ol ol a[aria-current=location]{color:var(--ink);font-weight:700;border-left-color:var(--mk)}
+aside.toc button{position:absolute;right:0;top:0;width:28px;height:29px;padding:0;border:0;background:none;color:var(--sl);cursor:pointer}
+aside.toc button::before{content:"";display:block;width:7px;height:7px;margin:0 auto;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(-45deg)}
+aside.toc button[aria-expanded=true]::before{transform:translateY(-2px) rotate(45deg)}
+aside.toc button:hover{color:var(--ink)}
 aside.toc summary{display:none}
-/* Narrow: a bar with the contents folded, which stays at the top. Without scripts it cannot fold itself, and stays above the text. */
-@media (max-width:1099px){
+.search{position:relative;margin-bottom:12px}
+.search input{width:100%;height:40px;padding:0 34px 0 12px;font:inherit;font-size:15px;color:var(--ink);background:var(--bg);border:1px solid var(--sl);border-radius:8px}
+.search input:focus{outline:2px solid var(--info);outline-offset:0;border-color:var(--info)}
+.search kbd{position:absolute;right:9px;top:9px;font:700 12px/20px var(--mono);color:var(--sl);border:1px solid var(--bd);border-radius:4px;width:20px;text-align:center}
+.search input:focus~kbd{display:none}
+.found{position:absolute;top:46px;left:0;z-index:5;width:min(660px,calc(100vw - 32px));background:var(--bg);border:1px solid var(--bd);border-radius:10px;box-shadow:0 18px 50px #0005;overflow:hidden}
+.found[hidden]{display:none}
+.found{font-variant-ligatures:none}
+.found p{margin:0;padding:9px 14px;font-size:13px;color:var(--sl);border-bottom:1px solid var(--ln);max-width:none}
+.found>div{max-height:min(70vh,560px);overflow-y:auto;padding:6px}
+aside.toc .found a{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 14px;padding:8px 10px;border-radius:7px;color:var(--ink)}
+aside.toc .found a:is(:hover,[aria-selected=true]){background:var(--pn);text-decoration:none}
+.found a small{font-size:13px;color:var(--sl);align-self:center}
+.found a span{grid-column:1/-1;font-size:14px;color:var(--sl);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.found mark{background:light-dark(#ffe98a,#5e5113);color:inherit;border-radius:2px}
+.next{font-weight:800;font-size:18px;border-top:1px solid var(--ln);padding-top:20px;margin-top:24px}
+/* Narrow: a bar with the search and the folded contents, which stays at the top. Without scripts it cannot fold, and stays above the text. */
+@media (max-width:959px){
   .layout{display:block;padding-top:0}
   main{margin-top:24px}
-  main [id]{scroll-margin-top:64px}
+  main [id]{scroll-margin-top:72px}
   aside.toc{background:var(--bg);border-bottom:1px solid var(--ln);margin:0 calc(-1*max(16px,env(safe-area-inset-left,0px)));padding:0 max(16px,env(safe-area-inset-left,0px))}
-  aside.toc summary{display:list-item;padding:12px 0;font-weight:800;cursor:pointer}
+  aside.toc summary{display:list-item;padding:14px 0;margin-right:min(300px,48%);font-weight:800;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  aside.toc summary span{font-weight:600;color:var(--sl);margin-left:10px}
   aside.toc nav{padding-bottom:16px}
-  aside.toc a{padding:4px 0}
+  aside.toc ol ol a{padding-top:4px;padding-bottom:4px}
+  .search{position:absolute;right:max(16px,env(safe-area-inset-right,0px));top:7px;width:min(284px,44%);margin:0}
+  .found{left:auto;right:0}
   @media (scripting:enabled){
     aside.toc{position:sticky;top:0;z-index:1}
     aside.toc nav{max-height:calc(100vh - 80px);overflow-y:auto}
   }
 }
-@media (min-width:1100px){
-  .layout{grid-template-columns:220px minmax(0,860px)}
-  aside.toc{position:sticky;top:16px;align-self:start;max-height:calc(100vh - 32px);overflow-y:auto}
+@media (min-width:960px){
+  .layout{grid-template-columns:272px minmax(0,860px)}
+  aside.toc{position:sticky;top:16px;align-self:start}
+  aside.toc details{max-height:calc(100vh - 84px);overflow-y:auto;scrollbar-width:thin}
 }
 footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top:16px}
-aside.toc a[aria-current]{border-left:3px solid var(--y);padding-left:8px}
 main>h1:not(:first-child){margin-top:64px}
-@media print{.top nav,aside.toc{display:none}.layout{display:block}pre{white-space:pre-wrap;overflow-wrap:anywhere}.tw{overflow:visible}}
+@media print{.top nav,aside.toc,.next{display:none}.layout{display:block}pre{white-space:pre-wrap;overflow-wrap:anywhere}.tw{overflow:visible}}
