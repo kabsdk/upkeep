@@ -75,12 +75,13 @@
   <div class="sub" id="page-agents" data-find="outdated unpatched">
     <h3>Agents</h3>
     <p><b>To see which machines nobody has patched for long,</b> choose the job above the list: <a href="demo/#/agents?job=patch&amp;sort=-success"><code>patch</code> on all agents</a>. The column <em>Last success</em> sorts by age, and filters by <em>more than 30 days ago</em> and <em>never</em>. A run that ended as <i>reboot pending</i> is no success, even if somebody has rebooted the machine since.</p>
-    <p><b><a href="demo/#/agents/backup01.infra.example.com">One agent's page</a></b> has what is wrong at the top, with what to do about it. Why a schedule skipped the agent is on <a href="schedules.html#coming-up">the schedule's page</a>.</p>
+    <p><b><a href="demo/#/agents/backup01.infra.example.com">One agent's page</a></b> has what is wrong at the top, with what to do about it, and below it the agent's jobs. Why a schedule skipped the agent is on <a href="schedules.html#coming-up">the schedule's page</a>.</p>
   </div>
 
-  <div class="sub" id="page-runs" data-find="truncated diff logs">
+  <div class="sub" id="page-runs" data-find="truncated diff logs old run earlier output last week printed">
     <h3>Jobs and runs</h3>
-    <p><b><a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?step=post-check">A run's page</a></b> has the output of each step. The Upkeep server gets only the first 5 MB of a run's output, or as much as <code>runs.max_output</code> in <a href="reference.html#config">the agent's config</a> says. If a run printed more, its page says where the output is cut. The end is in the run's folder <a href="alerts.html#kept">on the machine</a>.</p>
+    <p><b><a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?step=post-check">A run's page</a></b> has the output of each step, and at the top when it began and who asked for it. To find an old one, choose <em>All runs</em> there, or open the job on the agent's page: both list the runs with their dates.</p>
+    <p>The Upkeep server gets only the first 5 MB of a run's output, or as much as <code>runs.max_output</code> in <a href="reference.html#config">the agent's config</a> says. If a run printed more, its page says where the output is cut. The end is in the run's folder <a href="alerts.html#kept">on the machine</a>.</p>
     <p><b>To see whether somebody changed the config,</b> open the tab <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a> of a run. It has the config that the run began with, and what has changed since. If the run did not pass, the tab also has what had changed since the last run that passed.</p>
   </div>
 
@@ -90,9 +91,9 @@
     <p><b>In <a href="demo/#/activity">Activity</a>,</b> a schedule's run is one line, which leads to the runs of its agents. Agents' runs that passed are only in the agent's own <em>Activity</em>.</p>
   </div>
 
-  <div class="sub" id="find-by-fact">
+  <div class="sub" id="find-by-fact" data-find="which machines old kernel version filter query">
     <h3>Finding machines by a fact</h3>
-    <p>A <a href="jobs.html#facts">fact</a> is something that a script of yours reports about its machine. Type it into the filter on <em>Agents</em>, or into the search:</p>
+    <p>A <a href="jobs.html#facts">fact</a> is something that a script of yours reports about its machine. Without such a script there are none. If yours reports these, type them into the filter on <em>Agents</em>, or into the search:</p>
 <div class="tw"><table>
       <tr><th>You type</th><th>What it finds</th></tr>
       <tr><td><code>reboot.required=1</code></td><td>The agents with this value</td></tr>
@@ -104,7 +105,7 @@
       <tr><td><code>patch:updates.pending=0</code></td><td>Only what the job <code>patch</code> reported. All forms above can have a job in front. A <code>!</code> stands before the job: <code>!patch:updates.pending</code></td></tr>
     </table></div>
     <ul>
-      <li><b>Names come first.</b> Facts count only if no agent has the word in its name, group or status. So <code>reboot</code> finds the agents with a reboot pending, and <code>reboot.</code> finds the fact.</li>
+      <li><b>Names come first.</b> Facts count only if no agent has the word in its name, group or status. So <code>reboot</code> finds the agents with the status <i>reboot pending</i>, and <code>reboot.required</code> finds the fact.</li>
       <li><b>After a <code>=</code>, only whole words count.</b> So <code>updates.pending=1</code> does not find 10 or 12, but <code>os=AlmaLinux</code> finds every version of AlmaLinux.</li>
       <li><b>Each word is looked for by itself.</b> So <code>os=AlmaLinux 10</code> also finds an agent with AlmaLinux 9.5 and 10 updates. For a text with a space in it, write a <code>*</code>, such as <code>os=AlmaLinux*10.*</code>.</li>
       <li><b><code>&gt;</code> and <code>&lt;</code> compare numbers, not versions.</b> So 9.10 is less than 9.9, and they never find 5.14.0. <code>version 0.1.0</code> finds the agents with that version of Upkeep.</li>
@@ -128,11 +129,11 @@
 <section class="chapter" id="using-commands">
   <h2>The command line</h2>
 
-  <div class="sub" id="upkeepctl" data-find="CLI laptop login shell">
+  <div class="sub" id="upkeepctl" data-find="CLI laptop login shell my own computer remote command">
     <h3>upkeepctl</h3>
     <p><code>upkeepctl</code> does in a terminal what you can do in the web interface. The commands that you need most are <code>upkeepctl agents</code>, <code>run AGENT JOB --reason TEXT</code>, which starts a job and shows its output, <code>watch</code> for a run that goes on, and <code>runs AGENT</code>. All of them are <a href="reference.html#commands">in the reference</a>.</p>
     <p id="root-on-the-server"><b>On the Upkeep server's machine,</b> root needs no sign-in: <code>sudo upkeepctl agents</code> just works, as an admin. It even works when nobody can sign in, and when <code>server.yaml</code> has no <code>people</code>. The log then has "ann as root on the server's machine".</p>
-    <p><b>On your own computer,</b> set it up once:</p>
+    <p><b>On your own computer,</b> it works once the server has <a href="access.html#sign-in">sign-in</a> or <a href="access.html#token">a token</a> for you. Set it up:</p>
     <ol>
       <li>Install the package <code>upkeepctl</code>.</li>
       <li id="first-upkeepctl">Make the directory <code>~/.config/upkeep</code>, and in it a file with the name <code>server</code> and one line. The line has the server's own name and the port, and behind them the hash of the server's key, which <code>sudo upkeep-server key</code> prints on the server's machine. Then <code>upkeepctl</code> sends nothing to a server that has another key:

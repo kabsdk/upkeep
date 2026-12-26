@@ -273,7 +273,7 @@ func TestGuideAnotherKey(t *testing.T) {
 	for _, c := range []struct{ says, file, add, without, with string }{
 		{"Without --new, both commands refuse any other key for a name that is in the list already.", s1 + "\n" + a1 + "\n", a2, "", s1 + "\n" + a2 + "\n"},
 		{"put the new line in the place of every line that the agent or the server had.", s1 + "\n" + s2 + "\n" + a1 + "\n", s3, "", s3 + "\n" + a1 + "\n"},
-		{"giving one of them again leaves the other in place, and the command says so.", s1 + "\n" + s2 + "\n", s2, s1 + "\n" + s2 + "\n", s2 + "\n"},
+		{"Without --new, both lines stay, and the command says so.", s1 + "\n" + s2 + "\n", s2, s1 + "\n" + s2 + "\n", s2 + "\n"},
 	} {
 		if !strings.Contains(text, c.says) {
 			t.Errorf("the guide does not say %q", c.says)

@@ -3150,7 +3150,7 @@ test("the guide begins with what Upkeep is, the warning in view", async () => {
     assert.match(await early.innerText(), /^Upkeep is early\. Nobody outside the project has reviewed its security yet/);
     const { y, height } = await early.boundingBox();
     assert.ok(y + height <= 800, `the warning ends at ${y + height}, ${width} wide`);
-    assert.match(await pg.innerText("#what"), /runs maintenance on Linux machines with systemd[^]*only one of them is down at a time/);
+    assert.match(await pg.innerText("#what"), /runs maintenance on Linux machines with systemd[^]*takes down only one at a time/);
     await c.close();
   }
 });
@@ -3261,11 +3261,15 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   await pg.keyboard.press("/");
   assert.ok(await box.evaluate((e) => e === document.activeElement));
   const lacks = [];
-  // Words of the text, words that the text does not use, and commands. What is named has to be among the first five.
+  // Words of the text, words that the text does not use, and commands. What is named has to be among the first three.
   for (const [q, to] of [["lease", "reference.html#words"], ["rename", "keys.html#rename"], ["boot_timeout", "jobs.html#reboots"], ["read-only", "access.html#roles"], ["cron", "schedules.html#schedules"], ["rollback", "running.html#older"], ["uninstall", "running.html#removing"],
-    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#pause-until"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"]]) {
+    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#pause-until"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"],
+    // As people type it: in words of their own, some of which no page has.
+    ["what happens when a maintenance window ends", "schedules.html#schedules"], ["databases before web servers", "schedules.html#schedules"], ["alert when patching fails", "alerts.html#metrics"], ["laptop stolen", "break-in.html#token-stolen"], ["colleague left", "access.html#leaves"],
+    ["job stuck", "trouble.html#stuck"], ["nothing ran last night", "trouble.html#not-started"], ["always deferred", "trouble.html#deferred"], ["both servers down", "trouble.html#both-down"], ["bad update broke the website", "trouble.html#recover"], ["restore vm", "trouble.html#restored"],
+    ["password in output", "alerts.html#kept"], ["third web server", "groups.html#group-changes"], ["output of an old run", "using.html#page-runs"], ["config change has no effect", "jobs.html#apply"], ["UpkeepAgentNotConnected", "trouble.html#alerts"]]) {
     const L = await look(q);
-    if (!L.slice(0, 5).some((x) => x.startsWith(to))) lacks.push(`${q}: ${L.slice(0, 8).join(" ")}`);
+    if (!L.slice(0, 3).some((x) => x.startsWith(to))) lacks.push(`${q}: ${L.slice(0, 5).join(" ")}`);
   }
   assert.deepEqual(lacks, []);
   const first = await look("renaming");
@@ -3277,6 +3281,7 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   await pg.keyboard.press("ArrowUp");
   await pg.keyboard.press("Enter");
   await pg.waitForURL(site + "keys.html#rename");
+  assert.equal((await look("renaming xyzzy"))[0], first[0]); // a word that no page has takes nothing away
   assert.deepEqual(await look("xyzzy"), []);
   assert.equal(await says.innerText(), "Nothing in the guide has this word.");
   await look("machine (");

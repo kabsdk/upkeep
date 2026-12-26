@@ -31,7 +31,7 @@
     <li class="part">Look after it</li>
     <li><a href="running.html">Installing and upgrading</a></li>
     <li><a href="access.html" aria-current="page">People and security</a>
-      <ol><li class="ch"><a href="#access">Letting people and scripts in</a></li><li><a href="#roles">Who may do what</a></li><li><a href="#sign-in">Sign-in to the web interface</a></li><li><a href="#browser-certificate">A certificate for browsers</a></li><li><a href="#second-factor">A second factor for changes</a></li><li><a href="#port-443">The web interface on port 443</a></li><li><a href="#token">API tokens</a></li><li><a href="#leaves">When somebody leaves</a></li><li class="ch"><a href="#security">Security</a></li><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">All ways in</a></li><li><a href="#audit-log">The audit log</a></li></ol></li>
+      <ol><li class="ch"><a href="#access">Letting people and scripts in</a></li><li><a href="#roles">Who may do what</a></li><li><a href="#sign-in">Sign-in to the web interface</a></li><li><a href="#browser-certificate">A certificate for browsers</a></li><li><a href="#second-factor">A second factor for changes</a></li><li><a href="#token">API tokens</a></li><li><a href="#leaves">When somebody leaves</a></li><li><a href="#port-443">The web interface on port 443</a></li><li class="ch"><a href="#security">Security</a></li><li><a href="#safe">What keeps it safe</a></li><li><a href="#waysin">All ways in</a></li><li><a href="#audit-log">The audit log</a></li></ol></li>
     <li><a href="alerts.html">Alerts, backup and history</a></li>
     <li><a href="keys.html">Keys</a></li>
     <li class="part">When something fails</li>
@@ -51,7 +51,7 @@
 <section class="chapter" id="access">
   <h2>Letting people and scripts in</h2>
 
-  <div class="sub" id="roles" data-find="permissions rights RBAC authorization">
+  <div class="sub" id="roles" data-find="permissions rights RBAC authorization read only access user colleague look">
     <h3>Who may do what</h3>
     <p>Everybody who <a href="#sign-in">signs in</a> has one of three roles, and so has each <a href="#token">API token</a>. A viewer is read-only:</p>
 <div class="tw keep"><table>
@@ -66,7 +66,7 @@
 
   <div class="sub" id="sign-in" data-find="login LDAP SSO password account">
     <h3>Sign-in to the web interface</h3>
-    <p>Until you have set up sign-in, nobody can use the web interface. People sign in at an OIDC provider that you have already, such as Authelia or Keycloak. The web interface is then at an address such as <code>https://upkeep.example.com:9443/</code>. To have it without a number, begin with <a href="#port-443">port 443</a>.</p>
+    <p>Until you have set up sign-in, nobody can use the web interface. People sign in at an OIDC provider that you have already, such as Authelia or Keycloak. The web interface is then at an address such as <code>https://upkeep.example.com:9443/</code>. To have it without a number, leave <code>:9443</code> out of every address here, and do what <a href="#port-443">port 443</a> says before step 6.</p>
     <p><b>1. At the provider,</b> register a client for Upkeep, with a secret and these two:</p>
 <div class="tw"><table>
       <tr><th>Setting</th><th>Value</th></tr>
@@ -91,13 +91,18 @@ upkeep01$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
       viewer: [staff]
       operator: [ops]
       admin: [sysadmins]</code></pre>
-    <p><b><code>issuer</code></b> is the provider's address, exactly as the provider names itself, to the last slash. Every address that the provider names has to begin with <code>https</code>. Behind a proxy, you may have to tell the provider so. The server checks the provider's certificate with the system's CAs. The groups are in the claim <code>groups</code>, unless <code>groups_claim</code> names another. The server looks for the secret in the file of step 2, unless <code>client_secret_file</code> names another.</p>
+    <ul>
+      <li><b><code>issuer</code></b> is the provider's address, exactly as the provider names itself, to the last slash. Every address that the provider names has to begin with <code>https</code>. Behind a proxy, you may have to tell the provider so.</li>
+      <li><b>The provider's certificate</b> has to be good by the system's CAs.</li>
+      <li><b>The groups</b> are in the claim <code>groups</code>, unless <code>groups_claim</code> names another.</li>
+      <li><b>The secret</b> is in the file of step 2, unless <code>client_secret_file</code> names another.</li>
+    </ul>
     <p><b>6. <a href="running.html#apply-server">Check the config and restart the server</a>.</b> The check says whether people can sign in.</p>
     <p>Now people can sign in and look. To let them change something too, set up <a href="#second-factor">the second factor</a>. A sign-in lasts 12 hours, or until the server restarts.</p>
     <p class="warn">Everybody who can sign in sees <a href="using.html#page-agents">each agent's config</a>, <a href="alerts.html#kept">the output of every run</a> and every fact. So keep secrets out of all three.</p>
   </div>
 
-  <div class="sub" id="browser-certificate" data-find="SSL ACME">
+  <div class="sub" id="browser-certificate" data-find="SSL ACME renewed expired">
     <h3>A certificate for browsers</h3>
     <p>By itself, the Upkeep server shows a certificate that it has made, which browsers refuse. So give the web interface a certificate from your organisation's web CA, for the web interface's own name:</p>
     <ol>
@@ -113,7 +118,7 @@ upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc
 
   <div class="sub" id="second-factor" data-find="2FA TOTP passkey">
     <h3>A second factor for changes</h3>
-    <p>To change something in the web interface, people have to show a second factor at your provider. Until you set this up, changes take <code>upkeepctl</code> and an <a href="#token">API token</a>. Add it to <code>server.yaml</code>:</p>
+    <p>To change something in the web interface, people have to show a second factor at your provider. Until you set this up, only <a href="using.html#root-on-the-server">root on the Upkeep server's machine</a> and those with an <a href="#token">API token</a> can change something, both with <code>upkeepctl</code>. Add it to <code>server.yaml</code>:</p>
 <pre><code>people:
   sign_in:
     <span class="c"># what is there already, and:</span>
@@ -133,9 +138,52 @@ upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc
     <p><b>The provider's ID token has to say that there was a second factor:</b> with <code>mfa</code> in <code>amr</code>, or with the value that you set for <code>acr</code>, which the Upkeep server also asks for.</p>
   </div>
 
+  <div class="sub" id="token" data-find="automation service revoke CI">
+    <h3>API tokens</h3>
+    <p id="first-token">A token is for a script, or for you if there is no sign-in provider. It has a name, one of <a href="#roles">the three roles</a>, and a day on which it ends. For a script that only reads, take <code>viewer</code>.</p>
+    <p><b>1. Make it,</b> where it is to be used:</p>
+<pre><code>$ mkdir -p ~/.config/upkeep
+$ upkeepctl token first-steps --role operator --expires 2027-06-30 --out ~/.config/upkeep/token
+The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the Upkeep server's server.yaml:
+
+    - name: first-steps
+      role: operator
+      sha256: 0f3b9c… (64 characters)
+      expires: "2027-06-30"</code></pre>
+    <p>The token is only in that file. The lines have its hash, and are not secret. The token works until the end of the day before <code>expires</code>, in UTC.</p>
+    <p><b>2. Put those lines into <code>server.yaml</code>,</b> under <code>people:</code> and <code>tokens:</code>, each of which is there once:</p>
+<pre><code>people:
+  tokens:
+    - name: first-steps
+      role: operator
+      sha256: 0f3b9c… (64 characters)
+      expires: "2027-06-30"</code></pre>
+    <p><b>3. <a href="running.html#apply-server">Check the config and restart the Upkeep server</a>.</b> <code>sudo upkeep-server check-config</code> then says <code>people  on :9443, 1 token</code>. That port listens on every address, so open it only to those who use <code>upkeepctl</code> or the API.</p>
+    <p><b>4. Tell <code>upkeepctl</code></b> <a href="using.html#first-upkeepctl">where the server is</a>. It finds the token in <code>~/.config/upkeep/token</code> by itself, unless somebody has signed in on this account: a sign-in comes first. If the token is in another file, or for a script, set <code>UPKEEP_TOKEN_FILE</code> to that file, which comes before both.</p>
+    <p><b>Replace it before its day.</b> No alert warns you of that. Make a new token with another name and another file for <code>--out</code>, and add its lines beside the old ones. Restart the server, and give the script the new file. Then take the old lines out.</p>
+    <p><b>To end a token before its day,</b> take its lines out, restart the server, and delete the token's file. If somebody else may have had the token, <a href="break-in.html#token-stolen">do more than that</a>.</p>
+    <ul>
+      <li><b>To ask another server than usual,</b> set <code>UPKEEP_SERVER</code> to the line that would be in <a href="using.html#first-upkeepctl">the file <code>server</code></a>, and <code>UPKEEP_TOKEN_FILE</code> to a token for that server.</li>
+      <li><b>The server takes no token shorter than 32 characters,</b> whoever made it.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="leaves" data-find="offboarding revoke lockout employee administrator colleague left leaves fired">
+    <h3>When somebody leaves</h3>
+    <p>To end somebody's access at once:</p>
+    <ol>
+      <li>Take them out of the groups at your provider.</li>
+      <li>Take the lines of <a href="#token">their API tokens</a> out of <code>server.yaml</code>, and those of every other token that they could read. A script whose token goes needs another one.</li>
+      <li><a href="running.html#apply-server">Restart the Upkeep server</a>. That ends every session, so everybody else has to sign in again.</li>
+      <li>If they were root on a machine, or had a rule of <code>sudo</code> for <code>upkeep-agent</code> or <code>upkeepctl</code>, end that too. Do the same if they could change the files of the agents from another machine, as that is as good as root.</li>
+      <li>See what they asked for that is still to come, because it starts all the same: <code>upkeepctl schedules</code> shows it as <code>runs once on</code>, with their name. To take that start back, run <code>upkeepctl schedule run NAME --undo --reason TEXT</code>.</li>
+    </ol>
+    <p><b>If they may have kept a key,</b> replace it. If they were root on a machine, make <a href="keys.html#revoke">another one</a> there. If they were root on the server's machine, or could read a copy of the server's key or of <a href="keys.html#spare-key">the spare key</a>, make <a href="keys.html#replace-ca">another key for the server</a>, and another spare key. The server's other secrets are under <a href="break-in.html#server-broken-into">Somebody has broken into the Upkeep server</a>.</p>
+    <p><b>If somebody only gets another role,</b> change their groups at the provider, and their API tokens in <code>server.yaml</code>, because a token keeps its role. Then restart the server, or the new role counts only from their next sign-in.</p>
+  </div>
   <div class="sub" id="port-443" data-find="reverse standard">
     <h3>The web interface on port 443</h3>
-    <p>The web interface is on port 9443. There are two ways to an address without a number:</p>
+    <p>The web interface is on port 9443, so its address has that number. There are two ways to one without it:</p>
     <ul>
       <li><b>Give the Upkeep server the right</b> to use port 443. This is simpler, if nothing else on its machine has that port.</li>
       <li><b>Put a proxy in front,</b> if you have one for your other sites, with their certificates.</li>
@@ -169,50 +217,6 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     </ol>
     <p>With a proxy, <code>upkeepctl</code> checks the proxy's certificate, <a href="#browser-certificate">as with <code>people.tls</code></a>, and the server's log has the proxy's address in the place of the browser's. After <a href="keys.html#replace-ca">another key for the server</a>, write the file again, and reload nginx.</p>
   </div>
-
-  <div class="sub" id="token" data-find="automation service stolen leaked revoke CI">
-    <h3>API tokens</h3>
-    <p id="first-token">A token is for a script, or for you if there is no sign-in provider. It has a name, one of <a href="#roles">the three roles</a>, and a day on which it ends. For a script that only reads, take <code>viewer</code>.</p>
-    <p><b>1. Make it,</b> where it is to be used:</p>
-<pre><code>$ mkdir -p ~/.config/upkeep
-$ upkeepctl token first-steps --role operator --expires 2027-06-30 --out ~/.config/upkeep/token
-The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the Upkeep server's server.yaml:
-
-    - name: first-steps
-      role: operator
-      sha256: 0f3b9c… (64 characters)
-      expires: "2027-06-30"</code></pre>
-    <p>The token is only in that file. The lines have its hash, and are not secret. The token works until the end of the day before <code>expires</code>, in UTC.</p>
-    <p><b>2. Put those lines into <code>server.yaml</code>,</b> under <code>people:</code> and <code>tokens:</code>, each of which is there once:</p>
-<pre><code>people:
-  tokens:
-    - name: first-steps
-      role: operator
-      sha256: 0f3b9c… (64 characters)
-      expires: "2027-06-30"</code></pre>
-    <p><b>3. <a href="running.html#apply-server">Check the config and restart the Upkeep server</a>.</b> <code>sudo upkeep-server check-config</code> then says <code>people  on :9443, 1 token</code>. That port listens on every address, so open it only to those who use <code>upkeepctl</code> or the API.</p>
-    <p><b>4. Tell <code>upkeepctl</code></b> <a href="using.html#first-upkeepctl">where the server is</a>. In a script, also set <code>UPKEEP_TOKEN_FILE</code> to the token's file, or <code>upkeepctl</code> runs as whoever signed in on the same account.</p>
-    <p><b>Replace it before its day.</b> No alert warns you of that. Make a new token with another name and another file for <code>--out</code>, and add its lines beside the old ones. Restart the server, and give the script the new file. Then take the old lines out.</p>
-    <p><b>To end a token before its day,</b> take its lines out, restart the server, and delete the token's file. If somebody else may have had the token, look into <a href="#audit-log">the audit log</a>: it has the token's name at every change that was asked for with it.</p>
-    <ul>
-      <li><b>To ask another server than usual,</b> set <code>UPKEEP_SERVER</code> to the line that would be in <a href="using.html#first-upkeepctl">the file <code>server</code></a>, and <code>UPKEEP_TOKEN_FILE</code> to a token for that server.</li>
-      <li><b>The server takes no token shorter than 32 characters,</b> whoever made it.</li>
-    </ul>
-  </div>
-
-  <div class="sub" id="leaves" data-find="offboarding revoke lockout employee">
-    <h3>When somebody leaves</h3>
-    <p>To end somebody's access at once:</p>
-    <ol>
-      <li>Take them out of the groups at your provider.</li>
-      <li>Take the lines of <a href="#token">their API tokens</a> out of <code>server.yaml</code>, and those of every other token that they could read. A script whose token goes needs another one.</li>
-      <li><a href="running.html#apply-server">Restart the Upkeep server</a>. That ends every session, so everybody else has to sign in again.</li>
-      <li>If they were root on a machine, or had a rule of <code>sudo</code> for <code>upkeep-agent</code> or <code>upkeepctl</code>, end that too. Do the same if they could change the files of the agents from another machine, as that is as good as root.</li>
-      <li>See what they asked for that is still to come, because it starts all the same: <code>upkeepctl schedules</code> shows it as <code>runs once on</code>, with their name. To take that start back, run <code>upkeepctl schedule run NAME --undo --reason TEXT</code>.</li>
-    </ol>
-    <p><b>If they may have kept a key,</b> replace it. If they were root on a machine, make <a href="keys.html#revoke">another one</a> there. If they were root on the server's machine, or could read a copy of the server's key or of <a href="keys.html#spare-key">the spare key</a>, make <a href="keys.html#replace-ca">another key for the server</a>, and another spare key. The server's other secrets are under <a href="break-in.html#server-broken-into">Somebody has broken into the Upkeep server</a>.</p>
-    <p><b>If somebody only gets another role,</b> change their groups at the provider, and their API tokens in <code>server.yaml</code>, because a token keeps its role. Then restart the server, or the new role counts only from their next sign-in.</p>
-  </div>
 </section>
 
 <section class="chapter" id="security">
@@ -222,7 +226,7 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
     <h3>What keeps it safe</h3>
     <p><b>If somebody breaks into the Upkeep server,</b> they can read all that the server has: each agent's config, the output of every run, and the secrets in its own files. They can start the jobs that your agents have, even at a bad moment, or let none run. But they cannot run anything else on your machines, and cannot have two members of a group in a step with <code>lease: true</code> at once. This is why:</p>
     <ul>
-      <li><b>The server can only name a job.</b> The agent has the job in its own config, and takes no command and no argument from the server. A <a href="jobs.html#remote-limit">limit in the job</a> says when and how often the server may start it. Without one, that is at any time, but at most ten times an hour: ten for all jobs with the lease together, and ten for each other job.</li>
+      <li><b>The server can only name a job.</b> The agent has the job in its own config, and takes no command and no argument from the server. A <a href="jobs.html#remote-limit">limit in the job</a> says when and how often the server may start it. Without one, that is at any time, but at most ten times an hour.</li>
       <li><b>The server cannot change a group.</b> The config of each member says who is in the group. So the server cannot make two single machines out of a pair.</li>
       <li><b>The server cannot give the lease.</b> Each other member has to agree, and signs its answer with a key that only root on that member can read. The server passes the answers on, but cannot make one up.</li>
       <li><b>The server cannot say that a member works.</b> The agent asks the other members directly, with your checks.</li>
@@ -251,7 +255,7 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
     <p>Somebody who steals an agent's key can pose as that agent, but cannot use the API or pose as the server.</p>
   </div>
 
-  <div class="sub" id="audit-log" data-find="history accountability compliance syslog">
+  <div class="sub" id="audit-log" data-find="history accountability compliance syslog who started a job reason">
     <h3>The audit log</h3>
     <p>The Upkeep server's journal is the audit log: who asked for what, and why. To see it, run <code>sudo journalctl -u upkeep-server</code> on its machine. <a href="alerts.html#keep-journal">Keep the journal on disk</a>, or a reboot may empty it. Send it to another machine too, so that it is not lost with this one. When the journal is full, its oldest lines are deleted. <code>SystemMaxUse=</code> in <code>journald.conf</code> gives it more room.</p>
     <p>These names are in the log and in <em>Activity</em>:</p>

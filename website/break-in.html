@@ -36,7 +36,7 @@
     <li class="part">When something fails</li>
     <li><a href="trouble.html">When something fails</a></li>
     <li><a href="break-in.html" aria-current="page">After a break-in</a>
-      <ol><li class="ch"><a href="#break-in">Somebody has broken in</a></li><li><a href="#machine-broken-into">Somebody has broken into a machine</a></li><li><a href="#server-broken-into">Somebody has broken into the Upkeep server</a></li><li><a href="#after-a-quarantine">Special cases of a quarantine</a></li></ol></li>
+      <ol><li class="ch"><a href="#break-in">Somebody has broken in</a></li><li><a href="#machine-broken-into">Somebody has broken into a machine</a></li><li><a href="#server-broken-into">Somebody has broken into the Upkeep server</a></li><li><a href="#token-stolen">Somebody has a token or a laptop</a></li><li><a href="#after-a-quarantine">Special cases of a quarantine</a></li></ol></li>
     <li class="part">Look up</li>
     <li><a href="reference.html">Reference</a></li>
     <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
@@ -50,6 +50,7 @@
 <ul>
   <li><b>For a machine with an agent,</b> see <a href="#machine-broken-into">Somebody has broken into a machine</a>.</li>
   <li><b>For the Upkeep server's machine,</b> see <a href="#server-broken-into">Somebody has broken into the Upkeep server</a>.</li>
+  <li><b>For an API token or a colleague's computer,</b> see <a href="#token-stolen">Somebody has a token or a laptop</a>.</li>
   <li><b>If only a machine's key was seen,</b> for example in a chat, quarantine the machine. Then <a href="keys.html#revoke">give it another key</a>, without a rebuild.</li>
 </ul>
 
@@ -100,7 +101,7 @@ app01$ sudo upkeep-agent lease release</code></pre></li>
 <pre><code>app01$ sudo upkeep-agent register --new --server upkeep01.infra.example.com HASH
 app01$ sudo systemctl restart upkeep-agent</code></pre>
         Until then an agent still takes whoever has the old key for the server. For many agents, <a href="keys.html#replace-ca">two commands do it for all</a>.
-        <p><b>With a spare key,</b> run the same two commands with its hash, which <code>sudo upkeep-server key</code> prints. The command that it prints has no <code>--new</code>: add it, or each agent goes on accepting the stolen key too.</p></li>
+        <p><b>With a spare key,</b> run the same two commands with its hash, which <code>sudo upkeep-server key</code> prints. The command that it prints has no <code>--new</code>: add it, or each agent goes on accepting the stolen key too. <code>sudo upkeep-agent check-config</code> says <code>known by 2 keys</code> as long as it does.</p></li>
       <li><b>Put your copies back</b> that are older than the break-in: <code>/etc/upkeep/machines</code> and <a href="trouble.html#restore">the database</a>. Look at each line of the list, or <a href="running.html#three-steps">collect the lines again</a>. If the list has a line of the server itself, put the new one in its place:
 <pre><code>upkeep01$ sudo upkeep-server add --new server upkeep01.infra.example.com HASH</code></pre>
         If the server's machine had an agent too, somebody has that one's key. Take the key out of its line:
@@ -119,6 +120,19 @@ app01$ sudo systemctl restart upkeep-agent</code></pre>
 <pre><code>app01$ sudo journalctl -t upkeep-agent _UID=0 --since 2026-12-20 --grep "asked for by the Upkeep server"</code></pre></li>
     </ol>
     <p><b>What the intruder could do:</b> read all that the server has, and start the jobs that the agents have, but nothing else on the agents: see <a href="access.html#safe">What keeps it safe</a>. The server never had the agents' own keys, so those stay as they are.</p>
+  </div>
+
+  <div class="sub" id="token-stolen" data-find="stolen token leaked token laptop stolen lost computer revoke">
+    <h3>Somebody has a token or a laptop</h3>
+    <p>Whoever has an <a href="access.html#token">API token</a>, or a computer on which somebody is signed in, can do what that person's role allows:</p>
+    <ol>
+      <li>At your sign-in provider, end that person's sessions, and have them choose another password.</li>
+      <li>Take the lines of the tokens that were on the computer out of <code>server.yaml</code>.</li>
+      <li><a href="running.html#apply-server">Restart the Upkeep server</a>. That ends every sign-in, also that of <code>upkeepctl</code>.</li>
+      <li>See what was asked for and is still to come, because it starts all the same: <code>sudo upkeepctl schedules</code> on the server's machine shows it as <code>runs once on</code>. To take that start back, run <code>sudo upkeepctl schedule run NAME --undo --reason TEXT</code>.</li>
+      <li>Look in <a href="access.html#audit-log">the audit log</a> for the name of the token or the person. It has every change that was asked for, such as a job that was started or a schedule that is another now.</li>
+      <li>If the person was root on machines from that computer, take its SSH key off them. Whoever used it may have more than Upkeep: see <a href="#machine-broken-into">Somebody has broken into a machine</a>.</li>
+    </ol>
   </div>
 
   <div class="sub" id="after-a-quarantine" data-find="unquarantine">

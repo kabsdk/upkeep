@@ -9,6 +9,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/guidetest"
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
@@ -108,6 +110,36 @@ func TestGroupResumePeerDown(t *testing.T) {
 		}
 		one.has("for k3s #1")
 		one.resumes("")
+	})
+}
+
+// The check that is wrong may be the group's own. It is repaired on every member while the blocked one has the lease, which nobody forgets.
+func TestGroupResumeWithARepairedSharedCheck(t *testing.T) {
+	guidetest.Says(t, "recover", "If the check is in the block group, resume only once every member has the new block. app01 keeps the lease meanwhile.")
+	synctest.Test(t, func(t *testing.T) {
+		n := newGroup(t, 2)
+		defer n.down()
+		one, two := n.all[0], n.all[1]
+		one.cmds.exits["shared"] = append([]int{0}, slices.Repeat([]int{1}, manyFailures)...)
+		one.start("k3s")
+		one.Wait()
+		one.has("for k3s #1")
+		repair := func(m *member) {
+			m.down()
+			m.cfg.Group.SharedCheck = agentconfig.Commands{{"/serves"}}
+			m.up()
+		}
+		repair(one)
+		one.stops("", "post-check", "the group block in the config of app02.example.com, or the key of a member in its list of machines, is not the same as here")
+		repair(two)
+		other := two.start("patch")
+		two.Wait()
+		two.ended(other, Deferred, "step patch needs the lease, and app01.example.com has it since ", "pre-check pre-check")
+		one.resumes("")
+		if !strings.Contains(one.told(), "step post-check: command 03, /serves") {
+			t.Errorf("not the new check:\n%s", one.told())
+		}
+		one.has("")
 	})
 }
 

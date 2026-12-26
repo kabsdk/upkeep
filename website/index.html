@@ -64,7 +64,7 @@
   <div class="sub" id="fit" data-find="alternatives comparison">
     <h3>Is it for you?</h3>
     <p>Upkeep is for pairs and small groups of Linux machines that must not be down together: web servers, load balancers, databases, LDAP servers. For a machine on its own, <code>dnf-automatic</code> or a systemd timer does almost as well.</p>
-    <p>Everything works from the command line. For the web interface you also need a sign-in provider with OIDC, such as Authelia or Keycloak.</p>
+    <p>Everything works from the command line. For the web interface you also need a sign-in provider that speaks OpenID Connect (OIDC), such as Authelia or Keycloak.</p>
   </div>
 
   <div class="sub" id="begin">
@@ -136,7 +136,7 @@
 </svg>
 </div>
     <p>Each agent connects to the server, and never the other way round. So at first only the server needs an open port. The <a href="#a-group">checks of a group</a> and the <a href="alerts.html#metrics">metrics</a> for Prometheus need others, and <a href="running.html#need">What you need</a> lists them all.</p>
-    <p>If the server is down, nothing new starts, but a running job goes on, even over a reboot.</p>
+    <p>If the server is down, no schedule starts a job, but one that runs goes on, even over a reboot.</p>
   </div>
 
   <div class="sub" id="a-job">
@@ -232,7 +232,7 @@
     <h3>Schedules</h3>
     <p>A <b>schedule</b> starts a job by itself, for example <code>patch</code> on the group of <code>app01</code> and <code>app02</code>. It takes the machines one after the other.</p>
     <p>It starts at an <b>exact time</b>, such as every night at 01:00, or in a <b>time window</b>, such as 01:00 to 05:00. With an exact time, it goes on until every machine has had its turn. With a window, no other machine starts once the window has closed.</p>
-    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. So <code>app02</code> does not get an update that has just broken <code>app01</code>. The schedule starts nothing more by itself until the job has succeeded on <code>app01</code>: with <code>resume</code> if the agent is blocked, and otherwise when you run the job there again.</p>
+    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. So <code>app02</code> does not get an update that has just broken <code>app01</code>. The schedule is <b>blocked</b> now: it starts nothing more until the job has succeeded on <code>app01</code>, for example after a <code>resume</code>, or until you <a href="trouble.html#ends-a-block">free the schedule</a> yourself.</p>
     <p>After that the schedule starts at its next time, here the next night at 01:00, and not at once. Then <code>app01</code> has nothing left to do, and <code>app02</code> gets its updates.</p>
   </div>
 
@@ -243,7 +243,7 @@
       <tr><td>Say what a job does, and which machines are a group</td><td>In the agent's config, a file on each machine</td></tr>
       <tr><td>Say when jobs run</td><td>In a schedule, in the Upkeep server's web interface or with the command <code>upkeepctl</code></td></tr>
       <tr><td>Start or stop a job, and read its output</td><td>In the web interface or with <code>upkeepctl</code>. Root on the machine can also do it there, with the command <code>upkeep-agent</code></td></tr>
-      <tr><td>Let a job go on that has failed and blocked its agent</td><td>On that machine, as root, with <code>upkeep-agent resume</code></td></tr>
+      <tr><td>Have a failed job go on, after it has blocked its agent</td><td>On that machine, as root, with <code>upkeep-agent resume</code></td></tr>
     </table></div>
     <p>The server can only ask an agent to run a job, by the job's name. It cannot send a command, or change an agent's config. What somebody who breaks in could do, and what not, is under <a href="access.html#safe">What keeps it safe</a>.</p>
   </div>
@@ -254,7 +254,7 @@
       <li><b>It does not know packages, services or clusters.</b> Your scripts do that, so a job can do any kind of maintenance.</li>
       <li><b>It does not <a href="#a-failure">revert an update</a>.</b></li>
       <li><b>It is not a remote shell.</b> Whoever starts a job cannot add a command or arguments.</li>
-      <li><b>Only people and schedules start jobs.</b> An alert cannot, and neither can another machine's job.</li>
+      <li><b>It does not react to events.</b> An alert starts no job, and neither does the end of another machine's job. People, schedules and your own scripts do.</li>
     </ul>
   </div>
 </section>

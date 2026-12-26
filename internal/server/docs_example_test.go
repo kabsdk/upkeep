@@ -86,7 +86,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		upkeepctl using waysin what who why wont words
 		access back-to-0-1-0 break-in by-alert first-group first-lease first-schedule going-on lost not-working out-of-service pair second-machine server-commands three-windows
 		settings the-api upgrade using-commands using-schedules versions watching
-		abort-refused both-down changing-keys from-here history less-often more-jobs not-started stuck the-lease`)
+		abort-refused both-down changing-keys from-here history less-often more-jobs not-started stuck the-lease token-stolen`)
 	script, err := os.ReadFile("../../website/guide.js")
 	if err != nil {
 		t.Fatal(err)

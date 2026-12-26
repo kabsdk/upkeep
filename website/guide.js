@@ -22,7 +22,7 @@ const PLACES = {
   "trouble.html": "agent-status agent-trouble alerts blocked-otherwise both-down by-alert deferred ends-a-block failed-night failed-unblocked " +
     "failures going-on gone-for-good hold-back lost metrics-missing no-lease not-connected not-started not-working reboot-trouble " +
     "rebuilt recover restore restored server-down stuck",
-  "break-in.html": "after-a-quarantine break-in machine-broken-into one-key-twice server-broken-into",
+  "break-in.html": "after-a-quarantine break-in machine-broken-into one-key-twice server-broken-into token-stolen",
   "reference.html": "api api-examples check-config commands config machine machine-exit-codes reference refused results schedule-commands " +
     "schedule-results server-commands server-config settings states the-api words",
   "from-0.1.0.html": "back-to-0-1-0 from-0-1-0 upgrade",
@@ -114,27 +114,29 @@ async function sections() {
 }
 // stem takes a word's ending off, so that "rename" finds "renaming", and "jobs" finds "job".
 const stem = (w) => w.replace(/(?<=\p{L}{5})(?:ing|ed|es|e)$|(?<=\p{L}{2}[^\Wius])s$/u, "");
-// find gives the sections that have every word, the best first. A word counts where it begins one, and in the middle of one only
-// if nothing else has it. If no section has all of them, those with most of them. A word that few sections have weighs more, and
-// one such as "how" counts only where nothing else was typed.
+// find gives the sections that have at least half of what was typed, the best first. A word counts where it begins one, and in the
+// middle of one only if nothing else has it. One that few sections have weighs more, one that no section has weighs nothing, and one
+// such as "how" counts only where nothing else was typed.
 const SMALL = /^(an?|and|are|be|by|can|do|does|for|happens?|how|i|if|in|is|it|my|of|on|or|the|to|what|when|where|which|who|why|with)$/;
 function find(all, q) {
-  const typed = q.toLowerCase().split(/\s+/).filter(Boolean), large = typed.filter((w) => !SMALL.test(w)), words = large.length ? large : typed, escape = (w) => w.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"), safe = words.map((w) => escape(stem(w)));
-  for (const [start, share] of [["(?<![\\p{L}\\p{N}])", 1], ["", 1], ["(?<![\\p{L}\\p{N}])", 0.5]]) {
-    const each = safe.map((w) => new RegExp(start + w, "iu")), any = new RegExp(start + "(?:" + safe.join("|") + ")" + (start && "[\\p{L}\\p{N}]*"), "giu"), whole = typed.map(escape).join("\\s+");
-    const phrase = new RegExp(start + whole, "iu"), term = new RegExp("^" + whole + "[^–]* – ", "iu");
-    const texts = all.map((s) => [s.name, s.title, s.also, ...s.pieces].join("\n")), rare = each.map((r) => Math.log(1 + all.length / (1 + texts.filter((t) => r.test(t)).length))), sum = rare.reduce((n, x) => n + x, 0);
-    const has = (t) => each.reduce((n, r, i) => n + (r.test(t) ? rare[i] : 0), 0) / sum;
-    const found = all.flatMap((s, n) => {
-      const text = has(texts[n]);
-      if (share === 1 ? !each.every((r) => r.test(texts[n])) : text < share) return [];
-      const lines = s.pieces.map((p) => [p, has(p) + (phrase.test(p) ? 0.5 : 0) + (p.length > 40 ? 0.1 : 0)]).sort((a, b) => b[1] - a[1]), row = s.term && s.pieces.find((p) => term.test(p));
-      const many = s.pieces.filter((p) => has(p) > 0.4).length;
-      return [{ ...s, any, line: row || lines[0]?.[0] || "", score: 20 * has(s.name) + 12 * has(s.also) + 12 * (lines[0]?.[1] || 0) + (phrase.test(s.name) ? 10 : 0) + Math.min(5, many) + 10 * text + (row ? 40 : 0) }];
-    });
-    if (found.length) return found.sort((a, b) => b.score - a.score);
+  const typed = q.toLowerCase().split(/\s+/).filter(Boolean), large = typed.filter((w) => !SMALL.test(w)), escape = (w) => w.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&"), start = "(?<![\\p{L}\\p{N}])";
+  const texts = all.map((s) => [s.name, s.title, s.also, ...s.pieces].join("\n")), words = [];
+  for (const w of new Set(large.length ? large : typed)) for (const as of [start + escape(stem(w)), escape(stem(w))]) {
+    const r = new RegExp(as, "iu"), n = texts.filter((t) => r.test(t)).length;
+    if (!n) continue;
+    words.push({ as, r, rare: Math.log(1 + all.length / n) });
+    break;
   }
-  return [];
+  if (!words.length) return [];
+  const sum = words.reduce((n, w) => n + w.rare, 0), has = (t) => words.reduce((n, w) => n + (w.r.test(t) ? w.rare : 0), 0) / sum;
+  const any = new RegExp("(?:" + words.map((w) => w.as).join("|") + ")[\\p{L}\\p{N}]*", "giu"), whole = typed.map(escape).join("\\s+"), phrase = new RegExp(start + whole, "iu"), term = new RegExp("^" + whole + "[^–]* – ", "iu");
+  return all.flatMap((s, n) => {
+    const text = has(texts[n]);
+    if (text < 0.5) return [];
+    const lines = s.pieces.map((p) => [p, has(p) + (phrase.test(p) ? 0.5 : 0) + (p.length > 40 ? 0.1 : 0)]).sort((a, b) => b[1] - a[1]), row = s.term && s.pieces.find((p) => term.test(p));
+    const many = s.pieces.filter((p) => has(p) > 0.4).length;
+    return [{ ...s, any, line: row || lines[0]?.[0] || "", score: 20 * has(s.name) + 18 * has(s.also) + 12 * (lines[0]?.[1] || 0) + (phrase.test(s.name) || phrase.test(s.also) ? 10 : 0) + Math.min(5, many) + 15 * text + (row ? 40 : 0) }];
+  }).sort((a, b) => b.score - a.score);
 }
 // lit gives a text with what was looked for marked, and of a long one the part around it.
 function lit(text, any) {

@@ -87,24 +87,20 @@
     <p>An agent runs one job at a time, and refuses another meanwhile.</p>
   </div>
 
-  <div class="sub" id="group-changes" data-find="remove delete join">
+  <div class="sub" id="group-changes" data-find="remove delete join third web server third machine another member">
     <h3>Changing a group</h3>
     <p>A change has to be made on every member, in one go:</p>
     <ol>
       <li>Pause the group's schedules.</li>
-      <li>See that no member has the lease: <code>sudo upkeep-agent lease</code> says so on each, and so does the group's page.</li>
+      <li>See that no member has the lease: <code>sudo upkeep-agent lease</code> says so on each, and so does the group's page. Only the checks can be changed while a blocked member has it.</li>
       <li>Write the new block <code>group</code> on every member.</li>
       <li>Check the config and <a href="jobs.html#apply">restart the agent</a>, on every member.</li>
       <li>Resume the schedules.</li>
     </ol>
-    <p><b>To add a member,</b> <a href="running.html#install">install its agent</a> in step 3, with the new block in its config. Then run <code>sudo upkeep-agent key</code> on each member: it prints the command with which the others get to <a href="keys.html#keys">know its key</a>. If the new machine has an agent already, change its config while no job runs on it.</p>
+    <p><b>To add a member,</b> <a href="running.html#install">install its agent</a> in step 3, with the new block in its config. Still before step 4, run <code>sudo upkeep-agent key</code> on each member: it prints the command with which the others get to <a href="keys.html#keys">know its key</a>. If the new machine has an agent already, change its config while no job runs on it.</p>
     <p><b>To take out a member,</b> also one that is broken or gone, see <a href="running.html#retire">how to take a machine out for good</a>.</p>
     <p><b>If a member gets another name,</b> do <a href="keys.html#rename">these steps</a>.</p>
-    <p>Two cases are rare, and leave an agent blocked:</p>
-    <ul>
-      <li><b>A machine came into the group while it ran a job whose last step with the lease is a reboot.</b> Nothing has checked the machine after the reboot, so go on with <code>sudo upkeep-agent resume --from-step</code> and the name of the check that the new config has there.</li>
-      <li><b>Two groups became one while a machine of each had its lease.</b> Then both may be down, and both agents are blocked. On the one that is well, run <code>sudo upkeep-agent resume --from-step post-check</code>, or whatever its last step with the lease is. Then resume the other one.</li>
-    </ul>
+    <p>If a member had the lease during the change after all, its agent <a href="trouble.html#blocked-otherwise">may be blocked now</a>.</p>
   </div>
 </section>
 
@@ -182,7 +178,7 @@
 </div>
   </div>
 
-  <div class="sub" id="lease-rules" data-find="lock quorum simultaneously">
+  <div class="sub" id="lease-rules" data-find="lock quorum simultaneously parallel concurrent two machines at the same time">
     <h3>How the lease works</h3>
     <ul>
       <li><b>Every other member has to agree.</b> A member agrees only if it does not have the lease, does not want it itself, and knows of no other member that may still have it.</li>
@@ -190,7 +186,7 @@
       <li><b>The block <code>group</code> has to be the same on every member,</b> and so do the <a href="keys.html#keys">keys</a> of the members in their lists of machines. If they differ, nobody gets the lease, and <code>upkeepctl agents</code> and the group's page say so. Compare <a href="#group-config">the hash</a>, and restart each agent whose <code>upkeep-agent status</code> has a line <code>Changed:</code>.</li>
       <li><b>An agent that no other member names</b> gets no lease either, even if its own config says that it is in the group. Name it on every member, or take the block out of its config.</li>
     </ul>
-    <p id="one-at-a-time"><b>"One at a time" is for the steps with the lease.</b> The steps before and after them can run on two members at once. So can a whole job without <code>lease: true</code>, such as a backup, if two people or two schedules start it.</p>
+    <p id="one-at-a-time"><b>"One at a time" is for the steps with the lease,</b> and no setting changes that. The steps before and after them can run on two members at once. So can a whole job without <code>lease: true</code>, such as a backup, if two people or two schedules start it.</p>
     <p><b>To see whether two members were down at once,</b> and why, go to <a href="trouble.html#both-down">Both machines of a group were down</a>.</p>
   </div>
 
@@ -210,7 +206,7 @@
     </ul>
   </div>
 
-  <div class="sub" id="by-hand" data-find="manually maintenance shutdown">
+  <div class="sub" id="by-hand" data-find="manually maintenance shutdown restart machine restart server by hand">
     <h3>Working on a machine by hand</h3>
     <p>Before you reboot or repair a member of a group by hand, or stop something on it, take the lease. Then no job takes another member down meanwhile:</p>
 <pre><code>app01$ sudo upkeep-agent lease take

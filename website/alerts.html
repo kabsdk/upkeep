@@ -51,7 +51,7 @@
 <section class="chapter" id="watching">
   <h2>Alerts and backup</h2>
 
-  <div class="sub" id="metrics" data-find="e-mail email notification slack grafana monitoring">
+  <div class="sub" id="metrics" data-find="e-mail email smtp notify notification slack grafana monitoring nagios zabbix without prometheus tell me when patch fails">
     <h3>Metrics and alerts</h3>
     <p>Upkeep itself sends no mail and no message. Prometheus reads the metrics of the Upkeep server and of each agent, and finds out when something is wrong, even while the server is down. <a href="https://prometheus.io/docs/alerting/latest/alertmanager/">An Alertmanager</a> then sends you the mail or the message. The metrics are off until you turn them on:</p>
 <pre><code>app01$ sudo systemctl enable --now upkeep-metrics.socket           <span class="c"># and so on each agent's machine</span>
@@ -89,6 +89,7 @@ upkeep_server_up{instance="upkeep01.infra.example.com:9139", job="upkeep-server"
 ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:9138", …} =&gt; 1 …</code></pre>
         Start the agent again, and the alert is over within a minute or two.</li>
     </ol>
+    <p><b>If your monitoring is not Prometheus,</b> let it read the metrics at the same addresses, as plain text. Or let a script with <a href="access.html#token">a token</a> ask the <a href="reference.html#api">API</a> for <code>/runs?result=failed,blocked</code>, though not while the Upkeep server is down. The rules are yours to write then.</p>
     <p>The metrics have names, versions, times and states, but no output and no people. What to do about each alert is under <a href="trouble.html#alerts">The alerts, and what to do</a>.</p>
   </div>
 
@@ -102,7 +103,7 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
     </ul>
   </div>
 
-  <div class="sub" id="backup">
+  <div class="sub" id="backup" data-find="restore save copy database">
     <h3>Backing up the server</h3>
     <p>To get the Upkeep server back you need three files:</p>
 <div class="tw wrap"><table>
@@ -131,7 +132,7 @@ upkeep01$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
 <section class="chapter" id="history">
   <h2>History</h2>
 
-  <div class="sub" id="kept" data-find="retention password credential">
+  <div class="sub" id="kept" data-find="retention password credential leaked secret printed">
     <h3>Run history and output</h3>
 <div class="tw wrap"><table>
       <tr><th>Who keeps it</th><th>What is kept</th><th>For how long</th></tr>

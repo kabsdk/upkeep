@@ -2696,7 +2696,7 @@ Decided by the owner, 26 December 2026.
 ### 87. The guide is several pages, with a search
 
 Made by Claude, 26 December 2026, after two reviews that the owner had asked for. On the same day the owner missed a search and a table of contents, and asked for more reviews: six agents
-read the guide, and three looked for the answers to 28 questions. The owner sees it before `main`.
+read the guide, and three looked for the answers to 28 questions. After the changes one read it afresh, three looked for the answers to 42 questions, and one looked for facts that had got lost. The owner sees it before `main`.
 
 The guide was one page of 41,000 words. How a job is written came after the whole example of a patch, and whoever looked for one thing scrolled past all others.
 

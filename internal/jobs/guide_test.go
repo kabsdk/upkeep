@@ -421,8 +421,8 @@ func TestGuideEndsEarly(t *testing.T) {
 		before = "Before the first step with lease: true, no step has run that can change the machine, if you have marked them all. The run ends, and you can start the job again at any time."
 		within = "From the first step with the lease to the last, the machine may be half changed. If a step fails, the agent is blocked."
 		busy   = "Until its first step with the lease has begun, a run ends as Deferred if another member has the lease or does not answer."
-		stops  = "Until the first step with the lease has begun, that stops the step at once. The run ends as Aborted, which does not count as a failure."
-		late   = "From then on the abort is refused, and the run goes on."
+		stops  = "That stops the step at once, and the run ends as Aborted, which is no failure. It works until the first step with the lease has begun."
+		late   = "After that the abort is refused, and so it always is in a run that goes on after a block."
 		code11 = "the run ends: Nothing to do"
 		code12 = "the run ends: Deferred"
 	)
@@ -831,8 +831,8 @@ func groupIsRight(t *testing.T, id string) {
 
 // Only a last step that looks like a check goes on without the other member, and only if its name is given.
 func TestGuideResumesAlone(t *testing.T) {
-	guidetest.Says(t, "recover", "Named like this, a last step that only looks runs without asking for the lease, and without checking app02. "+
-		"The agent takes it for such a step if it has a retry and is not the only step with the lease.")
+	guidetest.Says(t, "recover", "If you name the last step with the lease like this, the agent runs it without asking for the lease and without checking app02. "+
+		"It does that only for a step that is a check: one that has a retry, and is not the only step with the lease.")
 	for name, c := range map[string]struct {
 		change func(steps []*agentconfig.Step) []*agentconfig.Step
 		from   string
@@ -872,7 +872,7 @@ func TestGuideResumesAlone(t *testing.T) {
 
 // Which runs a person can abort once a step with the lease could have begun, as the guide says it.
 func TestGuideAborts(t *testing.T) {
-	guidetest.Says(t, "early", "In a job without the lease, such as a backup, an abort works in every step.", "A run that goes on after a block cannot be aborted at all.")
+	guidetest.Says(t, "early", "In a job without the lease, such as a backup, it works in every step.", "and so it always is in a run that goes on after a block.")
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cfg = parsed(t, "app01.infra.example.com", "", "  backup: {steps: [{name: dump, run: [/dump]}, {name: copy, run: [/copy]}]}\n"+exampleJob(t))

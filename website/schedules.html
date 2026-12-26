@@ -46,21 +46,22 @@
 
 <main>
 <h1>Schedules</h1>
-<p>A schedule starts a job by itself, on one machine after the other. You make it in the web interface or with <code>upkeepctl</code>.</p>
+<p>A schedule starts a job by itself, on one machine after the other. You make it with <a href="#schedule-file"><code>upkeepctl</code></a>, or in <a href="#new-schedule">the web interface</a> once that has <a href="access.html#sign-in">sign-in</a>.</p>
 
 <section class="chapter" id="using-schedules">
   <h2>Making them</h2>
 
-  <div class="sub" id="schedules" data-find="cron hourly interval weekly">
+  <div class="sub" id="schedules" data-find="cron hourly every hour interval weekly maintenance window ends order first after">
     <h3>How a schedule goes</h3>
-    <p>A schedule runs one job on a list of groups and agents, on the days that you choose. The agents get their turn one after the other, in the order of the list, and those of a group in the order of <code>members</code> in their config. A schedule starts at one of these:</p>
+    <p>A schedule runs one job on a list of groups and agents, on the days that you choose. The agents get their turn one after the other, in the order of the list, and those of a group in the order of <code>members</code> in their config. One that cannot do the job now, and ends as Deferred, does not hold back those after it. To have the databases done before the web servers, give the job the same name on both, and list the group of the databases first.</p>
+    <p>A schedule starts at one of these:</p>
     <ul>
       <li><b>An exact time,</b> such as every night at 01:00. The schedule goes on until every agent has had its turn, however late that gets, even into the day. Only a failure, a <a href="#freezes">freeze</a>, a restart of the Upkeep server or a person ends it sooner.</li>
       <li><b>A time window,</b> such as 01:00 to 05:00. The schedule starts when the window opens. Once the window has closed, no other agent starts, but a job that already runs goes on to its end. A machine can have <a href="jobs.html#three-windows">windows of its own</a>, which count too.</li>
     </ul>
     <p>Only the <a href="jobs.html#step-keys"><code>timeout</code></a> of its step stops a job that takes too long. It is one hour if the config does not set it, so give a longer one to a step such as a large backup.</p>
     <p>If the Upkeep server is down for more than a minute after an exact time, that start is <a href="#coming-up">missed</a>. With a window the schedule still starts, if the server is back before the window closes.</p>
-    <p><b>A schedule starts at most once a day.</b> For twice a day, make two schedules of the same job, and ignore the warning that the agents are in both. For every hour, let a timer of systemd on the machine run <code>upkeep-agent run JOB</code> as root. The web interface shows those runs too.</p>
+    <p><b>A schedule starts at most once a day.</b> For twice a day, make two schedules of the same job, and ignore the warning that the agents are in both. For every hour, let a timer of systemd on the machine run <code>upkeep-agent run JOB</code> as root. The web interface shows those runs too. If the job fails, or is refused because another one runs, the timer's service fails as well.</p>
     <p id="good-night"><b>If the job fails on an agent, the schedule stops.</b> The other agents are skipped, and the schedule is <b>blocked</b>: it starts nothing more until the job has succeeded on that agent, or somebody resumes the schedule anyway. So a bad update gets to one machine only. In this example, <code>app-nightly</code> runs <code>patch</code> on the group <code>app</code>, in the window 01:00-05:00, and waits 10 minutes between two agents:</p>
 <div class="tw wrap" id="bad-night"><table>
       <tr><th>Time</th><th><code>app01</code></th><th><code>app02</code></th><th>The schedule</th></tr>
@@ -75,19 +76,19 @@
     <p><b>Each schedule has a switch for stopping after a failure.</b> It is on by default if a step of the job has <code>lease: true</code>. For other jobs, such as a backup, it is off.</p>
   </div>
 
-  <div class="sub" id="new-schedule" data-find="create add">
+  <div class="sub" id="new-schedule" data-find="create add new weekdays weekend monday friday">
     <h3>Making a schedule</h3>
-    <p>In the web interface, choose <em>New schedule</em> on the page <em>Schedules</em>. You need the role <a href="access.html#roles">operator</a> and a <a href="access.html#second-factor">second factor</a>. <a href="demo/#/new-schedule">Try it in the demo</a>. Two choices are worth a thought:</p>
+    <p>In the web interface, choose <em>New schedule</em> on the page <em>Schedules</em>. The form has the job, the groups and agents, the days, and the time. <a href="demo/#/new-schedule">Try it in the demo</a>. You need the role <a href="access.html#roles">operator</a> and a <a href="access.html#second-factor">second factor</a>. Two choices are worth a thought:</p>
     <ul>
-      <li><b>Leave <em>Agents at a time</em> at 1,</b> and let the schedule wait ten minutes between two agents. Then you can still stop it while only one machine has the update.</li>
+      <li><b>Leave <em>Agents at a time</em> at 1,</b> and let the schedule wait ten minutes between two agents. Then you can still stop it while only one machine has the update. More than 1 is for machines that are not in the same group.</li>
       <li><b>See that <em>Stop, and block the schedule</em> is on</b> for each job that changes something.</li>
     </ul>
     <p><em>Next runs</em>, beside the form, warns of what an agent will likely refuse, such as a time outside the job's <a href="jobs.html#remote-limit"><code>remote_limit</code></a>. The schedule is saved all the same. A change never resumes a paused schedule.</p>
   </div>
 
-  <div class="sub" id="schedule-file" data-find="export import git">
+  <div class="sub" id="schedule-file" data-find="export import git weekdays weekend monday friday">
     <h3>Schedules in a file</h3>
-    <p>For <code>upkeepctl</code>, all schedules are one document. Get it, change it, and send it back:</p>
+    <p>For <code>upkeepctl</code>, all schedules are one document. Get it, change it, and send it back. This is on <a href="using.html#upkeepctl">your own computer</a>. On the Upkeep server's machine, write <code>sudo upkeepctl</code>:</p>
 <pre><code>$ upkeepctl schedules get &gt; schedules.json
 $ vi schedules.json
 $ upkeepctl schedules put schedules.json --reason "patch app every night"
@@ -110,7 +111,7 @@ revision 8:
 <div class="tw"><table>
       <tr><td><code>targets</code></td><td>Agents, and groups as <code>group:NAME</code>, in the order in which they get their turn. A group
         goes in the order of its <code>members</code></td></tr>
-      <tr><td><code>days</code></td><td><code>mon</code> to <code>sun</code>; left out, every day</td></tr>
+      <tr><td><code>days</code></td><td>Some of <code>mon</code> to <code>sun</code>, such as <code>["sat", "sun"]</code>; left out, every day</td></tr>
       <tr><td><code>at</code> or <code>window</code></td><td>An exact time, such as <code>"02:00"</code>, or a window, such as
         <code>"22:00-02:00"</code>, in the <a href="#server-zone">Upkeep server's time zone</a></td></tr>
       <tr><td><code>at_once</code></td><td>How many agents run at once; 1 if left out. In a group, the next agent
@@ -148,7 +149,7 @@ revision 8:
       <tr><td>One machine left out by every schedule</td><td><em>Pause</em> on the agent's page, and choose <em>Until</em></td><td><code>agent pause AGENT --until "2026-12-30 08:00"</code></td></tr>
     </table></div>
     <p>No start that is left out is made up later. A schedule that a failure has blocked stays blocked when its pause ends.</p>
-    <p><b>A start at a time of your own</b> is made even outside the days and the window of the schedule, and while it is paused or blocked. It is dropped if the schedule is paused over that time, blocked, frozen or given another job after you asked, if a run of it still goes on then, or if the server is down.</p>
+    <p><b>A start at a time of your own</b> can be outside the days and the window of the schedule. It also comes if the schedule is paused or blocked already when you ask. If somebody pauses the schedule over that time later, or it is blocked, frozen or given another job, the start is dropped. So it is if a run of the schedule still goes on then, or the server is down.</p>
     <p id="freezes"><b>A freeze</b> is for all schedules, and for whole days: the first and the last are in it. In the document it stands beside <code>schedules</code>:</p>
 <pre><code>  "freezes": [
     {"from": "2026-12-23", "to": "2027-01-03", "reason": "Christmas"}
@@ -156,16 +157,16 @@ revision 8:
     <p>What a person starts on a frozen day runs all the same. To have other days frozen, freeze those first, and then remove the old freeze. In the document, an empty list ends all freezes.</p>
   </div>
 
-  <div class="sub" id="coming-up" data-find="late">
+  <div class="sub" id="coming-up" data-find="late missed skipped">
     <h3>Why a schedule did not start, or skipped an agent</h3>
     <p><code>upkeepctl schedules</code> and the schedule's page show the last start that was missed, and why. The page of a schedule's run has the reason for each agent that was skipped.</p>
 <div class="tw wrap"><table>
       <tr><th>What happened</th><th>Why</th></tr>
       <tr><td>A start was <b>missed</b></td><td>The schedule is blocked. Or its last run still went on, because a schedule has one run at a time. Or the Upkeep server <a href="#schedules">was down</a>. What a pause, a skip or a freeze leaves out does not count as missed</td></tr>
-      <tr><td>An agent was <b>skipped</b></td><td>It was not connected, or somebody had paused or quarantined it. Or the schedule's run had ended before its turn: the window closed, a freeze began, the job failed on another agent, a person stopped the run, or the server restarted</td></tr>
+      <tr><td>An agent was <b>skipped</b></td><td>It was not connected, or somebody had paused or <a href="break-in.html#machine-broken-into">quarantined</a> it. Or the schedule's run had ended before its turn: the window closed, a freeze began, the job failed on another agent, a person stopped the run, or the server restarted</td></tr>
       <tr><td>A whole group was left out</td><td>Its members do not agree who is in it. The schedule's run shows what each of them says. If two machines wrongly name each other as members, correct their configs, or quarantine one of them</td></tr>
       <tr><td>An agent <b>refused</b> the job, or it was <b>deferred</b></td><td><a href="trouble.html#deferred">Each reason, and what to do</a></td></tr>
-      <tr><td>An agent's turn was <b>lost</b>, which counts as a failure</td><td>The agent was away for longer than its <code>boot_timeout</code> while its job ran: it did not come back from its reboot, or the network is cut. Or its answer to the start never came, or its run is <i>Lost</i></td></tr>
+      <tr><td>An agent's turn was <b>lost</b>, which counts as a failure</td><td>The agent was away for longer than its <code>boot_timeout</code> while its job ran: it did not come back from its reboot, or the network is cut. Or its answer to the start never came, or its run is <a href="reference.html#states"><i>Lost</i></a></td></tr>
     </table></div>
     <p><b>To see it beforehand,</b> look at <em>Coming up</em> on the page <em>Schedules</em>, or run <code>upkeepctl schedules coming</code>. Both have the starts of the next seven days, and warn if schedules overlap or a window is likely too short.</p>
     <p><b>If a job never ends,</b> the schedule waits for as long as the agent is connected. Then choose <em>Stop this run…</em> on the page of the schedule's run, and after that <em>Stop waiting…</em>, or use <code>upkeepctl schedule stop NAME RUN --reason TEXT</code> and <code>upkeepctl schedule stop-waiting NAME RUN --reason TEXT</code>. That turn is lost too, but the job goes on on the machine.</p>

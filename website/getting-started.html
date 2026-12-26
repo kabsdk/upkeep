@@ -138,7 +138,7 @@ Then here:
 <pre><code>upkeep01$ sudo upkeep-server add agent app01.infra.example.com sha256//ZeBdPgvLr+TunYR1yY2zdeaMKvRNyG3PZd222/zMAGg=
 agent app01.infra.example.com is added.
 The Upkeep server goes by the list now.</code></pre>
-    <p><b>Back on <code>app01</code>,</b> start the agent with the second one:</p>
+    <p><b>Back on <code>app01</code>,</b> start the agent with the last command that <code>register</code> printed:</p>
 <pre><code>app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl enable --now upkeep-agent
 /etc/upkeep/agent.yaml: ok
   agent   app01.infra.example.com
@@ -296,7 +296,8 @@ EOF</code></pre>
 
   <div class="sub" id="example-run">
     <h3>4. The run</h3>
-    <p class="warn">This installs all package updates on <code>app01</code>, and reboots it if they need that.</p>
+    <p class="warn">This installs all package updates on <code>app01</code>, and reboots it if they need that. If <code>app01</code> was booted less than two hours ago, the reboot has to wait: see the list below the output.</p>
+    <p><b>If you use one machine for all,</b> the job reboots the Upkeep server's machine too. Keep <a href="#first-next">its journal on disk</a> first, or the reboot empties it. The reboot also ends <code>upkeepctl</code>. The run goes on all the same, and <code>upkeepctl watch</code> shows it afterwards.</p>
 <pre><code>upkeep01$ sudo upkeepctl run app01.infra.example.com patch --reason "the first patch"
 app01.infra.example.com started patch-1
 12:14:27 == started, asked for by the Upkeep server, for ann as root on the server's machine
@@ -330,7 +331,6 @@ app01.infra.example.com started patch-1
       <li><b>The updates cannot be downloaded.</b> Then the run ends after <code>download</code> too, as deferred, and nothing was changed. Repair what <code>dnf</code> says, and run the job again.</li>
       <li><b>The step <code>patch</code> fails, or the post-check fails for ten minutes.</b> Then <code>app01</code> is blocked. The run's output says what went wrong. Repair that on <code>app01</code>, and run <code>sudo upkeep-agent resume</code> there.</li>
     </ul>
-    <p><b>If you use one machine for all,</b> the job reboots the Upkeep server's machine too. Keep <a href="#first-next">its journal on disk</a> before the run, or the reboot empties it. The reboot also ends <code>upkeepctl</code>. The run goes on all the same, and <code>upkeepctl watch</code> shows it afterwards.</p>
   </div>
 </section>
 
@@ -445,7 +445,7 @@ upkeep01$ sudo upkeepctl schedule runs app-nightly          <span class="c"># ab
 
   <div class="sub" id="first-next" data-find="checklist">
     <h3>What comes next</h3>
-    <p><b>See a failure before the first real one.</b> <a href="trouble.html#recover">From a failure back to normal</a> goes through a night in which <code>app01</code> fails its post-check, with every command of the morning after. In <a href="demo/">the demo</a> you can break a machine yourself, with <b>Break something</b> at the top of the sidebar, and see what Upkeep does.</p>
+    <p><b>See a failure before the first real one.</b> <a href="trouble.html#recover">From a failure back to normal</a> goes through a night in which <code>app01</code> fails its post-check, with every command of the morning after. In <a href="demo/">the demo</a> you can break a machine yourself, with <b>Break something</b>, and see what Upkeep does.</p>
     <p>Then do two things on the Upkeep server's machine:</p>
     <ul>
       <li><b>Keep a copy of the server's key.</b> <code>sudo cat /etc/upkeep/server.key</code> prints it. Put the text where you keep your passwords, and nowhere else: whoever has it can pose as your server.</li>

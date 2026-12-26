@@ -78,8 +78,8 @@
     <p><b>Then do this:</b></p>
     <ol>
       <li><a href="alerts.html#backup">Back up the database</a>, and pause the schedules. Wait until no job runs, and <code>sudo upkeep lease</code> says on no machine that it has the lease.</li>
-      <li>Install the new packages everywhere, on the server's machine <code>upkeepctl</code> with <code>upkeep-server</code>. If an <code>agent.yaml</code> has a setting from step 3, do that step there first. Until step 4 the server does not start.</li>
-      <li>Take <code>agents</code> and <code>tls</code>, but not <code>people.tls</code>, out of <code>server.yaml</code>, and <code>tls</code>, <code>undo</code> and <code>metrics</code> out of each <code>agent.yaml</code>. The programs do not start with them, and <code>check-config</code> names them.</li>
+      <li>Take <code>agents</code> and <code>tls</code>, but not <code>people.tls</code>, out of <code>server.yaml</code>, and <code>tls</code>, <code>undo</code> and <code>metrics</code> out of each <code>agent.yaml</code>. The new programs do not start with them. Do not restart anything yet.</li>
+      <li>Install the new packages everywhere, on the server's machine <code>upkeepctl</code> with <code>upkeep-server</code>. Then <code>check-config</code> names what is still wrong. Until step 4 the server does not start.</li>
       <li>Give every machine <a href="running.html#three-steps">its key and the list</a>, and restart the server and the agents.</li>
       <li>An agent that was quarantined under 0.1.0 still is. To end that, give it another key with <code>sudo upkeep-agent key --new</code>, once the server has started. Or end the quarantine with <a href="break-in.html#after-a-quarantine"><code>--same-key</code></a>, if nobody else can have its key.</li>
       <li>Give each <code>~/.config/upkeep/server</code> <a href="using.html#upkeepctl">the new address</a>. Remove <code>ca.pem</code> beside it, and <code>UPKEEP_CA</code>. A proxy or <code>curl</code> that uses the CA's <code>ca.pem</code> now needs <a href="keys.html#pem">what <code>upkeep-server key --pem</code> prints</a>.</li>

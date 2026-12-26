@@ -54,8 +54,8 @@
   <div class="sub" id="need" data-find="ports open firewall requirements prerequisites">
     <h3>What you need</h3>
     <ul>
-      <li><b>Linux with systemd 240 or later</b> and the D-Bus system bus, on every machine. Upkeep is tested on AlmaLinux 9 and 10, Ubuntu 24.04 and Debian 13. Nobody has tried RHEL. SELinux can stay in enforcing mode.</li>
-      <li><b>One machine for the Upkeep server.</b> It can be small. A run that prints 100 KB every night comes to less than 40 MB in a year. Do not take a member of a group, because no other member gets the lease while that machine reboots.</li>
+      <li><b>Linux with systemd 240 or later</b> and the D-Bus system bus, on every machine. Upkeep is tested on AlmaLinux 9 and 10, Ubuntu 24.04 and Debian 13. RHEL should work too, but nobody has tried it. SELinux can stay in enforcing mode.</li>
+      <li><b>One machine for the Upkeep server.</b> It can be small. A run that prints 100 KB every night comes to less than 40 MB in a year. Do not take a member of a group for it: while that machine reboots, nobody in the group gets the lease.</li>
       <li><b>A full name for each machine,</b> in small letters, such as <code>app01.infra.example.com</code>. The agents have to find the name of the server's machine in DNS or in <code>/etc/hosts</code>.</li>
       <li><b>Clocks that are right,</b> because schedules, tokens and the sign-in depend on them.</li>
       <li><b>An OIDC provider,</b> such as Authelia or Keycloak, if people are to use the web interface. Without one there are <code>upkeepctl</code> and the API, with tokens.</li>
@@ -115,6 +115,7 @@ $ for name in "${agents[@]}"; do ssh -n $name sudo upkeep-agent key | line agent
 $ ssh $server sudo upkeep-server add &lt;machines
 $ for name in "${agents[@]}"; do ssh $name sudo upkeep-agent add &lt;machines; done</code></pre>
     <p>Then start each agent, or restart it, as <code>add</code> says.</p>
+    <p>Into a pipe, <code>key</code> prints only the machine's line. All else that it says comes to your screen.</p>
     <p><b>Only the hash is taken from what a machine prints,</b> because a machine that somebody has broken into could print the name of another. If it says <code>not exactly one key from</code> a machine, that machine did not answer, has no config yet, or printed more than it should, which could be a break-in. When you know why, do all of this again: lines that are there already change nothing.</p>
   </div>
 
@@ -131,18 +132,23 @@ $ for name in "${agents[@]}"; do ssh $name sudo upkeep-agent add &lt;machines; d
     </ul>
   </div>
 
-  <div class="sub" id="server-agent">
+  <div class="sub" id="server-agent" data-find="patch the upkeep server itself">
     <h3>An agent on the server's machine</h3>
-    <p>The Upkeep server's machine can have an agent too, for example to patch itself. Set it up <a href="#install">as any other</a>, but do not put it in a group. Run each command that it prints on this same machine.</p>
+    <p>The Upkeep server's machine can have an agent too, for example to patch itself. Set it up <a href="#install">as any other</a>, but do not put it in a group. Run each command that it prints on this same machine. Patch it with a schedule of its own, because the reboot restarts the server too, and that ends the run of the schedule.</p>
     <p>The agent has the server's name, and a key of its own beside the server's. So <code>/etc/upkeep/machines</code> has two lines with that name there, one that begins with <code>server</code> and one with <code>agent</code>.</p>
   </div>
 
-  <div class="sub" id="server">
+  <div class="sub" id="server" data-find="restart upkeep server running job reload">
     <h3>Changing the server's config</h3>
     <p>The config of the Upkeep server is <code>/etc/upkeep/server.yaml</code>. <a href="getting-started.html#first-server-config">Getting started</a> shows how to write it, and every setting is under <a href="reference.html#server-config">The Upkeep server's config</a>. Until it has the <a href="access.html#sign-in">sign-in</a> or <a href="access.html#token">API tokens</a>, only <a href="using.html#root-on-the-server">root on the server's machine</a> can use <code>upkeepctl</code>, and there is no web interface.</p>
     <p id="apply-server"><b>After a change of the config or the key,</b> check it and restart the server. Choose a time at which no schedule runs:</p>
     <p><code>sudo upkeep-server check-config &amp;&amp; sudo systemctl restart upkeep-server</code></p>
-    <p class="warn">A restart signs everybody out, and a schedule that runs skips the agents that still wait for their turn. If the server was just asking an agent to start, that agent counts as lost, which can block the schedule. Restart it all the same if somebody has to lose their access at once.</p>
+    <p>A job that runs on an agent goes on meanwhile. But the restart has two effects:</p>
+    <ul>
+      <li><b>It signs everybody out.</b> So do it at once if somebody has to lose their access.</li>
+      <li><b>It ends the run of a schedule.</b> The agents that still wait for their turn are skipped. If the server was just asking one to start, that one counts as lost, which can block the schedule.</li>
+    </ul>
+    <p>Three more things to know:</p>
     <ul>
       <li><b>Only agents in <a href="keys.html#machines">the list of machines</a> can connect.</b> A change of it needs no restart.</li>
       <li><b>Open port 8443 only to the agents.</b> Somebody else who reaches the port cannot get in, but can keep agents out with hundreds of connections a second.</li>
@@ -154,17 +160,17 @@ $ for name in "${agents[@]}"; do ssh $name sudo upkeep-agent add &lt;machines; d
 <section class="chapter" id="versions">
   <h2>Upgrading, moving and removing</h2>
 
-  <div class="sub" id="upgrades">
+  <div class="sub" id="upgrades" data-find="update upkeep itself new version">
     <h3>Upgrading</h3>
     <p>These steps are for every version but 0.1.0, which has <a href="from-0.1.0.html#from-0-1-0">steps of its own</a>:</p>
     <ol>
       <li><b>Read the <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a></b> for what to do before it.</li>
       <li><b><a href="alerts.html#backup">Back up the database</a>.</b> You need the copy to go back, because an older version may not start with the newer database.</li>
-      <li><b>Upgrade the Upkeep server first,</b> while no schedule runs, as that <a href="#apply-server">restarts it</a>. Install <code>upkeep-server</code> and <code>upkeepctl</code> together.</li>
+      <li><b>Upgrade the Upkeep server first,</b> while no schedule runs, as that <a href="#apply-server">restarts it</a>. Install <code>upkeep-server</code> and <code>upkeepctl</code> together, with the same command as the first time.</li>
       <li><b>Then upgrade the agents,</b> in any order. If a machine has the packages from a repository, the job that patches it can upgrade its agent too.</li>
       <li><b>See that all came back:</b> the page of the <em>Upkeep server</em> says how many agents have which version.</li>
     </ol>
-    <p>A job that runs meanwhile goes on. A newer agent works with an older server, except with 0.1.0; such a server may not show all that the agent tells it.</p>
+    <p>A job that runs meanwhile goes on. A newer agent works with an older server, though that may not show all that the agent tells it. Only 0.1.0 cannot be mixed with anything newer.</p>
     <p><b>If the new version cannot use a config,</b> the package says what is wrong, though <code>dnf -q</code> hides that, and the agent shows as lost. It starts by itself once the file is repaired.</p>
     <p><b>If an upgrade changes the unit of a metrics' socket,</b> that counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>.</p>
   </div>
@@ -181,28 +187,28 @@ $ for name in "${agents[@]}"; do ssh $name sudo upkeep-agent add &lt;machines; d
     <p>For 0.1.0 there is <a href="from-0.1.0.html#back-to-0-1-0">more to do</a>.</p>
   </div>
 
-  <div class="sub" id="move-server" data-find="migrate dead lost">
+  <div class="sub" id="move-server" data-find="migrate dead lost disk broken">
     <h3>Moving the server</h3>
     <ol>
-      <li><b>On the old machine,</b> run <code>sudo systemctl disable --now upkeep-server</code>, so that it does not start again at the next boot. Then <a href="alerts.html#backup">back it up</a>. If that machine is broken, use your copies.</li>
+      <li><b>On the old machine,</b> run <code>sudo systemctl disable --now upkeep-server</code>, so that it does not start again at the next boot. Then <a href="alerts.html#backup">back it up</a>. If that machine is broken, use your copies. If you have only a backup of the whole machine, take the files from there: the database in it may be broken, and <code>restore</code> refuses it then.</li>
       <li><b>Look at the copy of <code>machines</code>,</b> and put its lines right. An older one lets in machines that you have taken out since, and keys that you have replaced.</li>
       <li><b>On the new machine,</b> install the packages. Put <code>machines</code>, <code>server.key</code>, <code>server.yaml</code>, the files that this one names and the client secrets in <code>/etc/upkeep</code>. Each key and each secret has to belong to the user <code>upkeep-server</code>, with the mode 0600.</li>
-      <li><b><a href="trouble.html#restore">Put the database back</a></b> there, and start the Upkeep server with <code>sudo systemctl enable --now upkeep-server</code>.</li>
-      <li><b>Point the server's name</b> at the new machine, and resume the schedules. The agents connect by themselves.</li>
+      <li><b><a href="trouble.html#restore">Put the database back</a></b> there, and start the Upkeep server with <code>sudo systemctl enable --now upkeep-server</code>. Do not resume the schedules yet.</li>
+      <li><b>Point the server's name</b> at the new machine. The agents connect by themselves. Then look at each schedule, and resume it.</li>
       <li><b>Once every agent is back,</b> clear the old machine, which still has the server's key and secrets. Delete <code>server.key</code>, <code>server.yaml</code>, the files that this one names, <code>sign-in.secret</code> and <code>second-factor.secret</code> from <code>/etc/upkeep</code>. The other files there belong to the machine's agent. Also delete <code>/var/lib/upkeep-server</code> and the copy of the database, such as <code>/var/backups/upkeep.db</code>.</li>
     </ol>
   </div>
 
-  <div class="sub" id="retire" data-find="decommission dead">
+  <div class="sub" id="retire" data-find="decommission dead gone burned retire unregister remove agent">
     <h3>Taking a machine out for good</h3>
     <p>For a machine that is broken for good, sold, or used for something else. Outside a group, begin with step 3:</p>
     <ol>
       <li><b>If the machine is gone, have its group forget its lease.</b> Run <code>sudo upkeep-agent lease forget NAME</code>, with its name, on every member that is left. Otherwise they may wait for its lease, and <code>check-config</code> refuses the config of step 2. Never do this for a machine that is only switched off, or two members may be down at once.</li>
-      <li><b>Take it out of its group.</b> Delete it from <code>members</code> on the others, and restart their agents. If only one member is left, delete the whole block <code>group</code> there. If the machine still works, do this <a href="groups.html#group-changes">while no member has the lease</a>.</li>
+      <li><b>Take it out of its group.</b> On the others, delete it from <code>members</code>, and its line from <code>/etc/upkeep/machines</code>. Then restart their agents. If only one member is left, delete the whole block <code>group</code> there. If the machine still works, do this <a href="groups.html#group-changes">while no member has the lease</a>.</li>
       <li><b>Look at its schedules.</b> Take it out of those that name it. If its group has only one member left, a schedule on <code>group:app</code> now runs on nobody, so name that member instead. If the lost machine still blocks a schedule, end that: <code>upkeepctl schedule resume NAME --anyway --reason TEXT</code>.</li>
       <li><b>On the machine itself,</b> if it still works, remove the package. Then delete <code>/etc/upkeep</code> and <code>/var/lib/upkeep</code>, which the package leaves there with the machine's key.</li>
       <li><b>Take it out of Prometheus's targets,</b> or the alert <code>UpkeepNotScraped</code> comes after 20 minutes.</li>
-      <li><b>Delete its line</b> in <code>/etc/upkeep/machines</code>, on the Upkeep server's machine and on the other members of its group. The members read it when you restart their agents. Without this step, whoever has the machine's key can still pose as it, and the alert <code>UpkeepAgentMetricsMissing</code> comes a day later.</li>
+      <li><b>Delete its line</b> in <code>/etc/upkeep/machines</code> on the Upkeep server's machine. After that the web interface does not show it any more. Without this step, whoever has the machine's key can still pose as it, and the alert <code>UpkeepAgentMetricsMissing</code> comes a day later.</li>
     </ol>
     <p>If it was the last machine in the server's list, keep its line, and write <code>none</code> in place of the hash, because the server does not accept an empty list.</p>
   </div>

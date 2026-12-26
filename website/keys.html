@@ -149,11 +149,11 @@ $ for name in "${agents[@]}"; do ssh -n $name sudo systemctl restart upkeep-agen
 
   <div class="sub" id="spare-key">
     <h3>A spare key for the server</h3>
-    <p>Another key for the Upkeep server means a new line on every agent's machine. If you cannot reach all of them quickly, prepare a spare key before you give anybody the server's line. An agent accepts either key if it has a line for each:</p>
+    <p>Another key for the Upkeep server means a new line on every agent's machine. If you cannot reach all of them quickly, prepare a spare key, best before you have many agents. An agent accepts either key if it has a line for each, and <code>sudo upkeep-agent check-config</code> says <code>known by 2 keys</code> then:</p>
     <ol>
       <li>Make the spare one on another machine, so that nobody who breaks into the server's can have it. Install <code>upkeep-server</code> there, write a <code>server.yaml</code> with the same <code>name</code>, and run <code>sudo upkeep-server key</code>, which prints the line for the agents.</li>
       <li>There, <code>sudo cat /etc/upkeep/server.key</code> prints the key itself. Keep that text where your passwords are. Then delete <code>server.key</code> and <code>server.yaml</code> on that machine, and remove the package.</li>
-      <li>On the server's machine, <code>sudo upkeep-server key</code> makes the key that the server uses.</li>
+      <li>On the server's machine, <code>sudo upkeep-server key</code> prints the line of the key that the server uses, and makes that key if there is none yet.</li>
       <li>Write both lines into the list on every agent's machine, by hand.</li>
     </ol>
     <p><b>To use the spare one day,</b> put it back. The first command waits for the key: paste it, and end with Enter and Ctrl-D:</p>
@@ -161,10 +161,10 @@ $ for name in "${agents[@]}"; do ssh -n $name sudo systemctl restart upkeep-agen
 upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server spare.key /etc/upkeep/server.key
 upkeep01$ rm spare.key
 upkeep01$ sudo systemctl restart upkeep-server</code></pre>
-    <p><b>If somebody else may have the other key,</b> its line has to go from every agent. <code>sudo upkeep-server key</code> prints the spare key's hash now, and <code>--new</code> takes the other line out:</p>
+    <p><b>If somebody else may have the key that you have just replaced,</b> its line has to go from every agent. <code>sudo upkeep-server key</code> prints the spare key's hash now, and <code>--new</code> takes the old line out:</p>
 <pre><code>app01$ sudo upkeep-agent register --new --server upkeep01.infra.example.com HASH
 app01$ sudo systemctl restart upkeep-agent</code></pre>
-    <p>Without <code>--new</code>, giving one of them again leaves the other in place, and the command says so. <code>upkeepctl</code> and other programs know only one key, and need the new one.</p>
+    <p>Without <code>--new</code>, both lines stay, and the command says so. An agent that is still <code>known by 2 keys</code> accepts the old one too. <code>upkeepctl</code> and other programs know only one key, and need the new one.</p>
   </div>
 </section>
 

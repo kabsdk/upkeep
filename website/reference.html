@@ -97,7 +97,7 @@
     <p>A run ends with one result, which also does something to its agent, and to the schedule that asked for the run:</p>
 <div class="tw wrap" id="states"><table>
       <tr><th>Result</th><th>What it means</th><th>Its agent</th><th>The schedule</th></tr>
-      <tr><td>Succeeded</td><td>Everything passed</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
+      <tr><td>Succeeded</td><td>Everything passed. With <i>a warning at step</i>, the step passed, but something about it is worth a look, such as a part of its output that was lost. The run's output says what</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
       <tr><td>Succeeded, reboot pending</td><td>Everything passed, but the machine still needs a reboot, for this run or an earlier one. It <a href="jobs.html#reboots">could not reboot now</a>, or the job has no reboot step after the one that asked. The next run that gets to a reboot step tries again</td><td>Is <b>reboot pending</b> until the machine has booted</td><td>Goes on with the next agent</td></tr>
       <tr><td>Nothing to do</td><td>A script ended the run with exit code 11</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
       <tr><td>Deferred, Refused</td><td>The run could not go on now, or the job did not start: see <a href="trouble.html#deferred">Refused or Deferred</a></td><td>Stays as it was</td><td>Goes on with the next agent, and does not ask this one again in the same run</td></tr>

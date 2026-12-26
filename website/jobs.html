@@ -76,7 +76,7 @@
     <p>To add or change a job, put its scripts on the machine first, then <a href="#apply">change the config</a>. Run a new job once by hand, and look at its output, before you give it a schedule.</p>
   </div>
 
-  <div class="sub" id="contract" data-find="folder permission parameter environment">
+  <div class="sub" id="contract" data-find="folder where directory path scripts go permission owner parameter argument setting pass environment">
     <h3>What a script gets, and has to do</h3>
     <p><b>Your scripts can be in any directory that only root can change.</b> The example has them in <code>/usr/libexec/upkeep</code>. The script, the program that its <code>#!</code> line names, and every directory above them have to belong to root, and nobody else may be able to write them, as with the mode <code>0755</code>. The other rules are under <a href="reference.html#refused">What the agent refuses in its config</a>.</p>
     <p><b>What a script is given</b> is fixed in the config: the arguments in <code>run</code>, and these variables. Nothing that the Upkeep server sent or a person typed ever reaches a script, so for other arguments, write another job.</p>
@@ -113,15 +113,15 @@
     <p>Some programs use 10, 11 or 12 for something else, such as rsync. Put a script around them that changes the code.</p>
   </div>
 
-  <div class="sub" id="closing-check" data-find="health verify">
+  <div class="sub" id="closing-check" data-find="health verify wrong check">
     <h3>The last step with the lease</h3>
     <p>Once the last step with <code>lease: true</code> has passed, the next member of the group may go. So let that step be a check, such as <code>post-check</code>. It should only look, because it can run many times. Give it a <code>retry</code>, so that it goes on trying while the services start. Let it notice all that matters, such as whether the machine is back in its load balancer.</p>
     <p id="after-the-lease"><b>A check after that step comes too late.</b> If <code>patch</code> is the last step with the lease, <code>app02</code> may go down once it has passed, although nobody has checked <code>app01</code> yet. If <code>post-check</code> then fails, the run has failed, but the agent on <code>app01</code> is not blocked, and there is nothing to resume. Only two things can still hold <code>app02</code> back: its own <a href="groups.html#group-config">peer check</a>, if that notices what is wrong with <code>app01</code>, and a single schedule for both, which stops after a failure.</p>
-    <p>A step after the lease is only for what does not matter to the other members, such as <a href="#facts">a report</a>. If it fails, so does the run, and its schedule is blocked.</p>
+    <p>A step after the lease is only for what does not matter to the other members, such as <a href="#facts">a report</a>. If it fails, so does the run, and its schedule is <a href="reference.html#states">blocked</a>.</p>
     <p><code>check-config</code> refuses a reboot as a group's last step with the lease, and warns if that step does not look like a check.</p>
   </div>
 
-  <div class="sub" id="retry" data-find="repeat attempts flapping">
+  <div class="sub" id="retry" data-find="repeat attempts flapping check fails after reboot too early slow service starting wait">
     <h3>Trying a step again</h3>
     <p>With <code>retry: {every: 30s, for: 10m}</code>, a step that fails is tried again, from its first command. There are 30 seconds between the end of a try and the next one, and no new try begins later than ten minutes after the step began.</p>
     <p id="stable"><b>In a group, one pass is not enough for the last step with the lease,</b> because a service may come up, pass its check, and fail a moment later. So the check has to go on passing for a minute, which is three times in a row with a try every 30 seconds. If one fails, the count starts again:</p>
@@ -134,10 +134,11 @@
       <tr><td>2:00</td><td>passes, 2 of 3</td></tr>
       <tr><td>2:30</td><td>passes, and the lease is over</td></tr>
     </table></div>
-    <p>For another time than a minute, write <code>stable</code> into the <code>retry</code>, such as <code>stable: 5m</code>, or <code>stable: 0s</code> if one pass is enough. Without <code>stable</code>, one pass is enough for every other step, on a machine without a group, and if the step is the only one with the lease.</p>
+    <p>A count that has begun goes on to its end, even after the time in <code>for</code>. If a try fails then, the step has failed.</p>
+    <p>For another time than a minute, write <code>stable</code> into the <code>retry</code>, such as <code>stable: 5m</code>, or <code>stable: 0s</code> if one pass is enough. For every other step one pass is enough anyway. So it is on a machine without a group, and for a step that is the only one with the lease.</p>
   </div>
 
-  <div class="sub" id="early" data-find="cancel kill stuck">
+  <div class="sub" id="early" data-find="cancel kill">
     <h3>When a run ends early</h3>
     <p>What a failure leaves behind depends on where the run is:</p>
     <ul>
@@ -145,14 +146,14 @@
       <li><b>From the first step with the lease to the last,</b> the machine may be half changed. If a step fails, the agent is <b>blocked</b>. It waits for a person, who repairs the machine and runs <a href="trouble.html#recover"><code>upkeep-agent resume</code></a>.</li>
       <li><b>After the last step with the lease,</b> the lease is over. If a step fails there, the run has failed, and the agent is not blocked: see <a href="#closing-check">The last step with the lease</a>.</li>
     </ul>
-    <p>Until its first step with the lease has begun, a run ends as Deferred if another member has the lease or does not answer. The same happens if the run stood still for more than 15 minutes, because the agent was away or the disk was full. Once that step has begun, the run goes on, however late it is.</p>
-    <p id="abort"><b>A person can abort a run,</b> on the run's page, with <code>upkeepctl abort</code>, or on the machine with <code>sudo upkeep-agent abort</code>. Until the first step with the lease has begun, that stops the step at once. The run ends as Aborted, which does not count as a failure. From then on the abort is refused, and the run goes on. In a job without the lease, such as a backup, an abort works in every step. A run that <a href="trouble.html#recover">goes on after a block</a> cannot be aborted at all.</p>
-    <p id="abort-refused"><b>If a command hangs and the abort is refused,</b> you can wait for the step's <a href="#step-keys"><code>timeout</code></a>, which is an hour if the config has none. Or stop the command yourself, as root on the machine. Its number is in the run's output, and <code>systemctl status upkeep.slice</code> shows its processes. This stops the fourth command of <code>patch #15</code>:</p>
+    <p>Until its first step with the lease has begun, a run ends as Deferred if another member has the lease or does not answer. The same happens if the run stood still for more than 15 minutes, because the agent was away or the disk was full. Once its first step with the lease has begun, the run goes on, however late it is.</p>
+    <p id="abort"><b>A person can abort a run,</b> on the run's page, with <code>upkeepctl abort</code>, or on the machine with <code>sudo upkeep-agent abort</code>. That stops the step at once, and the run ends as Aborted, which is no failure. It works until the first step with the lease has begun. After that the abort is refused, and so it always is in a run that <a href="trouble.html#recover">goes on after a block</a>. In a job without the lease, such as a backup, it works in every step.</p>
+    <p id="abort-refused"><b>If a command hangs and the abort is refused,</b> you can wait for the step's <a href="#step-keys"><code>timeout</code></a>. Or stop the command yourself, as root on the machine, unless it is a package manager that still works. Its number is in the run's output, and <code>systemctl status upkeep.slice</code> shows its processes. This stops the fourth command of <code>patch #15</code>:</p>
 <pre><code>app01$ sudo systemctl stop upkeep-patch-15-04.service</code></pre>
-    <p>Either way, that try has failed, and once a step with the lease has no try left, the agent is blocked. The command may have done half of its work, so look at the machine before you run <code>sudo upkeep-agent resume</code>. Never stop a package manager that still works.</p>
+    <p>Either way, that try has failed, and once a step with the lease has no try left, the agent is blocked. The command may have done half of its work, so look at the machine before you run <code>sudo upkeep-agent resume</code>.</p>
   </div>
 
-  <div class="sub" id="apply" data-find="edit reload syntax">
+  <div class="sub" id="apply" data-find="edit edited changed agent.yaml no effect nothing happens reload syntax">
     <h3>Changing the agent's config</h3>
     <p>The agent reads its config, its key and its list of machines only when it starts. Write the change into a copy, and put that in the file's place only if its check passes. Then restart the agent:</p>
 <pre><code>app01$ sudo upkeep-agent check-config agent.yaml.new &amp;&amp; sudo install -m 0640 agent.yaml.new /etc/upkeep/agent.yaml
@@ -166,9 +167,9 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
 <section class="chapter" id="more-jobs">
   <h2>When you need it</h2>
 
-  <div class="sub" id="reboots" data-find="restart kernel">
+  <div class="sub" id="reboots" data-find="restart kernel only if needed reboot pending for days">
     <h3>Reboots</h3>
-    <p>Only the agent reboots the machine, in a step with <code>reboot</code>. In a group, it runs the <a href="groups.html#group-config">peer checks</a> once more before that. After the boot, the run goes on with the next step.</p>
+    <p>Only the agent reboots the machine, in a step with <code>reboot</code>. With <code>if_requested</code> it does so only if a command of an earlier step ended with <a href="#exit-codes">exit code 10</a>, and with <code>always</code> every time. In a group, it runs the <a href="groups.html#group-config">peer checks</a> once more before that. After the boot, the run goes on with the next step.</p>
     <p><b>Two limits are for all jobs of a machine.</b> They stand beside <code>jobs</code> in the config:</p>
 <pre><code>reboot_limit:
   min_uptime: 2h                <span class="c"># the default; 0 for none</span>
@@ -176,11 +177,13 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
     <p><code>min_uptime</code> is how long the machine has to be up before a job may reboot it, so that a broken job cannot do that again and again. You may meet it when you patch twice in a row.</p>
     <p><b>If the machine cannot reboot now,</b> only the reboot is left out. The other steps run, and the run ends as <i>reboot pending</i>. It says why:</p>
     <ul>
-      <li><b>One of the limits does not allow it.</b> Root can ignore them for one run: <code>sudo upkeep-agent run patch --ignore-reboot-limit</code>.</li>
-      <li><b>Another program holds up every shutdown,</b> as dnf does while it installs something. The run names it, and <code>systemd-inhibit --list</code> shows whether it still does.</li>
+      <li><b>One of the limits does not allow it.</b> Root can ignore them for one run: <code>sudo upkeep-agent run patch --ignore-reboot-limit</code>. If it is the same every night, <code>window</code> does not fit the hours of the schedule.</li>
+      <li><b>Another program of root's holds up every shutdown,</b> as dnf does while it installs something. The run names it, and <code>systemd-inhibit --list</code> shows whether it still does.</li>
       <li><b>A peer check fails.</b> The other member does not work, so this one has to stay up.</li>
+      <li><b>The job has no reboot step after the one that asked.</b> Then no later run does it either: add the step, or reboot by hand.</li>
     </ul>
-    <p>The next run that gets to its reboot step does the reboot, within the limits, even if its own steps did not ask for one. Until then, no run of a job with a reboot step ends as Succeeded or Nothing to do, but as <i>reboot pending</i>. You can also reboot by hand, with <code>sudo systemctl reboot</code>. In a group, <a href="groups.html#by-hand">take the lease</a> before that.</p>
+    <p>The next run that gets to its reboot step does the reboot, within the limits, even if its own steps did not ask for one. Until then, each run of a job with a reboot step ends as <i>reboot pending</i>.</p>
+    <p>You can also reboot by hand, with <code>sudo systemctl reboot</code>. In a group, <a href="groups.html#by-hand">take the lease</a> before that.</p>
     <p><b>How long a reboot may take</b> is in a third key, <code>reboot_limit.boot_timeout</code>. It is 15 minutes by default. If the machine comes back later, the run goes on with a warning, but in a group only once every other member has <a href="groups.html#after-a-boot">confirmed the lease</a>. If the machine is still up after that time, it may be half shut down, so the agent is <a href="#early">blocked</a>.</p>
   </div>
 
@@ -198,6 +201,7 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
       <tr><td><code>remote: false</code>, in place of <code>remote_limit</code></td><td>The server cannot start the job at all. Use it for a job that does harm at the wrong moment, such as restoring a backup</td></tr>
     </table></div>
     <p>The limit is not for root on the machine: <code>sudo upkeep-agent run patch</code> works at any time.</p>
+    <p class="warn"><b>Let a schedule begin some minutes after <code>window</code> opens.</b> If both begin at 01:00, and the machine's clock is a moment behind, the agent refuses the job, and its turn is over for that night.</p>
     <p><b>For a job that runs every night,</b> let <code>min_interval</code> be at most 24 hours minus the length of the window, which is 16 hours here. With 20 hours, a job that began at 05:00 would be refused at 22:00 on the same day.</p>
     <p><b><code>min_interval</code> counts from the last run that started a command,</b> whoever started that run and however it ended. But in a job with the lease, a run that ended as Nothing to do or Deferred does not count.</p>
     <p><b>One limit is always there:</b> ten runs an hour on a machine. All jobs with the lease share one such limit, and each other job has its own.</p>
@@ -250,6 +254,7 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
         timeout: 2m
         retry: {every: 30s, for: 10m}</code></pre>
     <p><b>Each script has to be able to run twice,</b> because a step that failed runs again, and may find half of its work done. So <code>lb-take-out</code> has to pass on a machine that is out already, and <code>lb-put-back</code> on one that is back. <code>lb-serves</code> sees that the load balancer sends to this machine again. It has to be in the last step with the lease, or the next member goes while this machine is still out.</p>
+    <p class="warn"><b>If only <code>post-check</code> fails, the machine is back in the load balancer already,</b> because <code>put-back</code> has run. If its visitors get errors, take it out by hand first.</p>
     <p>If <code>patch</code> fails, the machine stays out until somebody has looked at it. Then there are two ways on:</p>
     <ul>
       <li><code>sudo upkeep-agent resume</code> runs <code>patch</code> again, and then every step after it, so <code>put-back</code> too.</li>
@@ -269,6 +274,7 @@ glibc=$(rpm --query --queryformat '%{version}-%{release}' "glibc.$(uname -m)")
 echo "updates.pending=$pending" &gt;&gt;"$UPKEEP_FACTS"
 echo "glibc.version=$glibc" &gt;&gt;"$UPKEEP_FACTS"
 echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
+    <p>In the same way, <code>echo "kernel.running=$(uname -r)" &gt;&gt;"$UPKEEP_FACTS"</code> reports the kernel that runs.</p>
     <p class="warn"><b>Report every key in every run,</b> even if it is 0. Otherwise the old value stays, as <em>Not reported since</em>, and a search for it still finds the machine.</p>
     <p>To see what a patch has changed, run the script before and after it:</p>
 <pre><code>      - name: facts-before          <span class="c"># after pre-check</span>
@@ -291,7 +297,7 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
     <p class="muted">A key matches <code>[a-z][a-z0-9_.]{0,63}</code>, and a value is plain text of at most 256 bytes. A run reports at most 128 facts, and the Upkeep server keeps at most 512 facts of an agent. A line that breaks these rules is left out, and the run says why, but the step does not fail.</p>
   </div>
 
-  <div class="sub" id="other-system" data-find="dpkg suse zypper">
+  <div class="sub" id="other-system" data-find="dpkg apt-get debian ubuntu suse zypper">
     <h3>With apt or another package manager</h3>
     <p>On Debian, Ubuntu and every other system without <code>dnf</code>, write two scripts of your own in the place of <a href="getting-started.html#example-patch"><code>dnf-download</code> and <code>dnf-patch</code></a>. The steps of the job stay as they are.</p>
     <p><b>1. The script of the step <code>download</code></b> refreshes the list of packages, and fetches the package updates without installing them. It ends with exit code 0 once it has them, and with 12 if it cannot fetch them. It ends with 11 only if there is no update, and no reboot to do either. If you are not sure, leave the 11 out: then the run goes on, and installs nothing.</p>
@@ -308,6 +314,8 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
       <li><b>A command that was stopped has failed,</b> even if the script catches SIGTERM and ends with 0.</li>
       <li><b>It is a systemd unit of its own,</b> such as <code>upkeep-patch-15-04.service</code> for the fourth command of <code>patch #15</code>. So if the agent is restarted, the command goes on.</li>
       <li><b>Its output</b> is in <code>/var/lib/upkeep/runs/patch-15/04.out</code>, even while the Upkeep server cannot be reached.</li>
+      <li><b>If the run says "cut off",</b> the machine went down under the command, or its disk was full: <code>sudo journalctl -t upkeep-agent _UID=0</code> says so.</li>
+      <li><b>If it says "never started",</b> the agent or the machine went down first, or systemd could not start the command: <code>sudo journalctl -u upkeep-patch-15-04</code> says why.</li>
     </ul>
   </div>
 </section>
