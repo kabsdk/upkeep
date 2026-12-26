@@ -51,7 +51,7 @@
 
   <div class="sub" id="what">
     <p>Upkeep runs maintenance on Linux machines with systemd. You write scripts for the work, for example one that installs package updates. Upkeep starts them on each machine at the right time, reboots the machine if it has to, and checks that everything works afterwards.</p>
-    <p>It is made for machines that do the same work, such as two web servers for one website, and makes sure that only one of them is down at a time.</p>
+    <p>Of machines that do the same work, such as the web servers of one website, Upkeep takes down only one at a time.</p>
     <p class="warn">Upkeep is early. Nobody outside the project has reviewed its security yet, and settings may change until version 1: see <a href="#status">Status</a>.</p>
   </div>
 
@@ -72,7 +72,7 @@
     <ul>
       <li><b>To understand Upkeep,</b> read on: <a href="#concepts">How it works</a> explains the few words that the rest of this guide uses.</li>
       <li><b>To try it,</b> open <a href="demo/">the demo</a>. It is Upkeep's own web interface, with made-up machines that you can break.</li>
-      <li><b>To install it,</b> follow <a href="getting-started.html">Getting started</a>, from three empty machines to two web servers that are patched every night, one at a time.</li>
+      <li><b>To install it,</b> follow <a href="getting-started.html">Getting started</a>, from three empty machines to two web servers that are patched every night.</li>
       <li><b>If something has failed,</b> go to <a href="trouble.html">When something fails</a>.</li>
     </ul>
   </div>
@@ -86,7 +86,7 @@
     <p>Upkeep has two parts:</p>
     <ul>
       <li>An <b>agent</b> is a program on each machine that needs maintenance. It does the work there.</li>
-      <li>One <b>Upkeep server</b> tells the agents when to start, and keeps the results. It has a <b>web interface</b>, where you see what goes on and start work by hand. The server is a program too, and the computer that it runs on is called the <b>server's machine</b>.</li>
+      <li>One <b>Upkeep server</b> tells the agents when to start, and keeps the results. It has a <b>web interface</b>, where you see what goes on and start work by hand. The computer that it runs on is called the <b>server's machine</b>.</li>
     </ul>
     <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="The parts of Upkeep, as a picture">
@@ -136,7 +136,7 @@
 </svg>
 </div>
     <p>Each agent connects to the server, and never the other way round. So at first only the server needs an open port. The <a href="#a-group">checks of a group</a> and the <a href="alerts.html#metrics">metrics</a> for Prometheus need others, and <a href="running.html#need">What you need</a> lists them all.</p>
-    <p>If the server is down, nothing new starts, but a job that is running already goes on, even over a reboot.</p>
+    <p>If the server is down, nothing new starts, but a running job goes on, even over a reboot.</p>
   </div>
 
   <div class="sub" id="a-job">
@@ -162,7 +162,7 @@
         lease: true     <span class="c"># this is explained below</span>
         run: [/usr/libexec/upkeep/jobs/dnf-patch]</code></pre>
     <p><code>run</code> names a program and its arguments. Here all three programs are scripts that you write yourself. A check is an ordinary step, whose script changes nothing and passes if all is well. The agent runs as root, and so does everything that it starts. So only root may be able to change those scripts and the config.</p>
-    <p>Upkeep does not know what a script does. It looks at the script's exit code: 0 means that the step has passed, and most others that it has failed. When a step fails, the steps after it do not run.</p>
+    <p>Upkeep only looks at a script's exit code: 0 means that the step has passed, and most others that it has failed. When a step fails, the steps after it do not run.</p>
     <p>Each time that a job runs is a <b>run</b>. It has a number, and Upkeep keeps its output. The seventh time that <code>patch</code> runs on <code>app01</code> is <i>patch #7</i> there, or <code>patch-7</code> in a command.</p>
   </div>
 
@@ -196,10 +196,10 @@
 <rect class="x" x="718" y="126" width="92" height="32" rx="5"/><text x="764" y="146.5" text-anchor="middle">post-check</text>
 </svg>
 </div>
-    <p>In the job, you mark each step that needs the lease with <code>lease: true</code>. Here that is <code>patch</code> and <code>reboot</code>, and also <code>post-check</code>, because until that has passed, nobody knows whether the machine works. The <code>pre-check</code> and the <code>download</code> change nothing that runs, so they do not need the lease.</p>
-    <p>If another member has the lease, or a member does not answer, the job cannot go on. Its run then ends as <b>deferred</b>. That is not a failure: nothing was changed yet, and the job can run another time.</p>
+    <p>In the job, you mark each step that needs the lease with <code>lease: true</code>. Here that is <code>patch</code> and <code>reboot</code>, and also <code>post-check</code>, because until that has passed, nobody knows whether the machine works. The <code>pre-check</code> and the <code>download</code> change nothing that runs, so they need no lease.</p>
+    <p>If another member has the lease, or a member does not answer, the job cannot go on. Its run then ends as <b>deferred</b>, which is no failure: nothing was changed yet, and the job can run another time.</p>
     <p>The members talk to each other through the Upkeep server, so while the server is down, nobody gets the lease. The server cannot say yes in place of a member, because each message is signed by the machine that sends it.</p>
-    <p>The lease says that no other member is down for a job. It does not say that the others work. For that you give the group <a href="groups.html#group-config">checks of its own</a>: before <code>app01</code> goes down, it opens the website on <code>app02</code>, to see that <code>app02</code> works.</p>
+    <p>The lease does not say that the other members work. For that you give the group <a href="groups.html#group-config">checks of its own</a>: before <code>app01</code> goes down, it opens the website on <code>app02</code>.</p>
   </div>
 
   <div class="sub" id="a-failure" data-find="rollback undo">
@@ -223,7 +223,7 @@
 </svg>
 </div>
     <p>A blocked <code>app01</code> keeps the lease. So no job can take <code>app02</code> down, and the broken update does not get there. The web interface shows it, and <a href="alerts.html#metrics">an alert</a> can tell you.</p>
-    <p>You log in to <code>app01</code>, repair the web server, and run <code>sudo upkeep-agent resume</code>. The job goes on where it had stopped: it runs the step that failed again, here the post-check, and then every step after it. If all of them pass, <code>app01</code> is not blocked any more, and the lease is free. If <code>patch</code> has failed instead, <code>resume</code> runs that again, and then <code>reboot</code> and <code>post-check</code>.</p>
+    <p>You log in to <code>app01</code>, repair the web server, and run <code>sudo upkeep-agent resume</code>. The job goes on where it had stopped: it runs the step that failed again, here the post-check, and then every step after it. If all of them pass, <code>app01</code> is not blocked any more, and the lease is free.</p>
     <p>If the pre-check fails, the agent is not blocked. No step with <code>lease: true</code> has begun by then, so nothing was changed, and there is nothing to resume. Repair what the check has found, and run the job again.</p>
     <p>Upkeep does not put anything back by itself. It does not know what your scripts have changed, and an attempt to revert it could break more.</p>
   </div>
@@ -232,12 +232,8 @@
     <h3>Schedules</h3>
     <p>A <b>schedule</b> starts a job by itself, for example <code>patch</code> on the group of <code>app01</code> and <code>app02</code>. It takes the machines one after the other.</p>
     <p>It starts at an <b>exact time</b>, such as every night at 01:00, or in a <b>time window</b>, such as 01:00 to 05:00. With an exact time, it goes on until every machine has had its turn. With a window, no other machine starts once the window has closed.</p>
-    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. So <code>app02</code> does not get an update that has just broken <code>app01</code>. The schedule starts nothing more by itself until the job has succeeded on <code>app01</code>:</p>
-    <ul>
-      <li>If <code>app01</code> is blocked, repair it, and run <code>resume</code> there.</li>
-      <li>If it is not blocked, as after a failed pre-check, repair what failed, and run the job there again.</li>
-    </ul>
-    <p>After that the schedule starts again at its next time, here the next night at 01:00, and not at once. Then <code>app01</code> has nothing left to do, and <code>app02</code> gets its updates. There are <a href="trouble.html#ends-a-block">other ways to free a schedule</a>, for when you know that the updates are good.</p>
+    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. So <code>app02</code> does not get an update that has just broken <code>app01</code>. The schedule starts nothing more by itself until the job has succeeded on <code>app01</code>: with <code>resume</code> if the agent is blocked, and otherwise when you run the job there again.</p>
+    <p>After that the schedule starts at its next time, here the next night at 01:00, and not at once. Then <code>app01</code> has nothing left to do, and <code>app02</code> gets its updates.</p>
   </div>
 
   <div class="sub" id="who">
@@ -256,8 +252,8 @@
     <h3>What Upkeep does not do</h3>
     <ul>
       <li><b>It does not know packages, services or clusters.</b> Your scripts do that, so a job can do any kind of maintenance.</li>
-      <li><b>It does not revert an update.</b> A blocked agent <a href="#a-failure">waits for a person</a>.</li>
-      <li><b>It is not a remote shell.</b> Whoever starts a job chooses it by its name, and cannot add a command or arguments.</li>
+      <li><b>It does not <a href="#a-failure">revert an update</a>.</b></li>
+      <li><b>It is not a remote shell.</b> Whoever starts a job cannot add a command or arguments.</li>
       <li><b>Only people and schedules start jobs.</b> An alert cannot, and neither can another machine's job.</li>
     </ul>
   </div>
@@ -265,7 +261,7 @@
 
 <section class="chapter" id="status" data-find="roadmap production">
   <h2>Status</h2>
-  <p>The first release was 0.1.0, on 23 December 2026. Everything in this guide is built. The <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> says what is new in which release, and what to do first at each upgrade. What is not released yet is there under <i>Unreleased</i>. Upkeep has patched 14 machines every night since 22 December 2026.</p>
+  <p>The first release was 0.1.0, on 23 December 2026. Everything in this guide is built. What is not released yet is in the <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> under <i>Unreleased</i>. Upkeep has patched 14 machines every night since 22 December 2026.</p>
   <p>It is tested on AlmaLinux 9 and 10, Debian 13 and Ubuntu 24.04, with real systemd in containers: jobs, reboots, and installing, upgrading and removing the packages. The lease is also tested with a model that tries every order of events, and with machines that are killed, cut off and restored from older copies.</p>
   <p>Two things are still missing: a review by somebody outside the project, and signed packages in a repository. The web interface is made for a desktop, and too large for a phone's screen.</p>
 

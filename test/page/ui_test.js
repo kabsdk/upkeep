@@ -3244,8 +3244,8 @@ test("the contents have the sections of every page, mark the one that is read, a
   await pg.waitForURL(site + "keys.html#rename");
   const marked = list.locator("[aria-current=location]");
   await pg.waitForFunction(() => document.querySelector(".toc [aria-current=location]")?.getAttribute("href") === "#rename");
-  await pg.evaluate(() => document.getElementById("machine-keys").scrollIntoView({ behavior: "instant" }));
-  await pg.waitForFunction(() => document.querySelector(".toc [aria-current=location]")?.getAttribute("href") === "#machine-keys");
+  await pg.evaluate(() => document.getElementById("machines").scrollIntoView({ behavior: "instant" }));
+  await pg.waitForFunction(() => document.querySelector(".toc [aria-current=location]")?.getAttribute("href") === "#machines");
   assert.equal(await marked.count(), 1);
   await pg.goto(site + "reference.html"); // whose contents are longer than the window
   await pg.evaluate(() => scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
@@ -3260,12 +3260,14 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   await pg.goto(site + "using.html");
   await pg.keyboard.press("/");
   assert.ok(await box.evaluate((e) => e === document.activeElement));
+  const lacks = [];
   // Words of the text, words that the text does not use, and commands. What is named has to be among the first five.
-  for (const [q, to] of [["lease", "reference.html#words"], ["rename", "keys.html#rename"], ["boot_timeout", "jobs.html#reboots"], ["read-only", "access.html#roles"], ["cron", "schedules.html#schedules"], ["rollback", "from-0.1.0.html#back-to-0-1-0"], ["uninstall", "running.html#removing"],
-    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#freezes"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"]]) {
+  for (const [q, to] of [["lease", "reference.html#words"], ["rename", "keys.html#rename"], ["boot_timeout", "jobs.html#reboots"], ["read-only", "access.html#roles"], ["cron", "schedules.html#schedules"], ["rollback", "running.html#older"], ["uninstall", "running.html#removing"],
+    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#pause-until"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"]]) {
     const L = await look(q);
-    assert.ok(L.slice(0, 5).some((x) => x.startsWith(to)), `${q}: ${L.slice(0, 8).join(" ")}`);
+    if (!L.slice(0, 5).some((x) => x.startsWith(to))) lacks.push(`${q}: ${L.slice(0, 8).join(" ")}`);
   }
+  assert.deepEqual(lacks, []);
   const first = await look("renaming");
   assert.equal(first[0], "keys.html#rename");
   assert.match(await found.first().innerText(), /Renaming a machine[^]*Keys/);
@@ -3299,7 +3301,7 @@ test("the guide's search finds what people look for, with the keyboard alone, an
 test("the guide's pictures can be read at any width, in light and dark, and by a screen reader", async () => {
   for (const [width, colorScheme] of [[1280, "light"], [1280, "dark"], [1110, "light"], [390, "light"], [390, "dark"]]) {
     const c = await browser.newContext({ viewport: { width, height: 900 }, colorScheme }), pg = await c.newPage();
-    for (const [where, name, says] of [["", "The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["", "app01 and app02 patch one after the other", /app02 serves the website all that time[^]*while app01 serves the website/], ["", "app01 fails its post-check, and app02 is not touched", /keeps the lease while you repair it[^]*app02 serves the website all the time/], ["jobs.html", "A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/]]) {
+    for (const [where, name, says] of [["", "The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["", "app01 and app02 patch one after the other", /app02 serves the website all that time[^]*while app01 serves the website/], ["", "app01 fails its post-check, and app02 is not touched", /keeps the lease while you repair it[^]*app02 serves the website all the time/], ["groups.html", "A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/]]) {
       await pg.goto(new URL("../" + where, at).href);
       const svg = pg.getByRole("img", { name, exact: true });
       assert.match(await svg.locator("desc").textContent(), says);

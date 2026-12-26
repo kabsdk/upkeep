@@ -262,7 +262,7 @@ step whose last two windows do not overlap.
   as described below.
 - Scripts get `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` and
   `UPKEEP_FACTS`. Nothing the Upkeep server or a person typed ever reaches a
-  script.
+  script. It does not hear which machine is next either.
 - Each step has a timeout. At the timeout every process the script started
   gets SIGTERM, then SIGKILL after 30 seconds.
 
@@ -1051,6 +1051,7 @@ nobody types: they are in `/usr/libexec/upkeep-agent/` ([decision 80](decisions.
   stopped it knows.
 - Removing one leaves `/etc/upkeep`, `/var/lib/upkeep`, `/var/lib/upkeep-server`
   and the users, also when it is purged.
+- `/etc/upkeep` has the mode 0755, and an `.rpm` sets that again on each upgrade.
 - A unit in `/etc/systemd/system` is used in place of a package's, and the
   package says so. `upkeep-agent status` watches the one that systemd uses for the
   agent, and the places that come before it.
@@ -1945,7 +1946,8 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     signs everybody out. The server asks the provider only over HTTPS, for eight sign-ins at a
     time, and each sign-in comes back once. Another site that sends the browser to
     `/sign-in` leaves the session that there is as it is. Browsers should see a
-    certificate that they can check, from `people.tls` or a proxy in front.
+    certificate that they can check, from `people.tls` or a proxy in front. One of `people.tls` that has
+    expired is shown all the same, as it must not keep the server from its agents.
   - **The second factor** ([decision 51](decisions.md)). A session **can only look**
     until the ID token of a sign-in to it says that its person used a second factor:
     `mfa` in `amr`, or the `acr` that the setting names. With `people.sign_in.second_factor`,

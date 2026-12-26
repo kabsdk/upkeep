@@ -421,7 +421,7 @@ func TestGuideEndsEarly(t *testing.T) {
 		before = "Before the first step with lease: true, no step has run that can change the machine, if you have marked them all. The run ends, and you can start the job again at any time."
 		within = "From the first step with the lease to the last, the machine may be half changed. If a step fails, the agent is blocked."
 		busy   = "Until its first step with the lease has begun, a run ends as Deferred if another member has the lease or does not answer."
-		stops  = "Until the first step with the lease has begun, that stops the step at once, even while the run waits for the lease. The run ends as Aborted, which does not count as a failure."
+		stops  = "Until the first step with the lease has begun, that stops the step at once. The run ends as Aborted, which does not count as a failure."
 		late   = "From then on the abort is refused, and the run goes on."
 		code11 = "the run ends: Nothing to do"
 		code12 = "the run ends: Deferred"
@@ -523,9 +523,9 @@ func TestGuideAfterTheLease(t *testing.T) {
 	}
 	// What the plays below show, but for the sentence on schedules, which internal/server has.
 	guidetest.Says(t, "closing-check",
-		"Once patch has passed, the lease is over, and app02 may go down, although nobody has checked app01 yet. If post-check then fails, the run has failed, but the agent on app01 is not blocked, "+
+		"If patch is the last step with the lease, app02 may go down once it has passed, although nobody has checked app01 yet. If post-check then fails, the run has failed, but the agent on app01 is not blocked, "+
 			"and there is nothing to resume. Only two things can still hold app02 back: its own peer check, if that notices what is wrong with app01, and a single schedule for both, which stops after a failure.",
-		"It warns if that step does not look like a check, because it has no retry or is the only step with the lease.")
+		"check-config refuses a reboot as a group's last step with the lease, and warns if that step does not look like a check.")
 	guidetest.Says(t, "early", "After the last step with the lease, the lease is over. If a step fails there, the run has failed, and the agent is not blocked:",
 		"From the first step with the lease to the last, the machine may be half changed. If a step fails, the agent is blocked. It waits for a person, who repairs the machine and runs upkeep-agent resume.")
 	plays := []struct {
@@ -1155,8 +1155,8 @@ func TestGuideAfterABoot(t *testing.T) {
 		do   func(*network, *member) runner.RunID // until the machine is down
 	}
 	silent := func(n *network) { n.set(func(n *network) { n.cut = n.all[1].name }) }
-	late := "A member does not answer within a minute, and the machine was back within boot_timeout: The run goes on, with a warning, so that an Upkeep server that is down " +
-		"does not keep the machine out of service. The agent goes on asking. If it hears that another member has the lease, it starts no other command and is blocked"
+	late := "A member does not answer within a minute, and the machine was back within boot_timeout: The run goes on, with a warning, because perhaps only the Upkeep server " +
+		"is down. If the agent hears later that another member has the lease, it starts no other command and is blocked"
 	long := "A member does not answer, and the machine was away for longer, or its clock shows a time before the reboot: The run waits for the answer, for up to boot_timeout. " +
 		"Then the agent is blocked"
 	restored := func(n *network, one *member) runner.RunID { // from a backup of when it had the lease, and another one has it by now

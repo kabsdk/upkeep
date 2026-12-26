@@ -46,54 +46,51 @@
 
 <main>
 <h1>Upgrading from 0.1.0</h1>
-<p>This is only for machines that have 0.1.0, and you need it once. For any later version, see <a href="running.html#upgrades">Upgrading</a>.</p>
+<p>This is only for machines with 0.1.0. For any later version, see <a href="running.html#upgrades">Upgrading</a>.</p>
 
 <section class="chapter" id="upgrade">
   <h2>From 0.1.0 to this version</h2>
 
   <div class="sub" id="from-0-1-0" data-find="migrate">
     <h3>What has changed, and the steps</h3>
-    <p>There are no certificates any more. Each machine has <a href="keys.html#keys">a key</a>, and the Upkeep server has a list of the keys that it accepts. An agent of 0.1.0 does not connect to the new server, and a new agent does not connect to the server of 0.1.0. So upgrade all machines in one go, when no job has to run.</p>
-    <p><b>Before you begin,</b> read what has changed, because some of it has to be done before the upgrade:</p>
+    <p>There are no certificates any more. Each machine has <a href="keys.html#keys">a key</a>, and the Upkeep server has a list of the keys that it accepts. An agent of 0.1.0 does not connect to the new server, nor a new agent to the old one. So upgrade all machines in one go, when no job has to run.</p>
+    <p><b>Before you begin,</b> read what has changed:</p>
     <ul>
       <li><b>The command <code>upkeep</code> is called <code>upkeep-agent</code>,</b> and the upgrade takes <code>/usr/bin/upkeep</code> away.
         <ul>
-          <li>Before the upgrade, add rules of <code>sudo</code> for the new name. Name each command in them, such as <code>/usr/bin/upkeep-agent status</code>, because a rule for all of <code>/usr/bin/upkeep-agent</code> now also lets its user start jobs, and decide which keys the machine trusts. After the upgrade, delete the old rules.</li>
-          <li>Right after the upgrade of a machine, change the name in your scripts, also in those of your jobs. If a job in <code>agent.yaml</code> runs the old command, change that too, because the agent cannot use such a config.</li>
+          <li>Before the upgrade, add rules of <code>sudo</code> for the new name, and after it, delete the old ones. Name each command in them, such as <code>/usr/bin/upkeep-agent status</code>, because a rule for the whole program now also lets its user start jobs, and decide which keys the machine trusts.</li>
+          <li>Right after the upgrade of a machine, change the name in your scripts, also those of your jobs, and in <code>agent.yaml</code>. The agent cannot use a config with the old command.</li>
         </ul></li>
       <li><b>People reach the server on port 9443,</b> and no longer on <a href="access.html#port-443">443</a>, unless <code>people.listen</code> names another port.
         <ul>
-          <li>Before the upgrade, make sure that nothing else listens on 9443, or the server does not start. After it, open that port, and close the old one if nothing else uses it. Change the address of the web interface in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>. With a proxy in front, change only the port that the proxy connects to.</li>
-          <li><b>To keep 443,</b> write <code>listen: ":443"</code> below <code>people:</code> before the upgrade. The package then leaves the server <a href="access.html#port-443">its right to that port</a>.</li>
+          <li>Before the upgrade, see that nothing else listens on 9443, or the server does not start. After it, open that port, and close the old one if nothing else uses it. Change the address in <code>people.sign_in.url</code> and at your provider. With a proxy in front, change only the port that the proxy connects to.</li>
+          <li><b>To keep <a href="access.html#port-443">443</a>,</b> write <code>listen: ":443"</code> below <code>people:</code> before the upgrade.</li>
         </ul></li>
-      <li><b>A failure from the first step with the lease to the last</b> blocks the agent, until <code>sudo upkeep-agent resume</code> has gone on with the job. That command replaces <code>unblock</code>.
-        <ul>
-          <li><code>undo</code> is gone, and an agent whose <code>agent.yaml</code> has it does not start. Take it out. After a failure you now <a href="trouble.html#recover">repair the machine, and resume the job</a>.</li>
-          <li>The exit codes <a href="jobs.html#exit-codes">11 and 12</a> no longer end a run in its first step with the lease: with 11 the run goes on with the next step, and 12 blocks the agent. So put a command that may exit with one of them, such as a download, into a step before that.</li>
-        </ul></li>
-      <li><b><code>upkeep-connect</code> is in <code>/usr/libexec/upkeep-agent/</code>,</b> and no longer in <code>/usr/bin</code>. If a unit, a drop-in or a script of your own has the old path, the agent is not connected afterwards. So delete your copy of the unit before the upgrade. If you need it, change its path right after the upgrade: the package says which file it is.</li>
+      <li><b>A failure from the first step with the lease to the last</b> blocks the agent, until you have <a href="trouble.html#recover">repaired the machine and resumed the job</a>. <code>sudo upkeep-agent resume</code> replaces <code>unblock</code>, and the setting <code>undo</code> is gone.</li>
+      <li><b>The exit codes <a href="jobs.html#exit-codes">11 and 12</a></b> no longer end a run in its first step with the lease. So put a command that may exit with one of them, such as a download, into a step before that.</li>
+      <li><b><code>upkeep-connect</code> is in <code>/usr/libexec/upkeep-agent/</code>,</b> and no longer in <code>/usr/bin</code>. With the old path in a unit, a drop-in or a script of your own, the agent is not connected afterwards. So delete your copy of the unit before the upgrade, or change its path right after it.</li>
       <li><b>Prometheus gets the metrics from each agent and from the server,</b> and no longer from node_exporter.
         <ul>
-          <li>Before the upgrade, take <code>metrics</code> out of each <code>agent.yaml</code> and restart the agent, which removes its old file. The new agent does not start with that setting. If you upgrade first, delete the file yourself, or node_exporter gives Prometheus its old values for ever.</li>
-          <li>After it, set up <a href="alerts.html#metrics">the new metrics and alerts</a>, and take <code>/run/upkeep-server</code> out of the settings of node_exporter on the server's machine. Until then no alert tells you of a blocked machine.</li>
+          <li>Before the upgrade, take <code>metrics</code> out of each <code>agent.yaml</code> and restart the agent, which removes its old file. If you upgrade first, delete the file yourself, or node_exporter gives Prometheus its old values for ever.</li>
+          <li>After it, set up <a href="alerts.html#metrics">the new metrics and alerts</a>, and take <code>/run/upkeep-server</code> out of the settings of node_exporter. Until then no alert tells you of a blocked machine.</li>
         </ul></li>
     </ul>
     <p><b>Then do this:</b></p>
     <ol>
-      <li><a href="alerts.html#backup">Back up the database</a>, and pause the schedules. Wait until no job runs, and until <code>sudo upkeep lease</code>, as 0.1.0 calls it, says on no machine that it has the lease.</li>
-      <li>Install the new packages everywhere, and on the server's machine <code>upkeepctl</code> together with <code>upkeep-server</code>. If an <code>agent.yaml</code> has <code>tls</code>, <code>undo</code> or <code>metrics</code>, do step 3 on that machine first. Until step 4 the server does not start, and the agents are not connected. Root can still run jobs that need no group's lease.</li>
-      <li>Take <code>agents</code> and <code>tls</code> out of <code>server.yaml</code>, and <code>tls</code>, <code>undo</code> and <code>metrics</code> out of each <code>agent.yaml</code>, if they are there. <code>check-config</code> names them.</li>
+      <li><a href="alerts.html#backup">Back up the database</a>, and pause the schedules. Wait until no job runs, and <code>sudo upkeep lease</code> says on no machine that it has the lease.</li>
+      <li>Install the new packages everywhere, on the server's machine <code>upkeepctl</code> with <code>upkeep-server</code>. If an <code>agent.yaml</code> has a setting from step 3, do that step there first. Until step 4 the server does not start.</li>
+      <li>Take <code>agents</code> and <code>tls</code>, but not <code>people.tls</code>, out of <code>server.yaml</code>, and <code>tls</code>, <code>undo</code> and <code>metrics</code> out of each <code>agent.yaml</code>. The programs do not start with them, and <code>check-config</code> names them.</li>
       <li>Give every machine <a href="running.html#three-steps">its key and the list</a>, and restart the server and the agents.</li>
-      <li>If an agent was quarantined under 0.1.0, it still is. To end that, give the agent another key with <code>sudo upkeep-agent key --new</code>, once the server has started. Or end the quarantine with <a href="break-in.html#after-a-quarantine"><code>--same-key</code></a>, if nobody else can have the agent's key.</li>
-      <li>Give each <code>~/.config/upkeep/server</code> <a href="using.html#upkeepctl">the new address</a>. Remove <code>ca.pem</code> beside it, and <code>UPKEEP_CA</code>. A program with the CA's <code>ca.pem</code>, such as a proxy or <code>curl</code>, now needs <a href="keys.html#pem">what <code>upkeep-server key --pem</code> prints</a>.</li>
-      <li>Check that <code>upkeepctl agents</code> shows every agent as online. If the members of a group do not agree, the web interface says so. Then resume the schedules.</li>
-      <li>Once you are sure that you will not <a href="#back-to-0-1-0">go back</a>, remove the package <code>upkeep-ca</code>, its key and its folder, and <code>/etc/upkeep/tls</code> on every machine, unless <code>people.tls</code> has its files there.</li>
+      <li>An agent that was quarantined under 0.1.0 still is. To end that, give it another key with <code>sudo upkeep-agent key --new</code>, once the server has started. Or end the quarantine with <a href="break-in.html#after-a-quarantine"><code>--same-key</code></a>, if nobody else can have its key.</li>
+      <li>Give each <code>~/.config/upkeep/server</code> <a href="using.html#upkeepctl">the new address</a>. Remove <code>ca.pem</code> beside it, and <code>UPKEEP_CA</code>. A proxy or <code>curl</code> that uses the CA's <code>ca.pem</code> now needs <a href="keys.html#pem">what <code>upkeep-server key --pem</code> prints</a>.</li>
+      <li>Check that <code>upkeepctl agents</code> shows every agent as online. Then resume the schedules.</li>
+      <li>Once you are sure not to <a href="#back-to-0-1-0">go back</a>, remove the package <code>upkeep-ca</code>, its key and its folder, and <code>/etc/upkeep/tls</code> on every machine, unless <code>people.tls</code> has its files there.</li>
     </ol>
     <p id="back-to-0-1-0"><b>To go back to 0.1.0,</b> all machines have to go back together, as under <a href="running.html#older">Going back to an older version</a>:</p>
     <ul>
-      <li>The server of 0.1.0 does not start with the database of a newer one, so you need the copy from step 1.</li>
-      <li>Each machine needs its certificates, and the settings that name them, such as <code>agents</code> in <code>server.yaml</code>.</li>
-      <li>Before you go back, run <code>sudo systemctl disable --now upkeep-metrics.socket</code> on each agent's machine, and the same with <code>upkeep-server-metrics.socket</code> on the server's, because 0.1.0 has no such sockets.</li>
+      <li>First run <code>sudo systemctl disable --now upkeep-metrics.socket</code> on each agent's machine, and the same with <code>upkeep-server-metrics.socket</code> on the server's.</li>
+      <li>The server of 0.1.0 does not start with a newer database, so you need the copy from step 1.</li>
+      <li>Each machine needs its certificates and their settings, such as <code>agents</code> in <code>server.yaml</code>.</li>
     </ul>
   </div>
 </section>

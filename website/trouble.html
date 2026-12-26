@@ -46,7 +46,7 @@
 
 <main>
 <h1>When something fails</h1>
-<p>Begin with <code>sudo upkeep-agent status</code> on the machine. It says what is wrong, and in most cases what to do. If a job has failed and the agent is blocked, go to <a href="#recover">From a failure back to normal</a>, which has every command. If you came from an alert, look for its name under <a href="#alerts">The alerts, and what to do</a>.</p>
+<p>Begin with <code>sudo upkeep-agent status</code> on the machine. It says what is wrong, and in most cases what to do. If the agent is blocked, go to <a href="#recover">From a failure back to normal</a>, which has every command. If you came from an alert, look for its name under <a href="#alerts">The alerts, and what to do</a>.</p>
 
 <section class="chapter" id="failures">
   <h2>A job has failed</h2>
@@ -58,10 +58,9 @@
       <tr><th>Status</th><th>It means</th><th>What to do</th></tr>
       <tr><td><b>Quarantined</b></td><td>An admin has the Upkeep server refuse it</td><td>As after <a href="break-in.html#machine-broken-into">a break-in</a>. An admin ends it</td></tr>
       <tr><td><b>Down</b></td><td>It reboots, and its <code>boot_timeout</code> has not passed yet</td><td>Nothing yet</td></tr>
-      <tr><td><b>Lost</b></td><td>It is not connected. An agent that has never connected says <i>never connected</i> instead</td><td><a href="#not-connected">An agent is not connected</a></td></tr>
-      <tr><td><b>Blocked</b></td><td>Its last run with the lease may have left it down or half changed. It takes no more jobs that need the lease</td><td><a href="#recover">From a failure back to normal</a></td></tr>
-      <tr><td><b>Config differs</b></td><td>The group's members do not agree who is in it, which keys they have or what they check on each other, so none of them gets the lease. Or
-        the other members of the agent's group do not name it</td><td>Give every member <a href="groups.html#group-config">the same block <code>group</code></a> and <a href="keys.html#machines">the same lines</a>, and restart the agents</td></tr>
+      <tr><td><b>Lost</b></td><td>It is not connected. If it never was, it says <i>never connected</i></td><td><a href="#not-connected">An agent is not connected</a></td></tr>
+      <tr><td><b>Blocked</b></td><td>Its last run with the lease may have left it down or half changed. It takes no job that needs the lease</td><td><a href="#recover">From a failure back to normal</a></td></tr>
+      <tr><td><b>Config differs</b></td><td>The members of its group do not all have the same block <code>group</code> and the same keys, so none of them gets the lease</td><td>Give all of them <a href="groups.html#group-config">the same block</a> and <a href="keys.html#machines">the same lines</a>, and restart the agents</td></tr>
       <tr><td><b>Running</b></td><td>A job runs on it</td><td>Nothing</td></tr>
       <tr><td><b>Reboot pending</b></td><td>A step asked for a reboot that has not happened</td><td>The job's next run may do it: <a href="jobs.html#reboots">Reboots</a></td></tr>
       <tr><td><b>Paused</b></td><td>Every schedule skips it</td><td>Resume it when that is over, unless its pause has an end</td></tr>
@@ -70,12 +69,12 @@
         that and <a href="running.html#apply-server">restart the server</a></td></tr>
       <tr><td><b>Online</b></td><td>None of the others</td><td>Nothing</td></tr>
     </table></div>
-    <p>Beside the status stands what only the agent knows, such as who has the group's lease. If the agent is not connected, that is what it said last. <i>State unknown</i> and <i>runs unknown</i> stand beside any other status too, the first as <i>own state unknown</i>.</p>
+    <p>Beside the status stands what the agent says of itself, such as who has the group's lease. If it is not connected, that is what it said last.</p>
   </div>
 
   <div class="sub" id="recover" data-find="rollback revert undo fix broken">
     <h3>From a failure back to normal</h3>
-    <p id="failed-night">In the night, <code>app01</code> was patched and rebooted, and then its <code>post-check</code> failed. The agent is <b>blocked</b>. It keeps the lease until a person has looked at the machine, so no job can take <code>app02</code> down. The schedule is blocked too, and starts nothing. This is the morning after, one command after the other.</p>
+    <p id="failed-night">In the night, <code>app01</code> was patched and rebooted, and then its <code>post-check</code> failed. The agent is <b>blocked</b>. It keeps the lease until a person has looked at the machine, so no job can take <code>app02</code> down. The schedule is blocked too, and starts nothing. This is the morning after.</p>
     <p>The list of agents says <em>1 needs attention</em>, which leads to <code>app01</code>. If you have set up the <a href="alerts.html#metrics">alerts</a>, they came within a minute or two:</p>
 <pre><code>UpkeepBlocked           patch blocked the agent on app01.infra.example.com:9138
 UpkeepScheduleBlocked   Schedule app-nightly is blocked: patch failed on app01.infra.example.com</code></pre>
@@ -87,8 +86,8 @@ Blocked:  since 2026-12-29 01:09:59, by patch #7: step post-check, try 20 in 9m3
 Server:   connected since 2026-12-29 01:00:28
 Lease:    this machine has the lease of group app since 2026-12-29 01:00:03, for patch #7, asked for by the Upkeep server, for schedule app-nightly
 …</code></pre>
-    <p>If somebody may have changed the config, look at the tab <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a> of the run's page. It shows what is different since the job last passed.</p>
-    <p><b>2. Repair it.</b> The log of the service itself says more. Here nginx does not know a word in its config, and noticed that only at the reboot:</p>
+    <p>If a change of the config may be the cause, see the tab <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a> of the run's page. It has the difference since the job last passed.</p>
+    <p><b>2. Repair it.</b> The log of the service itself says more. Here nginx does not know a word in its config, which showed only at the reboot:</p>
 <pre><code>app01$ sudo journalctl --boot --unit nginx.service --output cat
 Starting The nginx HTTP and reverse proxy server...
 nginx: [emerg] unknown directive "locaton" in /etc/nginx/conf.d/status.conf:3
@@ -96,7 +95,7 @@ nginx: [emerg] unknown directive "locaton" in /etc/nginx/conf.d/status.conf:3
 app01$ sudo sed -i s/locaton/location/ /etc/nginx/conf.d/status.conf
 app01$ sudo systemctl start nginx</code></pre>
     <p id="hold-back"><b>3. Decide about the next night.</b> Once the job has succeeded on <code>app01</code>, the schedule goes on, and installs the same <b>package updates</b> on <code>app02</code>. If you do not want that yet, pause the schedule now: <code>upkeepctl schedule pause app-nightly --reason TEXT</code>.</p>
-    <p><b>If one of the updates is bad,</b> leave it out in the package manager, because Upkeep cannot hold a package back. With dnf, first go back to the old version on <code>app01</code>, such as with <code>sudo dnf downgrade nginx</code>. Then write a line such as <code>excludepkgs=nginx*</code> under <code>[main]</code> into <code>/etc/dnf/dnf.conf</code>, on both machines. The scripts of <a href="getting-started.html#example-patch">the example</a> then install all updates but that one. Take the line out again once there is a better version.</p>
+    <p><b>If one of the updates is bad,</b> leave it out in the package manager, because Upkeep cannot hold a package back. With dnf, first go back to the old version on <code>app01</code>, such as with <code>sudo dnf downgrade nginx</code>. Then write a line such as <code>excludepkgs=nginx*</code> under <code>[main]</code> into <code>/etc/dnf/dnf.conf</code>, on both machines, until there is a better version. The scripts of <a href="getting-started.html#example-patch">the example</a> then install all other updates.</p>
     <p><b>4. Have the job go on.</b> <code>resume</code> runs the step that failed again, and then every step after it. Here that is only the last one. In a group, the agent first asks every other member to confirm the lease, and runs the peer checks:</p>
 <pre><code>app01$ sudo upkeep-agent resume
 09:00:11 patch #8 started, to go on with patch #7 from step post-check, where it had stopped, asked for by ann as root
@@ -113,35 +112,35 @@ app01$ sudo systemctl start nginx</code></pre>
 09:01:12 step post-check passed in 1m1s
 09:01:12 the lease is over, and another member can have it
 patch #8 succeeded after 1m1s</code></pre>
-    <p>Now the machine works, the lease is free, and so is the schedule. <code>app02</code> gets the updates at the schedule's next time. If you want them on <code>app02</code> at once, start the job there yourself: <code>upkeepctl run app02.infra.example.com patch --reason TEXT</code>.</p>
-    <p><b>If you have done a part of the job yourself,</b> name the step to begin at. If you have installed the updates, <code>sudo upkeep-agent resume --from-step reboot</code> leaves out <code>patch</code>, reboots the machine and runs <code>post-check</code>. It reboots even with <code>if_requested</code>, because you named that step. If you have rebooted the machine too, name <code>post-check</code>.</p>
-    <p id="failed-unblocked"><b>If the job has failed without blocking the agent,</b> as when <code>pre-check</code> fails, there is nothing to resume, but the schedule is blocked all the same. Repair what failed, and run the job there again: <code>upkeepctl run app01.infra.example.com patch --reason TEXT</code>. Once it has succeeded, the schedule is free. If the job has a <a href="jobs.html#remote-limit"><code>remote_limit</code></a>, the agent may refuse that by day. Then start it on the machine, which counts just the same: <code>sudo upkeep-agent run patch</code>.</p>
-    <p>If the updates are installed already, that run ends as <i>nothing to do</i>. The schedule stays blocked, because nothing has shown that they are good for <code>app02</code>. If you know that they are, free the schedule yourself: <code>upkeepctl schedule resume app-nightly --anyway --reason TEXT</code>.</p>
+    <p>Now the machine works, the lease is free, and so is the schedule. <code>app02</code> gets the updates at the schedule's next time. To have them there at once, start the job yourself: <code>upkeepctl run app02.infra.example.com patch --reason TEXT</code>.</p>
+    <p><b>If you have done a part of the job yourself,</b> name the step to begin at. If you have installed the updates, <code>sudo upkeep-agent resume --from-step reboot</code> leaves out <code>patch</code>. It reboots the machine even with <code>if_requested</code>. If you have rebooted it too, name <code>post-check</code>.</p>
+    <p id="failed-unblocked"><b>If the job has failed without blocking the agent,</b> as when <code>pre-check</code> fails, there is nothing to resume, but the schedule is blocked all the same. Repair what failed, and run the job there again: <code>upkeepctl run app01.infra.example.com patch --reason TEXT</code>. Once it has succeeded, the schedule is free. If the agent refuses that because of a <a href="jobs.html#remote-limit"><code>remote_limit</code></a>, start the job on the machine: <code>sudo upkeep-agent run patch</code>.</p>
+    <p>If the updates are installed already, that run ends as <i>nothing to do</i>, and the schedule stays blocked, because nothing has shown that they are good. If you know that they are, free the schedule yourself: <code>upkeepctl schedule resume app-nightly --anyway --reason TEXT</code>.</p>
     <p><b>If it goes otherwise:</b></p>
     <ul>
       <li><b>The step fails again.</b> The agent stays blocked, and you can run <code>resume</code> again at any time.</li>
-      <li><b>The check is wrong, and not the machine.</b> Repair the check in the config, restart the agent, and then resume.</li>
-      <li><b>The repair takes long, or needs a reboot.</b> The agent stays blocked and keeps the lease, even over a reboot, until a resumed run has passed.</li>
-      <li><b><code>app02</code> does not answer, or does not work.</b> Then <code>resume</code> runs nothing, and the agent stays blocked. Look at <code>app02</code> first. If <code>app01</code> is well already, its step <code>post-check</code> can run all the same: <code>sudo upkeep-agent resume --from-step post-check</code>. Named like this, a last step that only looks runs without asking for the lease, and without checking <code>app02</code>. The agent takes it for such a step if it has a <code>retry</code> and is not the only step with the lease.</li>
-      <li><b>The run ends as "reboot pending".</b> The updates are installed, and only the <a href="jobs.html#reboots">reboot</a> is left. The run says why it did not come. The agent is not blocked any more, but the schedule still is. If it was the reboot limit, <code>sudo upkeep-agent run patch --ignore-reboot-limit</code> does the reboot at once. Once that has succeeded, the schedule is free.</li>
+      <li><b>The check is wrong, and not the machine.</b> Repair the check, restart the agent, and then resume.</li>
+      <li><b>The repair takes long, or needs a reboot.</b> The agent stays blocked and keeps the lease, also over a reboot.</li>
+      <li><b><code>app02</code> does not answer, or does not work.</b> Then <code>resume</code> runs nothing. Look at <code>app02</code> first. If <code>app01</code> is well already, finish its run without <code>app02</code>: <code>sudo upkeep-agent resume --from-step post-check</code>. Named like this, a last step that only looks runs without asking for the lease, and without checking <code>app02</code>. The agent takes it for such a step if it has a <code>retry</code> and is not the only step with the lease.</li>
+      <li><b>The run ends as "reboot pending".</b> Only the <a href="jobs.html#reboots">reboot</a> is left, and the run says why it did not come. The agent is not blocked any more, but the schedule is, until a run has succeeded. If it was the reboot limit, <code>sudo upkeep-agent run patch --ignore-reboot-limit</code> reboots at once.</li>
       <li><b><code>app01</code> never comes back.</b> Then <a href="running.html#retire">take it out for good</a>.</li>
     </ul>
   </div>
 
   <div class="sub" id="blocked-otherwise" data-find="crash power panic">
     <h3>Blocked, but no step failed</h3>
-    <p>The line <code>Blocked</code> of <code>sudo upkeep-agent status</code> says why the agent is blocked. Whatever the cause, look at the machine first, because it may be half changed:</p>
+    <p>The line <code>Blocked</code> of <code>sudo upkeep-agent status</code> says why. Look at the machine first in every case, because it may be half changed:</p>
 <div class="tw wrap"><table>
       <tr><th>Why it is blocked</th><th>What to do</th></tr>
-      <tr><td>The machine rebooted by itself in the middle of a job. Its run had the lease, or was just asking for it</td><td>Repair the machine, and <a href="#recover">resume the job</a>. The agent tries nothing again by itself</td></tr>
+      <tr><td>The machine rebooted by itself in the middle of a job. Its run had the lease, or was just asking for it</td><td>Repair the machine, and <a href="#recover">resume the job</a></td></tr>
       <tr><td>The agent asked for the reboot, and the machine did not go down</td><td>See <a href="#reboot-trouble">Trouble with a reboot</a></td></tr>
-      <tr><td>After the reboot, another member had the lease, or one did not confirm in time that this machine still has it</td><td>If another member has the lease, do not take this machine down before that is over: <code>sudo upkeep-agent lease</code> there says what it is for. Each case is under <a href="groups.html#after-a-boot">The lease after a reboot</a></td></tr>
+      <tr><td>After the reboot, another member had the lease, or one did not confirm in time that this machine still has it</td><td>See <a href="groups.html#after-a-boot">The lease after a reboot</a>. If another member has the lease, do not take this machine down before that is over</td></tr>
       <tr><td>The machine was restored or rebuilt, and had the lease before that</td><td>See <a href="#restored">After a restore or a rebuild</a></td></tr>
       <tr><td>The machine was put into a group during the run, or two groups became one</td><td>See <a href="groups.html#group-changes">Changing a group</a></td></tr>
-      <tr><td>The agent cannot read where a run was, or its files are gone</td><td>Find out how far the job had come, and <a href="#recover">go on from there</a>. The run's page may still have its output</td></tr>
+      <tr><td>The agent cannot read where a run was, or its files are gone</td><td>Find out how far the job had come, such as from the run's page, and <a href="#recover">go on from there</a></td></tr>
     </table></div>
     <p><b>The agent may not know at which step to go on.</b> Then <code>resume</code> runs nothing, and lists the steps with the lease. Choose the first of them that still has to run: <code>sudo upkeep-agent resume --from-step STEP</code>.</p>
-    <p>If the machine rebooted by itself while the run neither had the lease nor asked for it, the run has failed, and the agent is not blocked. You can start the job again.</p>
+    <p>If the machine rebooted by itself while the run neither had the lease nor asked for it, the agent is not blocked. The run has failed, and you can start the job again.</p>
   </div>
 
   <div class="sub" id="ends-a-block">
@@ -149,12 +148,12 @@ patch #8 succeeded after 1m1s</code></pre>
     <p><b>An agent's block</b> ends when somebody has <a href="#recover">resumed the job</a>, and that run has passed the last step with the lease. If two jobs have blocked the agent, each has to be resumed.</p>
     <p><b>A schedule's block</b> ends in one of these ways. After that the schedule starts at its next time, and not at once:</p>
     <ul>
-      <li><b>Its job ends as Succeeded</b> on each agent on which it failed, whoever starts it. A run that <code>upkeep-agent resume</code> has started counts too. "Nothing to do", "reboot pending" and Deferred are not enough, because they do not say that the update is good for the next agent.</li>
-      <li><b>Somebody resumes the schedule anyway:</b> <code>upkeepctl schedule resume NAME --anyway --reason TEXT</code>. That does not end an agent's block.</li>
+      <li><b>Its job ends as Succeeded</b> on each agent on which it failed, whoever starts it. A run that <code>upkeep-agent resume</code> has started counts too. "Nothing to do", "reboot pending" and Deferred are not enough.</li>
+      <li><b>Somebody resumes the schedule anyway:</b> <code>upkeepctl schedule resume NAME --anyway --reason TEXT</code>. The agent stays blocked.</li>
       <li><b>Somebody changes the schedule:</b> to go on if an agent fails, to another job, or to other agents.</li>
     </ul>
     <p><b>If an agent's turn was <a href="schedules.html#coming-up">lost</a>,</b> and its run goes on all the same and ends as Succeeded, this agent does not block the schedule any more.</p>
-    <p><b>If a schedule meets a blocked agent,</b> the agent refuses a job that needs the lease. That is not a failure, so the schedule goes on with the others. In a group their runs are Deferred, because the blocked member still has the lease.</p>
+    <p><b>If a schedule meets a blocked agent,</b> the agent refuses a job that needs the lease, and the schedule goes on with the others. In a group their runs are Deferred, because the blocked member still has the lease.</p>
   </div>
 </section>
 
@@ -163,37 +162,37 @@ patch #8 succeeded after 1m1s</code></pre>
 
   <div class="sub" id="not-started" data-find="cron automatic trigger">
     <h3>A schedule did not start</h3>
-    <p><code>upkeepctl schedules</code> says for each schedule what holds it back, when it missed its last start and why, and when it starts next. The schedule's page has the same:</p>
+    <p><code>upkeepctl schedules</code> says for each schedule what holds it back, which start it missed and why, and when it starts next. So does the schedule's page:</p>
     <ul>
-      <li><b>It is blocked:</b> the job has failed on a machine. Repair that, and have the job succeed there: <a href="#recover">From a failure back to normal</a>.</li>
-      <li><b>It is paused, or there is a freeze:</b> somebody has asked for that. See <a href="schedules.html#pause-until">Pausing, skipping and freezing</a>. After <a href="#restore">a restore of the Upkeep server's database</a>, every schedule is paused.</li>
-      <li><b>It did not start at its time:</b> most often because its last run still went on, or the server was down. Each reason is under <a href="schedules.html#coming-up">Why a schedule did not start, or skipped an agent</a>.</li>
-      <li><b>It did start, but a machine did not get the job:</b> <code>upkeepctl schedule runs NAME</code> has each agent's turn, and why it was skipped. If the agent refused the job, or the run was Deferred, see <a href="#deferred">Refused or Deferred</a>.</li>
+      <li><b>It is blocked,</b> because the job has failed on a machine: see <a href="#recover">From a failure back to normal</a>.</li>
+      <li><b>It is paused, or there is a freeze:</b> see <a href="schedules.html#pause-until">Pausing, skipping and freezing</a>. After <a href="#restore">a restore of the Upkeep server's database</a>, every schedule is paused.</li>
+      <li><b>It missed a start,</b> most often because its last run still went on, or the server was down: see <a href="schedules.html#coming-up">Why a schedule did not start, or skipped an agent</a>.</li>
+      <li><b>It did start, but a machine did not get the job:</b> <code>upkeepctl schedule runs NAME</code> says why each agent was skipped. If its job was refused, or its run Deferred, see <a href="#deferred">Refused or Deferred</a>.</li>
       <li><b>It starts at another hour than you meant:</b> its times are in <a href="schedules.html#server-zone">the time zone of the server</a>, not in yours.</li>
     </ul>
   </div>
 
   <div class="sub" id="deferred" data-find="rejected denied">
     <h3>Refused or Deferred</h3>
-    <p><b>Refused</b> means that the job did not start. <b>Deferred</b> means that it started, and ended before its first step with the lease, because it could not go on now. Neither leaves anything half done, and neither blocks a schedule, which starts the job again at its next start.</p>
-    <p><b>A refused job has no run.</b> The answer to whoever asked says why, and in most cases what to do. If somebody asked through the Upkeep server, <em>Activity</em> has the answer too. If the agent refused the job, so does <a href="alerts.html#journal">its log</a>. These reasons need more than that:</p>
+    <p><b>Refused</b> means that the job did not start. <b>Deferred</b> means that it started, and ended before its first step with the lease. Neither leaves anything half done, and neither blocks a schedule, which starts the job again at its next start.</p>
+    <p><b>A refused job has no run.</b> The answer to whoever asked says why, and in most cases what to do. If somebody asked through the Upkeep server, <em>Activity</em> has it too. If the agent refused the job, so does <a href="alerts.html#journal">its log</a>. These reasons need more than that:</p>
 <div class="tw wrap"><table>
       <tr><th>Refused, because</th><th>What to do</th></tr>
-      <tr><td>The agent is blocked</td><td>It refuses only jobs that need the lease. <a href="#recover">Repair the machine, and resume the job</a></td></tr>
+      <tr><td>The agent is blocked</td><td><a href="#recover">Repair the machine, and resume the job</a>. Jobs that need no lease still run</td></tr>
       <tr><td>The agent is not connected, or is quarantined</td><td><a href="#not-connected">An agent is not connected</a>, or <a href="break-in.html#machine-broken-into">a break-in</a></td></tr>
-      <tr><td><code>remote: false</code>, or <a href="jobs.html#remote-limit"><code>remote_limit</code></a></td><td>The Upkeep server may not start the job, or not now. Root can: <code>sudo upkeep-agent run JOB</code> on the machine</td></tr>
+      <tr><td><code>remote: false</code>, or <a href="jobs.html#remote-limit"><code>remote_limit</code></a></td><td>Root can start it on the machine: <code>sudo upkeep-agent run JOB</code></td></tr>
       <tr><td>The config has no such job</td><td>If the job is new, <a href="jobs.html#apply">restart the agent</a></td></tr>
       <tr><td>A machine was taken out of the group while it had the lease</td><td>That machine may be down: see <a href="#no-lease">The machine does not get the lease</a></td></tr>
     </table></div>
-    <p><b>If the answer says that the job may have started,</b> the agent did not answer in time. Look at its runs before you ask again, or the job may run twice.</p>
+    <p><b>If the answer says that the job may have started,</b> look at the agent's runs before you ask again, or the job may run twice.</p>
     <p><b>A Deferred run has a page,</b> which says why:</p>
 <div class="tw wrap"><table>
       <tr><th>Deferred, because</th><th>What to do</th></tr>
-      <tr><td>A script ended with <a href="jobs.html#exit-codes">exit code 12</a></td><td>The script said "not now". Its output says why</td></tr>
-      <tr><td>Another member does not work, or the shared check failed</td><td>Repair that first. This machine does not go down meanwhile</td></tr>
-      <tr><td>Another member has the lease, or does not answer</td><td>If that member is blocked, it keeps the lease until somebody has resumed its job. See <a href="#no-lease">The machine does not get the lease</a></td></tr>
-      <tr><td>The agent is blocked</td><td>Another member has told it of a lease that it had forgotten: see <a href="#restored">After a restore or a rebuild</a></td></tr>
-      <tr><td>The run stood still for more than 15 minutes, or it was too late for another try of a step</td><td>The agent was away, or its disk was full. The next start begins with new checks. In a job without the lease, such as a backup, a step that got no other try has failed, and is not Deferred</td></tr>
+      <tr><td>A script ended with <a href="jobs.html#exit-codes">exit code 12</a>, "not now"</td><td>Its output says why</td></tr>
+      <tr><td>Another member does not work, or the shared check failed</td><td>Repair that first</td></tr>
+      <tr><td>Another member has the lease, or does not answer</td><td>See <a href="#no-lease">The machine does not get the lease</a>. A blocked member keeps the lease until somebody has resumed its job</td></tr>
+      <tr><td>The agent is blocked</td><td>It had forgotten a lease: see <a href="#restored">After a restore or a rebuild</a></td></tr>
+      <tr><td>The run stood still for more than 15 minutes, or it was too late for another try of a step</td><td>The agent was away, or its disk was full. In a job without the lease, a step that got no other try has failed, and is not Deferred</td></tr>
     </table></div>
   </div>
 
@@ -201,17 +200,12 @@ patch #8 succeeded after 1m1s</code></pre>
     <h3>The machine does not get the lease</h3>
     <p>The run says why. These are the usual reasons:</p>
     <ul>
-      <li><b>Another member has the lease.</b> If its job runs, or somebody works on it by hand, wait. If it is blocked, waiting does not help: it keeps the lease until somebody has <a href="#recover">resumed its job</a>. So if the reason says that it has had the lease for hours, run <code>sudo upkeep-agent status</code> there. If somebody forgot to give the lease back, <code>sudo upkeep-agent lease release</code> does that.</li>
-      <li><b>This machine is not connected to the Upkeep server.</b> The members ask each other through it: see <a href="#not-connected">An agent is not connected</a>.</li>
-      <li><b>A member does not answer.</b> It may be down, so nobody else goes down meanwhile. Run <code>sudo upkeep-agent status</code> there. It says whether the agent runs, whether the disk is full, and whether the keys are right. If the member was rebuilt, the others still have its old key, and need <a href="keys.html#revoke">the new line</a>.</li>
-      <li><b>The members do not agree on the group.</b> Their configs or their keys for each other are not the same. The reason names the member: see <a href="groups.html#lease-rules">How the lease works</a>.</li>
-      <li><b>A member that does not answer has the lease.</b> The reason says since when and for what. The machine may be down in the middle of its run, so bring it back, and look at it. Only if it will never come back, <a href="running.html#retire">take it out for good</a>: then the others forget its lease.</li>
-      <li><b>A member was taken out of the group while it had the lease.</b> It may be down in the middle of its run, so this machine refuses jobs that need the lease.
-        <ul>
-          <li>If that member still has this machine in its own config, wait. Once its run is over, it tells this machine, which then takes jobs again.</li>
-          <li>If that member no longer has this machine in its config, put it back into the group on this machine.</li>
-          <li>If it will never come back, run <code>sudo upkeep-agent lease forget NAME</code> on this machine, with its name.</li>
-        </ul></li>
+      <li><b>Another member has the lease.</b> If its job runs, or somebody works on it by hand, wait. If it is blocked, waiting does not help: it keeps the lease until somebody has <a href="#recover">resumed its job</a>. So if it has had the lease for hours, run <code>sudo upkeep-agent status</code> there. If somebody forgot to give the lease back, run <code>sudo upkeep-agent lease release</code> there.</li>
+      <li><b>This machine is not connected to the Upkeep server,</b> through which the members ask each other: see <a href="#not-connected">An agent is not connected</a>.</li>
+      <li><b>A member does not answer.</b> It may be down, so nobody else goes down. <code>sudo upkeep-agent status</code> there says what is wrong. If that member was rebuilt, the others still have its old key, and need <a href="keys.html#revoke">the new line</a>.</li>
+      <li><b>The members do not agree on the group.</b> The reason names the member whose config or keys are not the same: see <a href="groups.html#lease-rules">How the lease works</a>.</li>
+      <li><b>A member that does not answer has the lease.</b> It may be down in the middle of its run, so bring it back, and look at it. Only if it will never come back, <a href="running.html#retire">take it out for good</a>.</li>
+      <li><b>A member was taken out of the group while it had the lease.</b> It may be down too, so this machine refuses jobs that need the lease. If that member still has this machine in its own config, wait until its run is over. If not, put it back into the group on this machine. If it will never come back, run <code>sudo upkeep-agent lease forget NAME</code> on this machine, with its name.</li>
     </ul>
   </div>
 
@@ -220,10 +214,10 @@ patch #8 succeeded after 1m1s</code></pre>
     <p><code>sudo upkeep-agent status</code> says which step runs, since when, and what it waits for. <code>sudo upkeep-agent watch</code> shows its output.</p>
     <ul>
       <li><b>A command does not end.</b> The <a href="jobs.html#step-keys"><code>timeout</code></a> of its step stops it, after an hour if the config has none. That try of the step has failed then.</li>
-      <li><b>You do not want to wait for that.</b> <a href="jobs.html#abort">Abort the run</a>. That is refused once the first step with the lease has begun, because the machine may be half changed.</li>
-      <li><b>The abort is refused.</b> Root on the machine can <a href="jobs.html#abort-refused">stop the command itself</a>. The step then tries again if it has a <code>retry</code>. Otherwise the agent is blocked, and you go on as under <a href="#recover">From a failure back to normal</a>.</li>
-      <li><b>The alert <code>UpkeepStepStuck</code> came.</b> The step has run for 30 minutes longer than its <code>timeout</code> and <code>retry</code> allow. Then the run waits for something else, such as room on the disk, and <code>status</code> says for what.</li>
-      <li><b>A schedule waits for the job.</b> You can have it <a href="schedules.html#coming-up">stop waiting</a>. The job itself goes on.</li>
+      <li><b>You do not want to wait for that.</b> <a href="jobs.html#abort">Abort the run</a>, which works until the first step with the lease has begun.</li>
+      <li><b>The abort is refused.</b> Root on the machine can <a href="jobs.html#abort-refused">stop the command itself</a>. If the step has no <code>retry</code>, the agent is blocked then: see <a href="#recover">From a failure back to normal</a>.</li>
+      <li><b>The alert <code>UpkeepStepStuck</code> came.</b> The step has run for 30 minutes longer than its <code>timeout</code> and <code>retry</code> allow. So the run waits for something else, such as room on the disk.</li>
+      <li><b>A schedule waits for the job.</b> You can have it <a href="schedules.html#coming-up">stop waiting</a>, and the job itself goes on.</li>
     </ul>
   </div>
 </section>
@@ -233,49 +227,49 @@ patch #8 succeeded after 1m1s</code></pre>
 
   <div class="sub" id="not-connected">
     <h3>An agent is not connected</h3>
-    <p>The web interface shows the agent as <b>lost</b>: at once if its program ended, and within about two minutes if the machine lost its power or its network. While the machine reboots for a job, the agent is <b>down</b>, and lost only once <code>boot_timeout</code> is over.</p>
+    <p>The web interface shows the agent as <b>lost</b>: at once if its program ended, and within about two minutes if the machine lost its power or its network. While the machine reboots for a job, the agent is <b>down</b> until <code>boot_timeout</code> is over.</p>
     <ol>
       <li>See whether the machine is up, and has its network.</li>
-      <li>Run <code>sudo upkeep-agent status</code> on it. If the Upkeep server refuses the agent, or the agent the server, it says so, and has the command that repairs it. The server's log and the agent's page say why.</li>
+      <li>Run <code>sudo upkeep-agent status</code> on it. If the Upkeep server and the agent refuse each other, it says so, and has the command that repairs it.</li>
       <li>Run <code>systemctl status upkeep-connect</code> on it. That is the program that keeps the connection.</li>
     </ol>
-    <p>Jobs that root starts on the machine run all the same, unless they need a group's lease.</p>
+    <p>Root can still start jobs on the machine, unless they need a group's lease.</p>
   </div>
 
   <div class="sub" id="both-down" data-find="outage downtime simultaneously">
     <h3>Both machines of a group were down</h3>
-    <p>The lease holds back only Upkeep's own jobs, and only their steps with <code>lease: true</code>. First see what ran when. On the group's page, <em>Past runs</em> and <em>The lease's log</em> show what each member did, and when it had the lease. A job without the lease is only in <em>Activity</em>. These are the possible causes:</p>
+    <p>The lease holds back only Upkeep's own jobs, and only their steps with <code>lease: true</code>. First see what ran when: <em>Past runs</em> and <em>The lease's log</em> on the group's page show what each member did, and when it had the lease. A job without the lease is only in <em>Activity</em>. These are the possible causes:</p>
     <ul>
-      <li><b>A step takes the service down without the lease,</b> because it has no <code>lease: true</code>. <code>sudo upkeep-agent check-config</code> lists for each job which steps run <i>with the lease</i>.</li>
-      <li><b>The agents do not know of the group yet.</b> An agent reads its config only when it starts. If it was not restarted after its config got the block <code>group</code>, it works as a machine on its own, and <code>sudo upkeep-agent lease</code> says <i>This machine is in no group</i>. Restart the agents.</li>
-      <li><b>Somebody worked on a machine without the lease,</b> or another program did, such as one that installs package updates by itself. <a href="groups.html#by-hand">Take the lease</a> before you work by hand, and <a href="getting-started.html#patching">let nothing else install updates</a>.</li>
-      <li><b>The last step with the lease did not notice that the first machine was still down.</b> Once that step has passed, the other machine may go: see <a href="jobs.html#closing-check">The last step with the lease</a>.</li>
-      <li><b>The other machine failed by itself,</b> while the first one was being patched. The agent checks the other members only before the first step with the lease, and once more before the reboot.</li>
+      <li><b>A step takes the service down without the lease.</b> <code>sudo upkeep-agent check-config</code> lists for each job which steps run <i>with the lease</i>. Give that step <code>lease: true</code>.</li>
+      <li><b>The agents do not know of the group yet.</b> If an agent was not restarted after its config got the block <code>group</code>, it works as a machine on its own. <code>sudo upkeep-agent lease</code> says then: <i>This machine is in no group</i>.</li>
+      <li><b>Somebody worked on a machine without the lease,</b> or another program did. <a href="groups.html#by-hand">Take the lease</a> before you work by hand, and <a href="getting-started.html#patching">let nothing else install package updates</a>.</li>
+      <li><b>The last step with the lease did not notice that the first machine was still down.</b> Once it has passed, the other machine may go: see <a href="jobs.html#closing-check">The last step with the lease</a>.</li>
+      <li><b>The other machine failed by itself,</b> while the first one was being patched. The agent checks the other members only before the first step with the lease, and before the reboot.</li>
       <li><b>Rare causes:</b> root ran <code>upkeep-agent lease forget</code> for a machine that was only off, <a href="groups.html#group-changes">two groups became one</a> during a run, or a member was <a href="#restored">restored from a backup</a> with a wrong clock.</li>
     </ul>
   </div>
 
   <div class="sub" id="reboot-trouble">
     <h3>Trouble with a reboot</h3>
-    <p><b>A machine does not come back.</b> While it is away it answers no other member, so none of them gets the lease or goes down. Once it is back, the run goes on by itself. In a group there is one exception. If the machine was away for longer than <code>boot_timeout</code>, every other member first has to confirm that it still has the lease. If one of them does not, the agent is <a href="#blocked-otherwise">blocked</a>. If the machine will never come back, <a href="running.html#retire">take it out for good</a>.</p>
-    <p><b>A machine hangs while it shuts down.</b> systemd has stopped the agent by then, so <code>upkeep-agent status</code> says that it does not answer. Run <code>systemctl list-jobs</code>: systemd waits for the line with <code>running</code>. Once the machine has booted, the run goes on by itself.</p>
-    <p><b>A machine does not go down at all.</b> If it is still up <code>boot_timeout</code> after the agent asked for the reboot, the agent is blocked, because the machine may be half shut down. Look for the cause with <code>systemctl list-jobs</code>, and repair it. Then <code>sudo upkeep-agent resume</code> asks for the reboot again.</p>
+    <p><b>A machine does not come back.</b> While it is away, no other member gets the lease or goes down. Once it is back, the run goes on by itself. In a group, if it was away for longer than <code>boot_timeout</code>, every other member first has to confirm the lease. If one of them does not, the agent is <a href="#blocked-otherwise">blocked</a>. If the machine will never come back, <a href="running.html#retire">take it out for good</a>.</p>
+    <p><b>A machine hangs while it shuts down.</b> The agent has stopped by then, and does not answer. Run <code>systemctl list-jobs</code>: systemd waits for the line with <code>running</code>. Once the machine has booted, the run goes on by itself.</p>
+    <p><b>A machine does not go down at all.</b> If it is still up <code>boot_timeout</code> after the agent asked for the reboot, the agent is blocked, because the machine may be half shut down. Find the cause, also with <code>systemctl list-jobs</code>. Then <code>sudo upkeep-agent resume</code> asks for the reboot again.</p>
   </div>
 
   <div class="sub" id="agent-trouble">
     <h3>Trouble with the agent itself</h3>
     <ul>
-      <li><b>It cannot use its config.</b> It does not start, and tries again every 30 seconds. <code>sudo upkeep-agent check-config</code> says why. Once the file is repaired, it comes up by itself.</li>
-      <li><b>It does not start because of <code>/var/lib/upkeep/agent.json</code>.</b> That file says whether the agent is blocked, and which run was going on. If a newer version of the agent wrote it, install that one again. Then go back as under <a href="running.html#older">Going back to an older version</a>. If the file is damaged, look at the machine, and then delete it: the agent finds out the same from its runs.</li>
-      <li><b>The disk is full.</b> The agent starts nothing that it cannot write down first. The run waits for room, and the agent's log says so. You can <a href="jobs.html#abort">abort it</a> meanwhile. If a command ended and the agent could not write that down, it counts as failed.</li>
+      <li><b>It cannot use its config.</b> It does not start, and <code>sudo upkeep-agent check-config</code> says why. Once the file is repaired, it starts by itself within 30 seconds.</li>
+      <li><b>It does not start because of <code>/var/lib/upkeep/agent.json</code>,</b> which says whether the agent is blocked, and which run was going on. If a newer version of the agent wrote it, install that one again, and go back as under <a href="running.html#older">Going back to an older version</a>. If the file is damaged, look at the machine, and then delete it: the agent finds out the same from its runs.</li>
+      <li><b>The disk is full.</b> The agent starts nothing that it cannot write down first, so the run waits for room. You can <a href="jobs.html#abort">abort it</a> meanwhile. If a command ended and the agent could not write that down, it counts as failed.</li>
       <li><b>It was restarted in the middle of a job.</b> The command goes on meanwhile, and the agent finds it again.</li>
-      <li><b>It stood still.</b> After 10 minutes systemd ends it and starts it again, and a command goes on meanwhile. <code>sudo journalctl -u upkeep-agent</code> has <i>Watchdog timeout</i>, and where each part of the agent stood. Please report that.</li>
+      <li><b>It stood still.</b> After 10 minutes systemd restarts it, and a command goes on meanwhile. <code>sudo journalctl -u upkeep-agent</code> has <i>Watchdog timeout</i>, and where each part of the agent stood. Please report that.</li>
     </ul>
   </div>
 
   <div class="sub" id="server-down">
     <h3>The Upkeep server is down</h3>
-    <p>No schedule starts a job, and no member of a group gets the lease until the Upkeep server is back, so nothing in a group is patched. A job that runs goes on to its end, even over a reboot, and the agent keeps the output until then. A run that gets to its first step with the lease now ends as Deferred. Root can still start jobs on a machine with <code>sudo upkeep-agent run JOB</code>, except those that need a group's lease.</p>
+    <p>Until the Upkeep server is back, no schedule starts a job, and no member of a group gets the lease, so nothing in a group is patched. A job that runs goes on to its end, even over a reboot, unless it still needs the lease: then it ends as Deferred. Root can start jobs on a machine with <code>sudo upkeep-agent run JOB</code>, except those that need a group's lease.</p>
     <p>On the server's machine, <code>systemctl status upkeep-server</code> and <code>sudo journalctl -u upkeep-server</code> say why it does not run. If the machine is lost, follow <a href="running.html#move-server">Moving the server</a>, with your copies in place of the old machine.</p>
   </div>
 </section>
@@ -285,38 +279,36 @@ patch #8 succeeded after 1m1s</code></pre>
 
   <div class="sub" id="alerts">
     <h3>The alerts, and what to do</h3>
-    <p>The alerts are rules for Prometheus: <a href="alerts.html#metrics">Metrics and alerts</a> says how to set them up. Copy the file again after each upgrade, so that it is of the same release as your agents and your Upkeep server. You can change the numbers in your copy. Each alert says in its own text what it has seen. The name of a job is in the label <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
+    <p><a href="alerts.html#metrics">Metrics and alerts</a> says how to set them up. You can change the numbers in your copy of the rules. Copy the file again after each upgrade, so that it is of the same release as your agents and your Upkeep server.</p>
 <div class="tw"><table>
       <tr><th>Alert</th><th>What to do</th></tr>
-      <tr><td><code>UpkeepServerDown</code></td><td>On the server's machine: <code>systemctl status upkeep-server</code>. If it runs, <code>sudo journalctl -u upkeep-server</code> says whom it refuses and why: see <a href="#server-down">The Upkeep server is down</a></td></tr>
+      <tr><td><code>UpkeepServerDown</code></td><td>On the server's machine: <code>systemctl status upkeep-server</code>. If it runs, its log says whom it refuses and why. See <a href="#server-down">The Upkeep server is down</a></td></tr>
       <tr><td><code>UpkeepServerStopped</code></td><td><code>systemctl status upkeep-server</code>. Stopped for good: <code>sudo systemctl disable --now upkeep-server-metrics.socket</code>, and take it out of Prometheus's targets</td></tr>
-      <tr><td><code>UpkeepServerListUnusable</code></td><td>The page of the <em>Upkeep server</em> says what is wrong. Put <code>/etc/upkeep/machines</code> back before the server restarts, or it knows nobody</td></tr>
-      <tr><td><code>UpkeepServerMetricsMissing</code></td><td>On the server's machine: <code>sudo systemctl enable --now upkeep-server-metrics.socket</code>. Add the machine to the targets of Prometheus's job <code>upkeep-server</code></td></tr>
-      <tr><td><code>UpkeepAgentMetricsMissing</code></td><td>On the agent's machine: <code>sudo systemctl enable --now upkeep-metrics.socket</code>. Add the machine to the targets of Prometheus's job <code>upkeep-agent</code>. If the machine is gone for good, <a href="running.html#retire">take it out</a></td></tr>
+      <tr><td><code>UpkeepServerListUnusable</code></td><td>Put <code>/etc/upkeep/machines</code> back before the server restarts, or it knows nobody</td></tr>
+      <tr><td><code>UpkeepServerMetricsMissing</code></td><td>On the server's machine: <code>sudo systemctl enable --now upkeep-server-metrics.socket</code>. Add it to the targets of Prometheus's job <code>upkeep-server</code></td></tr>
+      <tr><td><code>UpkeepAgentMetricsMissing</code></td><td>On the agent's machine: <code>sudo systemctl enable --now upkeep-metrics.socket</code>. Add it to the targets of Prometheus's job <code>upkeep-agent</code>. If the machine is gone for good, <a href="running.html#retire">take it out</a></td></tr>
       <tr><td><code>UpkeepNotScraped</code></td><td>See <a href="#metrics-missing">If metrics are missing</a></td></tr>
       <tr><td><code>UpkeepAgentNotConnected</code></td><td>On the machine: <code>sudo upkeep-agent status</code>. See <a href="#not-connected">An agent is not connected</a></td></tr>
-      <tr><td><code>UpkeepConnectionUnsteady</code></td><td>A copy of the machine may have its name and key. On the server's machine, <code>sudo journalctl -u upkeep-server</code> says where each stream comes from. If every agent alerts, the server keeps restarting</td></tr>
+      <tr><td><code>UpkeepConnectionUnsteady</code></td><td>A copy of the machine may have its name and key. The server's log says where each connection comes from. If every agent alerts, the server keeps restarting</td></tr>
       <tr><td><code>UpkeepAgentStopped</code></td><td><code>systemctl status upkeep-agent</code></td></tr>
-      <tr><td><code>UpkeepStepStuck</code></td><td><code>sudo upkeep-agent status</code> says what the run waits for. See <a href="#stuck">A job hangs</a></td></tr>
+      <tr><td><code>UpkeepStepStuck</code></td><td><code>sudo upkeep-agent status</code> says what the run waits for: see <a href="#stuck">A job hangs</a></td></tr>
       <tr><td><code>UpkeepBlocked</code></td><td>Repair the machine, then <code>sudo upkeep-agent resume</code> on it: <a href="#recover">step by step</a></td></tr>
       <tr><td><code>UpkeepScheduleBlocked</code></td><td><code>upkeepctl schedules</code> says in which run, and why. Repair that machine, and have the job succeed there: <a href="#recover">step by step</a></td></tr>
       <tr><td><code>UpkeepNoSuccess</code></td><td><code>sudo upkeep-agent status</code> says how its last run ended. For some jobs 14 days are too short: see <a href="alerts.html#no-success">Alerts for jobs that run rarely</a></td></tr>
-      <tr><td><code>UpkeepMembersDisagree</code></td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep-agent status</code> says when an agent does not use its new config yet</td></tr>
-      <tr><td><code>UpkeepLeaseHeldLong</code></td><td>On the machine: <code>sudo upkeep-agent lease</code> says what has the lease. If the agent is blocked, <a href="#recover">resume its job</a>. If root took the lease by hand, <code>sudo upkeep-agent lease release</code> gives it back once the machine is well</td></tr>
-      <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Nobody else gets the lease meanwhile. Run <code>sudo upkeep-agent lease</code> on the member that the alert names. If that machine is gone for good, <a href="running.html#retire">take it out</a></td></tr>
+      <tr><td><code>UpkeepMembersDisagree</code></td><td>Give every member <a href="groups.html#group-config">the same block <code>group</code></a> and <a href="keys.html#machines">the same lines</a>, and restart the agents</td></tr>
+      <tr><td><code>UpkeepLeaseHeldLong</code></td><td>On the machine: <code>sudo upkeep-agent lease</code>. If the agent is blocked, <a href="#recover">resume its job</a>. If root took the lease by hand, <code>sudo upkeep-agent lease release</code> once the machine is well</td></tr>
+      <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Run <code>sudo upkeep-agent lease</code> on the member that the alert names. If that machine is gone for good, <a href="running.html#retire">take it out</a></td></tr>
       <tr><td><code>UpkeepCertificateExpires</code></td><td>Renew it. The server reads it again by itself</td></tr>
     </table></div>
-    <p>A machine that you have taken out of Prometheus's targets, but not out of the server's list, fires <code>UpkeepAgentMetricsMissing</code> a day later.</p>
-    <p><b>If a blocked machine goes silent,</b> its <code>UpkeepBlocked</code> stays for 3 days, or for an hour after you have taken it out of Prometheus's targets. The agent is still blocked after that. It is the same with <code>UpkeepScheduleBlocked</code> and the server's machine.</p>
+    <p><b>If a blocked machine goes silent,</b> its <code>UpkeepBlocked</code> stays for 3 days, or for an hour after you have taken it out of Prometheus's targets. The agent is still blocked after that. The same holds for <code>UpkeepScheduleBlocked</code> and the server's machine.</p>
   </div>
 
   <div class="sub" id="metrics-missing">
     <h3>If metrics are missing</h3>
-    <p>This is what Prometheus gets, and what it means:</p>
-<div class="tw"><table>
+    <div class="tw"><table>
       <tr><th>Prometheus gets</th><th>So</th></tr>
-      <tr><td><code>upkeep_agent_up 1</code>, and the rest</td><td>The agent runs. It writes its metrics after each event of a run, and every 30 seconds</td></tr>
-      <tr><td><code>upkeep_agent_up 0</code>, and nothing else</td><td>The agent has not written them for 90 seconds: it has stopped, or cannot. Old ones are never shown. For the Upkeep server it is <code>upkeep_server_up</code></td></tr>
+      <tr><td><code>upkeep_agent_up 1</code>, and the rest</td><td>The agent runs</td></tr>
+      <tr><td><code>upkeep_agent_up 0</code>, and nothing else</td><td>The agent has not written its metrics for 90 seconds: it has stopped, or cannot. For the Upkeep server it is <code>upkeep_server_up</code></td></tr>
       <tr><td>Connection refused</td><td>The machine is up, and the socket is not enabled, has another address, or failed: <code>sudo upkeep-agent status</code> says which, or on the server's machine <code>sudo upkeep-server check-config</code></td></tr>
       <tr><td>No answer</td><td>The machine is off, a firewall is in the way, or what answers cannot start: then the same two commands say so</td></tr>
       <tr><td>Something else</td><td>Another program has the port. Give the socket another number, as under <a href="alerts.html#metrics">Metrics and alerts</a></td></tr>
@@ -327,27 +319,26 @@ patch #8 succeeded after 1m1s</code></pre>
 <section class="chapter" id="lost">
   <h2>A machine or the server was lost</h2>
 
-  <p>What to do depends on what was lost:</p>
   <ul>
-    <li id="gone-for-good"><b>A machine will never come back.</b> It may have had the lease of its group, and then the others wait for it. <a href="running.html#retire">Taking a machine out for good</a> has the steps.</li>
+    <li id="gone-for-good"><b>A machine will never come back.</b> The others in its group may wait for its lease: see <a href="running.html#retire">Taking a machine out for good</a>.</li>
     <li><b>A machine was restored from a backup, or rebuilt.</b> See <a href="#restored">After a restore or a rebuild</a>.</li>
-    <li><b>The Upkeep server's machine is broken.</b> Follow <a href="running.html#move-server">Moving the server</a>, with your copies in place of the old machine. Nothing changes on the agents.</li>
+    <li><b>The Upkeep server's machine is broken.</b> See <a href="running.html#move-server">Moving the server</a>. Nothing changes on the agents.</li>
     <li><b>Only the server's database is lost or damaged.</b> See <a href="#restore">Putting the server's database back</a>.</li>
-    <li><b>A key is lost, or somebody else may have it.</b> The table under <a href="keys.html#keys">When a key has to change</a> has each case.</li>
+    <li><b>A key is lost, or somebody else may have it.</b> See <a href="keys.html#keys">When a key has to change</a>.</li>
   </ul>
 
   <div class="sub" id="restored" data-find="reinstalled snapshot">
     <h3>After a restore or a rebuild</h3>
-    <p><b>A machine that was restored from a backup</b> has the packages, the config, the key and <a href="keys.html#machines">the list of machines</a> of that day. Bring all of them up to date once it is back:</p>
+    <p><b>A machine that was restored from a backup</b> has the packages, the config, the key and <a href="keys.html#machines">the list of machines</a> of that day. Bring all of them up to date:</p>
     <ul>
       <li>If the machine has got another key since that day, the others refuse the old one. <a href="keys.html#revoke">Make another one</a>.</li>
       <li>Its old list may still have keys of other machines that were replaced since. Put the new lines in. The Upkeep server still refuses every key that <a href="break-in.html#machine-broken-into">a quarantine</a> put out.</li>
     </ul>
-    <p><b>A machine that was rebuilt</b> makes a new key. Until the server and every other member of its group have <a href="keys.html#revoke">its new line</a>, it is not connected, and nobody in the group gets the lease. Its runs count from 1 again. The server keeps the older ones, and calls the older <code>patch #1</code> now <code>patch #1.1</code>.</p>
+    <p><b>A machine that was rebuilt</b> makes a new key. Until the server and every other member of its group have <a href="keys.html#revoke">its new line</a>, it is not connected, and nobody in the group gets the lease. Its runs count from 1 again, and the server calls the older <code>patch #1</code> now <code>patch #1.1</code>.</p>
     <p id="rebuilt"><b>In a group,</b> three things matter in both cases:</p>
     <ul>
-      <li><b>It may have had the lease, and not know it any more.</b> The others still know, and nobody else gets the lease. The agent hears of it within minutes after the machine is back, and is blocked. Look at the machine, and say from which step the job is to go on: <code>sudo upkeep-agent resume --from-step STEP</code>. If root had taken that lease by hand, the agent is not blocked, and the machine keeps the lease until <code>sudo upkeep-agent lease release</code>.</li>
-      <li><b>Its clock has to be right when it boots.</b> Say that you restore an old backup in which a run had just rebooted the machine, and that the clock is behind. The agent then takes this boot for that reboot, and goes on with the old run. If another member does not answer within a minute, the run goes on all the same, and two members may be down.</li>
+      <li><b>It may have had the lease, and not know it any more.</b> The others still know, so nobody else gets the lease. The agent hears of it within minutes, and is blocked. Look at the machine, and say from which step the job is to go on: <code>sudo upkeep-agent resume --from-step STEP</code>. If root had taken that lease by hand, the agent is not blocked, and the machine keeps the lease until <code>sudo upkeep-agent lease release</code>.</li>
+      <li><b>Its clock has to be right when it boots.</b> If an old backup was made while a job rebooted the machine, and the clock is behind, the agent takes this boot for that reboot, and goes on with the old run. Then two members may be down.</li>
       <li><b>Not several at once.</b> If you restore more than one member, pause their schedules, and look at each before the next job runs.</li>
     </ul>
   </div>
@@ -358,14 +349,14 @@ patch #8 succeeded after 1m1s</code></pre>
 <pre><code>upkeep01$ sudo systemctl stop upkeep-server
 upkeep01$ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
     <ol>
-      <li><b>Read what <code>restore</code> says,</b> above all who is quarantined. A restore keeps each quarantine and each pause of the database that it replaces. If that database cannot be read, <code>restore</code> says so. The server then lets in an agent that was quarantined after the copy was made, and a key that was refused since. If somebody else may have such a key, take its line out of <a href="keys.html#machines"><code>/etc/upkeep/machines</code></a> now, before the server starts. A restore does not change that file.</li>
+      <li><b>Read what <code>restore</code> says,</b> above all who is quarantined. A restore keeps each quarantine and each pause of the database that it replaces. If it says that this database cannot be read, the server lets in an agent that was quarantined after the copy was made, and a key that was refused since. If somebody else may have such a key, take its line out of <a href="keys.html#machines"><code>/etc/upkeep/machines</code></a> now, before the server starts.</li>
       <li><b>Start the server:</b> <code>sudo systemctl enable --now upkeep-server</code>.</li>
-      <li><b>Repeat what was changed in the schedules after the copy was made,</b> because the copy does not have it. The server's journal has those changes, if the machine still has it: <code>sudo journalctl -u upkeep-server --since TIME</code>. For the time, take that of the last run in the copy, which <code>restore</code> names. It also names the <a href="schedules.html#freezes">freezes</a> to add again, if it could read what was there.</li>
-      <li><b>Look at each schedule, and resume it,</b> in the web interface or with <code>upkeepctl schedule resume NAME --reason TEXT</code>. A restore pauses every one, even one whose pause had an end. The reason of the pause says if a failure had blocked it.</li>
+      <li><b>Repeat what was changed in the schedules after the copy was made.</b> The server's journal has those changes, if the machine still has it: <code>sudo journalctl -u upkeep-server --since TIME</code>. For the time, take that of the last run in the copy, which <code>restore</code> names. It also names the <a href="schedules.html#freezes">freezes</a> to add again.</li>
+      <li><b>Look at each schedule, and resume it,</b> in the web interface or with <code>upkeepctl schedule resume NAME --reason TEXT</code>. A restore pauses every one, and the reason of the pause says if a failure had blocked it.</li>
     </ol>
-    <p><b>What happened after the copy is gone from the server.</b> The agents still have their runs, for 30 days. If a run was going on when the copy was made, its agent sends it again. A single run that was planned with <code>--at</code> is dropped, and <code>restore</code> names it.</p>
-    <p><b>What was there before is kept</b> beside the database, as <code>upkeep.db.old-DATE-TIME</code>. <code>restore</code> says the whole name, and how to put it back. If you put back the wrong copy first, the oldest one is what the server had. Each has a year of output, and nothing else deletes it, so do that once you do not need it any more.</p>
-    <p><b>If the server does not start, and says that its database is empty or is not there,</b> the database was lost. Put a copy back as above. The server does not make a new one by itself, because that would know of nobody who is quarantined. To start over without a copy, move what is left in <code>/var/lib/upkeep-server</code> somewhere else.</p>
+    <p><b>What happened after the copy is gone from the server.</b> The agents still have their runs, for 30 days. A single run that was planned with <code>--at</code> is dropped.</p>
+    <p><b>What was there before is kept</b> beside the database, as <code>upkeep.db.old-DATE-TIME</code>. <code>restore</code> says how to put it back, and how to delete it. If you put back the wrong copy first, the oldest one is what the server had.</p>
+    <p><b>If the server does not start, and says that its database is empty or is not there,</b> put a copy back as above. The server does not make a new one by itself, because that would know of nobody who is quarantined. To start over without a copy, move what is left in <code>/var/lib/upkeep-server</code> somewhere else.</p>
     <p><b>If nothing at all is left in that directory,</b> the server starts as a new one, and only its log says so. Then stop it, and put a copy back.</p>
   </div>
 </section>
