@@ -3032,6 +3032,12 @@ test("a double click on a control counts once, and another role says what it may
   await pg.click('#demo button:has-text("viewer")');
   await says.getByText("A viewer can only look.").waitFor();
   assert.equal(await toast().count(), 0);
+  // The page itself follows at once: its clock stands still here.
+  await go(pg, "#/agents/ldap01" + M);
+  const run = pg.getByRole("button", { name: "Run…" }).first(), why = () => run.getAttribute("title");
+  assert.match(await why(), /^Viewers cannot change anything/);
+  await pg.click('#demo button:has-text("operator")');
+  await pg.waitForFunction(() => !/^Viewers/.test(document.querySelector("[data-act=run]").title), null, { timeout: 2000 });
   await go(pg, "#/agents"); // a long page
   await pg.evaluate(() => scrollTo({ top: 600, behavior: "instant" }));
   await pg.click('#demo button:has-text("operator")');
@@ -3063,13 +3069,14 @@ test("with the demo's controls open, a run's newest output and the foot of the s
     await pg.getByRole("button", { name: /^Break something/ }).click();
     await pg.waitForFunction(() => { const y = document.querySelector("#o-log").getBoundingClientRect().bottom; return y <= innerHeight && y > innerHeight - 60; });
     await go(pg, "#/agents");
-    await pg.evaluate(() => scrollTo({ top: 700, behavior: "instant" }));
-    await pg.locator("#x-b a").last().focus();
-    for (let i = 0; i < 25; i++) {
-      await pg.keyboard.press("Shift+Tab");
-      const top = await pg.evaluate(() => { const e = document.activeElement; return e.closest("#demo, .rail") ? 99 : e.getBoundingClientRect().top; });
-      assert.ok(top >= 52, `a focus at ${top}`);
-    }
+    const [was, is] = await pg.evaluate(() => { // a link that lies under the bar, as the keyboard reaches it on the way up
+      const a = [...document.querySelectorAll("#x-b a")].find((e) => e.getBoundingClientRect().top + scrollY > 250), y = () => a.getBoundingClientRect().top;
+      scrollTo({ top: y() + scrollY - 20, behavior: "instant" });
+      const was = y();
+      a.focus();
+      return [was, y()];
+    });
+    assert.ok(was < 52 && is >= 52, `a focus from ${was} to ${is}`);
     await pg.done();
   }
 });
