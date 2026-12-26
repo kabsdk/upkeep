@@ -2710,6 +2710,20 @@ test("a run that goes on with another begins at its step, says which steps were 
   await pg.click('#x-steps [data-v=""]');
   assert.match(await pg.innerText("#o-log"), /started, to go on with patch #10 from step post-check, where it had stopped, asked for by alice as root/);
 
+  // Each of the two leads to the other, and only the one that blocks the agent says what to do.
+  const says = async (run) => { await go(pg, back + "/runs/" + run); return pg.innerText("#x-res"); };
+  assert.match(await says("patch-10"), /It still blocks the agent\. Look at the machine, repair what is wrong[\s\S]*sudo upkeep-agent resume/);
+  const blocks = (run) => pg.evaluate((run) => { agentOf(cur.agent).blocked = run && [{ run, step: "post-check", why: "step post-check: exit code 1" }]; runDraw(); return $("x-res").innerText; }, run);
+  assert.match(await blocks("patch-11"), /exit code 2\.\s[^]*patch #11 went on with it, and blocks the agent now\.$/);
+  assert.match(await blocks("patch-10"), /It still blocks the agent\./);
+  assert.match(await blocks(null), /exit code 2\.\s[^]*It does not block the agent any more\.$/);
+  assert.doesNotMatch(await blocks(null), /Look at the machine|upkeep-agent resume/);
+  assert.match(await pg.evaluate(() => { const at = RV.end.at; RV.end.at = Date.now(); runDraw(); const said = $("x-res").innerText; RV.end.at = at; return said; }), /and then: sudo upkeep-agent resume/); // the agent has not said yet that it is blocked
+  await go(pg, back + "/runs/patch-11");
+  await pg.click("#x-m >> text=patch #10");
+  await pg.waitForURL(/runs\/patch-10$/);
+  await go(pg, back + "/runs/patch-11");
+
   // As when root names a later step than the one that failed.
   await pg.evaluate(() => {
     const all = fetch;
@@ -2723,10 +2737,10 @@ test("a run that goes on with another begins at its step, says which steps were 
 });
 test("the command that ends a block stands by itself", async () => {
   const pg = await open(back), shown = (code) => pg.evaluate((c) => { const p = h("p", {}, eval(c)); return [[...p.querySelectorAll("code")].map((x) => x.innerText), p.textContent.replaceAll("Copy", "").replace(/ +/g, " ")]; }, code);
-  for (const cmd of ["sudo upkeep-agent resume", "sudo upkeep-agent resume --from-step post-check", "sudo upkeep-agent unblock"]) // the last is 0.1.0's
+  for (const cmd of ["sudo upkeep-agent resume", "sudo upkeep-agent resume --from-step post-check"])
     assert.deepEqual((await shown(`withRun("Repair it, and then: ${cmd}, which goes on")`))[0], [cmd]);
-  assert.deepEqual(await shown(`resumeH("patch")`), [["sudo upkeep-agent resume"], "Look at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step patch again, and every step after it."]);
-  assert.deepEqual(await shown(`resumeH("")`), [["sudo upkeep-agent resume --from-step STEP"], "Look at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume --from-step STEP Name the step to go on from."]);
+  assert.deepEqual(await shown(`toResumeH("patch")`), [["sudo upkeep-agent resume"], "Look at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step patch again, and every step after it."]);
+  assert.deepEqual(await shown(`toResumeH("")`), [["sudo upkeep-agent resume --from-step STEP"], "Look at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume --from-step STEP Name the step to go on from."]);
   await pg.done();
 });
 test("a run says when it began and ended, to the second, and so does each step", async () => {

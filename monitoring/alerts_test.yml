@@ -379,9 +379,9 @@ tests:
               summary: patch blocked the agent on web01
               description: &blocked >-
                 A step with the lease failed, so the machine may be down or half changed. In a group the agent keeps
-                the lease, and no other member goes down until it is unblocked. On the machine, sudo upkeep-agent status
-                says at which step, and why. Look at the machine, repair what is wrong, and then: sudo
-                upkeep-agent resume. If the agent has stopped or cannot be reached, this is what it said last. If the machine is
+                the lease, and no other member goes down until the job has been resumed. On the machine, sudo upkeep-agent status
+                says at which step, and why. Look at the machine, repair what is wrong, and then run the command that the
+                status names. If the agent has stopped or cannot be reached, this is what it said last. If the machine is
                 gone for good, take it out of Prometheus's targets: an hour later this ends.
       - eval_time: 9m
         alertname: UpkeepBlocked

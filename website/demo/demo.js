@@ -766,7 +766,7 @@ function* carryOut(a, r, resumes, from) {
     yield between(0.3, 1.5);
     for (let waited = 0; mute().length && waited < 60; waited++) yield 1;
     if (mute().length) {
-      return `not every other member has said yes to the lease: ${waits(mute(), [])}. If this machine is well already, its last step with the lease can run without them: sudo upkeep-agent resume --from-step ${steps[final].name}`;
+      return `not every other member has said yes to the lease: ${waits(mute(), [])}. If this machine is well already and step ${steps[final].name} only looks at it, that step can run without them: sudo upkeep-agent resume --from-step ${steps[final].name}`;
     }
     say("the machine still has the lease: every other member says so");
     const why = yield* checks(false);

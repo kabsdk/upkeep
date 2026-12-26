@@ -781,7 +781,7 @@ app01.infra.example.com started patch-1
       <li><b>Give it time.</b> With its <code>retry</code>, it goes on trying while the services start.</li>
       <li><b>Let it notice all that matters.</b> If the job takes the machine out of a load balancer, the check has to see that it is back.</li>
     </ul>
-    <p>In a group, <code>check-config</code> refuses a job whose last step with the lease is a reboot. It warns if that step does not look like a check: if it has no <code>retry</code>, or is the only step with the lease.</p>
+    <p>In a group, <code>check-config</code> refuses a job whose last step with the lease is a reboot. It warns if that step does not look like a check: if it has no <code>retry</code>, or is the only step with the lease. Such a step also cannot be <a href="#recover">resumed</a> without asking the other members first.</p>
   </div>
 
   <div class="sub" id="remote-limit">
@@ -968,7 +968,7 @@ app01.infra.example.com started patch-1
     <p><b>If <code>patch</code> fails, the machine stays out of the load balancer,</b> until somebody has looked at it. Then there are two ways on:</p>
     <ul>
       <li><code>sudo upkeep-agent resume</code> runs <code>patch</code> again, and then every step after it. So <code>put-back</code> runs too.</li>
-      <li><code>sudo upkeep-agent resume --from-step put-back</code> leaves out <code>patch</code> and <code>reboot</code>. Take it if you have done their work by hand, or want the machine to serve without this update.</li>
+      <li><code>sudo upkeep-agent resume --from-step put-back</code> leaves out <code>patch</code> and <code>reboot</code>. Take it if you have done their work by hand, or want the machine to serve without this update. In the second case, <a href="#hold-back">pause the schedule</a> first.</li>
     </ul>
     <p><b>What the scripts have to do:</b></p>
     <ul>
@@ -1416,6 +1416,7 @@ app-nightly          patch          every day  in 01:00-05:00   next Wed 2026-12
       <li><b>Or at a step that you name.</b> Say that you have installed the updates yourself. Then <code>sudo upkeep-agent resume --from-step reboot</code> leaves out <code>patch</code>, reboots the machine and runs <code>post-check</code>. If you have rebooted it too, name <code>post-check</code>. The run shows which steps were left out, and by whom.</li>
       <li><b>Sometimes the agent does not know the step,</b> as on a machine that was restored from a backup. Then <code>resume</code> names the steps with the lease, and you choose the first one that is still to run.</li>
     </ul>
+    <p id="hold-back"><b>If the schedule is not to try this update again,</b> pause it before you resume: <code>upkeepctl schedule pause app-nightly --reason TEXT</code>. Otherwise the resumed run frees the schedule, and at its next time it installs the update on every machine that lacks it.</p>
     <p><b>If the job has failed without blocking the machine,</b> as when <code>pre-check</code> fails, there is nothing to resume. But the schedule is blocked all the same. Repair what failed, and run the job there again: <code>upkeepctl run app01.infra.example.com patch --reason TEXT</code>. Once it has succeeded, the schedule is free. If the job has a <a href="#remote-limit"><code>remote_limit</code></a>, the agent may refuse that by day. Then start it on the machine, which counts just the same: <code>sudo upkeep-agent run patch</code>.</p>
     <p>That run may end as "nothing to do", if somebody has installed the updates by hand. It says nothing of whether they are good for <code>app02</code>, so the schedule stays blocked. If you know that they are, free it yourself: <code>upkeepctl schedule resume app-nightly --anyway --reason TEXT</code>. All that ends a block is under <a href="#ends-a-block">What ends a block</a>.</p>
     <p><b>If it goes otherwise:</b></p>
@@ -1423,7 +1424,7 @@ app-nightly          patch          every day  in 01:00-05:00   next Wed 2026-12
       <li><b>The step fails again.</b> It is tried for as long as its <code>retry</code> says, and you can repair the machine meanwhile. After that the agent stays blocked, and you can run <code>resume</code> again at any time.</li>
       <li><b>The check is wrong, and not the machine.</b> Repair the check in the config, restart the agent, and then resume.</li>
       <li><b>The repair takes long, or needs a reboot.</b> The agent stays blocked and keeps the lease, also over a reboot, until a resumed run has passed.</li>
-      <li><b><code>app02</code> does not answer, or does not work.</b> Then <code>resume</code> runs nothing, and the agent stays blocked. Look at <code>app02</code> first. If <code>app01</code> is well already, its last step with the lease can run all the same: <code>sudo upkeep-agent resume --from-step post-check</code>. Then nobody is asked for the lease, and nobody checks <code>app02</code>.</li>
+      <li><b><code>app02</code> does not answer, or does not work.</b> Then <code>resume</code> runs nothing, and the agent stays blocked. Look at <code>app02</code> first. If <code>app01</code> is well already, its step <code>post-check</code> can run all the same: <code>sudo upkeep-agent resume --from-step post-check</code>. Then nobody is asked for the lease, and nobody checks <code>app02</code>.</li>
       <li><b>The run ends as "reboot pending".</b> The updates are in, and only the <a href="#reboots">reboot</a> is left. The run says why it did not come. The agent is not blocked any more, but the schedule still is. If it was the reboot limit, <code>sudo upkeep-agent run patch --ignore-reboot-limit</code> does the reboot at once. Once that has succeeded, the schedule is free.</li>
       <li><b><code>app01</code> never comes back.</b> Then it has to <a href="#gone-for-good">leave the group</a>.</li>
     </ul>
@@ -2414,7 +2415,7 @@ upkeep01$ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
   <div class="sub" id="from-0-1-0">
     <h3>Upgrading from 0.1.0</h3>
     <p>After 0.1.0 there are no certificates. Each machine has <a href="#keys">a key</a>, and the server a list of them. An agent of 0.1.0 does not connect to the new server, nor a new one to that of 0.1.0. So do all machines in one go, when no job has to run.</p>
-    <p><b>Before you begin,</b> three things have another name or place now:</p>
+    <p><b>Before you begin,</b> some things have changed:</p>
     <ul>
       <li><b>The command <code>upkeep</code> is called <code>upkeep-agent</code>,</b> and the upgrade takes <code>/usr/bin/upkeep</code> away.
         <ul>
@@ -2426,13 +2427,18 @@ upkeep01$ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
           <li>See that nothing else listens on 9443, or the server does not start. After the upgrade open that port, and close the old one if nothing else uses it. Change the page's address in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>. With a proxy in front, only the port that it leads to changes.</li>
           <li><b>To keep 443,</b> write <code>listen: ":443"</code> below <code>people:</code> before the upgrade. The package then leaves the server <a href="#port-443">its right to that port</a>.</li>
         </ul></li>
+      <li><b>A failure after the first step with the lease has begun</b> always blocks the agent, until <code>sudo upkeep-agent resume</code> has gone on with the job. That command is there in place of <code>unblock</code>.
+        <ul>
+          <li><code>undo</code> is gone: an agent whose <code>agent.yaml</code> has it does not start. Take it out, and <a href="#recover">resume</a> after a failure.</li>
+          <li>The exit codes <a href="#exit-codes">11 and 12</a> no longer end a run at its first command with the lease: 11 goes on with the next step, and 12 blocks the agent. So put a command that may exit with one of them, such as a download, into a step before that.</li>
+        </ul></li>
       <li><b><code>upkeep-connect</code> is in <code>/usr/libexec/upkeep-agent/</code>,</b> and no longer in <code>/usr/bin</code>. With the old path in a unit, a drop-in or a script of your own, the agent is not connected afterwards. So delete your copy of the unit before the upgrade. If you need one of your own, change its path right after it: the package says which file it is.</li>
     </ul>
     <p><b>Then do this:</b></p>
     <ol>
       <li><a href="#backup">Back up the database</a>, and pause the schedules. Wait until no job runs, and until <code>sudo upkeep lease</code>, as 0.1.0 calls it, says on no machine that it has the lease.</li>
-      <li>Install the new packages everywhere, on the server <code>upkeepctl</code> with <code>upkeep-server</code>. Until step 4 the server does not start, and the agents are not connected. Root can still run jobs that need no group's lease. If <code>agent.yaml</code> has <code>tls</code>, do step 3 on that machine first.</li>
-      <li>Take <code>agents</code> and <code>tls</code> out of <code>server.yaml</code>, and <code>tls</code> out of each <code>agent.yaml</code>, if they are there. <code>check-config</code> names them.</li>
+      <li>Install the new packages everywhere, on the server <code>upkeepctl</code> with <code>upkeep-server</code>. Until step 4 the server does not start, and the agents are not connected. Root can still run jobs that need no group's lease. If <code>agent.yaml</code> has <code>tls</code> or <code>undo</code>, do step 3 on that machine first.</li>
+      <li>Take <code>agents</code> and <code>tls</code> out of <code>server.yaml</code>, and <code>tls</code> and <code>undo</code> out of each <code>agent.yaml</code>, if they are there. <code>check-config</code> names them.</li>
       <li>Give every machine <a href="#three-steps">its key and the list</a>, and restart the server and the agents.</li>
       <li>If an agent was quarantined under 0.1.0, it still is. To end that, give it another key with <code>sudo upkeep-agent key --new</code>, once the server has started. Or end the quarantine with <a href="#after-a-quarantine"><code>--same-key</code></a>, which says that nobody else can have the key that it has.</li>
       <li>Give each <code>~/.config/upkeep/server</code> <a href="#upkeepctl">the new address</a>. Remove <code>ca.pem</code> beside it, and <code>UPKEEP_CA</code>. A program with the CA's <code>ca.pem</code>, such as a proxy or <code>curl</code>, now needs <a href="#pem">what <code>upkeep-server key --pem</code> prints</a>.</li>
@@ -2935,7 +2941,7 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
   <div class="sub" id="blocked-otherwise">
     <h3>Blocked, but no step failed</h3>
     <ul>
-      <li><b>Another member has the lease.</b> This machine was away for long, or was restored from a backup, and the other one has gone down meanwhile. Do not take this one down before that is over: <code>sudo upkeep-agent lease</code> on the other one says what it is for. Then look at this one, and run <code>sudo upkeep-agent resume</code>.</li>
+      <li><b>Another member has the lease.</b> This machine was away for long, or was restored from a backup, and the other one has gone down meanwhile. Do not take this one down before that is over: <code>sudo upkeep-agent lease</code> on the other one says what it is for. Then look at this one. The agent does not know how far the job had come, so name the first step that is still to run: <code>sudo upkeep-agent resume --from-step STEP</code>.</li>
       <li><b>The machine rebooted by itself in the middle of a job.</b> Nothing is tried again. If the run had the lease, or was just asking for it, the agent is blocked: look at the machine, and <a href="#recover">resume the job</a>. If not, the run has failed, and you can start the job again.</li>
       <li><b>The agent cannot read where a run was.</b> The machine may be half changed. Look at it, and find out how far the job had come. <code>sudo upkeep-agent resume</code> does not know that either. It names the steps with the lease, and you choose the first one that is still to run: <code>sudo upkeep-agent resume --from-step STEP</code>.</li>
     </ul>

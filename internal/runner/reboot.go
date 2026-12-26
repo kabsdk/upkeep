@@ -39,7 +39,7 @@ func goingDown(p power) (bool, error) {
 	}
 	if has {
 		if down, err := p.preparing(); err != nil {
-			return false, fmt.Errorf("systemd-logind did not answer: %w. To restart it: sudo systemctl restart systemd-logind", err)
+			return false, fmt.Errorf("systemd-logind did not answer: %w. To restart it: sudo systemctl restart systemd-logind. If it cannot run on this machine: sudo systemctl mask --now systemd-logind", err)
 		} else if down {
 			return true, nil
 		}

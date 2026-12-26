@@ -1061,25 +1061,25 @@ func (*RunMsg_Event) isRunMsg_Msg() {}
 
 func (*RunMsg_Line) isRunMsg_Msg() {}
 
-// An event of a run, as the agent's job log says it. result is set only on the run's last one. resumes is set on each event of a run that
-// goes on with one that blocked the agent, such as patch-14.
+// An event of a run, as the agent's job log says it. result is set only on the run's last one.
 type RunEvent struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Step     string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
-	Text     string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	Bad      bool                   `protobuf:"varint,3,opt,name=bad,proto3" json:"bad,omitempty"`
-	Result   string                 `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
-	By       string                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`
-	Unblocks string                 `protobuf:"bytes,6,opt,name=unblocks,proto3" json:"unblocks,omitempty"` // as resumes, of a run of 0.1.0 that only unblocked the agent: its success does not say that the job did its work
-	Facts    []*Fact                `protobuf:"bytes,7,rep,name=facts,proto3" json:"facts,omitempty"`       // that the step has just reported; an older server ignores them
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Step   string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
+	Text   string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	Bad    bool                   `protobuf:"varint,3,opt,name=bad,proto3" json:"bad,omitempty"`
+	Result string                 `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
+	By     string                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`
+	// On each event of a run of 0.1.0 that only unblocked the agent: the run that had blocked it, such as patch-14. Its success does not say
+	// that the job did its work, so it does not clear a blocked schedule (decision 23).
+	Unblocks string  `protobuf:"bytes,6,opt,name=unblocks,proto3" json:"unblocks,omitempty"`
+	Facts    []*Fact `protobuf:"bytes,7,rep,name=facts,proto3" json:"facts,omitempty"` // that the step has just reported; an older server ignores them
 	// "taken" when the run has got the group's lease, and "over" when the machine does not have it any more, which may be in
 	// another run: the one that resumed it, or that gave the lease back. For the page only: the lease itself is
 	// between the members.
 	Lease string `protobuf:"bytes,8,opt,name=lease,proto3" json:"lease,omitempty"`
 	// With result, whether the run may have changed the machine. One with the result reboot pending may have had nothing to do, and one
 	// that failed after the lease may have. An older agent does not say it, nor one that cannot tell.
-	Changed       *bool  `protobuf:"varint,9,opt,name=changed,proto3,oneof" json:"changed,omitempty"`
-	Resumes       string `protobuf:"bytes,10,opt,name=resumes,proto3" json:"resumes,omitempty"`
+	Changed       *bool `protobuf:"varint,9,opt,name=changed,proto3,oneof" json:"changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1175,13 +1175,6 @@ func (x *RunEvent) GetChanged() bool {
 		return *x.Changed
 	}
 	return false
-}
-
-func (x *RunEvent) GetResumes() string {
-	if x != nil {
-		return x.Resumes
-	}
-	return ""
 }
 
 // A value that the event's step reported, such as updates.pending and 12. The server shows them, and decides nothing by them.
@@ -1919,7 +1912,7 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"at_unix_ms\x18\x01 \x01(\x03R\batUnixMs\x12+\n" +
 	"\x05event\x18\x02 \x01(\v2\x13.upkeep.v1.RunEventH\x00R\x05event\x12+\n" +
 	"\x04line\x18\x03 \x01(\v2\x15.upkeep.v1.OutputLineH\x00R\x04lineB\x05\n" +
-	"\x03msg\"\x8a\x02\n" +
+	"\x03msg\"\xf0\x01\n" +
 	"\bRunEvent\x12\x12\n" +
 	"\x04step\x18\x01 \x01(\tR\x04step\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x10\n" +
@@ -1929,9 +1922,7 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\bunblocks\x18\x06 \x01(\tR\bunblocks\x12%\n" +
 	"\x05facts\x18\a \x03(\v2\x0f.upkeep.v1.FactR\x05facts\x12\x14\n" +
 	"\x05lease\x18\b \x01(\tR\x05lease\x12\x1d\n" +
-	"\achanged\x18\t \x01(\bH\x00R\achanged\x88\x01\x01\x12\x18\n" +
-	"\aresumes\x18\n" +
-	" \x01(\tR\aresumesB\n" +
+	"\achanged\x18\t \x01(\bH\x00R\achanged\x88\x01\x01B\n" +
 	"\n" +
 	"\b_changed\"<\n" +
 	"\x04Fact\x12\x10\n" +

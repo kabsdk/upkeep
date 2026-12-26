@@ -1,11 +1,16 @@
 package jobs
 
 import (
+	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/runner"
 )
 
 // lastIsTheChange is a job whose last step with the lease changes the machine.
@@ -109,11 +114,21 @@ func TestGroupResumePeerDown(t *testing.T) {
 // Nobody can say whether another machine is down, so the job does not go on. The last step with the lease can, by its name.
 func TestGroupResumeNobodyAnswers(t *testing.T) {
 	pair(t, "k3s", "patch", func(t *testing.T, n *network, one, two *member) {
-		const alone = ". If this machine is well already, its last step with the lease can run without them: sudo upkeep-agent resume --from-step post-check"
+		const alone = ". If this machine is well already and step post-check only looks at it, that step can run without them: sudo upkeep-agent resume --from-step post-check"
 		one.repaired()
 		two.down()
 		one.stops("", "patch", "not every other member has said yes to the lease: app02.example.com did not answer", alone)
 		one.stops("uncordon", "uncordon", alone)
+		// Whoever comes next still reads what is to be repaired, once, and why it did not go on.
+		if why := one.block().Why; !strings.HasPrefix(why, "it goes on with k3s #1, which had blocked the agent: step patch, try 5 in ") || strings.Count(why, ranNoStep) != 1 || strings.Count(why, alone) != 1 {
+			t.Errorf("blocked: %s", why)
+		}
+		one.down()
+		one.forget()
+		one.up()
+		if b := one.block(); b == nil || b.Step != "uncordon" || !strings.HasPrefix(b.Why, "it goes on with k3s #2"+ranNoStep+"not every other member has said yes to the lease: ") {
+			t.Errorf("without agent.json: %+v", b)
+		}
 
 		n.set(func(n *network) { n.cut = one.name })
 		_, err := one.Resume("root", "", false, here)
@@ -123,6 +138,9 @@ func TestGroupResumeNobodyAnswers(t *testing.T) {
 		one.resumes("post-check")
 		if got := one.cmds.since(ran); got != "post-check shared" {
 			t.Errorf("ran %s", got)
+		}
+		if want := "from step post-check, asked for by kabs as root, without asking the other members of the group for the lease, and without the peer checks. It had stopped at step uncordon"; !strings.Contains(one.told(), want) {
+			t.Errorf("got\n%s\nwant %s", one.told(), want)
 		}
 		n.set(func(n *network) { n.cut = "" })
 		two.up()
@@ -187,6 +205,151 @@ func TestGroupResumeOldStep(t *testing.T) {
 		one.resumes("drain")
 		one.has("")
 	})
+}
+
+// A snapshot from when the run stopped at its check. Since then root went on from an earlier step, and that run stopped too. Its lease has the
+// name of the first run, and the machine is as the later one left it.
+func TestGroupResumeSameName(t *testing.T) {
+	for _, c := range []struct {
+		name, boot string
+		reminded   bool // another member has told the machine before root resumes
+	}{{"snapshot with its memory", "one", false}, {"root is quick", "restored", false}, {"reminded", "restored", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			pair(t, "k3s", "post-check", func(t *testing.T, n *network, one, two *member) {
+				restore := one.keep()
+				one.repaired()
+				one.cmds.set(func(f *fakeCommands) { f.exits["patch"] = slices.Repeat([]int{1}, manyFailures) })
+				one.goOn("drain")
+				one.Wait()
+				one.has("for k3s #1")
+
+				one.down()
+				restore()
+				one.boot = c.boot
+				one.repaired()
+				if !c.reminded {
+					two.down()
+				}
+				one.up()
+				ran := len(one.cmds.all)
+				if c.reminded {
+					time.Sleep(time.Minute)
+				} else {
+					id := one.goOn("")
+					time.Sleep(time.Second)
+					two.up()
+					one.Wait()
+					if r := one.read(id); r.Result != Blocked || !strings.Contains(r.reason(), "another member says that it had the lease for k3s #1 since") {
+						t.Errorf("%s: %s", r.Result, r.reason())
+					}
+				}
+				if b := one.block(); b == nil || b.Step != "" || one.cmds.since(ran) != "" {
+					t.Errorf("blocked: %+v; it ran %q", b, one.cmds.since(ran))
+				}
+				_, err := one.Resume("root", "", false, here)
+				refuses(t, err, "k3s #1 blocked it, and the agent does not know from which step it can go on: ")
+				one.resumes("drain")
+				one.has("")
+			})
+		})
+	}
+}
+
+// The step in a restored machine's files is an old one, and another member has said so. Without agent.json, the runs alone name it again.
+func TestGroupResumeOldStepWithoutAgentFile(t *testing.T) {
+	pair(t, "k3s", "post-check", func(t *testing.T, _ *network, one, _ *member) {
+		restore := one.keep()
+		one.repaired()
+		one.resumes("")
+		one.cmds.set(func(f *fakeCommands) { f.exits["patch"] = slices.Repeat([]int{1}, manyFailures) })
+		one.start("k3s")
+		one.Wait()
+
+		one.down()
+		restore()
+		one.boot = "restored"
+		one.repaired()
+		one.up()
+		time.Sleep(time.Hour)
+		one.down()
+		one.forget()
+		one.up()
+		if b := one.block(); b == nil || b.Step != "" || b.Why != hadForgotten || len(one.agent.Blocked) != 1 {
+			t.Errorf("blocked: %+v", one.agent.Blocked)
+		}
+		one.has("for k3s #3")
+		_, err := one.Resume("root", "", false, here)
+		refuses(t, err, "blocked it, and the agent does not know from which step it can go on: "+hadForgotten)
+		one.resumes("drain")
+		one.has("")
+	})
+}
+
+// The last step with the lease goes without the others because it only looks. A job's only step with the lease changes the machine.
+func TestGroupResumeOnlyStep(t *testing.T) {
+	pair(t, "unchecked", "patch", func(t *testing.T, n *network, one, two *member) {
+		const alone = ". If this machine is well already, give job unchecked a last step that checks it, with lease: true and retry, in /etc/upkeep/agent.yaml. " +
+			"That one can run without them: sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep-agent resume --from-step with its name"
+		one.repaired()
+		two.down()
+		for _, from := range []string{"", "patch"} {
+			one.stops(from, "patch", "not every other member has said yes to the lease: app02.example.com did not answer", alone)
+		}
+		n.set(func(n *network) { n.cut = one.name })
+		_, err := one.Resume("root", "patch", false, here)
+		refuses(t, err, "it needs the lease before it goes on, and "+noConnection+alone)
+		n.set(func(n *network) { n.cut = "" })
+
+		one.down() // to do as it says
+		one.cfg.Jobs["unchecked"].Steps = append(one.cfg.Jobs["unchecked"].Steps, one.cfg.Jobs["k3s"].Steps[5])
+		one.up()
+		one.resumes("post-check")
+	})
+}
+
+// Another member reminds the machine of leases all the time while root resumes the job, also just as a resume begins. In real time, as a lock that
+// two wait for stops the clock of a synctest.
+func TestGroupResumeUnderReminders(t *testing.T) {
+	n := newGroup(t, 2)
+	one, two := n.all[0], n.all[1]
+	one.cmds.takes = time.Millisecond
+	one.cmds.exits["patch"] = slices.Repeat([]int{1}, 1000)
+	one.start("patch")
+	one.Wait()
+	n.set(func(n *network) { n.how = func(lease.Message) []time.Duration { return nil } })
+	one.down()
+	one.boot = "another"
+	one.up() // it asks for the lease again, and nobody answers
+	stop, resumed := make(chan bool), make(chan bool)
+	var reminders sync.WaitGroup
+	reminders.Go(func() {
+		for i := uint64(100); ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				one.Member().Receive(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name,
+					Lease: lease.Lease{ID: fmt.Sprint("old", i), Run: runner.RunID{Job: "patch", Number: i}, By: "root", Since: time.Now()}})
+			}
+		}
+	})
+	go func() {
+		defer close(resumed)
+		for range 100 {
+			if _, err := one.Resume("root", "patch", false, here); err != nil {
+				t.Error(err)
+			}
+			one.Wait()
+		}
+	}()
+	select {
+	case <-resumed:
+	case <-time.After(30 * time.Second):
+		panic("the agent does not answer any more") // with all that wait: nothing here could end them
+	}
+	close(stop)
+	reminders.Wait()
+	n.down()
 }
 
 // A power failure takes both down, just when the second one asks for the lease of the first, which is blocked. Each says that it has had the
@@ -289,6 +452,9 @@ func TestGroupResumeAtTheReboot(t *testing.T) {
 		one.upFor = 100 * time.Hour
 		two.down()
 		one.stops("reboot", "reboot", "app02.example.com did not answer")
+		if s, err := one.Status(); err != nil || s.Reboot == nil || s.Reboot.Step != "reboot" || time.Since(s.Reboot.Since) > time.Hour { // root's word for it holds until the machine has booted
+			t.Errorf("%+v, %v", s.Reboot, err)
+		}
 		two.up()
 		ran := len(one.cmds.all)
 		id := one.goOn("")

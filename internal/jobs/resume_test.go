@@ -153,8 +153,8 @@ func TestResumeToTheEnd(t *testing.T) {
 			m.cmds.exits["report"] = []int{report}
 			id := m.goOn("")
 			time.Sleep(2500 * time.Millisecond) // it is at step report
-			if m.agent.blocked() != nil || m.Member().View().Mine != nil {
-				t.Errorf("blocked: %+v, the lease: %+v", m.agent.blocked(), m.Member().View())
+			if m.block() != nil || m.Member().View().Mine != nil {
+				t.Errorf("blocked: %+v, the lease: %+v", m.block(), m.Member().View())
 			}
 			m.Wait()
 			r, want, ends := m.read(id), "patch post-check report unsilence release", Succeeded
@@ -351,6 +351,11 @@ func TestResumeInterrupted(t *testing.T) {
 						}
 					}
 					is("at the end")
+					for _, v := range m.events {
+						if tells := v.Step != "" || v.Result != "" || strings.HasPrefix(v.Text, "the agent is back"); tells && v.Run == id && (v.Resumes == nil || v.Resumes.Number != 1) {
+							t.Errorf("this does not name the run that it goes on with: %+v", v)
+						}
+					}
 					// The runs alone say the same.
 					m.forget()
 					m.up()
@@ -364,25 +369,43 @@ func TestResumeInterrupted(t *testing.T) {
 
 // Another member tells the machine meanwhile that it had a later lease for the job. However the resumed run ends, that is still to be cleared up.
 func TestResumeLaterLease(t *testing.T) {
-	for _, well := range []bool{true, false} {
+	for _, c := range []struct {
+		later uint64 // the run that this lease names: also the one that is resumed, as a lease keeps the name of the first
+		at    time.Duration
+		well  bool
+		ends  Result
+	}{
+		{7, 500 * time.Millisecond, true, Blocked}, // under the patch: no step begins after that
+		{1, 500 * time.Millisecond, true, Blocked},
+		{7, 1500 * time.Millisecond, true, Succeeded}, // under the last step with the lease
+		{1, 1500 * time.Millisecond, true, Succeeded},
+		{7, 1500 * time.Millisecond, false, Blocked},
+		{1, 1500 * time.Millisecond, false, Blocked},
+	} {
 		synctest.Test(t, func(t *testing.T) {
 			m := blocked(t)
 			defer m.down()
 			since := m.agent.blocked().Since
-			if !well {
+			if !c.well {
 				m.cmds.exits["post-check"] = slices.Repeat([]int{1}, manyFailures)
 			}
-			id, later := m.goOn(""), runner.RunID{Job: "patch", Number: 7}
-			time.Sleep(500 * time.Millisecond)
-			if err := m.forgot(lease.Lease{Run: later}); err != nil {
+			id, later := m.goOn(""), runner.RunID{Job: "patch", Number: c.later}
+			time.Sleep(c.at)
+			if err := m.forgot(lease.Lease{ID: "later", Run: later}); err != nil {
 				t.Fatal(err)
 			}
 			m.Wait()
-			if r := m.read(id); (r.Result == Succeeded) != well {
-				t.Errorf("%s: %s", r.Result, r.reason())
+			if r := m.read(id); r.Result != c.ends || m.Member().View().Mine == nil {
+				t.Errorf("%+v: %s: %s; the lease: %+v", c, r.Result, r.reason(), m.Member().View().Mine)
 			}
 			if b := m.agent.blocked(); b == nil || b.Run != later || b.Step != "" || !b.Since.Equal(since) || len(m.agent.Blocked) != 1 {
-				t.Errorf("blocked: %+v", m.agent.Blocked)
+				t.Errorf("%+v: blocked: %+v", c, m.agent.Blocked)
+			}
+			clear(m.cmds.exits)
+			m.goOn("patch") // now somebody has looked at it
+			m.Wait()
+			if m.agent.blocked() != nil || m.Member().View().Mine != nil {
+				t.Errorf("%+v: blocked: %+v; the lease: %+v", c, m.agent.Blocked, m.Member().View().Mine)
 			}
 		})
 	}
@@ -482,7 +505,7 @@ func TestResumeReboots(t *testing.T) {
 					t.Fatalf("rebooted: %v", got)
 				}
 				if c.boots {
-					if b := m.agent.blocked(); b == nil || b.Run.Number != 1 {
+					if b := m.block(); b == nil || b.Run.Number != 1 {
 						t.Errorf("blocked: %+v", b)
 					}
 					m.down()
@@ -517,6 +540,48 @@ func TestResumeReboots(t *testing.T) {
 			m.Wait()
 			if r := m.read(id); r.Result != Succeeded || m.cmds.steps() != "pre-check pre-check patch=1 post-check" {
 				t.Errorf("%s: %s; ran %s", r.Result, r.reason(), m.cmds.steps())
+			}
+		})
+	})
+	t.Run("root has done the patch and the reboot by hand", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			m := newMachine(t)
+			m.cmds.exits["patch"] = []int{10}
+			m.upFor = 100 * time.Hour
+			m.up()
+			m.start("patch")
+			m.Wait() // the machine stays up
+			if b := m.block(); b == nil || b.Step != "reboot" {
+				t.Fatalf("blocked: %+v", b)
+			}
+			m.down()
+			m.boot, m.upFor = "two", time.Minute
+			m.up()
+			defer m.down()
+			id := m.goOn("")
+			m.Wait()
+			if r := m.read(id); r.Result != Succeeded || !strings.Contains(m.told(), "step reboot: "+notNeeded+"\n") || m.cmds.rebooted() != 1 || m.block() != nil {
+				t.Errorf("%s: %s; rebooted %d times; ran %s", r.Result, r.reason(), m.cmds.rebooted(), m.cmds.steps())
+			}
+		})
+	})
+	t.Run("the reboot limit says no to the reboot that root names", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			m := blocked(t)
+			defer m.down()
+			m.upFor = time.Hour
+			_, err := m.Resume("root", "reboot", false, here)
+			refuses(t, err, "the machine cannot reboot now: ")
+			refuses(t, err, ". To reboot it all the same: sudo upkeep-agent resume --from-step reboot --ignore-reboot-limit. To go on without the reboot: sudo upkeep-agent resume --from-step post-check")
+			if b := m.block(); b == nil || b.Run.Number != 1 || m.cmds.rebooted() != 0 {
+				t.Errorf("blocked: %+v; ran %s", b, m.cmds.steps())
+			}
+			if _, err := m.Resume("root", "reboot", true, here); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Second)
+			if m.cmds.rebooted() != 1 {
+				t.Errorf("it did not reboot; ran %s", m.cmds.steps())
 			}
 		})
 	})

@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,7 +31,7 @@ func (r *Run) rebootWanted() *PendingReboot {
 	if i < 0 {
 		return nil
 	}
-	return &PendingReboot{Run: r.ID, Step: r.RebootBy, Since: r.Steps[i].Ended, BootID: r.BootID}
+	return &PendingReboot{Run: r.ID, Step: r.RebootBy, Since: cmp.Or(r.Steps[i].Ended, r.Started), BootID: r.BootID}
 }
 
 // needsReboot notes the reboot that a run asked for, or that was pending when it began. Of two, the one that was asked for

@@ -192,7 +192,7 @@ patch  never
           step dump since 2026-12-16 02:01:04
 Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patch: exit code 1
           and since 2026-12-16 01:30:04, by backup #309: its run.json is empty
-          Look at the machine, repair what is wrong, and then: sudo upkeep-agent resume, which runs step patch again and every step after it
+          Look at the machine, repair what is wrong, and then: sudo upkeep-agent resume, which runs step patch again and every step after it. This goes on with patch #17, and each of the others has to be resumed after it
 Reboot:   pending since 2026-12-14 02:00:04, asked for by step patch of patch #15
 Changed:  /etc/upkeep/agent.yaml has changed
 
@@ -397,13 +397,16 @@ func TestArguments(t *testing.T) {
 		args string
 		code int
 	}{
-		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"resume now", 2}, {"resume --from-step", 2}, {"resume --from-step --ignore-reboot-limit", 2}, {"resume patch --from-step", 2}, {"unblock", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2}, {"lease take now", 2}, {"lease steal", 2}, {"lease forget", 2}, {"lease forget a b", 2}, {"lease forget --all", 2},
+		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"resume now", 2}, {"resume --from-step", 2}, {"resume --from-step=patch", 2}, {"resume --from-step --ignore-reboot-limit", 2}, {"resume patch --from-step", 2}, {"unblock", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2}, {"lease take now", 2}, {"lease steal", 2}, {"lease forget", 2}, {"lease forget a b", 2}, {"lease forget --all", 2},
 		{"run --ignore-reboot-limit", 2}, {"run patch now --ignore-reboot-limit", 2}, {"status --ignore-reboot-limit", 2}, {"run patch --ignore-reboot-limits", 2},
 		{"help", 0}, {"--help", 0}, {"version", 0},
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(strings.Fields(c.args), nil, &stdout, &stderr); code != c.code || (stdout.Len() > 0) != (code == 0) || (stderr.Len() > 0) == (code == 0) {
 			t.Errorf("upkeep-agent %s: %d, %q, %q", c.args, code, stdout.String(), stderr.String())
+		}
+		if hint := strings.HasPrefix(stderr.String(), "upkeep-agent: resume goes on with the job that blocked the agent, and takes no name: "); hint != strings.HasPrefix(c.args, "resume") {
+			t.Errorf("upkeep-agent %s: %q", c.args, stderr.String())
 		}
 		if unknown := strings.HasPrefix(stderr.String(), `upkeep-agent: there is no command "start"`); unknown != (c.args == "start patch") {
 			t.Errorf("upkeep-agent %s: %q", c.args, stderr.String())

@@ -36,7 +36,7 @@ func TestGuideFailedNight(t *testing.T) {
 		blocked(true, "the schedule is blocked, and skips app02")
 		time.Sleep(24 * time.Hour)
 		synctest.Wait()
-		if n := w.status("app").Runs; n != 1 || len(f.running()) > 0 || f.n["b.example.com"] > 0 {
+		if n := w.status("app").Runs; n != 1 || len(f.running()) > 0 || f.began("b.example.com") > 0 {
 			t.Errorf("a blocked schedule started: %d runs", n)
 		}
 		got = append(got, "app02: stays up, and serves")
@@ -44,7 +44,7 @@ func TestGuideFailedNight(t *testing.T) {
 		got = append(got, "app01 > Upkeep server: patch succeeded")
 		blocked(false, "the schedule is free: the next night is a normal one")
 		time.Sleep(21 * time.Hour)
-		if synctest.Wait(); len(f.running()) > 0 || f.n["b.example.com"] > 0 {
+		if synctest.Wait(); len(f.running()) > 0 || f.began("b.example.com") > 0 {
 			t.Error("the schedule starts something before the next night")
 		}
 		time.Sleep(3 * time.Hour)

@@ -313,19 +313,19 @@ func (e *Engine) dropped() string {
 }
 
 // gone says why a run that had the lease may not go on. The machine asks for it again, and another member has it, or says that this
-// machine had another one since. One that goes on with a blocked run has the lease of that one, or of one before it: the block says
-// whether another member has told of a later one.
+// machine had another one since.
 func (e *Engine) gone(r *Run) string {
 	v := e.lease.View()
-	if v.Mine == nil || !v.Again {
-		return ""
-	}
-	other := v.Mine.Run != r.ID
-	if r.Resumes != nil {
-		b := e.blockOf(r.ID.Job)
-		other = b != nil && b.Run != *r.Resumes
+	other := v.Forgot || v.Mine != nil && v.Again && v.Mine.Run != r.ID
+	if r.Resumes != nil { // the lease was that of the run it goes on with, or of one before that, and the machine may have forgotten it then too
+		e.mu.Lock()
+		b := e.agent.blockOf(r.ID.Job)
+		other = b != nil && !e.agent.goesOnWith(r, b)
+		e.mu.Unlock()
 	}
 	switch {
+	case v.Mine == nil || !other && !v.Again:
+		return ""
 	case other:
 		return "the machine may have been restored from a backup: another member says that it had the lease " + v.Mine.Purpose() + " since"
 	case v.Refused != "":
@@ -340,13 +340,6 @@ func (e *Engine) block() *Block {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.agent.blocked()
-}
-
-// blockOf is what a job blocks the agent for, or nil.
-func (e *Engine) blockOf(job string) *Block {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.agent.blockOf(job)
 }
 
 // guard finds out what the run is to get past. It says false when ctx ended.
@@ -489,12 +482,15 @@ func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 		e.tell(Event{Run: r.ID, At: time.Now(), Text: what})
 	}
 	say(waits)
+	if resumes && !e.insist(ctx, r.ID, e.lease.Anew, func(a abortRequest) { e.abort(r, a) }) {
+		return false
+	}
 	waited := false // for a third one
 	for late := time.After(limit); ; {
 		v := e.lease.View()
 		if why := e.gone(r); why != "" {
 			if resumes {
-				why += alone(r.Plan.Steps[r.Plan.LeaseTo-1].Name)
+				why += e.alone(r.ID.Job)
 			}
 			r.lose(why, time.Now())
 			return true
@@ -515,7 +511,7 @@ func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 			third := e.lease.View().Third
 			switch {
 			case resumes:
-				r.lose("not every other member has said yes to the lease: "+why+then+alone(r.Plan.Steps[r.Plan.LeaseTo-1].Name), time.Now())
+				r.lose("not every other member has said yes to the lease: "+why+then+e.alone(r.ID.Job), time.Now())
 			case r.Confirm == ConfirmMust:
 				r.lose("the machine was away for longer than reboot_limit.boot_timeout, "+show(e.cfg.RebootLimit.BootTimeout.Duration)+", or its clock is "+
 					"behind. So it may have been restored from a backup of when it had the lease: "+why+then, time.Now())
@@ -534,9 +530,20 @@ func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 	}
 }
 
-// alone is what root can do if the others do not say yes to a run that is to go on with a blocked one. last is the job's last step with the lease.
-func alone(last string) string {
-	return ". If this machine is well already, its last step with the lease can run without them: sudo upkeep-agent resume --from-step " + last
+// alone is what root can do if the others do not say yes to a run that is to go on with the blocked one of a job.
+func (e *Engine) alone(job string) string {
+	const well = ". If this machine is well already"
+	j := e.cfg.Jobs[job]
+	switch {
+	case j == nil: // since the run began, and resume says what to do about that
+		return ""
+	case j.EndsWithCheck():
+		_, end := j.LeaseSteps()
+		last := j.Steps[end-1].Name
+		return well + " and step " + last + " only looks at it, that step can run without them: sudo upkeep-agent resume --from-step " + last
+	}
+	return well + ", give job " + job + " a last step that checks it, with lease: true and retry, in " + agentconfig.DefaultPath + ". That one can run without them: sudo upkeep-agent " +
+		"check-config && sudo systemctl restart upkeep-agent && sudo upkeep-agent resume --from-step with its name"
 }
 
 // checks runs checks that belong to no step, one after the other, and says why one did not pass. An abort stops the one that
@@ -622,7 +629,10 @@ func (e *Engine) write(r *Run) error {
 	}
 	v := e.lease.View()
 	if r.Resumes != nil {
-		if err := e.lift(*r.Resumes); err != nil {
+		if r.onlyChecked() && r.Result != Succeeded && r.Result != RebootPending { // it never began
+			return nil
+		}
+		if err := e.lift(r); err != nil {
 			return err
 		}
 		if err := e.lease.Over(func(l lease.Lease) bool { return !l.ByHand() && e.block() == nil }); err != nil {
@@ -644,12 +654,11 @@ func (e *Engine) write(r *Run) error {
 	return err
 }
 
-// lift ends the block by a run: one that goes on with it has passed the job's last step with the lease. If another member has told of a later
-// lease meanwhile, the block names that one's run, and stays.
-func (e *Engine) lift(run runner.RunID) error {
+// lift ends the block that a run goes on with, once the run has passed the job's last step with the lease.
+func (e *Engine) lift(r *Run) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	is := func(b Block) bool { return b.Run == run }
+	is := func(b Block) bool { return e.agent.goesOnWith(r, &b) }
 	if !slices.ContainsFunc(e.agent.Blocked, is) {
 		return nil
 	}
@@ -676,7 +685,7 @@ func (e *Engine) tidyLease() error {
 	}
 	const has = "the machine has the lease for it, and "
 	if v.Forgot { // the run of that name that is here is not the one that had it: its end says nothing
-		return e.blockFor(*v.Mine, has+"had forgotten that until another member said so. Nothing here says how it ended")
+		return e.blockFor(*v.Mine, hadForgotten)
 	}
 	r, err := e.load(v.Mine.Run)
 	switch {
@@ -713,10 +722,12 @@ func (e *Engine) forgot(l lease.Lease) error {
 		"backup, or went down while it asked for the lease")
 }
 
+const hadForgotten = "the machine has the lease for it, and had forgotten that until another member said so. Nothing here says how it ended"
+
 // blockFor blocks the agent for a lease. If its job blocks it already, this one was later, and nobody knows at which step the machine is.
 func (e *Engine) blockFor(l lease.Lease, why string) error {
 	e.mu.Lock()
-	err := e.change(func(a *agentState) { a.block(Block{Run: l.Run, Why: why, Since: time.Now()}) })
+	err := e.change(func(a *agentState) { a.block(Block{Run: l.Run, Why: why, Since: time.Now(), Lease: l.ID}) })
 	e.mu.Unlock()
 	if err == nil {
 		e.tell(Event{Run: l.Run, At: time.Now(), Bad: true, Result: Blocked, Text: string(Blocked) + ": " + why + ". " + ThenResume("")})

@@ -32,7 +32,7 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 **If you have a unit, a drop-in or a script of your own with `/usr/bin/upkeep-connect`:** the upgrade moves that program to `/usr/libexec/upkeep-agent/upkeep-connect`, and with the old path the agent is not connected afterwards. Before you upgrade an agent, delete your copy
 of the unit. If you need one of your own, change its path right after the upgrade: the package says which file it is. If you copied the program to `/usr/bin` yourself, delete it there after the upgrade.
 
-**The command `upkeep` is called `upkeep-agent` now,** with the same commands: `sudo upkeep-agent status`. The upgrade takes `/usr/bin/upkeep` away. If you put a link there yourself, delete it.
+**The command `upkeep` is called `upkeep-agent` now:** `sudo upkeep-agent status`. The upgrade takes `/usr/bin/upkeep` away. If you put a link there yourself, delete it.
 
 - **Before the upgrade,** add rules of `sudo` for the new name, with the commands in them, such as `/usr/bin/upkeep-agent status`. After it, delete those for `/usr/bin/upkeep`. Look at a rule for all of `/usr/bin/upkeep-agent` too: in 0.1.0 that program could not start or abort a job, or end a lease. Now such a rule allows `run`, `abort`, `resume` and `lease`, and `register`, `add` and `key`, which decide whom the machine believes.
 - **Right after the upgrade of each machine,** change the name in your scripts, also in those of your jobs, and in a job of `agent.yaml` that runs `/usr/bin/upkeep`: the agent cannot use such a config.
@@ -64,7 +64,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
   - **Each line that comes into the list of machines, changes or goes** is in Activity and in the server's log. An agent's *Connection* has its key, and since when.
   - **In the API:** agents have `key`, with `hash`, `since`, `out`, `before`, `newer`, `of`, `first` and `also`. New is `also_quarantined`, who is not in the list of machines and is quarantined. The end of a quarantine takes `key` and `same_key`, and answers with the key that it let in. Its start and its end have in `also` the other agents that it cuts off or lets in.
 - **A job that blocked its agent goes on where it had stopped:** `sudo upkeep-agent resume`, once you have repaired the machine, runs the step that failed again and then every step after it. With `--from-step STEP` you say where to begin, and the run names what you
-  left out. It takes the place of `upkeep-agent unblock`, which only ran the last check: what was left of the job, you had to do by hand.
+  left out. It takes the place of `upkeep unblock`, which only ran the last check: what was left of the job, you had to do by hand.
   - **In a group** it asks the other members for the lease again and runs the peer checks before it does anything. Only the last step with the lease can run without them.
   - **An agent that was blocked by 0.1.0** does not know at which step, so there `--from-step` is needed.
   - **The schedule goes on** at its next time once the resumed run has succeeded. After an `unblock` it stayed blocked. To hold it back, pause it.

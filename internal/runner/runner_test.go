@@ -698,7 +698,7 @@ func TestGoingDown(t *testing.T) {
 		"no logind, and it stays up":     {fakePower{noLogin: true}, false, true},
 		"no logind, and it is shut down": {fakePower{noLogin: true, stops: true}, true, true},
 	} {
-		if down, err := goingDown(&c.p); down != c.down || (err == nil) != c.known || err != nil && !strings.HasSuffix(err.Error(), ". To restart it: sudo systemctl restart systemd-logind") {
+		if down, err := goingDown(&c.p); down != c.down || (err == nil) != c.known || err != nil && !strings.HasSuffix(err.Error(), ". To restart it: sudo systemctl restart systemd-logind. If it cannot run on this machine: sudo systemctl mask --now systemd-logind") {
 			t.Errorf("%s: %v, %v", name, down, err)
 		}
 	}

@@ -193,7 +193,7 @@ func TestGuideNights(t *testing.T) {
 							turns[agent] = turnRunning
 						case cell == "Succeeded", cell == "patch has nothing to do", strings.HasPrefix(cell, "Blocked: "):
 							turns[agent] = strings.ToLower(regexp.MustCompile(`^[^:]+`).FindString(strings.TrimPrefix(cell, "patch has ")))
-							f.end(t, agent, "patch-"+strconv.Itoa(f.n[agent]), turns[agent])
+							f.end(t, agent, "patch-"+strconv.Itoa(f.began(agent)), turns[agent])
 						case cell == "Waits for its turn", cell == "Waits for "+says[2]+" minutes":
 							turns[agent] = turnWaiting
 						case cell == "Skipped":

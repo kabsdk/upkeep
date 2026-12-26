@@ -641,7 +641,7 @@ func toServer(m link.Msg) *upkeepv1.AgentMsg {
 			msg.Msg = &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: int32(x.Command), Text: x.Text}}
 		} else {
 			msg.Msg = &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Step: x.Step, Text: x.Text, Bad: x.Bad, Result: x.Result, By: x.By,
-				Changed: x.Changed, Resumes: x.Resumes, Unblocks: x.Unblocks, Facts: facts(x.Facts), Lease: x.Lease}}
+				Changed: x.Changed, Unblocks: x.Unblocks, Facts: facts(x.Facts), Lease: x.Lease}}
 		}
 		r.Msgs = append(r.Msgs, msg)
 	}

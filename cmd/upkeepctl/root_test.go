@@ -524,7 +524,7 @@ func TestForUpkeep(t *testing.T) {
 		"status":       "upkeepctl status: upkeepctl agents has the status of each machine. On the machine itself, root asks the agent: sudo upkeep-agent status\n",
 		"status app01": "upkeepctl status: upkeepctl agents has the status of each machine. On the machine itself, root asks the agent: sudo upkeep-agent status\n",
 		"resume app01": "upkeepctl resume: the Upkeep server cannot resume a job that blocked its agent. On the machine itself, root asks the agent: sudo upkeep-agent resume. " +
-			"For a schedule that is paused or blocked: upkeepctl schedule resume NAME --reason TEXT\n",
+			"For a schedule that is paused: upkeepctl schedule resume NAME --reason TEXT. For one that is blocked, with --anyway too\n",
 		"lease take":                                       "upkeepctl lease: the Upkeep server cannot do this. On the machine itself, root asks the agent: sudo upkeep-agent lease take\n",
 		"run patch --ignore-reboot-limit":                  "upkeepctl run: the Upkeep server cannot go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",
 		"run --ignore-reboot-limit app01 patch --reason x": "upkeepctl run: the Upkeep server cannot go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",

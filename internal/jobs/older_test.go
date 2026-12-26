@@ -75,6 +75,7 @@ func TestLeftBy010(t *testing.T) {
 	const why, gone = "the agent restarted and cannot carry on with it: ", "agent.json is gone, and this run cannot be read: "
 	const back, check = `version 0.1.0 of the agent was at step uncordon, in the phase "putting back", which this version does not know`,
 		`version 0.1.0 of the agent was at step post-check, in the phase "closing check", which this version does not know`
+	const abort = "version 0.1.0 of the agent was aborting it at step drain, which has the lease, and this version does not abort a run there"
 	closing, two := "post-check", runner.RunID{Job: "k3s", Number: 2}
 	old := &Block{Run: two, Why: "step patch: command 03, /patch: exit code 1", Since: time.Date(1999, 12, 31, 1, 0, 0, 0, time.UTC), Closing: &closing}
 	// A run of 0.1.0 that was to unblock the agent.
@@ -82,6 +83,18 @@ func TestLeftBy010(t *testing.T) {
 		r["unblocks"], r["phase"], r["step"], r["early"] = map[string]any{"job": "k3s", "number": 2}, "closing check", 5, "succeeded"
 		delete(r, "aborted_by")
 		delete(r, "why")
+	}
+	// An abort that waits for the end of the command of a step with an undo.
+	aborted := func(r map[string]any) {
+		r["phase"], r["step"], r["running"], r["command"] = "steps", 1, true, 2
+		delete(r, "early")
+		delete(r, "why")
+	}
+	// One that the agent had written down, and did not begin any more. The job had no closing check.
+	never := func(r map[string]any) {
+		unblocks(r)
+		r["phase"], r["held"], r["result"], r["why"], r["ended"] = "steps", false, "aborted", "it never began", "2000-01-01T00:00:00Z"
+		r["steps"] = make([]struct{}, 6)
 	}
 	ended := func(r map[string]any, as Result, why string) {
 		unblocks(r)
@@ -96,6 +109,9 @@ func TestLeftBy010(t *testing.T) {
 		"putting back":                {func(map[string]any) {}, nil, true, "k3s-3", why + back},
 		"putting back, no agent.json": {func(map[string]any) {}, nil, false, "k3s-3", gone + back},
 		"at the closing check":        {func(r map[string]any) { r["phase"], r["step"] = "closing check", 5 }, nil, true, "k3s-3", why + check},
+		"aborting":                    {aborted, nil, true, "k3s-3", why + abort},
+		"aborting, no agent.json":     {aborted, nil, false, "k3s-3", gone + abort},
+		"never began to unblock":      {never, old, true, "k3s-2", old.Why},
 		"unblocking":                  {unblocks, old, true, "k3s-2", old.Why},
 		"unblocking, no agent.json":   {unblocks, nil, false, "k3s-3", gone + check},
 		"did not unblock":             {func(r map[string]any) { ended(r, Blocked, "it failed") }, old, false, "k3s-2", old.Why},

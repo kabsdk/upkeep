@@ -113,8 +113,6 @@ type RunMsg struct {
 	By      string `json:"by,omitempty"`
 	// With Result, whether the run may have changed the machine; nil if the agent cannot tell.
 	Changed *bool `json:"changed,omitempty"`
-	// On each event of a resumed run: the run that had blocked the agent.
-	Resumes string `json:"resumes,omitempty"`
 	// Only in what 0.1.0 wrote and did not send: on each event of a run that only unblocked the agent, the run that had blocked it.
 	Unblocks string `json:"unblocks,omitempty"`
 	// The facts that the step has just reported.

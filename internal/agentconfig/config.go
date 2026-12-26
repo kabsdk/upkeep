@@ -100,6 +100,12 @@ func (j *Job) LeaseSteps() (from, to int) {
 	return from, to
 }
 
+// EndsWithCheck says whether the last step with the lease looks at the machine and does not change it, as far as the config shows that.
+func (j *Job) EndsWithCheck() bool {
+	from, to := j.LeaseSteps()
+	return to-from > 1 && j.Steps[to-1].Retry != nil
+}
+
 // Step is one step of a job: commands to run, or the reboot.
 type Step struct {
 	Name    string   `yaml:"name"`
@@ -317,7 +323,7 @@ func (c *Config) applyDefaults() {
 			}
 		}
 		if c.Group != nil && !slices.Contains(j.Steps, nil) {
-			if from, to := j.LeaseSteps(); to-from > 1 && j.Steps[to-1].Retry != nil { // a job's only one changes the machine
+			if _, to := j.LeaseSteps(); j.EndsWithCheck() {
 				j.Steps[to-1].Retry.Stable.orDefault(defaultStable)
 			}
 		}

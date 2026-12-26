@@ -502,7 +502,7 @@ Decided by the owner, 15 December 2026.
   the schedule, or turning the switch off, clears it too. Starts that were
   missed are not made up.
 - **A resumed run counts,** as the owner decided on 26 December 2026
-  ([decision 85](#85-a-blocked-run-is-resumed-and-nothing-is-reverted)). `upkeep-agent unblock`, which it replaced, did
+  ([decision 85](#85-a-blocked-run-is-resumed-and-nothing-is-reverted)). `upkeep unblock`, which it replaced, did
   not: it only looked at the machine.
 - **What does not,** decided by the owner on 17 December 2026: a run
   with nothing to do or with a reboot pending. They say that the machine is
@@ -1293,7 +1293,7 @@ what the spec left open.
   clock, which it says, and the warnings compare the two.
 - **What the agent's job log says:** asked for by `schedule NAME`, or `schedule NAME,
   run now by WHO`, for `schedule NAME #N` (decision 67), with the person's reason after it.
-- **A run of `upkeep-agent unblock` was marked as one on the wire,** so that its success did not clear a
+- **A run of `upkeep unblock` was marked as one on the wire,** so that its success did not clear a
   block. That command is gone (decision 85), and the server still knows the mark of an agent of 0.1.0.
 - **What else clears a block,** besides decision 23: changing the schedule's job, since
   the block was for the old one. A failure blocks only a schedule of the run's job.
@@ -2644,14 +2644,14 @@ Decided by the owner, 26 December 2026, who saw a mockup of it first.
 
 Decided by the owner, 26 December 2026, after three reviews of the design.
 
-`upkeep-agent unblock` only ran the job's last check again. So whoever had repaired the machine had to do by hand what was left of the job, and nothing said so. The owner asked for a command that goes on with the job. And `undo` ran a later step to revert an earlier one: at best, the owner said, that is an attempt to repair something that is broken.
+`upkeep unblock` only ran the job's last check again. So whoever had repaired the machine had to do by hand what was left of the job, and nothing said so. The owner asked for a command that goes on with the job. And `undo` ran a later step to revert an earlier one: at best, the owner said, that is an attempt to repair something that is broken.
 
-- **`sudo upkeep-agent resume` runs the step that failed again, and then every step after it.** With `--from-step` root says from which step with the lease to go on, and the run names the steps that were left out, and by whom. If it begins at the reboot step, the machine reboots, whether or not a step has asked for that. `unblock` is gone.
+- **`sudo upkeep-agent resume` runs the step that failed again, and then every step after it.** With `--from-step` root says from which step with the lease to go on, and the run names the steps that were left out, and by whom. Naming the reboot step asks for the reboot, and is refused while the reboot limit says no. `unblock` is gone.
 - **Upkeep reverts nothing, in no run,** and `undo` is gone. Upkeep does not know what a script did, so it cannot know what reverts it. A script that was written to do so is the least likely to work after something that nobody expected.
 - **One rule in place of "point of no return" and "closing check".** Once the first step with the lease has begun, a run gets to its end or leaves the agent blocked. Before that, a failure, exit 11, exit 12 or an abort ends it. A resumed run has begun from its start. The last step with the lease is a step like any other, and nothing in the config marks it.
 - **What can say "not now" belongs in a step before the lease,** such as the download of a patch. From the first step with the lease on it would block the agent.
 - **Where the agent does not know the step, root has to name it:** on a machine that was restored, also if another member had to remind it of its lease, and when the config has lost the step. The step in a restored file is that of an older moment.
-- **In a group a resumed run asks every other member for the lease again, and runs the peer checks,** before its first step and before a reboot. Only the last step with the lease alone needs neither: otherwise two machines that both had the lease in their files after a power failure could never go on. Root names that step for the one that is well.
+- **In a group a resumed run asks every other member for the lease again, and runs the peer checks,** before its first step and before a reboot. Only the last step with the lease alone needs neither, if it looks like a check: otherwise two machines that both had the lease in their files after a power failure could never go on. Root names that step for the one that is well.
 - **A resumed run that succeeds counts as a success of the job.** So it ends the block of the schedule, which goes on at its next time. If the next member fails too, the schedule is blocked again. Whoever wants it to wait pauses it. Decision 23 said that an unblock does not count, as that only looked at the machine.
 - **It never starts a job on another machine.** The next member may have a window that is over, and `upkeepctl run` starts it for whoever wants that.
 - **Only root on the machine can resume,** as with `unblock`: a person has to have looked at it.

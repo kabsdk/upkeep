@@ -627,6 +627,11 @@ test("a status says what somebody needs to know next, and its note what to do", 
   P.setD({ ...known, agents: [blocked] });
   assert.deepEqual(S(blocked), ["bad", "Blocked", "at post-check, patch #13", "step post-check, try 3: exit code 2"]);
   assert.equal(S(b({ status: "blocked", blocked: [{ run: "patch-13", why: "it rebooted by itself" }] }))[2], "by patch #13");
+  // Only one of them has the command: it goes on with the first.
+  const both = b({ status: "blocked", blocked: [{ run: "patch-13", why: "x" }, { run: "k3s-2", step: "drain", why: "y" }] }), texts = P.notesOf(both).filter((n) => n.text.startsWith("Blocked")).map((n) => n.text);
+  assert.match(texts[0], /sudo upkeep-agent resume --from-step STEP/);
+  assert.match(texts[1], /First resume patch #13\. After that, the same command goes on with this one\./);
+  assert.doesNotMatch(texts[1], /sudo/);
   const note = P.notesOf(blocked, null, ["one", "two"])[0];
   assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step post-check again, and every step after it\. Guide: When something fails$/);
   assert.deepEqual(hrefs(note), ["#/agents/a.example.com/runs/patch-13", "#/agents/a.example.com/runs/patch-13?step=post-check", "https://kabsdk.github.io/upkeep/#failures"]);

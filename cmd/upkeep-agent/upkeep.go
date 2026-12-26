@@ -83,7 +83,11 @@ func askAgent(args []string, stdout, stderr io.Writer) int {
 	case len(args) == 3 && args[0] == leaseCommand && args[1] == agent.DoForget && !strings.HasPrefix(args[2], "-"):
 		req.Do, req.Member, show = agent.DoForget, args[2], showLease
 	default:
-		if hint := forUpkeepctl(args); hint != "" {
+		hint := forUpkeepctl(args)
+		if args[0] == agent.DoResume {
+			hint = "resume goes on with the job that blocked the agent, and takes no name: sudo upkeep-agent resume. To say at which step it begins: sudo upkeep-agent resume --from-step STEP"
+		}
+		if hint != "" {
 			fmt.Fprintf(stderr, "upkeep-agent: %s\n", hint)
 			return 2
 		}
@@ -349,7 +353,11 @@ func showStatus(to io.Writer, s agent.Status, metrics string) {
 		fmt.Fprintf(to, "%ssince %s, by %s: %s\n", label, at(b.Since), b.Run.Title(), text.Line(b.Why))
 	}
 	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Resumes == nil) {
-		fmt.Fprintln(to, "          "+jobs.ThenResume(s.Blocked[0].Step))
+		then := jobs.ThenResume(s.Blocked[0].Step)
+		if len(s.Blocked) > 1 {
+			then += ". This goes on with " + s.Blocked[0].Run.Title() + ", and each of the others has to be resumed after it"
+		}
+		fmt.Fprintln(to, "          "+then)
 	}
 	if c := s.Server; c != nil && c.Up {
 		fmt.Fprintf(to, "Server:   connected since %s\n", at(c.Since))

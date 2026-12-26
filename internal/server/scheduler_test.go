@@ -65,6 +65,13 @@ func (f *fakeFleet) ask(ctx context.Context, agent, job, by, reason string, may 
 	return run, 0, nil
 }
 
+// began is how many runs an agent has begun.
+func (f *fakeFleet) began(agent string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.n[agent]
+}
+
 func (f *fakeFleet) connected(agent string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

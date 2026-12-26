@@ -554,18 +554,21 @@ sudo upkeep-agent resume --from-step post-check   # begins at the step that the 
 - **Once the last step with the lease has passed,** the agent is not blocked any more, and
   the lease is over. The steps after it run too, as in any run.
 - **If the run stops before that,** whatever the reason, the agent stays blocked, now at the
-  step where this run stopped. It cannot be aborted, and exit 12 is a failure in it from its
-  start.
+  step where this run stopped. If it ran no step, the reason of the block still begins with why
+  the run before it stopped. It cannot be aborted, and exit 12 is a failure in it from its start.
 - **`--from-step`** takes any step with the lease. Without it, `resume` is refused if the agent
   does not know from which step to go on: on a machine that was restored or rebuilt and heard
-  of its lease from the others, after a run that could not be read back, after one of version
-  0.1.0, and when the config has no such step with the lease any more. If a run
-  begins at the reboot step, the machine reboots also with `if_requested`: the step that would
-  have asked for it is left out.
+  of its lease from the others, or that was away for longer than `boot_timeout` and could not ask
+  them, after a run that could not be read back, after one of version
+  0.1.0, and when the config has no such step with the lease any more. Naming
+  the reboot step asks for the reboot, as the step that would have asked for it is left out. It is
+  refused while `reboot_limit` says no: without the reboot the run would end the block of a machine
+  that still needs one.
 - **In a group it asks every other member for the lease again,** as [after a boot](#after-a-boot),
   and runs nothing until all have said yes. Then it runs the peer checks, and again before a
   reboot. If one member does not answer within a minute, says no or is not well, the agent stays
-  blocked. Only `--from-step` with the last step with the lease does without both. Otherwise two
+  blocked. Only `--from-step` with the last step with the lease does without both, and only if that step
+  looks like a check: it has `retry`, and is not the job's only one with the lease. Without that, two
   machines that each say that they have the lease could never go on.
 - **It is refused while the machine is going down,** or while systemd does not say whether it is.
 - **`reboot_limit` counts,** unless root gives `--ignore-reboot-limit`.
@@ -732,7 +735,7 @@ fields to search by, such as
 | `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP` | the run, such as `patch-15`, its job, and the step it is about |
 | `UPKEEP_BY` | who asked for it |
 | `UPKEEP_RESULT` | on a run's last line, how it ended |
-| `UPKEEP_RESUMES` | on the lines of a run that `upkeep-agent resume` started, the run that had blocked the agent |
+| `UPKEEP_RESUMES` | of a run that `upkeep-agent resume` started, on the lines about its start, its steps and its end: the run that had blocked the agent |
 
 **What is counted, and not written line by line.** What was asked for and what was done has
 its line each time, on the agent and on the server. What somebody outside can cause without
@@ -835,7 +838,7 @@ service Upkeep {
 // AgentMsg:  Hello{name, boot_id, version, last_seq, config}, LeaseMsg,
 //            Answer{seq, job, run, started_ms, refused, last_seq},
 //            RunMsgs{run, first, began_ms, msgs: RunMsg{at, RunEvent{step, text, bad, result, by,
-//                                                             resumes}
+//                                                             unblocks}
 //                                              or OutputLine{command, text}}, config_sha256},
 //            AgentStatus{blocked: Blocked{run, step, why, since}, more_blocked,
 //                        reboot{run, step, since}, lease{run, held, since, waits},
@@ -913,9 +916,8 @@ agent and `upkeep-connect` must be the same version: an older `upkeep-connect`
 ends the connection when a newer agent sends its state, so `upkeep-connect`'s
 unit stops and restarts with the agent's, which starts it.
 
-`resumes` marks the events of a run of `upkeep-agent resume` with the run that it goes on
-with. Version 0.1.0 has `unblocks` in its place, on a run that only checked the machine, and the server
-does not count the success of such a run for a schedule ([decision 23](decisions.md)).
+`unblocks` is only in a run of `upkeep unblock` of version 0.1.0, which checked the machine and no more. The server
+does not count its success for a schedule ([decision 23](decisions.md)).
 
 The Upkeep server does not dial because then every machine, those that only
 store data included, would listen on a port, and the Upkeep
@@ -1213,7 +1215,7 @@ stops its run as a person's stop does, and `upkeepctl schedules` shows the run
 until it ends.
 
 The success of a run that began before the one that failed clears nothing: an agent can hand in
-an end late. Neither does that of an `upkeep-agent unblock` of version 0.1.0, which only checked the machine.
+an end late. Neither does that of an `upkeep unblock` of version 0.1.0, which only checked the machine.
 
 **Schedules and groups are kept apart.** A schedule decides when. A group
 decides who may be down together. If ldap01 and ldap02 end up in schedules

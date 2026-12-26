@@ -122,6 +122,7 @@ func (a *agentState) blocked() *Block {
 // current is the run that is going on.
 type current struct {
 	runner.RunID
+	Lease   string  `json:"lease,omitempty"`   // that of the block when the run went on with it
 	Closing *string `json:"closing,omitempty"` // only read, from 0.1.0
 }
 
@@ -132,7 +133,9 @@ type Block struct {
 	Since time.Time    `json:"since"` // also after a run that went on with it and stopped again
 	// The step at which the job stopped, and from which it can go on. Empty if nobody knows, as on a machine that may have been restored, and
 	// then a person has to name the step.
-	Step    string  `json:"step,omitempty"`
+	Step string `json:"step,omitempty"`
+	// The ID of the lease that blocked it, if the machine did not know how that had ended: see blockFor.
+	Lease   string  `json:"lease,omitempty"`
 	Closing *string `json:"closing,omitempty"` // only read, from 0.1.0
 }
 
@@ -178,8 +181,9 @@ func open(e *Engine) (*Engine, error) {
 }
 
 // carryOn reads what the agent knows, and carries on with the run that was going on.
-func (e *Engine) carryOn() (err error) {
-	if err := e.read(); err != nil {
+func (e *Engine) carryOn() error {
+	recalled, err := e.read()
+	if err != nil {
 		return err
 	}
 	e.date()
@@ -194,6 +198,11 @@ func (e *Engine) carryOn() (err error) {
 	if why := e.dropped(); why != "" { // check-config refuses such a config, so somebody went past it (decision 43)
 		e.log.Warn("no job that needs the lease runs: " + why)
 	}
+	if v := e.lease.View(); recalled && v.Forgot && v.Mine != nil && !v.Mine.ByHand() { // the runs know nothing of this lease, or only an older step
+		if err := e.blockFor(*v.Mine, hadForgotten); err != nil {
+			return err
+		}
+	}
 	if err := e.takeUp(); err != nil {
 		return err
 	}
@@ -203,21 +212,22 @@ func (e *Engine) carryOn() (err error) {
 // Member is this machine in its group.
 func (e *Engine) Member() *lease.Member { return e.lease }
 
-func (e *Engine) read() error {
-	err := durable.ReadJSON(e.agentFile(), &e.agent)
+// read reads agent.json, or recalls what it would say.
+func (e *Engine) read() (recalled bool, err error) {
+	err = durable.ReadJSON(e.agentFile(), &e.agent)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		e.agent = agentState{Format: agentFormat}
+		e.agent, recalled = agentState{Format: agentFormat}, true
 		if err := e.recall(); err != nil {
-			return err
+			return true, err
 		}
 	case err != nil:
 		// It may say that the agent is blocked, so it cannot be taken for empty.
-		return fmt.Errorf("%w. This file says whether the agent is blocked, and which run was going on. If a newer "+
+		return false, fmt.Errorf("%w. This file says whether the agent is blocked, and which run was going on. If a newer "+
 			"version of the agent wrote it, install that one. If it is damaged, look at the machine first, and then delete "+
 			"the file: the agent finds out the same from its runs in %s", err, e.runsDir())
 	case e.agent.Format != agentFormat:
-		return fmt.Errorf("%s has format %d, and this version of the agent knows %d. A newer version wrote it: install "+
+		return false, fmt.Errorf("%s has format %d, and this version of the agent knows %d. A newer version wrote it: install "+
 			"that one", e.agentFile(), e.agent.Format, agentFormat)
 	}
 	if e.agent.Numbers == nil {
@@ -226,7 +236,7 @@ func (e *Engine) read() error {
 	if p := e.agent.Reboot; p != nil && p.BootID != e.bootID {
 		e.agent.Reboot = nil // it has happened
 	}
-	return nil
+	return recalled, nil
 }
 
 // recall finds out from the runs' own files what agent.json would say, when there is none. On a new machine there are no
@@ -297,6 +307,12 @@ func (a *agentState) blockOf(job string) *Block {
 	return &a.Blocked[i]
 }
 
+// goesOnWith says whether a block is the one that a resumed run goes on with. If another member has told of a later lease of the job since the
+// run began, it is not, also if that lease names the same run: it keeps the name of the first one however often it is resumed.
+func (a *agentState) goesOnWith(r *Run, b *Block) bool {
+	return b.Run == *r.Resumes && a.Current != nil && b.Lease == a.Current.Lease
+}
+
 // block notes what blocks the agent. A job has one block, its latest, and the machine is blocked since the first.
 func (a *agentState) block(by Block) {
 	if b := a.blockOf(by.Run.Job); b != nil {
@@ -307,11 +323,25 @@ func (a *agentState) block(by Block) {
 	a.Blocked = append(a.Blocked, by)
 }
 
+const ranNoStep = ". It has run no step: "
+
 // blockedBy notes a run that ended as blocked. If another member has told of a later lease of the job since it began, that one's block stays.
+// If the run goes on with a blocked one and has run no step, what went wrong before it is still to be repaired, and its reason begins with that.
 func (a *agentState) blockedBy(r *Run) {
-	if b := a.blockOf(r.ID.Job); b == nil || r.Resumes != nil && b.Run == *r.Resumes {
-		a.block(Block{Run: r.ID, Why: r.Why, Since: r.Ended, Step: r.stoppedAt()})
+	b, why := a.blockOf(r.ID.Job), r.Why
+	if b != nil && (r.Resumes == nil || !a.goesOnWith(r, b)) {
+		return
 	}
+	if r.Resumes != nil && !slices.ContainsFunc(r.Steps, func(s StepRecord) bool { return s.Commands > 0 }) {
+		before, again := "it goes on with "+r.Resumes.Title(), false
+		if b != nil {
+			if before, _, again = strings.Cut(b.Why, ranNoStep); !again {
+				before = "it goes on with " + r.Resumes.Title() + ", which had blocked the agent: " + b.Why
+			}
+		}
+		why = before + ranNoStep + r.Why
+	}
+	a.block(Block{Run: r.ID, Why: why, Since: r.Ended, Step: r.stoppedAt()})
 }
 
 // lock makes sure that this engine is the only one on the machine, until Close or the end of the process.
@@ -471,7 +501,7 @@ func (e *Engine) resume(by, from string, ignoreLimit, down bool, unsure error, t
 	for _, s := range j.Steps[first:end] {
 		names = append(names, s.Name)
 	}
-	last, name := names[len(names)-1], cmp.Or(from, b.Step)
+	name := cmp.Or(from, b.Step)
 	step := slices.Index(names, name)
 	if choose := fmt.Sprintf("Its steps with the lease are %s. Look at the machine, and name the first one that is still to run: sudo upkeep-agent resume --from-step STEP",
 		strings.Join(names, ", ")); step < 0 {
@@ -492,25 +522,29 @@ func (e *Engine) resume(by, from string, ignoreLimit, down bool, unsure error, t
 	case down:
 		return none, refused("the machine is going down. Resume the job once it has booted")
 	}
-	confirm, free := ConfirmMust, from != "" && name == last
+	reboots := from != "" && j.Steps[first+step].Reboot != ""
+	if why := e.rebootLimit(time.Now()); why != "" && reboots && !ignoreLimit {
+		without := ""
+		if step+1 < len(names) {
+			without = ". To go on without the reboot: sudo upkeep-agent resume --from-step " + names[step+1]
+		}
+		return none, refused("the machine cannot reboot now: %s. To reboot it all the same: sudo upkeep-agent resume --from-step %s --ignore-reboot-limit%s", why, name, without)
+	}
+	confirm, free := ConfirmMust, from != "" && step == len(names)-1 && j.EndsWithCheck()
 	if why := cmp.Or(e.dropped(), e.lease.Down()); why != "" && !free {
-		return none, refused("it needs the lease before it goes on, and %s%s", why, alone(last))
+		return none, refused("it needs the lease before it goes on, and %s%s", why, e.alone(job))
 	}
 	switch {
-	case free:
-		confirm = ConfirmNever
 	case e.lease.Alone():
 		confirm = ""
-	default:
-		if err := e.lease.Anew(); err != nil {
-			return none, err
-		}
+	case free:
+		confirm = ConfirmNever
 	}
 	return e.begin(job, there, func(id runner.RunID) *Run {
 		r := newResume(id, b.Run, j, first+step, confirm, by, e.bootID, time.Now())
 		r.IgnoreLimit = ignoreLimit
-		if s := &r.Plan.Steps[r.Step]; s.Reboot != "" { // the step before it, which root may have done by hand, cannot ask for it
-			s.Reboot = agentconfig.RebootAlways
+		if reboots { // the step before it, which root did by hand, cannot ask for it
+			r.RebootBy = name
 		}
 		return r
 	})
@@ -542,6 +576,9 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 		}
 		a.Began[job] = r.Started
 		a.Current = &current{RunID: r.ID}
+		if r.Resumes != nil {
+			a.Current.Lease = a.blockOf(job).Lease
+		}
 		if e.request != 0 {
 			a.Request = &Answered{Seq: e.request, Job: r.ID.Job, Run: &r.ID, Started: r.Started}
 		}
@@ -571,6 +608,9 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	what += ", asked for by " + r.By
 	if r.IgnoreLimit {
 		what += ", ignoring the reboot limit"
+	}
+	if r.Confirm == ConfirmNever {
+		what += ", without asking the other members of the group for the lease, and without the peer checks"
 	}
 	what += leftOut
 	e.tell(Event{Run: r.ID, At: r.Started, By: r.By, Begins: true, Text: what, Resumes: r.Resumes})
@@ -926,15 +966,18 @@ func (r *Run) usable(id runner.RunID) error {
 		return fmt.Errorf("its run.json is %s's", r.ID)
 	case r.Hand == "" && !r.Plan.sound() || r.Hand != "" && !r.isHand() || !r.placed():
 		return errors.New("its run.json makes no sense")
+	case r.older() && r.Phase == onlyPhase:
+		return fmt.Errorf("version 0.1.0 of the agent was aborting it at step %s, which has the lease, and this version does not abort a run there", r.Plan.Steps[r.Step].Name)
 	case r.older():
 		return fmt.Errorf("version 0.1.0 of the agent was at step %s, in the phase %q, which this version does not know", r.Plan.Steps[r.Step].Name, r.Phase)
 	}
 	return nil
 }
 
-// older says whether the run was in a part that only 0.1.0 has, when that agent stopped: it put things back, or was at the job's closing check.
+// older says whether the run was in a part that only 0.1.0 has, when that agent stopped: it put things back, was at the job's closing check, or
+// let the command of a step with the lease end, to abort the run after it.
 func (r *Run) older() bool {
-	return r.Result == "" && (r.Phase == "putting back" || r.Phase == "closing check")
+	return r.Result == "" && (r.Phase == "putting back" || r.Phase == "closing check" || r.Held && r.AbortedBy != "")
 }
 
 // placed says whether a run is at a place in its plan that it can have come to, as far as it relies on that.
@@ -1089,11 +1132,11 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 		return
 	}
 	if change(func(a *agentState) {
-		a.Current, e.telling = nil, r.ID
-		a.needsReboot(r, e.bootID)
 		if r.Result == Blocked {
 			a.blockedBy(r)
 		}
+		a.Current, e.telling = nil, r.ID
+		a.needsReboot(r, e.bootID)
 	}) {
 		e.succeeded(r)
 		v := r.verdict(time.Now(), left)

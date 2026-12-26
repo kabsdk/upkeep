@@ -143,15 +143,16 @@ message RunMsg {
   }
 }
 
-// An event of a run, as the agent's job log says it. result is set only on the run's last one. resumes is set on each event of a run that
-// goes on with one that blocked the agent, such as patch-14.
+// An event of a run, as the agent's job log says it. result is set only on the run's last one.
 message RunEvent {
   string step = 1;
   string text = 2;
   bool bad = 3;
   string result = 4;
   string by = 5;
-  string unblocks = 6; // as resumes, of a run of 0.1.0 that only unblocked the agent: its success does not say that the job did its work
+  // On each event of a run of 0.1.0 that only unblocked the agent: the run that had blocked it, such as patch-14. Its success does not say
+  // that the job did its work, so it does not clear a blocked schedule (decision 23).
+  string unblocks = 6;
   repeated Fact facts = 7; // that the step has just reported; an older server ignores them
   // "taken" when the run has got the group's lease, and "over" when the machine does not have it any more, which may be in
   // another run: the one that resumed it, or that gave the lease back. For the page only: the lease itself is
@@ -160,7 +161,6 @@ message RunEvent {
   // With result, whether the run may have changed the machine. One with the result reboot pending may have had nothing to do, and one
   // that failed after the lease may have. An older agent does not say it, nor one that cannot tell.
   optional bool changed = 9;
-  string resumes = 10;
 }
 
 // A value that the event's step reported, such as updates.pending and 12. The server shows them, and decides nothing by them.

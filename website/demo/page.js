@@ -588,7 +588,7 @@ function lanesH(items, wait) {
       if (!x.run) return line(x, noted(x));
       const how = x.state === "lost" ? "lost" : x.run.result, P = pieces(x.run, x.config), c = res(how);
       const why = how && !["succeeded", "nothing to do"].includes(how)
-        ? h("div", { class: "why" }, h("a", { href: runHref(x.agent, x.run.run) }, statusS(c)), " ", h("small", {}, how === "lost" ? x.note : withRun(whyOf(x.run.text || x.note))), " ", h("a", { href: runHref(x.agent, x.run.run) }, h("u", {}, "See the output")), x.said?.length ? h("pre", { class: "y" }, x.said.join("\n")) : null)
+        ? h("div", { class: "why" }, h("a", { href: runHref(x.agent, x.run.run) }, statusS(c)), " ", h("small", {}, how === "lost" ? x.note : stoppedH(x.agent, x.run.run, x.run.text || x.note)), " ", h("a", { href: runHref(x.agent, x.run.run) }, h("u", {}, "See the output")), x.said?.length ? h("pre", { class: "y" }, x.said.join("\n")) : null)
         : null;
       return line(x, P.length ? laneH(x.run, x.config, S, W, { href: hrefOf(x), named: true, says: x === first }) : h("div", { class: "tk0" }, h("span", { class: "tx" }, x.run.text || c[1])), P.length ? stepsH(P, hrefOf(x)) : null, why);
     }),
@@ -602,10 +602,11 @@ const crumbs = (...parts) => h("p", { class: "bc" }, parts.filter(Boolean).flatM
 // A command to run on a machine, with a button that copies it. A browser lets a page copy only over HTTPS.
 const COPIES = !!globalThis.navigator?.clipboard;
 const toRunH = (cmd) => [h("code", {}, cmd), COPIES ? [" ", h("button", { type: "button", class: "btn sm", "data-act": "copy", "data-v": cmd, "aria-label": "Copy " + cmd }, "Copy")] : null];
-// An agent's sentence, and in it the command that ends a block. One of version 0.1.0 has unblock.
-const withRun = (text) => text.split(/(sudo upkeep-agent (?:unblock|resume(?: --from-step [\w-]+)?))/).map((x, i) => (i % 2 ? toRunH(x) : x));
-// What to do about a block, by the step that the run stopped at, as jobs.ThenResume has it.
-const resumeH = (step) => ["Look at the machine, repair what is wrong, and then run there: ", toRunH("sudo upkeep-agent resume" + (step ? "" : " --from-step STEP")), step ? [" It runs step ", h("b", {}, step), " again, and every step after it."] : " Name the step to go on from."];
+// An agent's sentence, and in it the command that ends a block.
+const withRun = (text) => text.split(/(sudo upkeep-agent resume(?: --from-step [\w-]+)?)/).map((x, i) => (i % 2 ? toRunH(x) : x));
+// What to do about a block, as jobs.ThenResume has it. The agent resumes the first job that blocked it before the others.
+const resumeH = (a, b) => (b === a.blocked[0] ? toResumeH(b.step) : ["First resume ", runT(a.blocked[0].run), ". After that, the same command goes on with this one."]);
+const toResumeH = (step) => ["Look at the machine, repair what is wrong, and then run there: ", toRunH("sudo upkeep-agent resume" + (step ? "" : " --from-step STEP")), step ? [" It runs step ", h("b", {}, step), " again, and every step after it."] : " Name the step to go on from."];
 const note = (c, ...kids) => h("div", { class: ("note " + c).trim() }, h("div", {}, kids));
 const noteWith = (button, ...of) => { const n = note(...of); if (button) n.append(button); return n; };
 // The way to the guide: to its part with this id, named by its heading.
@@ -812,8 +813,8 @@ function notesOf(a, c, said = []) {
   else if (a.refused) out.push(note(a.connected ? "warn" : "bad", h("b", {}, "The server refused ", a.connected ? "" : "it, or ", "somebody with its name"), " ", agoH(a.refused.at), `, from ${a.refused.from}: ${a.refused.why}.`, guideA("keys", "Keys")));
   if (a.status === "down") out.push(note("bad", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
   if (a.said_at && (a.blocked || a.reboot || a.lease)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
-  for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), run(b.run), ": ", b.why, " ",
-    h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), resumeH(b.step), guideA("failures", "When something fails")));
+  for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), run(b.run), ": ", withRun(b.why), " ",
+    h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), resumeH(a, b), guideA("failures", "When something fails")));
   if (a.more_blocked) out.push(note("bad", plural(a.more_blocked, "more run") + " blocked it"));
   if (a.outside) out.push(note("bad", h("b", {}, "It says that it is in group ", groupA(a.differs_in), ", and none of that group's members names it."), " It gets no lease there, and the group's schedules leave it out.", guideA("lease-rules", "How the lease works")));
   else if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), ` have ${differsT(a.differs_in)}.`), " None of them can take the lease until they are the same.", guideA("lease-rules", "How the lease works")));
@@ -846,6 +847,10 @@ function byH(by, turn) { // turn: the schedule's run of which it was a turn. Ano
 const byWhom = (by) => { const [, schedule, , who, name] = askedFor(by); return who || (schedule ? "schedule " + schedule : name || by); };
 // Why a run ended as it did, without the word and the time that the page has beside it.
 const whyOf = (text) => cap((text || "").replace(/^[a-z ]+ after [^:]*: /, ""));
+// What the agent says to do after it goes along only while the run blocks it: another one may have gone on with it since.
+const blockOf = (agent, run) => (agentOf(agent)?.blocked || []).find((b) => b.run === run);
+const stoppedOf = (text) => whyOf(text).replace(/ Look at the machine, .*$/s, "");
+const stoppedH = (agent, run, text) => withRun(blockOf(agent, run) ? whyOf(text) : stoppedOf(text));
 const squareH = (r) => {
   const c = res(r.result)[0], step = failedAt(r), said = `${runT(r.run)}: ${saysOf(r.result)}${step ? " at " + step : ""}`;
   return h("a", { class: c, href: runHref(r.agent, r.run), title: `${said}, ${at(r.started)}` }, ic(c), h("span", { class: "sr" }, said));
@@ -1326,22 +1331,25 @@ function runDraw() {
   const [sel, auto] = v.before || [v.sel, v.auto], chosen = v.want ?? (auto ? null : sel);
   put($("x-nx"), stepperH(v.is, (run) => runHref(cur.agent, run) + (PAGES.run.view(cur) ? "?view=" + PAGES.run.view(cur) : chosen === null ? "" : "?step=" + enc(chosen)), jobHref(cur.agent, cur.job)));
   // What went wrong, or stopped it.
+  const after = /^started, to go on with (\S+) #([\d.]+)/.exec(v.first?.text);
   const [c, word, more] = end ? res(end.result) : v.first ? ["run", "Running"] : ["idle", "Nothing of it yet"];
   put($("x-m"), h("span", {}, S(v.cut && !end ? "warn" : c, v.cut && !end ? "Cut off" : word, failed ? "at " + failed.name : more)), v.first ? h("span", {}, gone ? "its end is not known" : end ? took(end.at - v.first.at) : forH(v.first.at)) : null,
-    v.first ? h("small", { title: full(v.first.at) + (end && !gone ? " – " + full(end.at) : "") }, during(v.first.at, gone ? null : end?.at), v.first.by ? [", ", byH(v.first.by, v.is?.schedule_run)] : "") : null, v.summary ? h("span", {}, `“${v.summary}”`) : null);
+    v.first ? h("small", { title: full(v.first.at) + (end && !gone ? " – " + full(end.at) : "") }, during(v.first.at, gone ? null : end?.at), v.first.by ? [", ", byH(v.first.by, v.is?.schedule_run)] : "", after ? [", to go on with ", h("u", {}, runA(cur.agent, `${after[1]}-${after[2]}`))] : null) : null, v.summary ? h("span", {}, `“${v.summary}”`) : null);
   // Once a step with the lease has started a command, the agent aborts it no more, and one that goes on with a blocked run never.
-  const resumed = /^started, to go on with /.test(v.first?.text), late = resumed || v.parts.some((p) => p.ran && p.kind === "step" && stepIn(v.c, cur.job, p.name)?.lease);
+  const late = after || v.parts.some((p) => p.ran && p.kind === "step" && stepIn(v.c, cur.job, p.name)?.lease);
   const asked = v.aborting || Date.now() - (v.asked || 0) < 30000; // an older agent does not say that it refuses
   put($("x-acts"), byHand(cur.job) ? null : end ? runBtn(a, v.c, cur.job, "Run again…") : v.first ? btn(asked && !late ? "Aborting…" : "Abort", "abort", { a: a.name, r: cur.run },
     barred() || (late && "The change has started, so stopping now could leave the machine half done") || (!a.connected && "It is not connected") || (asked && "It was asked to"), "red") : null);
-  const here = end && !/sudo upkeep-agent (unblock|resume)/.test(end.text) && (a.blocked || []).find((b) => b.run === cur.run), said = failed?.said;
+  // The agent says that a run blocks it right after that run's end. Until then, that end itself says what to do.
+  const here = end && blockOf(a.name, cur.run), past = !here && end?.result === "blocked" && Date.now() - end.at > MIN, now = past && (a.blocked || []).find((b) => jobOf(b.run) === cur.job), said = failed?.said;
+  const why = end && (here || past ? stoppedOf(end.text) : whyOf(end.text));
   const same = cur.run.replace(/\.\d+$/, ""), taken = same !== cur.run, lost = taken && gone; // whose name another took: patch-1.1
   put($("x-res"),
     taken ? note(lost ? "bad" : "", h("b", {}, lost ? "Its end never came:" : "An older run:"), ` the machine was rebuilt or restored ${lost ? "in the middle of it" : "since"}, and there is another `, runA(cur.agent, same), ".") : null,
     v.cut && !end ? note("warn", h("b", {}, "Its output stopped here:"), ` ${v.cut}. It goes on by itself once the server answers.`) : null,
     v.refused && !end ? note("warn", h("b", {}, "Not aborted:"), ` ${v.refused}.`) : null,
-    end && !lost && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " ", withRun(cap(failed ? whyOf(end.text).replace(`Step ${failed.name}: `, "") : whyOf(end.text))), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
-      here ? [h("br"), "It still blocks the agent. ", resumeH(here.step)] : null) : null,
+    end && !lost && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " ", withRun(cap(failed ? why.replace(`Step ${failed.name}: `, "") : why)), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
+      here ? [h("br"), "It still blocks the agent. ", resumeH(a, here)] : now ? [h("br"), h("u", {}, runA(a.name, now.run)), " went on with it, and blocks the agent now."] : past ? [h("br"), "It does not block the agent any more."] : null) : null,
     !end && offline(a) ? note("bad", h("b", {}, "It is not connected."), " The run carries on there, and its output arrives when it is back.") : null);
   // The steps: those it came to, and those of the config that it did not. What the config was in an old run is not known: with
   // a step that the config does not have any more, only the run's own are listed; and a run that passed came to all it had to.
@@ -1349,7 +1357,7 @@ function runDraw() {
   // One of version 0.1.0 that only unblocked the agent ran the last step with the lease alone.
   const fits = v.first && [...had].every((n) => cfg.some((s) => s.name === n)) && !/^started, to unblock/.test(v.first?.text), upto = cfg.findLastIndex((s) => had.has(s.name));
   // A resumed run begins at a step, and the agent says which ones root left out.
-  const [, from, , out] = (resumed && v.first.text.match(/^started, to go on with .*? from step ([\w-]+)(.* left out ([\w, -]+)$)?/)) || [], start = cfg.findIndex((s) => s.name === from);
+  const [, from, , out] = (after && v.first.text.match(/^started, to go on with .*? from step ([\w-]+)(.* left out ([\w, -]+)$)?/)) || [], start = cfg.findIndex((s) => s.name === from);
   let next = 0;
   const missing = (to) => {
     for (; fits && next < to; next++) {
@@ -1580,7 +1588,7 @@ PAGES.group = {
   },
   frame: (p) => [crumbs(h("a", { href: "#/groups" }, "Groups")), h("h1", {}, p.group), h("div", { id: "x-ban" }), h("div", { id: "x-now" }), h("h2", {}, "Past runs"), h("div", { id: "x-lg" }), h("div", { id: "x-rd" }), h("div", { id: "x-more" }),
     h("details", { id: "x-ck", open: true }, h("summary", {}, "What its members check on each other"), h("pre", { class: "y", id: "x-pc" })),
-    h("details", {}, h("summary", {}, "The lease's log"), h("p", { class: "mu", id: "x-kn" }), h("p", { class: "mu" }, "A member has the lease when every other one has said yes. It ends when that member's last check passes. Nobody else can end it."), h("table", {}, th("When", "Member", "", "For"), h("tbody", { id: "x-kl" })))],
+    h("details", {}, h("summary", {}, "The lease's log"), h("p", { class: "mu", id: "x-kn" }), h("p", { class: "mu" }, "A member has the lease when every other one has said yes. It ends once that member's last step with the lease has passed. Nobody else can end it."), h("table", {}, th("When", "Member", "", "For"), h("tbody", { id: "x-kl" })))],
   draw: (p, d) => {
     const g = D.groups.find((x) => x.name === p.group);
     if (!g) return;
@@ -2532,7 +2540,7 @@ function entryH(e, own) { // own: on the page of its agent
   const small = (...x) => h("small", {}, x);
   let kids;
   if (e.kind === "run" && e.schedule) kids = [S(...res(e.result)), " ", sched, " ", small(e.text)];
-  else if (e.kind === "run") kids = [S(...res(e.result)), " ", what, " ", small(byH(e.by)), e.summary ? [" ", `“${e.summary}”`] : null, e.result && !["succeeded", "nothing to do"].includes(e.result) ? [h("br"), small(whyOf(e.text))] : null];
+  else if (e.kind === "run") kids = [S(...res(e.result)), " ", what, " ", small(byH(e.by)), e.summary ? [" ", `“${e.summary}”`] : null, e.result && !["succeeded", "nothing to do"].includes(e.result) ? [h("br"), small(stoppedH(e.agent, e.run, e.text))] : null];
   else if (e.kind === "person") kids = [h("b", {}, e.by), " ", shortened(e.text), what || sched ? [": ", what, sched] : null, reasonIn(e.text, e.reason) ? null : [h("br"), small(e.reason)]];
   else if (e.kind === "alert") kids = ["Schedule ", schedA(e.schedule), " ", e.text, what ? [", ", what] : null, e.n ? [", in ", sched] : null]; // the schedule is blocked, and not its run
   else kids = [what, " ", what ? e.text : cap(e.text)];

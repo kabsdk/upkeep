@@ -885,7 +885,7 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 				if last := m.cmds.all[:len(m.cmds.all)-1]; len(last) > 0 && last[len(last)-1].ends.After(time.Now()) {
 					t.Errorf("%s runs two commands at once", m.name)
 				}
-				what, isDown = fmt.Sprintf("%s: %s=%d", c.Run, c.name, c.exit.Code), at >= from && at < to-1 && c.name == c.Step
+				what, isDown = fmt.Sprintf("%s: %s=%d", c.Run, c.name, c.exit.Code), at >= from && (at < to-1 || at < to && !j.EndsWithCheck()) && c.name == c.Step
 				if at == to-1 && c.name == "shared" && c.exit.Code == 0 {
 					down[m.name] = false
 					passed[m.name+c.Run.String()] = true
@@ -909,7 +909,7 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 		}
 		return arrives
 	}
-	jobs := []string{"patch", "k3s", "pg", "move", "quiet", "reboot", "backup"}
+	jobs := []string{"patch", "k3s", "pg", "move", "quiet", "reboot", "backup", "unchecked"}
 	var restore func()
 	var kept string
 	var restored time.Time
@@ -1074,6 +1074,11 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 					break
 				}
 				j := m.cfg.Jobs[b.Run.Job]
+				if !j.EndsWithCheck() { // two such machines may each have had the lease, and then neither goes on without this
+					m.down()
+					j.Steps = append(j.Steps, m.cfg.Jobs["k3s"].Steps[5])
+					m.up()
+				}
 				_, end := j.LeaseSteps()
 				if resume(m, j.Steps[end-1].Name) != nil {
 					break

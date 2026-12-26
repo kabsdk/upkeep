@@ -561,36 +561,55 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	}
 	eventually(t, "the agent was asked for patch", func() bool { return f.lastSeq() == 1 })
 	at := time.Unix(1_797_000_000, 0) // before the server's clock, which it would keep a later one to
-	tell := func(id runner.RunID, result jobs.Result, changed bool, resumes *runner.RunID) {
+	tell := func(id runner.RunID, result jobs.Result, changed bool) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Join(runs, id.String()), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		at = at.Add(time.Second)
-		o.Event(jobs.Event{Run: id, At: at, Text: "started", Resumes: resumes})
-		o.Event(jobs.Event{Run: id, At: at, Text: "ended", Result: result, Changed: &changed, Resumes: resumes})
+		o.Event(jobs.Event{Run: id, At: at, Text: "started"})
+		o.Event(jobs.Event{Run: id, At: at, Text: "ended", Result: result, Changed: &changed})
 	}
 	status := func() string {
 		return call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules", "", 200)
 	}
-	tell(runner.RunID{Job: "patch", Number: 1}, jobs.Failed, true, nil)
+	tell(runner.RunID{Job: "patch", Number: 1}, jobs.Failed, true)
 	eventually(t, "the schedule is blocked", func() bool { return strings.Contains(status(), `"blocked":{`) })
 	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules/nightly/runs", "", 200); !strings.Contains(got, `"result":"failed"`) ||
 		!strings.Contains(got, `"agent":"a.example.com","state":"failed","run":"patch-1"`) {
 		t.Errorf("runs: %s", got)
 	}
+	// What 0.1.0 had not handed in before the update: root had unblocked the agent, which says nothing of the job.
+	var lines string
+	for _, l := range []string{`"text":"started, to unblock the agent, which patch #1 blocked"`, `"text":"succeeded after 1s","result":"succeeded"`} {
+		lines += fmt.Sprintf(`{"at":%d,%s,"unblocks":"patch-1"}`, at.UnixMilli(), l) + "\n"
+	}
+	if err := errors.Join(os.MkdirAll(filepath.Join(runs, "patch-2"), 0o700), os.WriteFile(filepath.Join(runs, "patch-2", outboxFile), []byte(lines), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	o.load()
+	has := func(run string) {
+		t.Helper()
+		eventually(t, "the server has "+run, func() bool {
+			info, ok, _ := store.Run(m.name, run)
+			return ok && info.Result != ""
+		})
+	}
+	has("patch-2")
+	tell(runner.RunID{Job: "backup", Number: 1}, jobs.Succeeded, false)
+	has("backup-1") // so the server is done with the one before it
+	if !strings.Contains(status(), `"blocked":{`) {
+		t.Fatal("an unblock ended the schedule's block")
+	}
 	// Somebody resumes the job on the machine. While it fails again the schedule stays blocked, and once it succeeds, it starts as before.
-	tell(runner.RunID{Job: "patch", Number: 2}, jobs.Blocked, true, &runner.RunID{Job: "patch", Number: 1})
-	eventually(t, "the server has patch-2", func() bool {
-		info, ok, _ := store.Run(m.name, "patch-2")
-		return ok && info.Result != ""
-	})
+	tell(runner.RunID{Job: "patch", Number: 3}, jobs.Blocked, true)
+	has("patch-3")
 	if !strings.Contains(status(), `"blocked":{`) {
 		t.Fatal("a resumed run that failed ended the schedule's block")
 	}
-	tell(runner.RunID{Job: "patch", Number: 3}, jobs.Succeeded, false, &runner.RunID{Job: "patch", Number: 2})
+	tell(runner.RunID{Job: "patch", Number: 4}, jobs.Succeeded, false)
 	eventually(t, "the block is over", func() bool { return !strings.Contains(status(), `"blocked":{`) })
-	if change, idle, err := store.LastChange(m.name, []string{"patch"}); err != nil || change == nil || change.Run != "patch-2" || idle == nil || idle.Run != "patch-3" {
+	if change, idle, err := store.LastChange(m.name, []string{"patch"}); err != nil || change == nil || change.Run != "patch-3" || idle == nil || idle.Run != "patch-4" {
 		t.Errorf("the last change and the last run that had nothing to do: %+v, %+v, %v", change, idle, err)
 	}
 
