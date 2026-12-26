@@ -882,15 +882,16 @@ func TestGuideAborts(t *testing.T) {
 		defer m.down()
 		id := m.start("backup")
 		time.Sleep(1500 * time.Millisecond)
-		if err := m.Abort(t.Context(), id, "ann"); err != nil || m.cmds.steps() != "dump copy stopped" {
+		err := m.Abort(t.Context(), id, "ann")
+		m.Wait()
+		if err != nil || m.cmds.steps() != "dump copy stopped" {
 			t.Errorf("a backup in its second step: %v, %s", err, m.cmds.steps())
 		}
-		m.Wait()
 
 		m.cmds.exits = map[string][]int{"patch": {1}}
 		m.start("patch")
 		m.Wait()
-		id, err := m.Resume("root", "", false, here)
+		id, err = m.Resume("root", "", false, here)
 		if err != nil {
 			t.Fatal(err)
 		}
