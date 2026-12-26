@@ -400,6 +400,10 @@ func TestFactsOfAnOlderDatabase(t *testing.T) {
 			t.Errorf("%s, its summary: %q, %v", again, s, err)
 		}
 	}
+	var tables int
+	if err := st.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name GLOB 'facts*'`).Scan(&tables); err != nil || tables != 1 {
+		t.Errorf("%d tables of facts, %v", tables, err)
+	}
 	if _, err := st.Add(a, "patch-2", 4, []*upkeepv1.RunMsg{reported(23, "patch", "pending=1", "summary=3 installed"), reported(24, "check", "pending=0")}, ""); err != nil {
 		t.Fatal(err)
 	}

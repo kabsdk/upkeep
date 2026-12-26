@@ -1619,6 +1619,8 @@ test("one fact of a job goes back run by run, with a column for each step that r
   await go(pg, media + "/jobs/patch?view=facts&key=updates.pending");
   assert.deepEqual((await pg.locator(".fct th").allInnerTexts()).slice(2), ["pre-check", "patch", "post-check"]);
   assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 13 0 0$/);
+  await go(pg, media + "/runs/patch-11"); // its pre-check has said "13 updates pending" in its summary, and what came last counts
+  assert.match(await pg.innerText("main"), /“13 packages installed”/);
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=no.such");
   assert.equal(await pg.innerText(".fct"), "No run of find-updates has reported no.such.");
   await pg.done();
