@@ -2270,14 +2270,15 @@ other lacked: Back brought a person back only on the server's page, and any old 
 - **What the demo answers is still written by hand,** after the server's code. `make page-test` compares it with `test/page/api.json`, which is
   made from the types of the server's answers. It finds a field that is missing, or that has another name or type, and a path that the page asks
   for and the demo does not have. It does not find a value that the server would not give.
-- **The demo says that it is one, and has one button that Upkeep does not have:** *Break something*, at the top of the sidebar. What Upkeep is for shows only
-  when a machine goes wrong.
+- **The demo says that it is one, in a bar of its own above the page,** in another colour than anything of Upkeep's. It has the time, the speed, the role, and every way to break
+  something, without a menu or a dialog to open (the owner, 26 December 2026; it was one button at the top of the sidebar, and nobody found the speed). What Upkeep is for shows
+  only when a machine goes wrong.
 - **The demo is in UTC:** its server, and the browser's clock on its page. It replays 13 weeks each time that somebody opens it. In the
   viewer's own time zone, a change to or from daylight saving in those weeks changed what happened: on one day patch #10 on `media01` was one run in
   UTC and another in Copenhagen. So a link into the demo showed different things to different people. The price: the demo does not
   show what the page does for somebody in another time zone than the server's.
-- **It starts at 02:00 and runs ten times as fast,** whenever somebody opens it: three schedules begin then, and a patch with its reboot is over in half a
-  minute.
+- **It starts at 02:00, whenever somebody opens it, and runs in real time** (the owner, the same day; it ran ten times as fast before). Three schedules begin then. A patch with
+  its reboot takes minutes, as on a machine, so the bar offers 10 and 60 times that speed, and says so when somebody breaks something.
 - **Rejected:**
   - Links in place of the copies, or `make demo` when the site is published: `website/` is published as it is, and only when something in it has changed (decision 60).
 

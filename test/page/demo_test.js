@@ -30,6 +30,7 @@ function demo(first = 6 * HOUR) {
   const ctx = vm.createContext({ cur: {}, console, URLSearchParams, TextEncoder, TextEncoderStream, ReadableStream, Response, AbortController, DOMException, clearTimeout, setTimeout: (f, ms) => setTimeout(f, ms).unref(), performance: { now: () => t } });
   vm.runInContext(fs.readFileSync(root + "website/demo/demo.js", "utf8"), ctx);
   const { controls, press, pace, now, be, agents } = ctx.demo, all = Object.assign({}, ...Object.values(controls));
+  pace(10);
   const ask = (path, more) => ctx.fetch("/api/v1" + path, more);
   const d = {
     ask, now, be, controls: all, on: (ms) => { t += ms / 10; pace(10); }, press: (k) => press(all[k]), machine: (host) => agents.get(long(host)),
