@@ -485,8 +485,8 @@ func TestGuideAfterTheLease(t *testing.T) {
 	}
 	// What the plays below show, but for the point on schedules, which internal/server has.
 	points := []string{
-		"Only the peer check can still stop app02. It runs before app02 goes down, and looks whether app01 works. If it notices what is wrong, the run on app02 is Deferred. If it does not, or the group has none, app02 goes down too.",
-		"The group's shared check does not notice it. It still runs at the end of patch. But it asks for the website as a whole, and app02 still serves that.",
+		"Of the group's checks, only the peer check can still stop app02. It runs before app02 goes down, and looks whether app01 works. If it notices what is wrong, the run on app02 is Deferred. If it does not, or the group has none, app02 goes down too.",
+		"The shared check does not notice it. It still runs at the end of patch. But it asks for the website as a whole, and app02 still serves that.",
 		"There is nothing to resume, as the agent on app01 is not blocked. Repair the machine, and free the schedule as for a job that has failed without blocking the agent.",
 		"check-config warns that patch does not look like a check. Without the line lease: false it also warns that post-check runs after the lease. That line says that you mean it so.",
 	}

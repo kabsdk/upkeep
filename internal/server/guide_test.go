@@ -56,22 +56,47 @@ func TestGuideFailedNight(t *testing.T) {
 	guidetest.Same(t, got, want)
 }
 
-// What the guide says of the two kinds of start. TestRestartInWindow has a server that was down then, and TestFreezeInARun a freeze.
+// What the guide says of the two kinds of start. TestFreezeInARun has a freeze that ends either, and TestGuideAfterTheLease a failure.
 func TestGuideTimes(t *testing.T) {
 	says := guidetest.List(t, "schedules")
 	for _, p := range []string{
-		"An exact time, such as every night at 01:00. The schedule goes on until every agent has had its turn, however late that gets, also into the day. Only a failure, a freeze or a person ends it sooner.",
+		"An exact time, such as every night at 01:00. The schedule goes on until every agent has had its turn, however late that gets, also into the day. Only a failure, a freeze, a restart of the Upkeep server or a person ends it sooner.",
 		"A time window, such as 01:00 to 05:00. It starts when the window opens. Once the window has closed, no other agent starts. A job that runs by then goes on to its end.",
 	} {
 		if !slices.Contains(says, p) {
 			t.Errorf("the guide does not say %q", p)
 		}
 	}
+	if p := "If the Upkeep server is down at an exact time, that start is missed. With a window the schedule still starts, if the server is back before the window closes."; !strings.Contains(
+		guidetest.Shown(guidetest.Section(t, "schedules")), p) {
+		t.Errorf("the guide does not say %q", p)
+	}
 	for _, at := range []Schedule{{At: "01:00"}, {Window: "01:00-05:00"}} {
+		at.Name, at.Job, at.Targets = "app", "patch", []string{"group:lb"}
+		synctest.Test(t, func(t *testing.T) { // the server is down from midnight to half past one, and restarts at two
+			f, st := newFleet(), NewMemoryStore()
+			w := newSched(t, f, st)
+			w.put("kabs", at)
+			w.stop()
+			w.sleepTo("2000-01-01 01:30")
+			w = newSched(t, f, st)
+			if synctest.Wait(); at.Window == "" {
+				if s := w.status("app"); s.Missed == nil || s.Runs != 0 {
+					t.Errorf("the start was not missed: %+v", s)
+				}
+				if _, err := w.s.runNow("app", "ann", "now"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.expect("app", 1, "a running, b waiting")
+			w.stop()
+			w.sleepTo("2000-01-01 02:00")
+			w = newSched(t, f, st)
+			w.expect("app", 1, "a running, b skipped")
+		})
 		synctest.Test(t, func(t *testing.T) {
 			f := newFleet()
 			w := newSched(t, f, NewMemoryStore())
-			at.Name, at.Job, at.Targets = "app", "patch", []string{"group:lb"}
 			w.put("kabs", at)
 			w.sleepTo("2000-01-01 01:00")
 			w.expect("app", 1, "a running, b waiting")

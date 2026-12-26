@@ -803,8 +803,8 @@ app01.infra.example.com started patch-1
       <tr><td><code>patch</code> fails</td><td>Blocked, and <code>post-check</code> does not run</td><td><code>app01</code> keeps the lease, so <code>app02</code> stays up</td></tr>
     </table></div>
     <ul>
-      <li><b>Only the <a href="#group-config">peer check</a> can still stop <code>app02</code>.</b> It runs before <code>app02</code> goes down, and looks whether <code>app01</code> works. If it notices what is wrong, the run on <code>app02</code> is Deferred. If it does not, or the group has none, <code>app02</code> goes down too.</li>
-      <li><b>The group's shared check does not notice it.</b> It still runs at the end of <code>patch</code>. But it asks for the website as a whole, and <code>app02</code> still serves that.</li>
+      <li><b>Of the group's checks, only the <a href="#group-config">peer check</a> can still stop <code>app02</code>.</b> It runs before <code>app02</code> goes down, and looks whether <code>app01</code> works. If it notices what is wrong, the run on <code>app02</code> is Deferred. If it does not, or the group has none, <code>app02</code> goes down too.</li>
+      <li><b>The shared check does not notice it.</b> It still runs at the end of <code>patch</code>. But it asks for the website as a whole, and <code>app02</code> still serves that.</li>
       <li><b>Within one schedule,</b> <code>app02</code> still waits until the whole run on <code>app01</code> has ended. If <code>post-check</code> fails, the schedule is blocked, and leaves <code>app02</code> out. But that is the schedule's doing, and not the lease's.</li>
       <li><b>There is nothing to resume,</b> as the agent on <code>app01</code> is not blocked. Repair the machine, and free the schedule as for a job that <a href="#failed-unblocked">has failed without blocking the agent</a>.</li>
       <li><b><code>check-config</code> warns</b> that <code>patch</code> does not look like a check. Without the line <code>lease: false</code> it also warns that <code>post-check</code> runs after the lease. That line says that you mean it so.</li>
@@ -1741,7 +1741,7 @@ lease #4 the lease is over, and another member can have it</code></pre>
     <h3>Schedules</h3>
     <p>A schedule runs one job on a list of groups and agents, on the days that you choose. It takes one agent after the other. It starts at one of these:</p>
     <ul>
-      <li><b>An exact time,</b> such as every night at 01:00. The schedule goes on until every agent has had its turn, however late that gets, also into the day. Only a failure, a <a href="#freezes">freeze</a> or a person ends it sooner.</li>
+      <li><b>An exact time,</b> such as every night at 01:00. The schedule goes on until every agent has had its turn, however late that gets, also into the day. Only a failure, a <a href="#freezes">freeze</a>, a restart of the Upkeep server or a person ends it sooner.</li>
       <li><b>A time window,</b> such as 01:00 to 05:00. It starts when the window opens. Once the window has closed, no other agent starts. A job that runs by then goes on to its end.</li>
     </ul>
     <p>If the Upkeep server is down at an exact time, that start is <a href="#coming-up">missed</a>. With a window the schedule still starts, if the server is back before the window closes.</p>
