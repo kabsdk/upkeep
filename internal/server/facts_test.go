@@ -697,6 +697,29 @@ func TestFactsOfAFullRun(t *testing.T) {
 	}
 }
 
+// A step that reports a key again in a full run takes no other step's place, and comes last then.
+func TestFactsAgainInAFullRun(t *testing.T) {
+	const a = "a.example.com"
+	var rest []string
+	for i := range maxRunFacts - 2 {
+		rest = append(rest, fmt.Sprintf("k%d=x", i))
+	}
+	for _, s := range bothStores(t) {
+		for i, m := range []*upkeepv1.RunMsg{reported(1, "pre-check", "x=1"), reported(2, "patch", "x=2"), reported(3, "patch", rest...), reported(4, "pre-check", "x=3")} {
+			if _, err := s.Add(a, "patch-1", uint64(i+1), []*upkeepv1.RunMsg{m}, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		runs, err := s.FactRuns(t.Context(), a, "patch", "x", place{}, 9)
+		if got := fmt.Sprint(runs); err != nil || got != "[{patch-1 1 [{patch 2} {pre-check 3}]}]" {
+			t.Errorf("%T: %s, %v", s, got, err)
+		}
+		if facts, err := s.Facts(a, "patch-1"); err != nil || len(facts) != maxRunFacts {
+			t.Errorf("%T: %d facts, %v", s, len(facts), err)
+		}
+	}
+}
+
 // A database of a server that kept an agent's latest facts together gets them by job, from its runs, and only once.
 func TestFactsPerJob(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DBFile)

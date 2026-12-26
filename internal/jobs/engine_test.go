@@ -1717,6 +1717,17 @@ func TestFacts(t *testing.T) {
 	if news := r.Facts.since(was.Facts); len(news) != 2 {
 		t.Errorf("news: %+v", news)
 	}
+	// Of several steps' values the oldest goes, and not the first in the list.
+	last, first := r.Plan.Steps[r.Step].Name, r.Plan.Steps[0].Name
+	r.Facts.All[2] = Fact{Step: first, Key: "n1", Value: "older", At: start}
+	r.Step--
+	if err := os.WriteFile(path, []byte("n1=newest\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.report(path, start.Add(time.Hour))
+	if r.Facts.at(last, "n1") != 1 || r.Facts.at(first, "n1") >= 0 || r.Facts.at(r.Plan.Steps[r.Step].Name, "n1") != 2 {
+		t.Errorf("the oldest did not go: %+v", r.Facts.All[:3])
+	}
 	// Anything but a file is not read, and cannot hold up the agent.
 	for _, make := range []func(string) error{
 		func(p string) error { return os.Symlink(path, p) },
