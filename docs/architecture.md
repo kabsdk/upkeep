@@ -468,7 +468,8 @@ For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 
 - Keys match `[a-z][a-z0-9_.]{0,63}`, values are plain text of at most 256
   bytes, and a run reports at most 128 facts. A line that breaks these rules is
-  left out, and the run says why. It does not fail the step.
+  left out, and the run says why. It does not fail the step. In a full run the last
+  value of a key takes the place of its oldest.
 - The agent sends the facts with the run's events, so the server has them for
   each run. A fact belongs to the job that reported it: two jobs that report
   one of the same name each keep their own ([decision 57](decisions.md)). The

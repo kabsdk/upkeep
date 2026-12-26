@@ -1623,6 +1623,29 @@ test("one fact of a job goes back run by run, with a column for each step that r
   assert.equal(await pg.innerText(".fct"), "No run of find-updates has reported no.such.");
   await pg.done();
 });
+test("one fact of many steps with long names fits the window: its table scrolls by itself", async () => {
+  const pg = await open("#/agents");
+  await pg.evaluate(() => {
+    const was = api, values = Array.from({ length: 14 }, (_, i) => ({ step: `a-step-with-a-name-as-long-as-${i + 10}`, value: "12" }));
+    api = (path, ...more) => (path.endsWith("/facts/updates.pending") ? Promise.resolve({ values: [{ run: "patch-11", started: Date.now(), values }] }) : was(path, ...more));
+  });
+  for (const width of [1920, 1280, 1000, 390]) {
+    await pg.setViewportSize({ width, height: 900 });
+    await go(pg, media + "/jobs/patch?view=facts&key=updates.pending&w=" + width);
+    assert.equal(await pg.locator(".fct th").count(), 14); // of the steps, twelve
+    assert.match(await pg.innerText(".fct"), /2 more steps of older runs reported it, and have no column/);
+    assert.ok(await pg.evaluate("document.querySelector('.fct').getBoundingClientRect().right <= innerWidth && document.querySelector('.fct .tw').getBoundingClientRect().right <= innerWidth"), `at ${width}`);
+    if (width < 1000) { // each value has its step above it
+      assert.ok(await pg.evaluate("document.querySelector('.fct .tw').scrollWidth <= innerWidth"));
+      continue;
+    }
+    const cell = pg.locator(".fct td").last();
+    await cell.evaluate((e) => (e.closest(".tw").scrollLeft = 1e5));
+    const { right } = await cell.evaluate((e) => e.getBoundingClientRect());
+    assert.ok(right <= width, `the last value ends at ${right} of ${width}`);
+  }
+  await pg.done();
+});
 test("the facts of an old run say that a later one reported newer facts, and the latest what it left out", async () => {
   const pg = await open("#/agents"), a = await pg.evaluate(async () => { // one whose latest run of find-updates reported no security updates, and an earlier one did
     const { from } = await api("/facts");

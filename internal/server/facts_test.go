@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -361,6 +362,7 @@ func TestFactsOfAnOlderDatabase(t *testing.T) {
 		"patch-1": {event(10, "started", ""), stepEvent(11, "pre-check", "began", false), stepEvent(12, "patch", "began", false), stepEvent(13, "drain", "put back", false),
 			stepEvent(14, "check", "began", false), event(15, "done", "succeeded")},
 		"patch-2": {event(20, "started", ""), stepEvent(21, "pre-check", "began", false), stepEvent(22, "patch", "began", false)},
+		"patch-4": {event(30, "started", ""), stepEvent(31, "pre-check", "began", false), stepEvent(32, "patch", "began", false)}, // the rest were too many to keep
 	} {
 		if _, err := st.Add(a, run, 1, msgs, ""); err != nil {
 			t.Fatal(err)
@@ -373,6 +375,7 @@ func TestFactsOfAnOlderDatabase(t *testing.T) {
 			('a.example.com', 'patch-1', 'pods', 1, '12', 'drain'), ('a.example.com', 'patch-1', 'pods', 0, '3', 'drain'),
 			('a.example.com', 'patch-1', 'summary', 0, '9 installed', 'patch'), ('a.example.com', 'patch-1', 'kernel', 1, '5.14', 'pre-check'),
 			('a.example.com', 'patch-2', 'pending', 1, '4', 'pre-check'), ('a.example.com', 'patch-2', 'pending', 0, '2', 'patch'),
+			('a.example.com', 'patch-4', 'pending', 1, '4', 'pre-check'), ('a.example.com', 'patch-4', 'pending', 0, '2', 'after'),
 			('a.example.com', 'patch-3', 'pending', 0, '1', 'check'), ('a.example.com', 'patch-3', 'pending', 1, '2', 'pre-check')`); err != nil {
 		t.Fatal(err)
 	}
@@ -387,6 +390,7 @@ func TestFactsOfAnOlderDatabase(t *testing.T) {
 			"patch-1": "[{pre-check kernel 5.14} {pre-check pending 9} {patch summary 9 installed} {drain pods 3} {check pending 0}]",
 			"patch-2": "[{pre-check pending 4} {patch pending 2}]",
 			"patch-3": "[{pre-check pending 2} {check pending 1}]", // without its messages
+			"patch-4": "[{pre-check pending 4} {after pending 2}]",
 		} {
 			if facts, err := st.Facts(a, run); err != nil || fmt.Sprint(facts) != want {
 				t.Errorf("%s, %s: %v, %v", again, run, facts, err)
@@ -409,6 +413,10 @@ func TestTidyFacts(t *testing.T) {
 	m := reported(1, "patch", "a=1", "B=2", "=3", "c=\x1b[31m", "d="+strings.Repeat("x", maxFactValue+1), "e=x\xff", "f=two\nlines", "g=")
 	m.GetEvent().Facts = append(m.GetEvent().Facts, nil)
 	tidy(m, time.UnixMilli(2))
+	none := reported(1, "", "a=1") // of no step
+	if tidy(none, time.UnixMilli(2)); len(none.GetEvent().GetFacts()) != 0 {
+		t.Errorf("%v is left", none.GetEvent().GetFacts())
+	}
 	var got []string
 	for _, f := range m.GetEvent().GetFacts() {
 		got = append(got, f.Key+"="+f.Value)
@@ -631,6 +639,57 @@ func TestFactsOfABatch(t *testing.T) {
 		facts, err := s.Facts("a.example.com", "patch-1")
 		if err != nil || len(facts) != maxRunFacts || !slices.ContainsFunc(facts, func(f RunFact) bool { return f.Key == "n" && f.Value == "999" }) {
 			t.Errorf("%T: %d facts, %v", s, len(facts), err)
+		}
+	}
+}
+
+// In a run that is full the last value of a key takes the place of its oldest, whether its messages come together or one by one. It
+// stands for the run, and for the job.
+func TestFactsOfAFullRun(t *testing.T) {
+	const a, n = "a.example.com", maxRunFacts/2 - 3
+	steps := []string{"pre-check", "patch", "post-check"}
+	var msgs []*upkeepv1.RunMsg
+	for i, step := range steps {
+		facts := []string{"summary=" + step}
+		for k := range n {
+			facts = append(facts, fmt.Sprintf("k%d=%d", k, i))
+		}
+		msgs = append(msgs, reported(int64(i+1), step, facts...))
+	}
+	msgs = append(msgs, reported(9, "after", "new=1", "k0=9"), event(10, "done", "succeeded"))
+	for _, together := range []bool{true, false} {
+		for _, s := range bothStores(t) {
+			for i, m := range msgs {
+				if together && i > 0 {
+					break
+				}
+				some := []*upkeepv1.RunMsg{m}
+				if together {
+					some = msgs
+				}
+				if _, err := s.Add(a, "patch-1", uint64(i+1), some, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			facts, err := s.Facts(a, "patch-1")
+			if err != nil || len(facts) != maxRunFacts || slices.Contains(facts, RunFact{"pre-check", "k9", "0"}) || !slices.Contains(facts, RunFact{"after", "k0", "9"}) {
+				t.Errorf("%T, together %v: %d facts, %v", s, together, len(facts), err)
+			}
+			for _, step := range []string{"summary", "k1", fmt.Sprintf("k%d", n-1)} {
+				if !slices.ContainsFunc(facts, func(f RunFact) bool { return f.Step == "post-check" && f.Key == step }) {
+					t.Errorf("%T, together %v: post-check's %s is lost", s, together, step)
+				}
+			}
+			latest, err := s.LatestFacts(a)
+			for _, f := range latest[a] {
+				if want := map[string]string{"summary": "post-check", "k0": "9", "new": "1"}[f.Key]; f.Value != cmp.Or(want, "2") {
+					t.Errorf("%T, together %v: the job has %+v", s, together, f)
+				}
+			}
+			runs := []RunInfo{{Agent: a, Run: "patch-1"}}
+			if err := s.Detail(runs); err != nil || runs[0].Summary != "post-check" {
+				t.Errorf("%T, together %v: the run's summary is %q, %v", s, together, runs[0].Summary, err)
+			}
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -430,7 +431,7 @@ func TestEngine(t *testing.T) {
 		if r.Result != RebootPending || r.By != "root" || m.cmds.steps() != "pre-check pre-check patch=10 post-check" || r.Ended.Sub(r.Started) < 4*time.Second {
 			t.Errorf("%+v\n%s", r, m.cmds.steps())
 		}
-		if got := factsText(r.Facts); got != "pre-check updates.pending=12, post-check updates.pending=0, post-check summary=12 packages installed" || r.Facts.Dropped != "" {
+		if got := factsText(r.Facts); got != "pre-check updates.pending=12, post-check summary=12 packages installed, post-check updates.pending=0" || r.Facts.Dropped != "" {
 			t.Errorf("facts: %+v", r.Facts)
 		}
 		begins := func(v Event) bool { return v.Begins }
@@ -1695,14 +1696,26 @@ func TestFacts(t *testing.T) {
 	if len(r.Facts.All) != maxFacts || r.Facts.Dropped != "" {
 		t.Errorf("%d facts; %s", len(r.Facts.All), r.Facts.Dropped)
 	}
-	if err := os.WriteFile(path, []byte("n1=again\nn5=x\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("n1=again\nn5=x\nz=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.report(path, start)
-	r.Step++ // the same key of another step is one more
-	r.report(path, start)
-	if len(r.Facts.All) != maxFacts || r.Facts.All[1].Value != "again" || r.Facts.Dropped != "command 01, line 1: n1 is one too many: a run has at most 128 facts" {
+	if len(r.Facts.All) != maxFacts || r.Facts.All[1].Value != "again" || r.Facts.Dropped != "command 01, line 3: z is one too many: a run has at most 128 facts" {
 		t.Errorf("%d facts, %+v; %s", len(r.Facts.All), r.Facts.All[1], r.Facts.Dropped)
+	}
+	// The last value of a key stands for the run, so another step's takes the place of the oldest, and is told.
+	was := r.snapshot()
+	r.Facts.Dropped, r.Step = "", r.Step+1
+	for i, step := range r.Plan.Steps[r.Step:][:2] {
+		r.Step += i
+		r.report(path, start.Add(time.Duration(i+1)*time.Minute))
+		if n1 := r.Facts.All[1]; len(r.Facts.All) != maxFacts || n1.Step != step.Name || n1.Key != "n1" || r.Facts.at(step.Name, "n5") != 5 ||
+			r.Facts.Dropped != "command 01, line 1: n1 takes the place of what step "+r.Plan.Steps[0].Name+" reported as it: a run has at most 128 facts" {
+			t.Errorf("%d facts, %+v; %s", len(r.Facts.All), n1, r.Facts.Dropped)
+		}
+	}
+	if news := r.Facts.since(was.Facts); len(news) != 2 {
+		t.Errorf("news: %+v", news)
 	}
 	// Anything but a file is not read, and cannot hold up the agent.
 	for _, make := range []func(string) error{
@@ -1764,16 +1777,16 @@ func TestFactsNews(t *testing.T) {
 	}
 }
 
-// factsText are a run's facts in the order in which they were reported.
+// factsText are a run's facts by when they were reported.
 func factsText(facts Facts) string {
 	var all []string
-	for _, f := range facts.All {
+	for _, f := range slices.SortedStableFunc(slices.Values(facts.All), func(a, b Fact) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Key, b.Key)) }) {
 		all = append(all, f.Step+" "+f.Key+"="+f.Value)
 	}
 	return strings.Join(all, ", ")
 }
 
-// A run of 0.1.0 has its facts in two groups. All are kept, and written by step from then on.
+// A run of 0.1.0 has its facts in two groups. All are kept, and written by step from then on, in a way that 0.1.0 reads.
 func TestFactsOfAnOlderRun(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "run.json")
 	read := func(text string) (*Run, error) {
@@ -1785,15 +1798,16 @@ func TestFactsOfAnOlderRun(t *testing.T) {
 	}
 	r, err := read(`{"facts": {"before": {"pods": {"value": "12", "step": "drain", "at": "2026-12-01T10:00:00Z"}, "pending": {"value": "9", "step": "pre-check", "at": "2026-12-01T09:00:00Z"}},
 		"after": {"pending": {"value": "0", "step": "post-check", "at": "2026-12-01T11:00:00Z"}, "pods": {"value": "3", "step": "drain", "at": "2026-12-01T12:00:00Z"}}, "dropped": "one too many"}}`)
-	const want = "pre-check pending=9, drain pods=3, post-check pending=0"
-	if err != nil || factsText(r.Facts) != want || r.Facts.Dropped != "one too many" || r.Facts.All[0].At.Hour() != 9 {
+	const want = "pre-check pending=9, post-check pending=0, drain pods=3"
+	if err != nil || factsText(r.Facts) != want || r.Facts.Dropped != "one too many" || len(r.Facts.All) != 3 {
 		t.Fatalf("%s, %+v, %v", factsText(r.Facts), r.Facts, err)
 	}
 	if err := durable.WriteJSON(path, r); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(path)
-	if again, err := read(string(b)); err != nil || !reflect.DeepEqual(again.Facts, r.Facts) || strings.Contains(string(b), `"before"`) {
+	if again, err := read(string(b)); err != nil || factsText(again.Facts) != want || again.Facts.Dropped != "one too many" || strings.Contains(string(b), `"before"`) ||
+		!strings.Contains(string(b), `"post-check/pending"`) {
 		t.Errorf("written and read again: %s, %v\n%s", factsText(again.Facts), err, b)
 	}
 	if _, err = read(`{"facts": {"later": {}}}`); err == nil || !strings.Contains(err.Error(), `unknown field "later"`) {

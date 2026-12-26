@@ -1071,7 +1071,7 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
     <ul>
       <li><b>If <code>facts-after</code> fails,</b> the run has failed all the same, and its schedule is <a href="#states">blocked</a>. After the patch, exit code 12 is a failure too. That is what the <code>retry</code> is for: the network may only be gone for a moment. If a number is not worth a blocked schedule, let the script end with 0 whatever happens. Then the page has what <code>facts-before</code> reported.</li>
       <li><b>If a step reports a key twice,</b> the last value counts, also when the step fails.</li>
-      <li><b>The key <code>summary</code></b> is not among them. The page shows its last value beside the run, as the script's own words: here <code>0 updates pending</code>.</li>
+      <li><b>The key <code>summary</code></b> does not stand under its step. The page shows its last value beside the run, as the script's own words: here <code>0 updates pending</code>.</li>
       <li><b>Facts belong to their job.</b> Two jobs can each have their own <code>updates.pending</code>.</li>
     </ul>
     <p><b>Where you see them:</b> an agent's page has what each job last reported, in the column <em>Reported</em>. A job and a run have a tab <em>Facts</em>: <a href="demo/#/agents/media01.infra.example.com/runs/patch-11?view=facts">see one in the demo</a>. Choose a key there, and you get its value in each run of that job, with a column for each step that reported it. Everywhere else, as in the search, the last value of a run counts, whichever step reported it. <code>upkeepctl facts</code> lists those of all agents, or of the one that you name, and with <code>--job patch</code> those of that job. The <a href="#api">API</a> has them all.</p>

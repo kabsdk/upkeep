@@ -196,6 +196,7 @@ func daemon(ctx context.Context, m setup.Machine, log *slog.Logger) error {
 		return err
 	}
 	defer mine.Close()
+	slog.SetDefault(log) // the store says so what takes it long
 	st, err := server.OpenStore(filepath.Join(dataDir, server.DBFile))
 	if err != nil {
 		return err

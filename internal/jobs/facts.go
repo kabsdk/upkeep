@@ -21,39 +21,54 @@ import (
 // Facts are what a run's scripts reported. A fact belongs to the step that reported it, and the last value of a key in a step counts
 // (decision 84). Upkeep shows them and never acts on them.
 type Facts struct {
-	All []Fact `json:"all,omitempty"` // in the order in which they were first reported
+	All []Fact // in no order that counts, but each keeps its place
 	// Why some were not kept. A script that reports nonsense has not failed: only exit codes count.
-	Dropped string `json:"dropped,omitempty"`
+	Dropped string
 }
 
 // Fact is a value that a step reported.
 type Fact struct {
-	Step  string    `json:"step"`
-	Key   string    `json:"key"`
+	Step, Key, Value string
+	At               time.Time
+}
+
+// factsFile are a run's facts in run.json, as 0.1.0 writes and reads them, so that one can go back to it: it refuses a field that it
+// does not know, and then the run blocks the machine. 0.1.0 put them in two groups by their keys. Now all are in After, each key with
+// its step in front of it: "patch/updates.pending".
+type factsFile struct {
+	Before  map[string]factInFile `json:"before,omitempty"`
+	After   map[string]factInFile `json:"after,omitempty"`
+	Dropped string                `json:"dropped,omitempty"`
+}
+
+type factInFile struct {
 	Value string    `json:"value"`
+	Step  string    `json:"step"`
 	At    time.Time `json:"at"`
 }
 
-// UnmarshalJSON also reads the facts of 0.1.0, which put them in two groups by their keys. A run that was going on when its agent was
-// updated has them, and so may one that blocks the machine.
-func (f *Facts) UnmarshalJSON(b []byte) error {
-	type plain Facts
-	var is struct {
-		plain
-		Before map[string]Fact `json:"before"`
-		After  map[string]Fact `json:"after"`
+// MarshalJSON writes them in that way.
+func (f Facts) MarshalJSON() ([]byte, error) {
+	is := factsFile{Dropped: f.Dropped, After: map[string]factInFile{}}
+	for _, one := range f.All {
+		is.After[one.Step+"/"+one.Key] = factInFile{one.Value, one.Step, one.At}
 	}
+	return json.Marshal(is)
+}
+
+// UnmarshalJSON reads them, also from a run of 0.1.0.
+func (f *Facts) UnmarshalJSON(b []byte) error {
+	var is factsFile
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields() // as durable.ReadJSON
 	if err := d.Decode(&is); err != nil {
 		return err
 	}
-	*f = Facts(is.plain)
-	for _, group := range []map[string]Fact{is.Before, is.After} {
+	*f = Facts{Dropped: is.Dropped}
+	for _, group := range []map[string]factInFile{is.Before, is.After} {
 		for _, k := range slices.Sorted(maps.Keys(group)) {
 			one := group[k]
-			one.Key = k
-			f.set(one)
+			f.set(Fact{Step: one.Step, Key: k[strings.LastIndexByte(k, '/')+1:], Value: one.Value, At: one.At})
 		}
 	}
 	return nil
@@ -131,12 +146,24 @@ func (r *Run) keep(line string, now time.Time) string {
 	case !utf8.ValidString(value) || strings.ContainsFunc(value, func(c rune) bool { return !unicode.IsPrint(c) && c != '\t' }):
 		return key + " is not plain text"
 	}
-	step := r.Plan.Steps[r.Step].Name
-	if len(r.Facts.All) >= maxFacts && r.Facts.at(step, key) < 0 {
+	is := Fact{Step: r.Plan.Steps[r.Step].Name, Key: key, Value: value, At: now}
+	if len(r.Facts.All) < maxFacts || r.Facts.at(is.Step, key) >= 0 {
+		r.Facts.set(is)
+		return ""
+	}
+	// The run's last value of a key stands for the run, so it takes the place of an older one.
+	old := -1
+	for i, f := range r.Facts.All {
+		if f.Key == key && (old < 0 || f.At.Before(r.Facts.All[old].At)) {
+			old = i
+		}
+	}
+	if old < 0 {
 		return fmt.Sprintf("%s is one too many: a run has at most %d facts", key, maxFacts)
 	}
-	r.Facts.set(Fact{Step: step, Key: key, Value: value, At: now})
-	return ""
+	step := r.Facts.All[old].Step
+	r.Facts.All[old] = is
+	return fmt.Sprintf("%s takes the place of what step %s reported as it: a run has at most %d facts", key, step, maxFacts)
 }
 
 // dropped notes the first reason only: a check that is tried for an hour would give the same one each time.
@@ -151,7 +178,7 @@ func (r *Run) dropped(why string) {
 func (f Facts) since(was Facts) []Fact {
 	var all []Fact
 	for i, is := range f.All {
-		if i >= len(was.All) || was.All[i].Value != is.Value {
+		if i >= len(was.All) || was.All[i].Value != is.Value || was.All[i].Step != is.Step {
 			all = append(all, is)
 		}
 	}

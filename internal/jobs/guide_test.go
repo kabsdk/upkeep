@@ -334,7 +334,8 @@ func TestGuideFacts(t *testing.T) {
 		defer m.down()
 		id := m.start("patch")
 		m.Wait()
-		if got := factsText(m.read(id).Facts); len(want) != 4 || got != strings.Join(want, ", ") {
+		got := strings.Split(factsText(m.read(id).Facts), ", ")
+		if slices.Sort(got); len(want) != 4 || !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 			t.Errorf("%q, want %q", got, want)
 		}
 	})

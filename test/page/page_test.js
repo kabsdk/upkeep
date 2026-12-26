@@ -314,7 +314,12 @@ test("a run's facts stand under their steps, and one fact has a column for each 
   assert.match(flatText(P.factsIn(a.name, "patch", r, [of("patch", "summary", "done")], [], true)), /^None\. /);
   const one = (n, ...values) => ({ run: `patch-${n}`, started: n, values: values.map(([step, value]) => ({ step, value })) });
   const L = { all: [one(4, ["check", "4"]), one(3, ["pre-check", "3"], ["check", "0"]), one(2, ["patch", "2"], ["check", ""]), one(1, ["pre-check", "1"], ["patch", "1"], ["after", "1"])], more: "", n: 20 };
-  assert.deepEqual([...P.reportersOf(L.all)], ["pre-check", "patch", "check", "after"]);
+  assert.deepEqual(P.reportersOf(L.all).map((x) => (x.map ? [...x] : x)), [["pre-check", "patch", "check", "after"], 0]);
+  // An agent can say any names. The latest runs have their columns, and the browser is not asked for thousands.
+  const odd = Array.from({ length: 200 }, (_, n) => one(200 - n, ...Array.from({ length: 128 }, (_, k) => [`s${n}-${k}`, "1"]))), from = Date.now(), [few, more] = P.reportersOf([L.all[0], ...odd]);
+  assert.deepEqual([few.length, few.slice(0, 3).join(), more], [12, "check,s0-0,s0-1", 200 * 128 - 11]);
+  assert.ok(Date.now() - from < 500);
+  assert.match(flatText(P.valuesH(a.name, "patch", "pending", { all: odd, more: "", n: 200 })), /not listed\. 25588 more steps of older runs reported it, and have no column: see those runs\./);
   assert.match(flatText(P.valuesH(a.name, "patch", "pending", { all: [] })), /No run of patch has reported pending\./);
 });
 

@@ -2651,8 +2651,10 @@ Decided by the owner, 26 December 2026, who saw a mockup of it first.
 - **A run keeps the last value of each key in each step.** The same key of two steps is two facts. The page shows them under their steps, in the order of the run, and one fact over the runs of a job has a column for each step that reported it.
 - **Nothing says what changed.** There is no mark, no count and no earlier value beside a fact: the step before it has that, some lines above.
 - **Where one value has to stand for the run, it is the last one,** whichever step reported it: in the filter, the search, `upkeepctl facts`, the summary, and what a job last reported.
-- **A run has at most 128 facts.** It had 64 keys, each with one value before and one after.
+- **A run has at most 128 facts.** It had 64 keys, each with one value before and one after. In a run with more, the last value of a key takes the place of its oldest, as the last one stands for the run.
 - **Nothing is lost of what 0.1.0 has.** The server puts the facts in its database by step when it first starts, also in a copy that is restored later. An agent reads the file of a run that began before its upgrade. Of a run from before, only two values of a key are known.
+- **`run.json` keeps the form of 0.1.0,** in which each key has its step in front of it. 0.1.0 blocks the machine over a run with a field that it does not know, so it could not go back to it ([decision 76](#76-a-run-says-which-config-it-began-with-by-the-files-hash)).
+- **The page gives one fact at most 12 columns,** those of the latest runs, and says how many more there are. A server that takes any name from an agent would otherwise let one of them make a table that no browser can draw.
 - **The protocol says only the key and the value,** as the event has always named the step.
 - **Rejected:**
   - Keeping the groups beside the steps. Two orders for one thing, and the one that needs a rule would stay.

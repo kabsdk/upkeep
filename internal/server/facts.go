@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
@@ -85,7 +86,7 @@ CREATE TABLE IF NOT EXISTS facts (
 	key   TEXT NOT NULL,
 	value TEXT NOT NULL,
 	n     INTEGER NOT NULL, -- the run's message that said so: the last value of a key in a run has the highest
-	PRIMARY KEY (agent, run, step, key)
+	PRIMARY KEY (agent, run, key, step) -- in this order to find a key in many runs
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS job_facts (
 	agent TEXT NOT NULL,
@@ -175,28 +176,35 @@ func factsByStep(db *sql.DB) error {
 	if err := db.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('facts') WHERE name = 'before')`).Scan(&old); err != nil || !old {
 		return err
 	}
+	slog.Info("the facts in the database are put by step, once after an upgrade. That can take minutes with a large one, and the server answers after it")
+	began := time.Now()
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	// A step may have reported a key on both sides, if it ran again to put things back: what it said last counts.
+	// A step may have reported a key on both sides, if it ran again to put things back: what it said last counts. Of a run with more
+	// messages than the server keeps, the last steps have none.
 	if _, err := tx.Exec(`ALTER TABLE facts RENAME TO facts_before; ` + factsSchema + `
 		INSERT OR REPLACE INTO facts (agent, run, step, key, value, n)
-			SELECT f.agent, f.run, f.step, f.key, f.value, coalesce(m.n, 1 - f.before) FROM facts_before AS f LEFT JOIN (
+			SELECT f.agent, f.run, f.step, f.key, f.value, coalesce(m.n, CASE WHEN f.before THEN 0 ELSE r.n END, 1) FROM facts_before AS f LEFT JOIN (
 				SELECT agent, run, step, max(n) AS n FROM msgs
 				WHERE step != '' AND (agent, run) IN (SELECT agent, run FROM facts_before) GROUP BY agent, run, step
-			) AS m ON m.agent = f.agent AND m.run = f.run AND m.step = f.step ORDER BY f.before DESC;
+			) AS m ON m.agent = f.agent AND m.run = f.run AND m.step = f.step LEFT JOIN runs AS r ON r.agent = f.agent AND r.run = f.run ORDER BY f.before DESC;
 		DROP TABLE facts_before`); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	slog.Info("the facts are by step now", "after", time.Since(began).Round(time.Millisecond))
+	return nil
 }
 
 // tidyFacts drops the facts of an event that an agent would not send.
 func tidyFacts(e *upkeepv1.RunEvent) {
 	e.Facts = slices.DeleteFunc(e.Facts, func(f *upkeepv1.Fact) bool {
-		return f == nil || !factKey.MatchString(f.Key) || shown(f.Value, maxFactValue) != f.Value || strings.Contains(f.Value, "\n")
+		return e.Step == "" || f == nil || !factKey.MatchString(f.Key) || shown(f.Value, maxFactValue) != f.Value || strings.Contains(f.Value, "\n")
 	})
 	e.Facts = e.Facts[:min(len(e.Facts), maxRunFacts)]
 }
@@ -217,17 +225,25 @@ type newFact struct {
 func (f *newFacts) add(n uint64, ms int64, e *upkeepv1.RunEvent) {
 	for _, x := range e.GetFacts() {
 		is := newFact{RunFact{e.GetStep(), x.GetKey(), x.GetValue()}, n, ms}
-		i, ok := f.at[[2]string{is.Step, is.Key}]
-		switch {
-		case ok:
-			f.all[i] = is
-		case len(f.all) < maxRunFacts:
-			if f.at == nil {
-				f.at = map[[2]string]int{}
-			}
-			f.at[[2]string{is.Step, is.Key}] = len(f.all)
-			f.all = append(f.all, is)
+		if f.at == nil {
+			f.at = map[[2]string]int{}
 		}
+		i, ok := f.at[[2]string{is.Step, is.Key}]
+		if !ok && len(f.all) >= maxRunFacts { // as the agent does it: the last value of a key takes the place of its oldest
+			i = -1
+			for at, was := range f.all {
+				if was.Key == is.Key && (i < 0 || was.n < f.all[i].n) {
+					i = at
+				}
+			}
+			if i < 0 {
+				continue
+			}
+			delete(f.at, [2]string{f.all[i].Step, is.Key})
+		} else if !ok {
+			i, f.all = len(f.all), append(f.all, is)
+		}
+		f.all[i], f.at[[2]string{is.Step, is.Key}] = is, i
 	}
 }
 
@@ -261,6 +277,12 @@ func addFacts(tx *sql.Tx, agent, run string, f newFacts) error {
 		return err
 	}
 	defer ins.Close()
+	oldest, err := tx.Prepare(`DELETE FROM facts WHERE agent = ?1 AND run = ?2 AND key = ?3
+		AND step = (SELECT step FROM facts WHERE agent = ?1 AND run = ?2 AND key = ?3 ORDER BY n, step LIMIT 1)`)
+	if err != nil {
+		return err
+	}
+	defer oldest.Close()
 	latest, err := tx.Prepare(`INSERT INTO job_facts (agent, job, key, value, run, step, at) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT DO UPDATE SET value = excluded.value, run = excluded.run, step = excluded.step, at = excluded.at
 		WHERE excluded.at >= at`)
@@ -269,13 +291,18 @@ func addFacts(tx *sql.Tx, agent, run string, f newFacts) error {
 	}
 	defer latest.Close()
 	now := time.Now().UnixMilli()
+	slices.SortStableFunc(f.all, func(a, b newFact) int { return cmp.Compare(a.n, b.n) })
 	last := map[string]newFact{} // of each key, whichever step reported it
 	for _, x := range f.all {
-		if _, err := ins.Exec(agent, run, x.Step, x.Key, x.Value, x.n, maxRunFacts); err != nil {
-			return err
+		last[x.Key] = x
+		done, err := rowsOf(ins.Exec(agent, run, x.Step, x.Key, x.Value, x.n, maxRunFacts))
+		if err == nil && done == 0 { // the run is full: see newFacts.add
+			if done, err = rowsOf(oldest.Exec(agent, run, x.Key)); err == nil && done > 0 {
+				_, err = ins.Exec(agent, run, x.Step, x.Key, x.Value, x.n, maxRunFacts)
+			}
 		}
-		if x.n >= last[x.Key].n {
-			last[x.Key] = x
+		if err != nil {
+			return err
 		}
 	}
 	for _, x := range last {
@@ -287,6 +314,13 @@ func addFacts(tx *sql.Tx, agent, run string, f newFacts) error {
 	_, err = tx.Exec(`DELETE FROM job_facts WHERE agent = ?1 AND (job, key) IN (SELECT job, key FROM job_facts WHERE agent = ?1
 		ORDER BY at DESC, job, key LIMIT -1 OFFSET ?2)`, agent, maxAgentFacts)
 	return err
+}
+
+func rowsOf(r sql.Result, err error) (int64, error) {
+	if err != nil {
+		return 0, err
+	}
+	return r.RowsAffected()
 }
 
 // Facts are a run's facts, by their steps in the order of the run, and by their keys.
@@ -377,14 +411,18 @@ func (m *memoryStore) Facts(agent, run string) ([]RunFact, error) {
 
 // factsOf are the facts that a run's messages report.
 func factsOf(msgs []*upkeepv1.RunMsg) []RunFact {
-	var f newFacts
+	f := reportedIn(msgs)
+	return f.inOrder()
+}
+
+func reportedIn(msgs []*upkeepv1.RunMsg) (f newFacts) {
 	for i, msg := range msgs {
 		if i > 0 && msgs[i-1].GetEvent().GetResult() != "" { // see ends
 			break
 		}
 		f.add(uint64(i+1), msg.GetAtUnixMs(), msg.GetEvent())
 	}
-	return f.inOrder()
+	return f
 }
 
 func (m *memoryStore) LatestFacts(agent string) (map[string][]AgentFact, error) {
