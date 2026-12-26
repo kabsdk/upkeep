@@ -108,12 +108,12 @@ upgrade that stops half-way.
 ### Task 7: the documentation
 
 **Should be true:** somebody who has never seen Upkeep can install it, write a first job, put two machines in a group and upgrade it,
-with only `website/index.html`.
+with only the guide in `website/`.
 
 **Try:** do just that, in containers. Note each place where you had to guess, where a command did not do what the text says, and where the text
 and the program disagree. `make docs` shows the site on http://127.0.0.1:8088/.
 
-**Read:** `website/index.html`, `README.md`.
+**Read:** `website/*.html`, `README.md`.
 
 ## The report
 

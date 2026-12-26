@@ -61,6 +61,30 @@ func TestToken(t *testing.T) {
 	}
 }
 
+// What Getting started shows of the first schedule's run.
+func TestGuideFirstSchedule(t *testing.T) {
+	_, printed, order := guidetest.Console(t, "first-schedule")
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			io.WriteString(w, `{"run":1}`)
+			return
+		}
+		io.WriteString(w, `{"time_zone":"UTC","runs":[{"n":1,"started":1798304752000,"by":"ann as root on the server's machine","reason":"to see it once","result":"succeeded","summary":"2 of 2 agents passed",`+
+			`"agents":[{"agent":"app01.infra.example.com","state":"nothing to do","run":"patch-2"},{"agent":"app02.infra.example.com","state":"succeeded","run":"patch-1"}]}]}`)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "token"), []byte("s3cret\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", srv.line)
+	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
+	for i, args := range [][]string{{"schedule", "run", "app-nightly", "--reason", "to see it once"}, {"schedule", "runs", "app-nightly"}} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 || stdout.String() != printed[order[i+1]] {
+			t.Errorf("%q prints, with exit code %d\n%s%s\nand the guide has\n%s", args, code, &stdout, &stderr, printed[order[i+1]])
+		}
+	}
+}
+
 // Nothing is sent to a server that is not the one whose key's hash is behind the address; and without a hash, to none that no CA answers for.
 func TestServersKey(t *testing.T) {
 	var asked atomic.Bool

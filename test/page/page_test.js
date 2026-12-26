@@ -561,9 +561,9 @@ test("the page's words have the server's limits", () => {
 });
 
 test("each way to the guide leads to a place that is there, by the name that it has", () => {
-  const root = __dirname + "/../../", src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), guide = fs.readFileSync(root + "website/index.html", "utf8");
+  const root = __dirname + "/../../", src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), guide = fs.readdirSync(root + "website").filter((f) => f.endsWith(".html")).map((f) => fs.readFileSync(root + "website/" + f, "utf8")).join("\n");
   const ways = [...new Set([...src.matchAll(/guideA\("([^"]+)", "([^"]+)"\)/g)].map((m) => m[1] + "|" + m[2]))].map((x) => x.split("|"));
-  assert.deepEqual(ways.map(([id]) => id).sort(), ["failures", "keys", "lease-rules", "machine-broken-into", "one-key-twice", "reboots"]);
+  assert.deepEqual(ways.map(([id]) => id).sort(), ["keys", "lease-rules", "machine-broken-into", "one-key-twice", "reboots", "recover"]);
   assert.equal(new Set(ways.map(([id]) => id)).size, ways.length); // one name each
   assert.equal([...src.matchAll(/guideA\("[^"]+", "[^"]+"\)/g)].length, [...src.matchAll(/guideA\("/g)].length); // and none with words of its own
   for (const [id, name] of ways) {
@@ -633,8 +633,8 @@ test("a status says what somebody needs to know next, and its note what to do", 
   assert.match(texts[1], /First resume patch #13\. After that, the same command goes on with this one\./);
   assert.doesNotMatch(texts[1], /sudo/);
   const note = P.notesOf(blocked, null, ["one", "two"])[0];
-  assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step post-check again, and every step after it\. Guide: When something fails$/);
-  assert.deepEqual(hrefs(note), ["#/agents/a.example.com/runs/patch-13", "#/agents/a.example.com/runs/patch-13?step=post-check", "https://kabsdk.github.io/upkeep/#failures"]);
+  assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step post-check again, and every step after it\. Guide: From a failure back to normal$/);
+  assert.deepEqual(hrefs(note), ["#/agents/a.example.com/runs/patch-13", "#/agents/a.example.com/runs/patch-13?step=post-check", "https://kabsdk.github.io/upkeep/#recover"]);
 
   const reboot = { run: "patch-11", step: "patch", since: t }, jobs = (...L) => ({ config: { jobs: L.map((x) => ({ name: x.toLowerCase(), reboot: x !== x.toLowerCase() })) } });
   const inWindow = b({ status: "reboot pending", reboot: { ...reboot, window: "02:00-05:00" } });

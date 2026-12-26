@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kabsdk/upkeep/internal/guidetest"
 	"github.com/kabsdk/upkeep/internal/keys"
 )
 
@@ -263,4 +264,33 @@ func FuzzAdd(f *testing.F) {
 			t.Errorf("again: %v, %q instead of %q", err, again, out)
 		}
 	})
+}
+
+// What the guide says of another key: without --new it is refused, of an agent and of the server, and a second line of the server stays.
+func TestGuideAnotherKey(t *testing.T) {
+	s1, s2, s3, a1, a2 := line("server", upkeep01, "s1"), line("server", upkeep01, "s2"), line("server", upkeep01, "s3"), line("agent", app01, "a1"), line("agent", app01, "a2")
+	text := guidetest.Shown(guidetest.Section(t, "keys"))
+	for _, c := range []struct{ says, file, add, without, with string }{
+		{"Without --new, both commands refuse any other key for a name that is in the list already.", s1 + "\n" + a1 + "\n", a2, "", s1 + "\n" + a2 + "\n"},
+		{"put the new line in the place of every line that the agent or the server had.", s1 + "\n" + s2 + "\n" + a1 + "\n", s3, "", s3 + "\n" + a1 + "\n"},
+		{"giving one of them again leaves the other in place, and the command says so.", s1 + "\n" + s2 + "\n", s2, s1 + "\n" + s2 + "\n", s2 + "\n"},
+	} {
+		if !strings.Contains(text, c.says) {
+			t.Errorf("the guide does not say %q", c.says)
+		}
+		lines, err := ParseText(c.add)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, replace := range []bool{false, true} {
+			got, changes, err := Add([]byte(c.file), lines, Here{}, replace)
+			want := c.without
+			if replace {
+				want = c.with
+			}
+			if string(got) != want || (err != nil) != (want == "") || want == c.file && len(changes[0].Also) != 1 {
+				t.Errorf("%q, replace %t: %q, %+v, %v", c.add, replace, got, changes, err)
+			}
+		}
+	}
 }

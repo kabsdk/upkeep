@@ -953,7 +953,7 @@ time it runs, so a machine that changed under an unchanged config is found.
   document, a YAML tag such as `!secret` or `!!binary`, a value that does not parse, a
   command written as a string, a step that does nothing or has another step's name, a
   reboot without the lease or with nothing that could ask for it, a step without the lease between two
-  that have it, a job of a group whose last step with the lease is a reboot, a
+  that have it, a second reboot in a job, a reboot with a `timeout` or a `retry`, a job of a group whose last step with the lease is a reboot, a
   job named `lease`, which `upkeep-agent lease` has for itself, an `undo`, which version 0.1.0
   had, `{peer}` outside the peer checks, a `remote_limit` that limits nothing, and
   a group this agent is not in.
@@ -991,7 +991,7 @@ time it runs, so a machine that changed under an unchanged config is found.
   does not look like a check: one without `retry`, the only one, and on a single a reboot. And a
   group without a `peer_check`, or with one that has no `{peer}` and so checks no
   member; `peer_check: []` says that there is none on purpose. And a `retry` that is too
-  short for its `stable`, and a `remote_limit.window` that does not overlap with the
+  short for its `stable` or for the step's `timeout`, and a `remote_limit.window` that does not overlap with the
   window for reboots. The agent still runs local jobs, and says what it cannot do.
 - **Every problem names the field,** such as
   `jobs.patch.steps[post-check].run`, what is wrong
@@ -1739,7 +1739,9 @@ sign-in. Root has the role admin, needs a reason as everybody does, and has the 
 hides other users' processes from the server. Without that header the answer is a 400. The record has "ann as root on the server's machine", or "root on the server's machine" without a
 login. If the server cannot make the socket, it says so in its log and runs without it.
 
-The API is JSON:
+### The API
+
+It is JSON:
 
 | Request | What it does | Role |
 |---|---|---|

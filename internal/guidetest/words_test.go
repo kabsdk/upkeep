@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	oldWords = regexp.MustCompile(`(?i:\bweb ?pages?\b|\bcentral service\b|\b(?:root|signed in|signs? in|sign-in) (?:on|to) (?:the|this) (?:server|page)\b)|\bUI\b`)
+	oldWords = regexp.MustCompile(`(?i:\bweb ?pages?\b|\bcentral service\b|\bclosing checks?\b|\b(?:root|signed in|signs? in|sign-in) (?:on|to) (?:the|this) (?:server|page)\b)|\bUI\b`)
 	aPage    = regexp.MustCompile(`(?i)\b(?:the|this|server's|server's own) page\b`)
 	itsName  = regexp.MustCompile(`^(?: <em>| \*?[A-Z]| (?:of|that|where) )`)
 	server   = regexp.MustCompile(`(?i)\b(?:the|this|your|an?|each|upkeep)[ -](?:upkeep )?server\b`)
@@ -42,7 +42,7 @@ var goesOn = map[string][]string{
 	"internal/server/status.go":       {"the server warns of it once on each stream"},
 }
 
-// misnamed is each word in a text that stood for the server, its machine or the web interface before decision 86. If told, somebody is told where to do something,
+// misnamed is each word in a text that stood for the server, its machine or the web interface before decision 86, or for the last step before decision 85. If told, somebody is told where to do something,
 // so "on the server" is the computer.
 func misnamed(line string, told bool) (bad []string) {
 	for _, at := range oldWords.FindAllStringIndex(line, -1) {
@@ -102,7 +102,7 @@ func literals(src string) (all []string) {
 }
 
 func TestWordsForTheServer(t *testing.T) {
-	seen := map[string]bool{}
+	seen, inGuide := map[string]bool{}, 0
 	Repository(t, func(name, text string) {
 		texts := []string{text}
 		switch {
@@ -113,7 +113,7 @@ func TestWordsForTheServer(t *testing.T) {
 		case strings.HasSuffix(name, "_test.go"), strings.HasSuffix(name, ".pb.go"):
 			return
 		case strings.HasSuffix(name, ".go"):
-			texts = literals(text)
+			texts = slices.DeleteFunc(literals(text), func(s string) bool { return s == `"closing check"` }) // 0.1.0 wrote that into a run
 			for _, s := range texts {
 				is := func(q string) bool { return strings.Contains(s, q) }
 				if bad := halfNamed(s); bad != "" && !strings.Contains(s, "CREATE TABLE") && !slices.ContainsFunc(goesOn[name], is) {
@@ -131,7 +131,10 @@ func TestWordsForTheServer(t *testing.T) {
 		var alone []string // the texts that are read by themselves
 		script := strings.HasPrefix(name, "dist/packages/") && !strings.HasSuffix(name, ".yaml")
 		switch {
-		case name == "website/index.html" || name == "README.md":
+		case strings.HasPrefix(name, "website/") && !strings.HasPrefix(name, "website/demo/") && strings.HasSuffix(name, ".html"):
+			alone = sections(text)
+			inGuide += len(alone)
+		case name == "README.md":
 			alone = sections(text)
 		case name == "monitoring/alerts.yml":
 			for _, m := range alert.FindAllStringSubmatch(text, -1) {
@@ -142,7 +145,7 @@ func TestWordsForTheServer(t *testing.T) {
 				alone = append(alone, m[1])
 			}
 		}
-		if least := map[string]int{"website/index.html": 100, "README.md": 4, "monitoring/alerts.yml": 17, "dist/packages/upkeep-server.postinstall": 4}[name]; len(alone) < least {
+		if least := map[string]int{"README.md": 4, "monitoring/alerts.yml": 17, "dist/packages/upkeep-server.postinstall": 4}[name]; len(alone) < least {
 			t.Errorf("%s has %d texts only", name, len(alone))
 		}
 		for _, s := range alone { // there upkeep-server is the package, the service or the command
@@ -163,11 +166,14 @@ func TestWordsForTheServer(t *testing.T) {
 			}
 		}
 	})
-	for _, name := range []string{"README.md", "AGENTS.md", "CHANGELOG.md", "website/index.html", "website/demo/demo.js", "internal/server/page/page.js", "internal/server/page/index.html",
+	for _, name := range []string{"README.md", "AGENTS.md", "CHANGELOG.md", "website/index.html", "website/trouble.html", "website/demo/demo.js", "internal/server/page/page.js", "internal/server/page/index.html",
 		"docs/architecture.md", "docs/agent.yaml", "monitoring/alerts.yml", "dist/packages/upkeep-server.yaml", "cmd/upkeepctl/main.go", "internal/server/sqlstore.go"} {
 		if !seen[name] {
 			t.Errorf("%s was not looked at", name)
 		}
+	}
+	if inGuide < 100 {
+		t.Errorf("the guide has %d sections only", inGuide)
 	}
 	terms := map[string]string{}
 	for _, row := range Table(t, "words") {

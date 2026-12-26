@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/guidetest"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -63,6 +64,8 @@ func TestStartRemote(t *testing.T) {
 		remote("at-night")
 
 		// A run that said not now does not count, and neither does one that never ran a command.
+		guidetest.Says(t, "remote-limit", "min_interval counts from the last run that started a command, whoever started that run and however it ended.",
+			"But in a job with the lease, a run that ended as Nothing to do or Deferred does not count")
 		m.cmds.set(func(f *fakeCommands) { f.exits["pre-check"] = []int{12} })
 		if r := m.read(remote("limited")); r.Result != Deferred {
 			t.Errorf("%s", r.Result)

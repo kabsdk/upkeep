@@ -2688,3 +2688,18 @@ Decided by the owner, 26 December 2026.
   - "Dashboard" and "console". One can change things there, and it is not a terminal.
   - "Host" or "node" for a machine. Two words for one thing.
   - The full name everywhere. In a paragraph about the server it is noise.
+
+### 87. The guide is several pages
+
+Made by Claude, 26 December 2026, after two reviews that the owner had asked for. The owner sees it before `main`.
+
+The guide was one page of 41,000 words. How a job is written came after the whole example of a patch, and whoever looked for one thing scrolled past all others.
+
+- **A page for each kind of reader:** what Upkeep is, getting started, jobs and groups, using it, running it, people and security, when something fails, a reference, and the upgrade from 0.1.0. The first has the concepts, and nothing is installed before them.
+- **Every old address still works.** `/#recover` leads to the page that has that place now, by a list in `guide.js`, which a test compares with the pages. So the web interface, the programs and the files that they write link to `/#ID`, and not to a page: they stay on machines for years, and a page may get another name.
+- **`all.html` has every page in one,** to search and to print. It reads the pages in the browser, so there is no second copy to keep.
+- **Still no generator** ([decision 60](#60-the-documentation-is-published-from-main-by-a-workflow)). Each page has the same header and the same list of pages, and a test compares them. Without JavaScript all pages can be read, and only the old addresses and `all.html` do not work.
+- **Rejected:**
+  - One page with a better order. Three readers want three different things first.
+  - A documentation site with a generator and versions. It is a tool to keep up to date, for nine pages.
+  - The example on a page of its own. It goes on from the first job, and ends with the group and the schedule that a reader came for.

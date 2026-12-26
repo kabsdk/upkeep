@@ -287,9 +287,8 @@ func TestPortsWithoutARight(t *testing.T) {
 			}
 		}
 	}
-	guide, err := os.ReadFile("../../website/index.html")
-	if err != nil || !strings.Contains(string(guide), ` id="port-443"`) {
-		t.Errorf("the guide has no #port-443, which the message leads to: %v", err)
+	if !strings.Contains(guidetest.All(t), ` id="port-443"`) {
+		t.Error("the guide has no #port-443, which the message leads to")
 	}
 }
 

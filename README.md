@@ -29,8 +29,8 @@ at it.
 - **The agents connect to the server,** so they need no open port.
   The server listens, on 8443 for the agents and on 9443 for people.
 
-The guide explains [the parts](https://kabsdk.github.io/upkeep/#concepts) first, and then sets up
-[a server and an agent](https://kabsdk.github.io/upkeep/#getting-started).
+The guide explains [the parts](https://kabsdk.github.io/upkeep/#concepts) first. [Getting started](https://kabsdk.github.io/upkeep/#getting-started)
+then goes from empty machines to two web servers that are patched every night.
 
 ## Is it for you?
 

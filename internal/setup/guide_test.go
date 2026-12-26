@@ -87,6 +87,73 @@ func TestGuideFirstKeys(t *testing.T) {
 	}
 }
 
+// The second machine of Getting started, which has the group in its config already: what register and add print, and that nobody is left to be told.
+func TestGuideSecondMachine(t *testing.T) {
+	files, _, _ := guidetest.Console(t, "first-server-config", "first-agent-config")
+	_, printed, order := guidetest.Console(t, "first-group")
+	group := regexp.MustCompile(`(?s)<pre><code>(group:.*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, "first-group"))
+	if group == nil {
+		t.Fatal("it has no block group")
+	}
+	config := files["/etc/upkeep/agent.yaml"].Text + guidetest.Shown(group[1]) + "\n"
+	on := map[string]*machine{
+		"upkeep01": newMachine(t, keys.Server, files["/etc/upkeep/server.yaml"].Text),
+		"app01":    newMachine(t, keys.Agent, config),
+		"app02":    newMachine(t, keys.Agent, strings.Replace(config, "agent_name: app01.", "agent_name: app02.", 1)),
+	}
+	guides := map[string]string{} // the hash of each in the guide
+	for _, l := range regexp.MustCompile(`(?m)^(?:server|agent) ([a-z0-9]+)\.\S+ (sha256\S+)$`).FindAllStringSubmatch(guidetest.Shown(guidetest.Section(t, "machines")), -1) {
+		guides[l[1]] = l[2]
+	}
+	// play runs a command as the guide has it, with the hashes of this run in place of the guide's, and gives what it prints with the guide's.
+	play := func(name, command string) string {
+		t.Helper()
+		m := on[name]
+		for n, h := range guides {
+			command = strings.ReplaceAll(command, h, hash.FindString(on[n].line()))
+		}
+		var out bytes.Buffer
+		if code, ok := m.Command(strings.Fields(command)[2:], strings.NewReader(""), &out, &out); code != 0 || !ok {
+			t.Fatalf("%s: %d %v\n%s", command, code, ok, &out)
+		}
+		said := out.String()
+		for n, h := range guides {
+			if real := hash.FindString(on[n].line()); real != "" {
+				said = strings.ReplaceAll(said, real, h)
+			}
+		}
+		return said
+	}
+	play("upkeep01", "sudo upkeep-server key")
+	play("app01", order[0]) // Getting started has done that by then
+	play("upkeep01", "sudo upkeep-server add agent app01.infra.example.com "+guides["app01"])
+	added := "  sudo upkeep-agent add agent app01.infra.example.com " + guides["app01"] + "\n"
+	for i, name := range []string{"app02", "app01"} {
+		want, _, short := strings.Cut(printed[order[i]], "…\n")
+		if said := play(name, order[i]); !short || !strings.HasPrefix(said, want) {
+			t.Errorf("%s prints\n%s\nand the guide has\n%s", order[i], said, want)
+		}
+	}
+	for _, c := range []struct{ on, named string }{{"upkeep01", printed[order[0]]}, {"app02", printed[order[1]]}} {
+		for _, l := range regexp.MustCompile(`(?m)^  (sudo upkeep-\S+ add .*)$`).FindAllStringSubmatch(c.named, -1) {
+			if strings.HasPrefix(l[1], "sudo upkeep-server") == (c.on == "upkeep01") {
+				play(c.on, l[1])
+			}
+		}
+	}
+	if !strings.Contains(printed[order[1]], added) {
+		t.Errorf("add on app01 does not name %q", added)
+	}
+	for name, knows := range map[string][]string{"upkeep01": {"app01", "app02"}, "app01": {"upkeep01", "app02"}, "app02": {"upkeep01", "app01"}} {
+		list := machinesIn(on[name])
+		for _, n := range knows {
+			if !strings.Contains(list, on[n].line()+"\n") {
+				t.Errorf("%s does not know %s: %q", name, n, list)
+			}
+		}
+	}
+}
+
 // The commands for many machines, with an ssh that plays them: only the hash is taken from what a machine prints, one that says nothing or
 // more than one is named and left out, and all the others are given the whole list.
 func TestGuideManyMachines(t *testing.T) {

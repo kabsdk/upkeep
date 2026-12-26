@@ -17,7 +17,7 @@ when a job runs, or workflows across machines, is decision 25.
 | Decisions and their reasons | [docs/decisions.md](docs/decisions.md) |
 | The complete agent config | [docs/agent.yaml](docs/agent.yaml) |
 | What is built, and the increments to come | [docs/roadmap.md](docs/roadmap.md) |
-| The documentation for people who run it | [website/index.html](website/index.html), served locally by `make docs` |
+| The documentation for people who run it | [website/](website/index.html), served locally by `make docs` |
 | Building, testing, the increments and branches | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | How a change is reviewed | [CHANGE_REVIEW.md](CHANGE_REVIEW.md) |
 
@@ -51,7 +51,7 @@ Read the spec, and the decisions it points to, before changing anything.
 4. **Tests with the code.** Unit tests for logic; tests against a real systemd, in a container, for anything that
    starts units, reboots or touches the machine.
 5. **Documentation in the same change.** When behaviour changes, update `docs/architecture.md`, `docs/agent.yaml`
-   if the config changed, `website/index.html` and `CHANGELOG.md`. A new decision is added to `docs/decisions.md` with
+   if the config changed, the guide in `website/` and `CHANGELOG.md`. A new decision is added to `docs/decisions.md` with
    its reason.
 
 ## Rules the code must never break
@@ -118,12 +118,14 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## The guide
 
-- **It is one static page,** `website/index.html`, without a generator (decision 60). Its `id`s are addresses that others link to: never remove or rename one.
+- **It is static pages in `website/`,** without a generator, one for each kind of reader (decision 87). `guide.js` leads an address such as `/#recover` to the page that has it now, so an `id` can move to another page: put it into the list there. Never remove or rename one.
+- **Each fact has one home,** and other places link to it. A page is not longer than its reader needs: before you add a paragraph, look for one that says it already.
 - **What it shows is real.** A complete config passes `check-config`. An output is what a program printed in a run, and never the demo's. Names, addresses and people in it are always changed, a key or token is never shown, and nothing else is changed. When a change makes one wrong, the same change puts it right.
 - **It has one example:** the job `patch` with `dnf-patch` and the check `web-answers`, on `app01`, and in a group with `app02`, under `infra.example.com`. Only *Getting started* has another job, `hello`, of one step that needs no script. No second distribution's commands, and none for a firewall:
   it names the ports, and who has to reach them.
 - **It explains before it asks.** A word of Upkeep's is explained before it is used, and a reader knows what a command is for before typing it. Patching is an example, and never what Upkeep is.
-- **Short sentences and paragraphs, with the subject named.** "It", "one" and "the other" only where they can mean one thing. Say a thing once, and link to it. Repeat a warning only where missing it could cause downtime, data loss or an unsafe step.
+- **The rule first, its reason in the same sentence, then the exception.** What a reader has to decide stands before the command. One thought in a sentence, up to about 25 words. Three sentences under ten words in a row read like a telegram: join them with "because", "so that" or "although".
+- **The subject is named.** "It", "one" and "the other" only where they can mean one thing. A list is for steps, or for items of which a reader needs one. Repeat a warning only where missing it could cause downtime, data loss or an unsafe step.
 
 ## Every text
 

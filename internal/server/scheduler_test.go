@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	"github.com/kabsdk/upkeep/internal/guidetest"
 )
 
 // fakeFleet is agents that start a run when asked, and end it when the test says so.
@@ -708,6 +709,7 @@ func TestStopAgain(t *testing.T) {
 		if _, err := w.s.runNow("p", "kabs", "now"); err != nil {
 			t.Errorf("the schedule is still held: %v", err)
 		}
+		guidetest.Says(t, "ends-a-block", "If an agent's turn was lost, and its run goes on all the same and ends as Succeeded, this agent does not block the schedule any more.")
 		w.s.succeeded("c.example.com", "patch", "patch-1")
 		if w.status("p").Blocked != nil {
 			t.Error("c's success did not clear the block")
