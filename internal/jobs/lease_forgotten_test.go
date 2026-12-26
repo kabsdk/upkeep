@@ -190,7 +190,7 @@ func TestMadeUpLeaseOfAnUnknownJob(t *testing.T) {
 		_, err = one.Release("root", here)
 		refuses(t, err, "the machine has the lease for nosuch #9007199254740992, and not to work on it by hand")
 		one.down()
-		c, err := agentconfig.Parse([]byte("version: 1\nagent_name: " + one.name + "\nupkeep_server: {name: patch01.example.com}" +
+		c, err := agentconfig.Parse([]byte("version: 1\nagent_name: " + one.name + "\nupkeep_server: {name: upkeep01.example.com}" +
 			fmt.Sprintf(groupConfig, one.name+", "+two.name) + "jobs:" + testJobs +
 			"  nosuch:\n    steps:\n      - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}\n"))
 		if err != nil {
