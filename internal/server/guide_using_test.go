@@ -455,10 +455,10 @@ func TestGuideServerNumbers(t *testing.T) {
 		{"facts", fmt.Sprintf("at most %d facts of an agent", maxAgentFacts)},
 		{"audit-log", map[int]string{10: "ten a minute are written"}[perMinute]},
 	} {
-		text := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, n.section))), " ")
-		if n.says == "" || !strings.Contains(text, n.says) {
-			t.Errorf("section %s does not say %q", n.section, n.says)
+		if n.says == "" {
+			t.Errorf("section %s: the guide's words have no number for that", n.section)
 		}
+		guidetest.Says(t, n.section, n.says)
 	}
 }
 
@@ -486,6 +486,10 @@ func TestGuideAlerts(t *testing.T) {
 	slices.Sort(names)
 	slices.Sort(listed)
 	guidetest.Same(t, listed, names)
+	guidetest.Says(t, "alerts", "its UpkeepBlocked stays for 3 days, or for an hour after you have taken it out of Prometheus's targets.")
+	if days, hours := strings.Count(string(rules), "[3d]) > 0"), strings.Count(string(rules), "present_over_time(up[1h])"); days != 2 || hours != 2 {
+		t.Errorf("%d rules look 3 days back, and %d an hour for a target", days, hours)
+	}
 }
 
 // The spec's table of the API has each of its requests, and no others.

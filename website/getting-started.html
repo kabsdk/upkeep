@@ -166,7 +166,7 @@ app01.infra.example.com started hello-1
 <pre><code>upkeep01$ sudo upkeepctl runs app01.infra.example.com
 hello-1                  2026-12-26 06:15:22  succeeded
 upkeep01$ sudo upkeepctl watch app01.infra.example.com hello-1</code></pre>
-    <p>All parts work together now. If you stop here, do first what is under <a href="#first-next">What comes next</a>: keep a copy of the server's key, and its journal on disk. What follows is a real job.</p>
+    <p>All parts work together now. What follows is a real job. If you stop here, do first what is under <a href="#first-next">What comes next</a>: keep a copy of the server's key, and its journal on disk.</p>
   </div>
 </section>
 
@@ -324,7 +324,7 @@ app01.infra.example.com started patch-1
       <li><b>The updates cannot be fetched.</b> Then the run ends after <code>download</code> too, as deferred, and nothing was changed. Repair what <code>dnf</code> says, and run the job again.</li>
       <li><b>The step <code>patch</code> fails, or the post-check fails for ten minutes.</b> Then <code>app01</code> is blocked. The run's output says what went wrong. Repair that on <code>app01</code>, and run <code>sudo upkeep-agent resume</code> there. The run goes on with the step that failed.</li>
     </ul>
-    <p>If you patch the machine that runs the Upkeep server, keep <a href="#first-next">its journal on disk</a> before the run, or the reboot empties it. The reboot also ends <code>upkeepctl</code>. The run goes on all the same, and <code>upkeepctl watch</code> shows it afterwards.</p>
+    <p><b>If you use one machine for all,</b> the job reboots the Upkeep server's machine too. Keep <a href="#first-next">its journal on disk</a> before the run, or the reboot empties it. The reboot also ends <code>upkeepctl</code>. The run goes on all the same, and <code>upkeepctl watch</code> shows it afterwards.</p>
   </div>
 </section>
 
@@ -342,7 +342,7 @@ app02$ sudo systemctl enable --now nginx</code></pre>
 
   <div class="sub" id="first-group">
     <h3>2. The group</h3>
-    <p>Each member has the group in its config. While no job runs on either, add this block to <code>/etc/upkeep/agent.yaml</code> on <code>app01</code>, above the line <code>jobs:</code></p>
+    <p>Each member has the group in its config. While no job runs on <code>app01</code>, add this block to <code>/etc/upkeep/agent.yaml</code> on <code>app01</code>, above the line <code>jobs:</code></p>
 <pre><code>group:
   name: app
   members:

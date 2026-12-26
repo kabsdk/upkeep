@@ -215,6 +215,17 @@ func Desc(t testing.TB, id string) string {
 	return Shown(s)
 }
 
+// Says is for a sentence that a test plays: section id has each of them, in these words.
+func Says(t testing.TB, id string, sentences ...string) {
+	t.Helper()
+	text := strings.Join(strings.Fields(Shown(Section(t, id))), " ")
+	for _, s := range sentences {
+		if !strings.Contains(text, s) {
+			t.Errorf("section %s of the guide does not say %q", id, s)
+		}
+	}
+}
+
 // Same says where what Upkeep did and what the guide says part.
 func Same(t testing.TB, got, says []string) {
 	t.Helper()

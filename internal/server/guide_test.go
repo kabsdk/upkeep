@@ -32,9 +32,7 @@ func TestGuideFailedNight(t *testing.T) {
 		if n := w.status("app").Runs; n != 1 || len(f.running()) > 0 || f.began("b.example.com") > 0 {
 			t.Errorf("a blocked schedule started: %d runs", n)
 		}
-		if says := "Now the machine works, the lease is free, and so is the schedule. app02 gets the updates at the schedule's next time."; !strings.Contains(guidetest.Shown(guidetest.Section(t, "recover")), says) {
-			t.Errorf("the guide does not say %q", says)
-		}
+		guidetest.Says(t, "recover", "Now the machine works, the lease is free, and so is the schedule. app02 gets the updates at the schedule's next time.")
 		w.s.succeeded("a.example.com", "patch", "patch-2") // by upkeep-agent resume
 		blocked(false)
 		time.Sleep(21 * time.Hour)
@@ -99,10 +97,7 @@ func TestGuideTimes(t *testing.T) {
 			t.Errorf("the guide does not say %q", p)
 		}
 	}
-	if p := "If the Upkeep server is down at an exact time, that start is missed. With a window the schedule still starts, if the server is back before the window closes."; !strings.Contains(
-		guidetest.Shown(guidetest.Section(t, "schedules")), p) {
-		t.Errorf("the guide does not say %q", p)
-	}
+	guidetest.Says(t, "schedules", "If the Upkeep server is down at an exact time, that start is missed. With a window the schedule still starts, if the server is back before the window closes.")
 	for _, at := range []Schedule{{At: "01:00"}, {Window: "01:00-05:00"}} {
 		at.Name, at.Job, at.Targets = "app", "patch", []string{"group:lb"}
 		synctest.Test(t, func(t *testing.T) { // the server is down from midnight to half past one, and restarts at two
@@ -150,9 +145,7 @@ func TestGuideTimes(t *testing.T) {
 
 // The guide's job with its check after the last step with the lease: the agent is not blocked when that fails, and the schedule is.
 func TestGuideAfterTheLease(t *testing.T) {
-	if p := "and a single schedule for both, which stops after a failure."; !strings.Contains(guidetest.Shown(guidetest.Section(t, "closing-check")), p) {
-		t.Errorf("the guide does not say %q", p)
-	}
+	guidetest.Says(t, "closing-check", "and a single schedule for both, which stops after a failure.")
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet()
 		w := newSched(t, f, NewMemoryStore())

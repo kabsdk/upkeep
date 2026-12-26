@@ -173,16 +173,16 @@
       <tr><td>One start at a time of your own</td><td><em>Run now…</em>, and choose <em>Once, at another time…</em>. <em>Undo</em> until then</td><td><code>run NAME --at "2026-12-30 23:00"</code>, also with <code>--undo</code></td></tr>
       <tr><td>No start of any schedule on some days, such as over Christmas</td><td><em>Freeze…</em> on <em>Schedules</em>, with the first and the last day, and <em>Remove…</em></td><td><a href="#freezes">In the document</a> of the schedules</td></tr>
     </table></div>
-    <p>You give all times by the Upkeep server's clock. If your browser is in another time zone, the web interface shows them in yours, and says <em>your time</em> beside them.</p>
-    <p><b>A pause</b> drops the starts that fall into it: the next one is at its end, or the first after it. It does not end a block, so a schedule that a failure has blocked stays blocked. You can also pause one agent. Then every schedule skips it until the pause is over. If the pause ends while a schedule is running, the agent still gets its turn, if that comes later.</p>
-    <p><b>A start at a time of your own</b> comes even outside the days and the window, and while the schedule is paused or blocked, as with <em>Run now…</em>. But something new cancels it: if, after you asked, the job fails, or somebody pauses the schedule over that time, freezes that day or gives the schedule another job. It is not made either if a run of the schedule still goes on at that time, or the server is down. The schedule's page and <em>Activity</em> say so then.</p>
+    <p>You give all times by the Upkeep server's clock. If your browser is in another time zone, the web interface shows them in yours, with the words <em>your time</em> beside them.</p>
+    <p><b>A pause</b> drops the starts that fall into it. The next start is the first one at its end or later. It does not end a block, so a schedule that a failure has blocked stays blocked. You can also pause one agent. Then every schedule skips it until the pause is over. If the pause ends while a schedule is running, the agent still gets its turn, if that comes later.</p>
+    <p><b>A start at a time of your own</b> comes even outside the days and the window, and while the schedule is paused or blocked, as with <em>Run now…</em>. It is dropped if something changes after you asked: the job fails, or somebody pauses the schedule over that time, freezes that day, or gives the schedule another job. It is also dropped if a run of the schedule still goes on at that time, or the server is down. The schedule's page and <em>Activity</em> say so then.</p>
     <p id="freezes"><b>A freeze</b> is for all schedules, and for whole days: the first and the last are in it. In the document it stands beside <code>schedules</code>:</p>
 <pre><code>  "freezes": [
     {"from": "2026-12-23", "to": "2027-01-03", "reason": "Christmas"}
   ]</code></pre>
     <ul>
       <li><b>To have other days frozen,</b> freeze those first, and then remove the old freeze. The dialog says which days stay frozen.</li>
-      <li><b>No start in it is made up.</b> A schedule that runs when the freeze begins finishes on the agents where it has started, and skips those that wait. If you freeze today, the dialog names them.</li>
+      <li><b>No start in it is made up later.</b> A schedule that runs when the freeze begins finishes on the agents where it has started, and skips those that wait. If you freeze today, the dialog names them.</li>
       <li><b>What a person starts on a frozen day runs all the same.</b> The dialog says that there is a freeze. Only a start that was asked for before the freeze was made is left out.</li>
       <li><b>To end all of them in the document,</b> write an empty list. While there is a freeze, a document without <code>freezes</code> is refused, as it may come from an old <code>upkeepctl</code>. A freeze that is over goes by itself.</li>
     </ul>
@@ -199,7 +199,7 @@
     <p>A start or a turn that is lost in one of these ways is not made up later. So move one of the schedules, or make the window longer.</p>
     <p><b>A start is missed</b> if the schedule is blocked, or its last run still goes on, because a schedule has one run at a time. It is also missed if the Upkeep server is down for more than a minute after an exact time, or until the window has closed. The schedule begins again at its next start. <code>upkeepctl schedules</code> shows the last start that was missed, and why. One in a pause or a <a href="#freezes">freeze</a> does not count as missed.</p>
     <p><b>An agent is skipped</b> if, at its turn, it is not connected, somebody has paused it, the window has closed, a freeze has begun, or its group does not agree who is in it. If the group does not agree, the schedule's run shows what each member says. Until they agree, a change of a schedule that names this group is refused.</p>
-    <p><b>An agent is lost,</b> which counts as a failure, if it is away for longer than its <code>boot_timeout</code> while its job runs. The server cannot know whether it did not come back from its reboot, or the network is cut, and it stops waiting by itself. If the agent is connected but its job never ends, the schedule waits. Stop the schedule's run then, and run <code>upkeepctl schedule stop-waiting NAME RUN --reason TEXT</code>, which counts as a failure too.</p>
+    <p><b>An agent's turn is lost,</b> which counts as a failure, if the agent is away for longer than its <code>boot_timeout</code> while its job runs, if its answer to the start never comes, or if its run is <i>Lost</i>. The server cannot know whether the machine did not come back from its reboot, or the network is cut, and it stops waiting by itself. If the agent is connected but its job never ends, the schedule waits. Stop the schedule's run then, and run <code>upkeepctl schedule stop-waiting NAME RUN --reason TEXT</code>. That turn is lost too.</p>
     <p><b>An agent that says it is in a group,</b> but that no member names, is left out and shown as <i>config differs</i>. If two such agents name each other, quarantine one of them.</p>
   </div>
 
@@ -279,7 +279,7 @@ patch-31                 2026-12-02 02:00:04  failed
 there are older ones: --before 1796176804000.1.app01.infra.example.com/patch-31
 $ upkeepctl runs app01.infra.example.com --job patch --result failed,blocked \
     --before 1796176804000.1.app01.infra.example.com/patch-31</code></pre>
-    <p>With <code>sudo</code>, your own file <code>server</code> does not count. On the server's machine, <code>sudo upkeepctl</code> asks the server there, unless root has such a file too or <code>UPKEEP_SERVER</code> is set.</p>
+    <p>With <code>sudo</code>, the file in your home directory does not count. On the server's machine, <code>sudo upkeepctl</code> asks the server there, unless root has such a file too or <code>UPKEEP_SERVER</code> is set.</p>
   </div>
 
   <div class="sub" id="by-hand">

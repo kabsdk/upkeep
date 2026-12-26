@@ -110,7 +110,7 @@
     <p>Once the last step with <code>lease: true</code> has passed, the lease is over, and the next member of the group may go. So let that step be a check, such as <code>post-check</code>. It should only look, because it can run many times. Give it time with a <code>retry</code>, so that it goes on trying while the services start. And let it notice all that matters: if the job takes the machine out of a load balancer, the check has to see that it is back.</p>
     <p id="after-the-lease"><b>A check after that step comes too late.</b> Say that <code>patch</code> is the last step with the lease, and that <code>post-check</code> comes after it with <code>lease: false</code>. Once <code>patch</code> has passed, the lease is over, and <code>app02</code> may go down, although nobody has checked <code>app01</code> yet. If <code>post-check</code> then fails, the run has failed, but the agent on <code>app01</code> is not blocked, and there is nothing to resume. Only two things can still hold <code>app02</code> back: its own <a href="#group-config">peer check</a>, if that notices what is wrong with <code>app01</code>, and a single schedule for both, which stops after a failure.</p>
     <p>So a check that decides whether the machine works needs <code>lease: true</code>. A step after the lease is only for what does not matter to the other members, such as <a href="#facts">a report</a>. If it fails, the run has failed all the same, and its schedule is blocked.</p>
-    <p>In a group, <code>check-config</code> refuses a job whose last step with the lease is a reboot. It warns if that step does not look like a check, because it has no <code>retry</code> or is the only step with the lease. Such a step may change the machine, so even a run that <a href="trouble.html#recover">resumes</a> there asks the other members first. It also warns of a step that runs after the lease, until you write <code>lease: false</code> there, which says that you mean it so.</p>
+    <p>In a group, <code>check-config</code> refuses a job whose last step with the lease is a reboot. It warns if that step does not look like a check, because it has no <code>retry</code> or is the only step with the lease. Such a step may change the machine, so even <a href="trouble.html#recover"><code>resume --from-step</code></a> with its name asks the other members first. It also warns of a step that runs after the lease, until you write <code>lease: false</code> there, which says that you mean it so.</p>
   </div>
 
   <div class="sub" id="retry">
@@ -126,7 +126,7 @@
       <tr><td>2:00</td><td>passes, and the lease is over</td><td>passes, 2 of 3</td></tr>
       <tr><td>2:30</td><td></td><td>passes, and the lease is over</td></tr>
     </table></div>
-    <p>For another time than a minute, write <code>stable</code> into the <code>retry</code>, such as <code>stable: 5m</code>, or <code>0s</code> if one pass is enough. Without <code>stable</code>, one pass is enough for all other steps, for a machine without a group, and for a last step that has no <code>retry</code> or is the only one with the lease. If <code>for</code> is over in the middle of a count, the count goes on to its end. If a try fails then, that is final, and the agent is blocked.</p>
+    <p>For another time than a minute, write <code>stable</code> into the <code>retry</code>, such as <code>stable: 5m</code>, or <code>0s</code> if one pass is enough. Without <code>stable</code>, one pass is enough for all other steps, for a machine without a group, and for a last step that has no <code>retry</code> or is the only one with the lease. If the time in <code>for</code> is over while it counts, the count goes on to its end. If a try fails then, that is final, and the agent is blocked.</p>
   </div>
 
   <div class="sub" id="early">
@@ -238,7 +238,7 @@
 <pre><code>app01$ sudo upkeep-agent check-config agent.yaml.new &amp;&amp; sudo install -m 0640 agent.yaml.new /etc/upkeep/agent.yaml
 app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code></pre>
     <p>The check shows the steps of each job, and which have the lease. Look there for a <code>lease: true</code> that is missing. If you forget the restart, <code>upkeep-agent status</code> has a line <code>Changed:</code> with what is new since the last start.</p>
-    <p class="warn">In YAML 1.1, which many tools write, <code>22:00</code> is the number 1320, <code>0755</code> is 493 and <code>on</code> is true. So put such arguments and names in quotes. The agent refuses a name, or a part of a command, that is not text, and says which.</p>
+    <p class="warn"><b>Put a time, a file mode and words such as <code>on</code> in quotes</b> where they are an argument or a name. In YAML 1.1, which many tools write, <code>22:00</code> is the number 1320, <code>0755</code> is 493 and <code>on</code> is true. The agent refuses a name, or a part of a command, that is not text, and says which.</p>
     <p id="meanwhile"><b>A job that runs meanwhile goes on,</b> with the steps, commands and timeouts that it began with. Its scripts are not kept in the same way: the run starts each one as it is on the machine at that moment. So if a script is to take other arguments, give the new one another name, and remove the old one when no run uses it any more.</p>
   </div>
 
@@ -446,11 +446,11 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
     <ol>
       <li>Pause the group's schedules.</li>
       <li>See that no member has the lease: <code>sudo upkeep-agent lease</code> says so on each, and so does the group's page.</li>
-      <li>Write the new block <code>group</code> on every member, and give them <a href="running.html#keys">each other's lines</a>: <code>sudo upkeep-agent key</code> prints the command for the others.</li>
+      <li>Write the new block <code>group</code> on every member. Then run <code>sudo upkeep-agent key</code> on each: it prints the command that the others need to <a href="running.html#keys">know it</a>.</li>
       <li>Check the config and <a href="#apply">restart the agent</a>, on every member. Only then the change counts.</li>
       <li>Resume the schedules.</li>
     </ol>
-    <p><b>To add a member,</b> <a href="running.html#install">install its agent</a> in step 3, with the new block in its config. Do it while no job runs on that machine. This matters for a job whose last step with the lease is a reboot, which a group does not allow, because nothing checks the machine after it. If such a job runs meanwhile, and its first step with the lease has not begun, the run ends as Deferred. If that step has begun, the run goes on to the reboot, and then the agent is blocked. <code>sudo upkeep-agent resume --from-step</code>, with the name of the check in the new config, goes on from there.</p>
+    <p><b>To add a member,</b> <a href="running.html#install">install its agent</a> in step 3, with the new block in its config. If the machine has an agent already, change its config while no job runs on it. The reason is a job whose last step with the lease is a reboot. A group does not allow that, so the new config needs a check after it. A run that began with the old config ends as Deferred, if its first step with the lease has not begun. Otherwise it goes on to the reboot, and then the agent is blocked. Go on with <code>sudo upkeep-agent resume --from-step</code> and the name of the new check.</p>
     <p><b>If two groups become one,</b> step 2 matters most. If a machine of each is in the middle of a run, both are down at once, and both agents are blocked, as neither says yes to the other. So look at both. On the one that is well, run <code>sudo upkeep-agent resume --from-step post-check</code>, or whatever its last step with the lease is. Then resume the other one.</p>
     <p><b>If a member gets another name,</b> do <a href="running.html#rename">these steps</a>, and only while it has no lease. Its old name is taken out, as if that machine were gone.</p>
   </div>

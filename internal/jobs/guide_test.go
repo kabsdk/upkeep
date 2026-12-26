@@ -522,19 +522,13 @@ func TestGuideAfterTheLease(t *testing.T) {
 		}
 	}
 	// What the plays below show, but for the sentence on schedules, which internal/server has.
-	says := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, "closing-check")+guidetest.Section(t, "early"))), " ")
-	for _, p := range []string{
-		"Once patch has passed, the lease is over, and app02 may go down, although nobody has checked app01 yet. If post-check then fails, the run has failed, but the agent on app01 is not blocked, " +
+	guidetest.Says(t, "closing-check",
+		"Once patch has passed, the lease is over, and app02 may go down, although nobody has checked app01 yet. If post-check then fails, the run has failed, but the agent on app01 is not blocked, "+
 			"and there is nothing to resume. Only two things can still hold app02 back: its own peer check, if that notices what is wrong with app01, and a single schedule for both, which stops after a failure.",
-		"It warns if that step does not look like a check, because it has no retry or is the only step with the lease. Such a step may change the machine, so even a run that resumes there " +
-			"asks the other members first. It also warns of a step that runs after the lease, until you write lease: false there, which says that you mean it so.",
-		"After the last step with the lease, the lease is over. If a step fails there, the run has failed, and the agent is not blocked:",
-		"From the first step with the lease to the last, the machine may be half changed. If a step fails, the agent is blocked. It waits for a person, who repairs the machine and runs upkeep-agent resume.",
-	} {
-		if !strings.Contains(says, p) {
-			t.Errorf("the guide does not say %q", p)
-		}
-	}
+		"It warns if that step does not look like a check, because it has no retry or is the only step with the lease.",
+		"It also warns of a step that runs after the lease, until you write lease: false there, which says that you mean it so.")
+	guidetest.Says(t, "early", "After the last step with the lease, the lease is over. If a step fails there, the run has failed, and the agent is not blocked:",
+		"From the first step with the lease to the last, the machine may be half changed. If a step fails, the agent is blocked. It waits for a person, who repairs the machine and runs upkeep-agent resume.")
 	plays := []struct {
 		fails string
 		as    Result
@@ -836,14 +830,51 @@ func groupIsRight(t *testing.T, id string) {
 	}
 }
 
+// Only a last step that looks like a check goes on without the other member, and only if its name is given.
+func TestGuideResumesAlone(t *testing.T) {
+	guidetest.Says(t, "recover", "Named like this, a last step that only looks runs without asking for the lease, and without checking app02. "+
+		"The agent takes it for such a step if it has a retry and is not the only step with the lease.")
+	guidetest.Says(t, "closing-check", "Such a step may change the machine, so even resume --from-step with its name asks the other members first.")
+	for name, c := range map[string]struct {
+		change func(steps []*agentconfig.Step) []*agentconfig.Step
+		from   string
+		alone  bool
+	}{
+		"named":         {nil, "post-check", true},
+		"not named":     {nil, "", false},
+		"another step":  {nil, "reboot", false},
+		"without retry": {func(s []*agentconfig.Step) []*agentconfig.Step { s[len(s)-1].Retry = nil; return s }, "post-check", false},
+		"the only one":  {func(s []*agentconfig.Step) []*agentconfig.Step { return append(s[:2:2], s[len(s)-1]) }, "post-check", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newNight(t)
+				defer n.down()
+				one, two := n.all[0], n.all[1]
+				if j := one.cfg.Jobs["patch"]; c.change != nil {
+					j.Steps = c.change(j.Steps)
+				}
+				one.cmds.exits["post-check"] = slices.Repeat([]int{1}, 99)
+				one.start("patch")
+				one.Wait()
+				if one.block() == nil {
+					t.Fatal("app01 is not blocked")
+				}
+				one.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
+				n.set(func(n *network) { n.cut = two.name })
+				one.goOn(c.from)
+				one.Wait()
+				if alone := one.block() == nil; alone != c.alone {
+					t.Errorf("it went on without app02: %t\n%s", alone, one.told())
+				}
+			})
+		})
+	}
+}
+
 // Which runs a person can abort once a step with the lease could have begun, as the guide says it.
 func TestGuideAborts(t *testing.T) {
-	text := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, "early"))), " ")
-	for _, says := range []string{"In a job without the lease, such as a backup, an abort works in every step.", "A run that goes on after a block cannot be aborted at all."} {
-		if !strings.Contains(text, says) {
-			t.Errorf("the guide does not say %q", says)
-		}
-	}
+	guidetest.Says(t, "early", "In a job without the lease, such as a backup, an abort works in every step.", "A run that goes on after a block cannot be aborted at all.")
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cfg = parsed(t, "app01.infra.example.com", "", "  backup: {steps: [{name: dump, run: [/dump]}, {name: copy, run: [/copy]}]}\n"+exampleJob(t))
@@ -1095,14 +1126,10 @@ app01 > Upkeep server: patch succeeded`
 		}
 		time.Sleep(24 * time.Hour)
 		one.has("for patch #1")
-		if says := "The agent is blocked. It keeps the lease until a person has looked at the machine, so no job can take app02 down."; !strings.Contains(guidetest.Shown(guidetest.Section(t, "recover")), says) {
-			t.Errorf("the guide does not say %q", says)
-		}
+		guidetest.Says(t, "recover", "The agent is blocked. It keeps the lease until a person has looked at the machine, so no job can take app02 down.")
 		one.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
 		n.add("app01: you repair app01, and run sudo upkeep-agent resume")
-		if says := "In a group, the agent first asks every other member to confirm the lease, and runs the peer checks:"; !strings.Contains(guidetest.Shown(guidetest.Section(t, "recover")), says) {
-			t.Errorf("the guide does not say %q", says)
-		}
+		guidetest.Says(t, "recover", "In a group, the agent first asks every other member to confirm the lease, and runs the peer checks:")
 		one.resumes("")
 		n.add("app01 > Upkeep server: patch succeeded")
 
@@ -1277,8 +1304,6 @@ func TestGuideRunLimits(t *testing.T) {
 		{"facts", "A key matches " + strings.Trim(factKey.String(), "^$") + ","},
 		{"facts", fmt.Sprintf("at most %d bytes. A run reports at most %d facts, and the same key of two steps is two. A command writes at most %d KiB", maxFactValue, maxFacts, maxFactsFile>>10)},
 	} {
-		if text := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, n.section))), " "); !strings.Contains(text, n.says) {
-			t.Errorf("section %s does not say %q", n.section, n.says)
-		}
+		guidetest.Says(t, n.section, n.says)
 	}
 }

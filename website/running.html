@@ -326,7 +326,7 @@ upkeep01$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
       <tr><td>The server's key is lost and has no copy, or somebody else may have it</td><td><a href="#replace-ca">Another key for the server</a>, and a line for every agent. After a break-in, <a href="trouble.html#server-broken-into">more than that</a></td></tr>
     </table></div>
     <p>The agent's key is <code>/etc/upkeep/agent.key</code>, which only root can read. The server's is <code>/etc/upkeep/server.key</code>, which only root and the server's own user can read. Keys do not expire, and Upkeep never sends one anywhere. A backup or a snapshot of the whole machine has the key too, so guard it as you would the key, or leave an agent's key out of it.</p>
-    <p><b>To replace a key, use <code>--new</code>.</b> <code>key --new</code> makes another key in the place of the old one. <code>register --new</code> and <code>add --new</code> put the new line in the place of every line that the agent or the server had. Without <code>--new</code>, both commands refuse any other key for a name that is in the list already. If the server has two lines, as with <a href="#spare-key">a spare key</a>, giving one of them again leaves the other in place, and the command says so. So after a break-in, <code>--new</code> is needed.</p>
+    <p><b>To replace a key, use <code>--new</code>.</b> <code>key --new</code> makes another key in the place of the old one. <code>register --new</code> and <code>add --new</code> put the new line in the place of every line that the agent or the server had. Without <code>--new</code>, both commands refuse any other key for a name that is in the list already. If the server has two lines, as with <a href="#spare-key">a spare key</a>, giving one of them again leaves the other in place, and the command says so. So after a break-in use <code>--new</code>: only that takes the other line out.</p>
   </div>
 
   <div class="sub" id="machines">
@@ -348,7 +348,7 @@ agent app02.infra.example.com sha256//Q4KgAvWlrnld/LtHTD1G4920VFfEemsY1pdnAusvnZ
 
   <div class="sub" id="revoke">
     <h3>Another key for a machine</h3>
-    <p class="warn">If somebody else may have read the old key, <a href="trouble.html#machine-broken-into">quarantine the machine</a> before you begin. The Upkeep server then refuses that key for good, even if an old copy of the list is put back later. If somebody was on the machine as root, rebuild it first, or they have the new key too.</p>
+    <p class="warn">If somebody else may have read the old key, <a href="trouble.html#machine-broken-into">quarantine the machine</a> before you begin. The Upkeep server then refuses that key for good, even if an old copy of the list is put back later. If somebody broke into the machine, or may still get in, rebuild it first, or they have the new key too.</p>
     <p>Stop the agent, and make the new key:</p>
 <pre><code>app01$ sudo systemctl stop upkeep-agent
 app01$ sudo upkeep-agent key --new</code></pre>

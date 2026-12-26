@@ -270,7 +270,7 @@ $ auth | curl -H @- -H "Content-Type: application/json" \
     </ul>
     <p><a href="https://github.com/kabsdk/upkeep/blob/main/docs/architecture.md#the-api">The spec</a> has every request, with its fields, its answer and the role that it needs.</p>
     <ul>
-      <li><b>Times</b> are Unix milliseconds.</li>
+      <li><b>Times</b> are Unix milliseconds. Some requests take a time by the server's clock, such as <code>2026-12-30 08:00</code>. In an address, write <code>%20</code> for its space.</li>
       <li><b>An error</b> has a status and <code>{"error": "..."}</code>, in words that say what to do.</li>
       <li><b>A 429 says that nothing was done,</b> as there were too many requests. One token may ask for 300 changes at once, and then 120 a minute. On one agent it is 20 runs and aborts at once, and then 10 a minute.</li>
       <li><b>Long lists come a part at a time,</b> the latest first: runs, changes, activity and a fact's values. If there is more, the answer has <code>more</code>. Send that as <code>?before=</code> for the next part, or as <code>&amp;before=</code> after another <code>?</code>. <code>before</code> also takes a time in Unix milliseconds, and for <code>/schedules/S/runs</code> a run's number.</li>
