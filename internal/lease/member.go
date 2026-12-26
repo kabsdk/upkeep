@@ -240,6 +240,9 @@ func (m *Member) Keep(run runner.RunID, by string, since time.Time) error {
 	return m.do(func(x *Machine) Out { return x.Keep(run, plain(by), since) })
 }
 
+// Anew asks the others again for the lease that this machine has.
+func (m *Member) Anew() error { return m.do((*Machine).Anew) }
+
 // Over ends this machine's lease if it is that one: it is known to be healthy, or has changed nothing.
 func (m *Member) Over(that func(Lease) bool) error {
 	return m.do(func(x *Machine) Out {

@@ -45,6 +45,9 @@ function demo(first = 6 * HOUR) {
       return [r.status, text.startsWith("{") ? JSON.parse(text) : text];
     },
     asks: (path) => d.does(path, { reason: "a try" }),
+    // outOfDate gives machines something to install, or their runs of patch would end before they need the lease.
+    outOfDate: (...hosts) => { for (const { pending } of hosts.map(d.machine)) if (!pending.length) pending.push({ name: "tzdata", version: "2024b-2.el9", size: 0.8 }); },
+    patch: async (host) => { d.outOfDate(host); return d.run(host, "patch"); },
     run: async (host, job) => { const [status, { run, error }] = await d.asks(`/agents/${long(host)}/jobs/${job}/run`); return run ? { host, run } : { status, error }; },
     says: async ({ host, run }) => (await d.get(`/agents/${long(host)}/runs/${run}/messages`)).filter((m) => !m.command).map((m) => m.text),
     ends: async (r) => { await d.until(async () => (await d.agent(r.host)).last.run === r.run, 5 * HOUR); return (await d.says(r)).at(-1); },
@@ -177,6 +180,7 @@ test("the demo says what a run would do now, and what is coming up, as the serve
   assert.ok(starts.filter((s) => s.schedule === "storage").every((s) => s.off === "paused" && !s.overlaps));
   // One that goes on now, and more than a start says.
   assert.deepEqual([(await now("both")).off, (await now("storage")).off, (await now("both")).days, (await now("short")).window], [undefined, "paused", undefined, "02:00-02:10"]);
+  d.outOfDate("db01", "db02");
   await d.asks("/schedules/both/run");
   d.on(2 * SEC);
   const first = await now("one"), other = await now("two"), [holds] = [await d.agent("db01"), await d.agent("db02")].filter((a) => a.running);
@@ -197,7 +201,7 @@ test("a fact of the demo is old once a later run of its job passed without it", 
     for (const [a, jobs] of Object.entries(from)) for (const [job, F] of Object.entries(jobs)) {
       const { runs } = await d.get(`/agents/${a}/runs?job=${job}&each=200`);
       for (const [key, f] of Object.entries(F)) {
-        const later = runs.filter((r) => r.started > runs.find((x) => x.run === f.run).started), passed = later.some((r) => ["succeeded", "nothing to do", "reboot pending"].includes(r.result) && !r.unblocks);
+        const later = runs.filter((r) => r.started > runs.find((x) => x.run === f.run).started), passed = later.some((r) => ["succeeded", "nothing to do", "reboot pending"].includes(r.result));
         assert.equal(!!f.old, passed, `${a} ${job} ${key}`);
         seen.old += passed;
         seen.open += later.length > 0 && !passed;
@@ -363,7 +367,7 @@ test("an agent is paused, quarantined, and refuses", async () => {
   assert.deepEqual([q.status, q.connected, d.now() - q.said_at < 30 * SEC, q.lost_since, q.next[0].off], ["quarantined", false, true, undefined, "agent quarantined"]);
   assert.deepEqual((await d.feed(2)).sort(), ["disconnected: quarantined", "quarantined the agent"]);
   assert.match((await d.run("wrk01", "patch")).error, /^wrk01\S+ is quarantined, by visitor on .*: a try\. The server refuses it until an admin ends that$/);
-  assert.match(await d.ends(await d.run("wrk02", "patch")), /needs the lease, and wrk01\S+ did not answer\. Nobody gets the lease until every member answers/);
+  assert.match(await d.ends(await d.patch("wrk02")), /needs the lease, and wrk01\S+ did not answer\. Nobody gets the lease until every member answers/);
   const { key } = await d.agent("wrk01"), short = key.hash.slice(0, 16) + "…";
   assert.match(key.hash, /^sha256\/\/[A-Za-z0-9+/]{42}A=$/);
   assert.ok(key.out && key.since < key.out);
@@ -378,10 +382,10 @@ test("an agent is paused, quarantined, and refuses", async () => {
 
   const r = await d.run("wrk01", "find-updates");
   assert.deepEqual(await d.run("wrk01", "patch"), { status: 409, error: `it is running ${r.run.replace("updates-", "updates #")}, and runs one job at a time` });
-  assert.match((await d.run("backup01", "patch")).error, /^it is blocked since .* UTC, and patch needs the lease\. The reason is patch #\d+, step post-check, .*\. Look at the machine, then run upkeep-agent unblock on it, as root$/);
+  assert.match((await d.run("backup01", "patch")).error, /^it is blocked since .* UTC, and patch needs the lease\. The reason is patch #\d+, step post-check, .*\. Look at the machine, then run upkeep-agent resume on it, as root$/);
 });
 
-test("a run is aborted while the machine can be put back", async () => {
+test("a run is aborted until its first step with the lease has begun", async () => {
   const d = demo(), abort = ({ host, run }) => d.asks(`/agents/${long(host)}/runs/${run}/abort`), at = (r, step) => d.until(async () => (await d.agent(r.host)).running?.steps.at(-1)?.name === step, HOUR);
   const by = "aborted by the Upkeep server, for visitor";
   let r = await d.run("k3s01", "find-updates");
@@ -391,39 +395,39 @@ test("a run is aborted while the machine can be put back", async () => {
   await abort(r); // it has ended
   assert.equal((await d.says(r)).at(-1), `aborted after 1s: ${by}`);
 
-  r = await d.run("k3s01", "patch");
-  await d.until(async () => (await d.agent("k3s01")).lease?.held, MIN);
+  r = await d.patch("k3s01");
+  await d.until(async () => (await d.agent("k3s01")).lease?.held, 5 * MIN);
   await abort(r); // a check of the other members
   assert.deepEqual((await d.says(r)).slice(-3, -1), [by, "the lease is over, and another member can have it"]);
 
-  r = await d.run("k3s01", "patch");
+  r = await d.patch("k3s01");
   await at(r, "drain");
   await abort(r);
-  await abort(r);
-  assert.match(await d.ends(r), /^aborted after 1m\d+s: aborted by the Upkeep server, for visitor$/);
-  const said = await d.says(r), told = said.filter((x) => x.startsWith("aborted by"));
-  assert.deepEqual(told, [by + "; step drain finishes its try first, which can take up to 1h"]);
-  assert.ok(said.some((x) => /^step uncordon, putting back: command/.test(x)) && said.some((x) => /^step post-check, try 3, closing check: command/.test(x)) && !said.some((x) => /ends early/.test(x)));
+  assert.match((await d.says(r)).at(-1), /^an abort is refused: patch #\d+ has begun its first step with the lease, drain: the machine may be half changed, so the run goes on to its end$/);
+  assert.match(await d.ends(r), /^(succeeded|reboot pending)/);
+});
 
-  r = await d.run("k3s01", "patch");
-  await at(r, "patch");
+test("a failure with the lease blocks at its step, and a resumed run goes on from there", async () => {
+  const d = demo(), abort = ({ host, run }) => d.asks(`/agents/${long(host)}/runs/${run}/abort`), steps = async (r) => (await d.get(`/agents/${long(r.host)}/runs`)).runs.find((x) => x.run === r.run).steps.map((s) => s.name);
+  d.press("resume"); // backup01 is well again
+  d.on(HOUR);
+  const { trouble } = d.machine("k3s02"), broken = await d.patch("k3s02"), nr = (r) => r.run.replace("-", " #");
+  await d.until(async () => (await d.agent("k3s02")).running.steps.at(-1).name === "drain", 10 * MIN); // the pre-check has passed
+  trouble.unit = "k3s.service";
+  const said = await d.ends(broken), { blocked: [b], lease } = await d.agent("k3s02");
+  assert.match(said, new RegExp(`^blocked after .*Look at the machine, repair what is wrong, and then: sudo upkeep-agent resume, which runs step ${b.step} again and every step after it$`));
+  assert.ok(lease.held, "it keeps the lease");
+  assert.match(await d.ends(await d.patch("k3s01")), new RegExp(`needs the lease, and k3s02\\S+ has it since .*, for ${nr(broken)}`));
+
+  d.press("resume");
+  const r = { host: "k3s02", run: (await d.agent("k3s02")).running.run };
+  assert.match((await d.says(r))[0], new RegExp(`^started, to go on with ${nr(broken)} from step ${b.step}, where it had stopped, asked for by alice as root$`));
   await abort(r);
-  assert.match((await d.says(r)).at(-1), /^an abort is refused: patch #\d+ is past its point of no return, step patch: the machine may be half changed, so the run goes on to its end$/);
+  assert.ok((await d.says(r)).includes(`an abort is refused: ${nr(r)} goes on with ${nr(broken)}, which had blocked the agent: it gets to its end, or leaves the agent blocked again`));
   assert.match(await d.ends(r), /^succeeded/);
-
-  d.machine("wrk01").trouble.unit = "worker.service"; // so that it is not well when it has put back what it did
-  d.on(DAY);
-  r = await d.run("db01", "patch");
-  d.press("behind");
-  await at(r, "failback");
-  await abort(r);
-  assert.match((await d.says(r)).at(-1), /^an abort is refused: patch #\d+ is ending already, as deferred, and is putting back what it did$/);
-  delete d.machine("wrk01").trouble.unit;
-  r = await d.run("wrk01", "patch");
-  await at(r, "pause-work");
-  d.machine("wrk01").trouble.unit = "worker.service";
-  await abort(r);
-  assert.match(await d.ends(r), /^blocked after 1h\S*: aborted by the Upkeep server, for visitor; then step post-check, try \d+ in \S+: command \d+, \S+ worker\.service: exit code 3\. Look at the machine/);
+  assert.equal((await steps(r))[0], b.step);
+  const { blocked, lease: over, last } = await d.agent("k3s02");
+  assert.deepEqual([blocked, over, last.run], [undefined, undefined, r.run]);
 });
 
 // As in internal/server/pause_test.go.
@@ -704,11 +708,16 @@ test("each control does what it says", async () => {
     on("behind", async (d, press) => {
       press();
       const r = await d.run("db01", "patch");
-      assert.match(await d.ends(r), /^deferred after \S+: step post-failover-check: command \d+, \S+pg-cluster-ok: exit code 12 \(not now\)$/);
-      assert.equal(d.machine("db01").moved, false);
-      assert.ok((await d.get(`/agents/${long("db01")}/facts`)).facts.some((f) => f.key === "postgres.primary" && f.value === "db01"));
+      assert.match(await d.ends(r), /^blocked after \S+: step post-failover-check: command \d+, \S+pg-cluster-ok: exit code 1\. Look at the machine/);
+      assert.equal((await d.agent("db01")).blocked[0].step, "post-failover-check");
+      assert.equal(d.machine("db01").moved, true, "nothing is reverted");
       press();
-      assert.match(await d.ends(await d.run("db01", "patch")), /^(succeeded|reboot pending|nothing to do)/);
+      for (const one of ["db01", "backup01"]) { // both are blocked, and the control takes the first
+        assert.match(d.press("resume").to, new RegExp(`^#/agents/${one}`));
+        d.on(HOUR);
+      }
+      assert.match((await d.agent("db01")).last.result, /^(succeeded|reboot pending)$/);
+      assert.equal(d.machine("db01").moved, false);
     }),
     on("config", async (d, press) => {
       press();
@@ -740,23 +749,15 @@ test("each control does what it says", async () => {
       press();
       assert.equal((await d.agent("chat01")).status, "blocked");
     }),
-    on("unblock", async (d, press) => {
-      assert.match(press().to, /^#\/agents\/backup01\S+\/runs\/patch-\d+$/);
-      const run = (await d.agent("backup01")).running.run, said = await d.ends({ host: "backup01", run });
-      assert.equal(said, "the closing check passed, so the agent takes every job again");
+    on("resume", async (d, press) => {
+      const { step, run: broken } = (await d.agent("backup01")).blocked[0], did = press();
+      assert.match(did.to, /^#\/agents\/backup01\S+\/runs\/patch-\d+$/);
+      assert.equal(did.says, `${broken.replace("-", " #")} goes on from step ${step}. When it succeeds, backup01 takes every job again.`);
+      const run = (await d.agent("backup01")).running.run;
+      assert.match(await d.ends({ host: "backup01", run }), /^succeeded after/);
       const { blocked, last, last_change, nothing_to_do } = await d.agent("backup01");
-      assert.equal(blocked, undefined);
-      assert.deepEqual([last.run, last_change.result, nothing_to_do], [run, "blocked", undefined]); // an unblock changes nothing, and the run before it did
-      assert.equal(d.controls.unblock.off(), "No machine is blocked");
-      d.machine("chat01").trouble.packages = true;
-      await d.ends(await d.run("chat01", "patch"));
-      press();
-      d.machine("chat01").trouble.unit = "docker.service";
-      const again = { host: "chat01", run: (await d.agent("chat01")).running.run };
-      d.on(5 * SEC);
-      await d.asks(`/agents/${long("chat01")}/runs/${again.run}/abort`);
-      assert.match((await d.says(again)).at(-1), /^the agent stays blocked: aborted by the Upkeep server, for visitor\. Look at the machine/);
-      assert.equal((await d.agent("chat01")).status, "blocked");
+      assert.deepEqual([blocked, last.run, last_change.run, nothing_to_do.run], [undefined, run, broken, run]); // the last step only looked
+      assert.equal(d.controls.resume.off(), "No machine is blocked");
     }),
     on("key", async (d, press) => {
       press();
@@ -841,22 +842,22 @@ test("a reboot too soon, a member that is silent after a boot, and the server's 
 test("a lease that ends while its holder is cut off is still noted, and a group whose members are all quarantined is not there", async () => {
   const d = demo(), admin = (host, what) => d.asks(`/agents/${long(host)}/${what}`);
   d.be("admin");
-  let r = await d.run("ldap02", "patch");
-  await d.until(async () => (await d.agent("ldap02")).lease?.held, MIN);
+  let r = await d.patch("ldap02");
+  await d.until(async () => (await d.agent("ldap02")).lease?.held, 5 * MIN);
   d.press("key");
   d.on(3 * HOUR);
   const noted = (host, run) => new RegExp(`^deferred after 1m\\S*: step \\S+ needs the lease, and ${long(host)} did not answer; this machine noted that ${long(host)} has the lease since .* UTC, for ${run}, asked for by .*, and has not heard that it is over[.;]`);
-  assert.match(await d.ends(await d.run("ldap01", "patch")), noted("ldap02", r.run.replace("-", " #")));
+  assert.match(await d.ends(await d.patch("ldap01")), noted("ldap02", r.run.replace("-", " #")));
   d.press("key");
   d.on(MIN);
   assert.match((await d.says(r)).at(-1), /^(succeeded|reboot pending|nothing to do) after/);
   assert.match(await d.ends(await d.run("ldap01", "patch")), /^(succeeded|reboot pending|nothing to do) after/);
 
-  r = await d.run("wrk02", "patch");
-  await d.until(async () => (await d.agent("wrk02")).lease?.held, MIN);
+  r = await d.patch("wrk02");
+  await d.until(async () => (await d.agent("wrk02")).lease?.held, 5 * MIN);
   await admin("wrk02", "quarantine");
   d.on(3 * HOUR);
-  const why = await d.ends(await d.run("wrk04", "patch")), of = `the lease that ${long("wrk02")} got for ${r.run.replace("-", " #")} is over`;
+  const why = await d.ends(await d.patch("wrk04")), of = `the lease that ${long("wrk02")} got for ${r.run.replace("-", " #")} is over`;
   assert.match(why, noted("wrk02", r.run.replace("-", " #")));
   assert.ok(why.includes(["wrk01", "wrk03", "wrk05"].map((x) => `; ${long(x)} has not heard whether ${of}`).join("")), why);
 
@@ -907,14 +908,14 @@ test("a control says what happens at that moment, or why it cannot be pressed", 
   assert.equal(quiet.network, "If game01 is still cut off at its turn in schedule apps #12, it is skipped.");
   d.press("network");
   await d.until(async () => (await d.agent("db01")).running?.job === "patch", MIN);
-  assert.match(c("behind"), /^The check after the failover says not now/);
+  assert.match(c("behind"), /^The check after the failover fails, so db01 is blocked at that step, and db02 serves\.$/);
   await d.until(() => !/^The check/.test(c("behind")), 10 * MIN);
   assert.match(c("behind"), /^Then run patch on db01, when its patch #\d+ has ended\. The check/);
   await d.until(async () => (await d.sched("apps", 12)).ended, 2 * HOUR);
   assert.equal((await d.turn("apps", 12, "game01")).state, "skipped");
   d.press("network");
   d.on(6 * HOUR);
-  assert.equal(c("behind"), "Then run patch on db01. The check after the failover says not now, and db01 is the primary again.");
+  assert.equal(c("behind"), "Then run patch on db01. The check after the failover fails, so db01 is blocked at that step, and db02 serves.");
   assert.equal(c("packages"), "Then run schedule apps: chat01's patch fails and blocks it, the agents after it are skipped, and the schedule is blocked.");
   assert.match(c("network"), /^game01 is lost until it is back\. To see more, run patch on it first: what runs/);
   d.be("viewer");

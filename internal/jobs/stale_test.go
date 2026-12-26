@@ -88,8 +88,8 @@ func TestGroupHeldUp(t *testing.T) {
 	}{
 		{"for a moment", 20 * time.Second, false, Succeeded, "", "pre-check pre-check peer app02 shared patch post-check shared", false},
 		{"for minutes", 10 * time.Minute, false, Succeeded, "", "pre-check pre-check peer app02 shared peer app02 shared patch post-check shared", true},
-		{"for hours", 10 * time.Hour, false, Deferred, why, "pre-check pre-check peer app02 shared post-check shared", false},
-		{"for hours, without the agent", 10 * time.Hour, true, Deferred, why, "pre-check pre-check peer app02 shared post-check shared", false},
+		{"for hours", 10 * time.Hour, false, Deferred, why, "pre-check pre-check peer app02 shared", false},
+		{"for hours, without the agent", 10 * time.Hour, true, Deferred, why, "pre-check pre-check peer app02 shared", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -153,9 +153,9 @@ func TestGroupAbortAndRestart(t *testing.T) {
 		cut   bool // nobody answers
 		steps string
 	}{
-		{"while it asks", 10 * time.Second, true, "silence hold pre-check unsilence release"},
-		{"in a peer check", 3500 * time.Millisecond, false, "silence hold pre-check peer app02 stopped unsilence release"},
-		{"in a shared check", 4500 * time.Millisecond, false, "silence hold pre-check peer app02 shared stopped unsilence release"},
+		{"while it asks", 10 * time.Second, true, "silence hold pre-check"},
+		{"in a peer check", 3500 * time.Millisecond, false, "silence hold pre-check peer app02 stopped"},
+		{"in a shared check", 4500 * time.Millisecond, false, "silence hold pre-check peer app02 shared stopped"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

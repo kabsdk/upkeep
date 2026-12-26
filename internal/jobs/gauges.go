@@ -21,10 +21,10 @@ type Dates struct {
 }
 
 // success says whether a run counts as a success of its job: it succeeded, or had nothing to do. A run that ended as
-// reboot pending is not one, as the job is not done until the machine has booted. One that only unblocked the agent
+// reboot pending is not one, as the job is not done until the machine has booted. One of 0.1.0 that only unblocked the agent
 // is not either.
 func (r *Run) success() bool {
-	return r.Unblocks == nil && (r.Result == Succeeded || r.Result == NothingToDo)
+	return !r.onlyChecked() && (r.Result == Succeeded || r.Result == NothingToDo)
 }
 
 // date reads when each job of the config was first known and last succeeded, from jobs.json. That file is only for the

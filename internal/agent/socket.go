@@ -21,11 +21,12 @@ import (
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
-// Request is what root on the machine asks of the agent, as one line of JSON. Job and Member are the only things in it
-// that anybody typed: one names a job of the config, the other a machine whose lease this one noted.
+// Request is what root on the machine asks of the agent, as one line of JSON. Job, Step and Member are the only things in it
+// that anybody typed: they name a job of the config, a step of the job that blocked the agent, and a machine whose lease this one noted.
 type Request struct {
 	Do     string `json:"do"`
 	Job    string `json:"job,omitempty"`
+	Step   string `json:"step,omitempty"` // to resume from, or empty for the one that failed
 	Member string `json:"member,omitempty"`
 	// The job may reboot the machine whatever the reboot limit says, this once.
 	IgnoreLimit bool `json:"ignore_reboot_limit,omitempty"`
@@ -35,7 +36,7 @@ type Request struct {
 const (
 	DoRun     = "run"
 	DoAbort   = "abort"
-	DoUnblock = "unblock"
+	DoResume  = "resume" // the job that blocked the agent
 	DoWatch   = "watch"
 	DoStatus  = "status"
 	DoTake    = "take" // the lease, to work on the machine by hand
@@ -43,7 +44,7 @@ const (
 	DoForget  = "forget" // a lease that this machine said yes to, of a member that is gone (decision 43)
 )
 
-var verbs = []string{DoRun, DoAbort, DoUnblock, DoWatch, DoStatus, DoTake, DoRelease, DoForget}
+var verbs = []string{DoRun, DoAbort, DoResume, DoWatch, DoStatus, DoTake, DoRelease, DoForget}
 
 const (
 	maxRequest  = 4 << 10
@@ -58,7 +59,7 @@ type engine interface {
 	Start(job, by string, ignoreLimit bool, there func() bool) (runner.RunID, error)
 	Current() (runner.RunID, bool)
 	Abort(ctx context.Context, run runner.RunID, by string) error
-	Unblock(by string, there func() bool) (runner.RunID, error)
+	Resume(by, from string, ignoreLimit bool, there func() bool) (runner.RunID, error)
 	Take(by string, there func() bool) (runner.RunID, error)
 	Release(by string, there func() bool) (runner.RunID, error)
 	Forget(member, by string) (string, error)
@@ -147,7 +148,7 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 		_ = to.Encode(Message{Kind: State, At: time.Now(), Status: &Status{st, s.changed(), c, noMetrics}})
 		return
 	}
-	if slices.Contains([]string{DoRun, DoUnblock, DoTake, DoRelease}, req.Do) {
+	if slices.Contains([]string{DoRun, DoResume, DoTake, DoRelease}, req.Do) {
 		if c := s.changed(); c != "" {
 			_ = to.Encode(Message{Kind: Notice, Text: c})
 		}
@@ -188,8 +189,8 @@ func (s *server) do(ctx context.Context, req Request, by string, there func() bo
 	switch req.Do {
 	case DoRun:
 		return s.engine.Start(req.Job, by, req.IgnoreLimit, there)
-	case DoUnblock:
-		return s.engine.Unblock(by, there)
+	case DoResume:
+		return s.engine.Resume(by, req.Step, req.IgnoreLimit, there)
 	case DoTake:
 		return s.engine.Take(by, there)
 	case DoRelease:
@@ -254,8 +255,10 @@ func readRequest(conn net.Conn) (Request, error) {
 		return req, errors.New("run needs a job, and nothing else takes one")
 	case (req.Do == DoForget) != (req.Member != ""):
 		return req, errors.New("forget needs a member, and nothing else takes one")
-	case req.IgnoreLimit && req.Do != DoRun:
-		return req, errors.New("only run can ignore the reboot limit")
+	case req.Step != "" && req.Do != DoResume:
+		return req, errors.New("only resume takes a step")
+	case req.IgnoreLimit && req.Do != DoRun && req.Do != DoResume:
+		return req, errors.New("only run and resume can ignore the reboot limit")
 	}
 	return req, conn.SetReadDeadline(time.Time{})
 }

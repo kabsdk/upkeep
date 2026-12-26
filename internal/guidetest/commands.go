@@ -13,6 +13,7 @@ var (
 	optional = regexp.MustCompile(`--[a-z-]+`)
 	literal  = regexp.MustCompile(`^[a-z][a-z-]*$`)
 	variable = regexp.MustCompile(`\b[A-Z]{2,}\b`)
+	takes    = regexp.MustCompile(`^ +--[a-z-]+ [A-Z]{2,}\b`) // a flag's line, whose flag has a value
 )
 
 // Unknown are the commands of a program in the guide that its usage does not have, or has without one of their flags, and how many commands
@@ -40,7 +41,7 @@ func Unknown(t testing.TB, program, usage string) (bad []string, n int) {
 			known = append(known, c)
 		} else if len(known) > 0 {
 			last := &known[len(known)-1]
-			last.flags = append(last.flags, flags...)
+			last.flags, last.more = append(last.flags, flags...), last.more || takes.MatchString(l)
 		}
 	}
 	called := regexp.MustCompile(`(?m)(?:^|[\s(])(?:/usr/bin/)?` + program + ` ([^\n;&|<>)]+)`)

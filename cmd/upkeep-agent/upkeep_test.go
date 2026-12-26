@@ -79,8 +79,8 @@ func TestShow(t *testing.T) {
 		{"an abort", "abort", false, []agent.Message{ended(jobs.Aborted)}, 0, "patch #15 aborted after 3m\n", ""},
 		{"an abort that came too late", "abort", false, []agent.Message{ended(jobs.Succeeded)}, 1, "patch #15 succeeded after 3m\n", ""},
 		{"refused", "run", false, []agent.Message{{Kind: agent.Refused, Text: "refused: it is blocked"}}, 1, "", "upkeep-agent: refused: it is blocked\n"},
-		{"an unblock", "unblock", false, []agent.Message{ended(jobs.Succeeded)}, 0, "patch #15 succeeded after 3m\n", ""},
-		{"an unblock that somebody aborts", "unblock", false, []agent.Message{ended(jobs.Aborted)}, 1, "patch #15 aborted after 3m\n", ""},
+		{"a resumed job", "resume", false, []agent.Message{ended(jobs.Succeeded)}, 0, "patch #15 succeeded after 3m\n", ""},
+		{"a resumed job that fails again", "resume", false, []agent.Message{ended(jobs.Blocked)}, 1, "patch #15 blocked after 3m\n", ""},
 		{"the agent stops", "run", true, []agent.Message{started}, 2, "TIME patch #15 started, asked for by root\n",
 			"upkeep-agent: the agent has stopped answering, as when it restarts; patch #15 goes on if its first command had started\n" +
 				"To see whether it does: sudo upkeep-agent status\nTo see it again:        sudo upkeep-agent watch\n" +
@@ -112,8 +112,10 @@ func TestShow(t *testing.T) {
 func TestStopWatching(t *testing.T) {
 	socket := answering(t, false, agent.Message{Kind: agent.Happened, Run: "patch #15", Text: "started"})
 	for do, want := range map[string]string{
-		"run":   "\nupkeep-agent: stopped watching; patch #15 goes on\nTo see it again: sudo upkeep-agent watch\nTo stop it:      sudo upkeep-agent abort\n",
+		"run":   "\nupkeep-agent: stopped watching; patch #15 goes on\nTo see it again: sudo upkeep-agent watch\nTo stop it, until a step with the lease has begun: sudo upkeep-agent abort\n",
 		"abort": "\nupkeep-agent: stopped watching; patch #15 goes on\nTo see it again: sudo upkeep-agent watch\n",
+		// It cannot be aborted.
+		"resume": "\nupkeep-agent: stopped watching; patch #15 goes on\nTo see it again: sudo upkeep-agent watch\n",
 	} {
 		ctx, interrupt := context.WithCancel(t.Context())
 		var stderr bytes.Buffer
@@ -124,10 +126,10 @@ func TestStopWatching(t *testing.T) {
 	}
 	// Before the agent has said anything, nobody can tell whether the job has started.
 	for do, want := range map[string]string{
-		"run":     "\nupkeep-agent: stopped waiting; the agent has not answered yet\nIf patch has not started yet, it will not start any more. To see whether it has: sudo upkeep-agent status\n",
-		"unblock": "\nupkeep-agent: stopped waiting; the agent has not answered yet\nIf the unblock has not started yet, it will not start any more. To see whether it has: sudo upkeep-agent status\n",
-		"abort":   "\nupkeep-agent: stopped waiting; the agent has not answered yet\nIt may still abort the job once it answers again. If the agent restarts first, abort it again\n",
-		"watch":   "\nupkeep-agent: stopped watching; what runs goes on\nTo see it again: sudo upkeep-agent watch\nTo stop it:      sudo upkeep-agent abort\n",
+		"run":    "\nupkeep-agent: stopped waiting; the agent has not answered yet\nIf patch has not started yet, it will not start any more. To see whether it has: sudo upkeep-agent status\n",
+		"resume": "\nupkeep-agent: stopped waiting; the agent has not answered yet\nIf the resumed job has not started yet, it will not start any more. To see whether it has: sudo upkeep-agent status\n",
+		"abort":  "\nupkeep-agent: stopped waiting; the agent has not answered yet\nIt may still abort the job once it answers again. If the agent restarts first, abort it again\n",
+		"watch":  "\nupkeep-agent: stopped watching; what runs goes on\nTo see it again: sudo upkeep-agent watch\nTo stop it, until a step with the lease has begun: sudo upkeep-agent abort\n",
 	} {
 		ctx, interrupt := context.WithCancel(t.Context())
 		interrupt()
@@ -150,12 +152,12 @@ func TestShowStatus(t *testing.T) {
 	busy := agent.Status{
 		Status: jobs.Status{
 			Running: &jobs.Running{Run: *id("backup", 312), By: "kabs as root", Since: at, Step: "dump", StepSince: at.Add(time.Minute)},
-			Blocked: []jobs.Block{{Run: *id("patch", 17), Why: "step patch: command 03, /patch: exit code 1", Since: at.Add(-time.Hour)},
+			Blocked: []jobs.Block{{Run: *id("patch", 17), Why: "step patch: command 03, /patch: exit code 1", Since: at.Add(-time.Hour), Step: "patch"},
 				{Run: *id("backup", 309), Why: "its run.json is empty", Since: at.Add(-30 * time.Minute)}},
 			Jobs: []jobs.LastRun{
 				{Job: "backup", Run: id("backup", 311), Result: jobs.Succeeded, Ended: at.Add(-24 * time.Hour), Warned: []string{"dump"}},
 				{Job: "find-updates", Run: id("find-updates", 3), Why: "it cannot be read: run.json: it is empty or cut off"},
-				{Job: "patch", Run: id("patch", 15), Result: jobs.Blocked, Why: "step patch: exit code 1", Ended: at.Add(-48 * time.Hour), Unblocked: id("patch", 16)},
+				{Job: "patch", Run: id("patch", 15), Result: jobs.Blocked, Why: "step patch: exit code 1", Ended: at.Add(-48 * time.Hour)},
 				{Job: "reboot", Run: id("reboot", 4), Result: jobs.RebootPending, Ended: at.Add(-48 * time.Hour), Rebooted: true},
 			},
 		},
@@ -164,8 +166,8 @@ func TestShowStatus(t *testing.T) {
 	busy.Reboot = &jobs.PendingReboot{Run: *id("patch", 15), Step: "patch", Since: at.Add(-48 * time.Hour)}
 	stuck := agent.Status{Status: jobs.Status{Running: &jobs.Running{Run: *id("backup", 313), By: "root", Since: at, Step: "dump", StepSince: at, Try: 2,
 		NextTry: at.Add(time.Minute), Failed: "command 02, /dump: exit code 1", Stuck: "it waits, because the disk is full"}}}
-	unblocking := agent.Status{Status: jobs.Status{
-		Running: &jobs.Running{Run: *id("patch", 18), By: "root", Since: at, Step: "post-check", StepSince: at, Try: 3, Failed: "exit code 1", Unblocks: id("patch", 17)},
+	resumed := agent.Status{Status: jobs.Status{
+		Running: &jobs.Running{Run: *id("patch", 18), By: "root", Since: at, Step: "post-check", StepSince: at, Try: 3, Failed: "exit code 1", Resumes: id("patch", 17)},
 		Blocked: []jobs.Block{{Run: *id("patch", 17), Why: "exit code 1", Since: at}},
 	}}
 	pending := &jobs.PendingReboot{Run: *id("patch", 15), Step: "patch", Since: at}
@@ -190,14 +192,14 @@ patch  never
           step dump since 2026-12-16 02:01:04
 Blocked:  since 2026-12-16 01:00:04, by patch #17: step patch: command 03, /patch: exit code 1
           and since 2026-12-16 01:30:04, by backup #309: its run.json is empty
-          Look at the machine, do what is left, and then: sudo upkeep-agent unblock
+          Look at the machine, repair what is wrong, and then: sudo upkeep-agent resume, which runs step patch again and every step after it
 Reboot:   pending since 2026-12-14 02:00:04, asked for by step patch of patch #15
 Changed:  /etc/upkeep/agent.yaml has changed
 
 JOB           LAST RUN  ENDED                RESULT
 backup        #311      2026-12-15 02:00:04  succeeded, with a warning at step dump
 find-updates  #3                             it cannot be read: run.json: it is empty or cut off
-patch         #15       2026-12-14 02:00:04  blocked, unblocked since by patch #16: step patch: exit code 1
+patch         #15       2026-12-14 02:00:04  blocked: step patch: exit code 1
 reboot        #4        2026-12-14 02:00:04  reboot pending, rebooted since
 `: busy,
 		`Running:  backup #313 since 2026-12-16 02:00:04, asked for by root
@@ -209,14 +211,14 @@ Blocked:  no
 
 JOB  LAST RUN  ENDED  RESULT
 `: stuck,
-		`Running:  patch #18, to unblock the agent, which patch #17 blocked, since 2026-12-16 02:00:04, asked for by root
+		`Running:  patch #18, which goes on with patch #17, since 2026-12-16 02:00:04, asked for by root
           step post-check since 2026-12-16 02:00:04
           its last try failed: exit code 1
           this is try 3
 Blocked:  since 2026-12-16 02:00:04, by patch #17: exit code 1
 
 JOB  LAST RUN  ENDED  RESULT
-`: unblocking,
+`: resumed,
 		`Running:  nothing
 Blocked:  no
 Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
@@ -227,7 +229,7 @@ JOB  LAST RUN  ENDED  RESULT
 `: needsReboot,
 		`Running:  nothing
 Blocked:  since 2026-12-16 02:00:04, by patch #15: exit code 1
-          Look at the machine, do what is left, and then: sudo upkeep-agent unblock
+          Look at the machine, repair what is wrong, and name the step to go on from: sudo upkeep-agent resume --from-step STEP
 Reboot:   pending since 2026-12-16 02:00:04, asked for by step patch of patch #15
           To do it now: sudo systemctl reboot
 
@@ -346,7 +348,7 @@ func TestShowLease(t *testing.T) {
 	}
 	var out bytes.Buffer
 	showLease(&out, agent.Status{Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: byHand, Held: true}, Blocked: []jobs.Block{{Run: patch.Run, Since: at, Why: "exit code 1"}}}})
-	if want := "\nThe agent is blocked too, by patch #7. The machine keeps the lease until you have run both, in this order: sudo upkeep-agent unblock, and then " +
+	if want := "\nThe agent is blocked too, by patch #7. The machine keeps the lease until you have run both, in this order: sudo upkeep-agent resume, and then " +
 		"sudo upkeep-agent lease release\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("got\n%s, want\n%s", out.String(), want)
 	}
@@ -395,7 +397,7 @@ func TestArguments(t *testing.T) {
 		args string
 		code int
 	}{
-		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"unblock now", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2}, {"lease take now", 2}, {"lease steal", 2}, {"lease forget", 2}, {"lease forget a b", 2}, {"lease forget --all", 2},
+		{"", 2}, {"run", 2}, {"run patch now", 2}, {"run --help", 2}, {"abort patch", 2}, {"resume now", 2}, {"resume --from-step", 2}, {"resume --from-step --ignore-reboot-limit", 2}, {"resume patch --from-step", 2}, {"unblock", 2}, {"watch patch", 2}, {"status -v", 2}, {"start patch", 2}, {"lease take now", 2}, {"lease steal", 2}, {"lease forget", 2}, {"lease forget a b", 2}, {"lease forget --all", 2},
 		{"run --ignore-reboot-limit", 2}, {"run patch now --ignore-reboot-limit", 2}, {"status --ignore-reboot-limit", 2}, {"run patch --ignore-reboot-limits", 2},
 		{"help", 0}, {"--help", 0}, {"version", 0},
 	} {
@@ -410,7 +412,8 @@ func TestArguments(t *testing.T) {
 	if os.Geteuid() == 0 {
 		return
 	}
-	for _, args := range []string{"lease", "lease take", "lease release", "lease forget app02.example.com", "run patch --ignore-reboot-limit",
+	for _, args := range []string{"resume", "resume --from-step patch", "resume --ignore-reboot-limit", "resume --from-step reboot --ignore-reboot-limit",
+		"lease", "lease take", "lease release", "lease forget app02.example.com", "run patch --ignore-reboot-limit",
 		"run --ignore-reboot-limit patch"} {
 		var stdout, stderr bytes.Buffer
 		if code := run(strings.Fields(args), nil, &stdout, &stderr); code != 2 || stderr.String() != "upkeep-agent: only root may do this: sudo upkeep-agent "+args+"\n" {
@@ -435,7 +438,7 @@ func TestForUpkeepctl(t *testing.T) {
 		"abort --reason x patch-5":                         "upkeepctl abort AGENT RUN\n",
 		"run patch --reason x":                             "",
 		"run app01":                                        "",
-		"unblock app01":                                    "",
+		"resume app01":                                     "",
 	} {
 		var stdout, stderr bytes.Buffer
 		if code := run(strings.Fields(args), nil, &stdout, &stderr); want != "" && (code != 2 || stdout.Len() > 0 || !strings.HasSuffix(stderr.String(), want)) {

@@ -45,19 +45,22 @@ func TestStatus(t *testing.T) {
 			t.Errorf("after it: %+v", l)
 		}
 
-		// The one after that blocks the agent. A run that only unblocks it is not the job's last one.
+		// The one after that blocks the agent. So does one that goes on with it and fails, and the next one frees it.
 		id = m.start("patch")
 		m.Wait()
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1, 1} })
-		m.unblock()
+		if s := status(); len(s.Blocked) != 1 || s.Blocked[0].Run != id || s.Blocked[0].Step != "patch" {
+			t.Errorf("blocked: %+v", s.Blocked)
+		}
+		id = m.goOn("")
 		m.Wait()
-		if s, l := status(), last("patch"); len(s.Blocked) == 0 || s.Blocked[0].Run != id || *l.Run != id || l.Result != Blocked || l.Unblocked != nil {
+		if s, l := status(), last("patch"); len(s.Blocked) != 1 || s.Blocked[0].Run != id || s.Blocked[0].Step != "post-check" || *l.Run != id || l.Result != Blocked {
 			t.Errorf("blocked: %+v, %+v", s.Blocked, l)
 		}
-		by := m.unblock()
+		id = m.goOn("")
 		m.Wait()
-		if s, l := status(), last("patch"); len(s.Blocked) > 0 || *l.Run != id || l.Result != Blocked || l.Unblocked == nil || *l.Unblocked != by {
-			t.Errorf("unblocked: %+v, %+v", s.Blocked, l)
+		if s, l := status(), last("patch"); len(s.Blocked) > 0 || *l.Run != id || l.Result != Succeeded {
+			t.Errorf("resumed: %+v, %+v", s.Blocked, l)
 		}
 
 		// A folder that is not a run's, and a run that cannot be read.
@@ -182,10 +185,10 @@ func TestStatusOfTrouble(t *testing.T) {
 		m.cmds.set(func(f *fakeCommands) { f.takes = time.Second; f.exits["patch"] = []int{1} })
 		blocked := m.start("patch")
 		m.Wait()
-		m.unblock()
+		m.goOn("")
 		time.Sleep(500 * time.Millisecond)
-		if r := running(); r.Unblocks == nil || *r.Unblocks != blocked || r.Step != "post-check" || r.Try != 1 || r.Failed != "" {
-			t.Errorf("an unblock: %+v", r)
+		if r := running(); r.Resumes == nil || *r.Resumes != blocked || r.Step != "patch" || r.Try != 1 || r.Failed != "" {
+			t.Errorf("a resumed one: %+v", r)
 		}
 		m.Wait()
 	})

@@ -165,8 +165,8 @@ test("the step in which a run was lost is not marked as passed", () => {
     return P.ids["x-steps"].kids.slice(1).map((s) => icons(s)[0]).join();
   };
   assert.equal(marks("lost", [part("check"), part("update")]), "ic ok,ic warn");
-  assert.equal(marks("failed", [part("check"), part("update", { bad: true }), part("undo")]), "ic ok,ic bad,ic ok");
-  assert.equal(marks("lost", [part("check"), part("update", { bad: true }), part("undo")]), "ic ok,ic bad,ic warn");
+  assert.equal(marks("failed", [part("check"), part("update", { bad: true }), part("start")]), "ic ok,ic bad,ic ok");
+  assert.equal(marks("lost", [part("check"), part("update", { bad: true }), part("start")]), "ic ok,ic bad,ic warn");
   assert.equal(marks("succeeded", [part("check"), part("update")]), "ic ok,ic ok");
 });
 
@@ -628,7 +628,7 @@ test("a status says what somebody needs to know next, and its note what to do", 
   assert.deepEqual(S(blocked), ["bad", "Blocked", "at post-check, patch #13", "step post-check, try 3: exit code 2"]);
   assert.equal(S(b({ status: "blocked", blocked: [{ run: "patch-13", why: "it rebooted by itself" }] }))[2], "by patch #13");
   const note = P.notesOf(blocked, null, ["one", "two"])[0];
-  assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, .*sudo upkeep-agent unblock Guide: When something fails$/);
+  assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step post-check again, and every step after it\. Guide: When something fails$/);
   assert.deepEqual(hrefs(note), ["#/agents/a.example.com/runs/patch-13", "#/agents/a.example.com/runs/patch-13?step=post-check", "https://kabsdk.github.io/upkeep/#failures"]);
 
   const reboot = { run: "patch-11", step: "patch", since: t }, jobs = (...L) => ({ config: { jobs: L.map((x) => ({ name: x.toLowerCase(), reboot: x !== x.toLowerCase() })) } });
@@ -640,7 +640,7 @@ test("a status says what somebody needs to know next, and its note what to do", 
   assert.match(says(b({ reboot }), jobs("PATCH")), /asked for it\. The next run of patch can do it\. Guide/);
   assert.match(says(inWindow, jobs("find")), /asked for it\. It may reboot only between 02:00 and 05:00 by the machine's clock\. Guide/); // no job of its config does
   assert.match(says(b({ reboot })), /asked for it\. Guide/);
-  assert.match(says({ ...inWindow, blocked: blocked.blocked }, jobs("PATCH")), /asked for it\. It may reboot only between .* clock\. Guide/); // nothing runs until somebody unblocks it
+  assert.match(says({ ...inWindow, blocked: blocked.blocked }, jobs("PATCH")), /asked for it\. It may reboot only between .* clock\. Guide/); // nothing runs until somebody resumes it
   assert.match(says(b({ reboot, differs_in: "lb" }), jobs("PATCH")).split("\n")[1], /asked for it\. Guide/); // nobody gets the lease
   const steps = { config: { jobs: [{ name: "patch", reboot: true, steps: [{ name: "patch" }, { name: "reboot", reboot: "if_requested" }, { name: "check" }] }, { name: "reboot", reboot: true, steps: [{ name: "reboot", reboot: "always" }] }] } };
   const goes = (job, ...names) => says(b({ reboot, running: { run: job + "-12", job, steps: names.map((name) => ({ name })) } }), steps);
@@ -793,7 +793,7 @@ test("for one job the list says its last run, its last success and its next, and
 
 test("tries that say the same are folded, but for the first and the last, by what the agent says", () => {
   const tries = require("./tries.json"), P = page();
-  // What is there of the closing check, when each of its tries has written out(its number): how many lines show, and in brackets how many tries are folded.
+  // What is there of the last step, when each of its tries has written out(its number): how many lines show, and in brackets how many tries are folded.
   const shows = (events, out = () => [], facts = () => []) => {
     const v = { folds: [], hits: [] }, el = new Node_("section"), part = { el };
     const add = (m) => { const div = new Node_("div"); el.append(div); P.tryAdd(v, part, m, div); };

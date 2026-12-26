@@ -353,11 +353,11 @@ func (o *outbox) Event(v jobs.Event) {
 	if v.Step != b.step {
 		b.step, b.cut.Said = v.Step, false
 	}
-	unblocks := ""
-	if v.Unblocks != nil {
-		unblocks = v.Unblocks.String()
+	resumes := ""
+	if v.Resumes != nil {
+		resumes = v.Resumes.String()
 	}
-	msg := link.RunMsg{At: v.At.UnixMilli(), Step: v.Step, Text: v.Text, Bad: v.Bad, Result: string(v.Result), By: v.By, Changed: v.Changed, Unblocks: unblocks,
+	msg := link.RunMsg{At: v.At.UnixMilli(), Step: v.Step, Text: v.Text, Bad: v.Bad, Result: string(v.Result), By: v.By, Changed: v.Changed, Resumes: resumes,
 		Lease: v.Lease}
 	for _, f := range v.Facts {
 		msg.Facts = append(msg.Facts, link.Fact{Key: f.Key, Value: f.Value})

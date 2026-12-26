@@ -55,10 +55,10 @@ type Store interface {
 	// are given, in no order.
 	LastRuns(agent string, results ...string) ([]RunInfo, error)
 	// LastChange is the latest run of one of these jobs of an agent that may have changed the machine, and the latest since that passed and
-	// had nothing to change: each nil if there is none. A run that was only to unblock the agent is neither.
+	// had nothing to change: each nil if there is none. A run of version 0.1.0 that only unblocked the agent is neither.
 	LastChange(agent string, jobs []string) (change, idle *RunInfo, err error)
-	// Newest is the latest run of an agent's job that ended with one of results, or at all if none are given; nil if there is none. Not one
-	// that was only to unblock the agent: that says nothing of what the job does.
+	// Newest is the latest run of an agent's job that ended with one of results, or at all if none are given; nil if there is none. Not one of
+	// version 0.1.0 that only unblocked the agent: that says nothing of what the job does.
 	Newest(agent, job string, results ...string) (*RunInfo, error)
 	// Detail fills in who asked for each of the runs, how it ended, its steps and its lease. Each has its agent.
 	Detail(runs []RunInfo) error
@@ -111,8 +111,8 @@ type Store interface {
 	VersionOf(agent, run string) (string, error)
 	// Version is a version of an agent's config.
 	Version(agent, hash string) (file string, found bool, err error)
-	// PassedBefore is the last run of a run's job before it that passed, or empty. Not one that was only to unblock the agent, nor one that came later than
-	// sentTogether after it.
+	// PassedBefore is the last run of a run's job before it that passed, or empty. Not one of version 0.1.0 that only unblocked the agent, nor
+	// one that came later than sentTogether after it.
 	PassedBefore(agent, run string) (string, error)
 	// ForgetVersions deletes the versions that no run has and that were replaced before a time.
 	ForgetVersions(before int64) error
@@ -173,12 +173,12 @@ type RunInfo struct {
 	// What its scripts say of it, in the fact of that name.
 	Summary string `json:"summary,omitempty"`
 	// When it got its group's lease, and when it ended the lease, in Unix milliseconds, as the agent said it. A run that
-	// blocked its agent has no end, and the one that unblocked it has only that.
+	// blocked its agent has no end, and the one that went on with it has only that.
 	LeaseTaken int64 `json:"lease_taken,omitempty"`
 	LeaseOver  int64 `json:"lease_over,omitempty"`
 
 	n uint64 // how many messages of it the store has, as Run gives it
-	// For the store in memory: it was only to unblock the agent, and it may have changed the machine.
+	// For the store in memory: it only unblocked an agent of version 0.1.0, and it may have changed the machine.
 	unblocks, changed bool
 	under             bool // it passed in a schedule's run which has ended
 }
@@ -525,13 +525,10 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 		}
 	} else {
 		s.news.tell(sess.name, r.GetRun())
-		s.mu.Lock()
-		marks := s.marks[sess.name]
-		s.mu.Unlock()
 		for _, m := range r.GetMsgs() {
-			// A success clears the agent's part of a schedule's block, unless upkeep-agent unblock ran it (decision 23).
+			// A success clears the agent's part of a schedule's block, unless the run of an older agent only unblocked it (decision 23).
 			if e := m.GetEvent(); e.GetResult() == "succeeded" && e.GetUnblocks() == "" && s.sched != nil {
-				s.sched.succeeded(sess.name, jobOf(r.GetRun()), r.GetRun(), marks)
+				s.sched.succeeded(sess.name, jobOf(r.GetRun()), r.GetRun())
 			}
 		}
 	}

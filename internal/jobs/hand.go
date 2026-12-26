@@ -27,14 +27,14 @@ const (
 
 func newHand(id runner.RunID, what Hand, by, bootID string, now time.Time) *Run {
 	p := Plan{Steps: []Step{{Name: string(what)}}, LeaseTo: 1, NoReturn: -1, Closing: -1}
-	return &Run{Format: runFormat, ID: id, Hand: what, By: by, Started: now, Began: now, BootID: bootID, Plan: p, Phase: Forward,
+	return &Run{Format: runFormat, ID: id, Hand: what, By: by, Started: now, Began: now, BootID: bootID, Plan: p, Phase: onlyPhase,
 		Steps: make([]StepRecord, 1), Held: what == Release}
 }
 
 // isHand says whether a run that was read is one that newHand can have made.
 func (r *Run) isHand() bool {
 	p := r.Plan
-	return r.ID.Job == lease.JobByHand && (r.Hand == Take || r.Hand == Release) && r.Unblocks == nil && !r.Running &&
+	return r.ID.Job == lease.JobByHand && (r.Hand == Take || r.Hand == Release) && r.Resumes == nil && !r.Running &&
 		len(p.Steps) == 1 && p.LeaseFrom == 0 && p.LeaseTo == 1 && p.NoReturn == -1 && p.Closing == -1
 }
 
@@ -93,7 +93,7 @@ func (e *Engine) Take(by string, there func() bool) (runner.RunID, error) {
 			return refused("this machine had the lease %s, and is not sure of it since it booted, its group changed or it lost its files. Do not take it down before "+
 				"sudo upkeep-agent lease says that it has it. Now: %s", mine.Purpose(), e.whyNot(v))
 		case b != nil:
-			return refused("the machine has the lease already, because %s blocked the agent. It keeps it until upkeep-agent unblock", b.Run.Title())
+			return refused("the machine has the lease already, because %s blocked the agent. It keeps it until that has been resumed: sudo upkeep-agent resume", b.Run.Title())
 		case mine != nil:
 			return refused("the machine has the lease already, %s, since %s, asked for by %s", mine.Purpose(), mine.Since.Local().Format(time.DateTime+" MST"), mine.By)
 		}
@@ -105,17 +105,17 @@ func (e *Engine) Take(by string, there func() bool) (runner.RunID, error) {
 }
 
 // Release ends the lease that Take took, if the group's shared checks pass. Not while the agent is blocked: the machine may
-// be down or half changed, and only the closing check says whether it is well.
+// be down or half changed, and only the last step of the job with the lease says whether it is well.
 func (e *Engine) Release(by string, there func() bool) (runner.RunID, error) {
 	return e.hand(Release, by, there, func() error {
 		switch l, b := e.lease.View().Mine, e.agent.blocked(); {
 		case l == nil:
 			return refused("the machine does not have the lease")
 		case !l.ByHand():
-			return refused("the machine has the lease %s, and not to work on it by hand. It is over once the closing check has passed: upkeep-agent unblock runs "+
-				"that", l.Purpose())
+			return refused("the machine has the lease %s, and not to work on it by hand. It is over once the job has passed its last step with the lease. If the agent is "+
+				"blocked: sudo upkeep-agent resume", l.Purpose())
 		case b != nil:
-			return refused("%s blocked the agent, so the machine keeps the lease. First: sudo upkeep-agent unblock. Then end the lease", b.Run.Title())
+			return refused("%s blocked the agent, so the machine keeps the lease. First: sudo upkeep-agent resume. Then end the lease", b.Run.Title())
 		}
 		return nil
 	})

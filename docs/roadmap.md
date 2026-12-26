@@ -85,6 +85,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 49 | `--new` leaves one key | `register --new` and `add --new` leave only the line that they are given, also beside a spare key. After a break-in, the stolen key's line went only by hand |
 | 50 | No contractions | The guide, the page, the programs and the documents write `do not` and `cannot` in full, and a test finds what does not |
 | 51 | Facts by step | A fact stands under the step that reported it, on the page and in the API, and there is no before and after any more |
+| 52 | Going on after a failure | `sudo upkeep-agent resume` goes on with a job that blocked the agent, from the step that failed or from the one that root names, and the schedule goes on after it. `unblock` and `undo` are gone, and Upkeep reverts nothing (decision 85) |
 
 ## Found on 21 December 2026
 

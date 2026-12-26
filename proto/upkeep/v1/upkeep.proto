@@ -83,7 +83,8 @@ message JobStep {
   string name = 1;
   bool lease = 2;    // lease: true
   string reboot = 3; // if_requested or always, for one that reboots the machine; else empty
-  bool no_return = 4; // the job's point of no return: once it has started a command, the agent aborts the run no more
+  reserved 4; // of 0.1.0: whether the run could not be aborted from this step on
+  reserved "no_return";
 }
 
 // Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
@@ -142,24 +143,24 @@ message RunMsg {
   }
 }
 
-// An event of a run, as the agent's job log says it. result is set only on the run's last one. unblocks is set on each
-// event of a run of upkeep-agent unblock: the run that blocked the agent, such as patch-14. Its success does not say that the job
-// did its work, so it does not clear a blocked schedule (decision 23).
+// An event of a run, as the agent's job log says it. result is set only on the run's last one. resumes is set on each event of a run that
+// goes on with one that blocked the agent, such as patch-14.
 message RunEvent {
   string step = 1;
   string text = 2;
   bool bad = 3;
   string result = 4;
   string by = 5;
-  string unblocks = 6;
+  string unblocks = 6; // as resumes, of a run of 0.1.0 that only unblocked the agent: its success does not say that the job did its work
   repeated Fact facts = 7; // that the step has just reported; an older server ignores them
   // "taken" when the run has got the group's lease, and "over" when the machine does not have it any more, which may be in
-  // another run: the one that unblocked the agent, or that gave the lease back. For the page only: the lease itself is
+  // another run: the one that resumed it, or that gave the lease back. For the page only: the lease itself is
   // between the members.
   string lease = 8;
   // With result, whether the run may have changed the machine. One with the result reboot pending may have had nothing to do, and one
   // that failed after the lease may have. An older agent does not say it, nor one that cannot tell.
   optional bool changed = 9;
+  string resumes = 10;
 }
 
 // A value that the event's step reported, such as updates.pending and 12. The server shows them, and decides nothing by them.
@@ -196,7 +197,7 @@ message Welcome {
 message AgentStatus {
   reserved 6;
   reserved "certificates";
-  repeated Blocked blocked = 1;        // the runs that blocked the agent, the one that upkeep-agent unblock takes first
+  repeated Blocked blocked = 1;        // the runs that blocked the agent, the one that upkeep-agent resume takes first
   uint32 more_blocked = 2;             // how many more blocked it than it tells
   PendingReboot reboot = 3;            // the reboot that the machine still needs, if it does
   LeaseState lease = 4;                // the lease that this machine has in its group, or asks for
@@ -209,12 +210,12 @@ message AgentStatus {
   string no_lease = 8;
 }
 
-// A run that blocked the agent: its closing check did not pass, and a person has to look.
+// A run that blocked the agent: it stopped at a step with the lease, and a person has to look.
 message Blocked {
   string run = 1;
   string why = 2;
   int64 since_ms = 3;
-  string step = 4; // that failed, or empty if none did; an older agent does not say it
+  string step = 4; // where it stopped, or empty if nobody knows
 }
 
 // The reboot that a step of a run asked for, and that has not happened.

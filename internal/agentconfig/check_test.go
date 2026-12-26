@@ -19,7 +19,7 @@ func machineFS() fakeFS {
 	m := map[string]fs.FileMode{}
 	for _, p := range []string{
 		"checks/unit-active", "checks/tcp", "checks/ldap-search", "checks/ldap-replication", "checks/web-answers",
-		"jobs/dnf-check", "jobs/dnf-patch", "jobs/k8s-drain", "jobs/k8s-uncordon",
+		"jobs/dnf-check", "jobs/dnf-download", "jobs/dnf-patch", "jobs/k8s-drain", "jobs/k8s-uncordon",
 	} {
 		m["/usr/libexec/upkeep/"+p] = 0o755
 	}
@@ -53,17 +53,17 @@ func TestReference(t *testing.T) {
 		t.Errorf("address %q", c.UpkeepServer.Address)
 	}
 	steps := c.Jobs["patch"].Steps
-	if len(steps) != 4 || len(steps[0].Run) != 1 || steps[0].Run[0][1] != "http://localhost/" || len(steps[1].Run) != 1 ||
-		steps[2].Reboot != RebootIfRequested {
+	if len(steps) != 5 || len(steps[0].Run) != 1 || steps[0].Run[0][1] != "http://localhost/" || len(steps[2].Run) != 1 ||
+		steps[3].Reboot != RebootIfRequested {
 		t.Fatalf("patch: %+v", steps)
 	}
-	if from, to := c.Jobs["patch"].LeaseSteps(); from != 1 || to != 4 {
+	if from, to := c.Jobs["patch"].LeaseSteps(); from != 2 || to != 5 {
 		t.Errorf("the lease is held for steps %d to %d", from, to)
 	}
-	if steps[0].Timeout.Duration != 2*time.Minute || steps[1].Timeout.Duration != time.Hour {
-		t.Errorf("timeouts %v, %v", steps[0].Timeout, steps[1].Timeout)
+	if steps[0].Timeout.Duration != 2*time.Minute || steps[2].Timeout.Duration != time.Hour {
+		t.Errorf("timeouts %v, %v", steps[0].Timeout, steps[2].Timeout)
 	}
-	if rt := steps[3].Retry; rt == nil || rt.Every.Duration != 30*time.Second || rt.For.Duration != 10*time.Minute || steps[0].Retry != nil {
+	if rt := steps[4].Retry; rt == nil || rt.Every.Duration != 30*time.Second || rt.For.Duration != 10*time.Minute || steps[0].Retry != nil {
 		t.Errorf("retry %+v", rt)
 	}
 	if c.Runs.Keep.Duration != 30*24*time.Hour || c.Runs.MaxOutput.Bytes != 5<<20 {
@@ -152,7 +152,7 @@ func TestNoPeerCheck(t *testing.T) {
 	}
 }
 
-// TestStable: how long a step has to go on passing, and that only the closing check in a group does without being told.
+// TestStable: how long a step has to go on passing, and that only the last step with the lease does without being told, in a group.
 func TestStable(t *testing.T) {
 	for _, tc := range []struct {
 		retry string
@@ -177,11 +177,15 @@ func TestStable(t *testing.T) {
 		}
 		steps := r.Config.Jobs["patch"].Steps
 		if got := steps[len(steps)-1].Retry.Passes(); got != tc.want {
-			t.Errorf("%+v: the closing check has to pass %d times", tc, got)
+			t.Errorf("%+v: the last step has to pass %d times", tc, got)
 		}
 		if got := steps[0].Retry.Passes(); got != 1 {
 			t.Errorf("%+v: step %s has to pass %d times", tc, steps[0].Name, got)
 		}
+	}
+	only := checkYAML(t, "version: 1\nagent_name: web01.infra.example.com\njobs:\n  patch:\n    steps: [{name: patch, lease: true, run: [/patch], retry: {}}]\n"+group)
+	if s := only.Config.Jobs["patch"].Steps[0]; s.Retry.Passes() != 1 {
+		t.Errorf("a job's only step with the lease has to pass %d times", s.Retry.Passes())
 	}
 }
 
@@ -214,7 +218,6 @@ func TestProblems(t *testing.T) {
 		{"a capital in a step's name", "name: list", "name: List", "jobs.check.steps[0].name", "is not a valid step name"},
 		{"a space in a step's name", "name: list", "name: find updates", "jobs.check.steps[0].name", "is not a valid step name"},
 		{"a long step name", "name: list", "name: " + strings.Repeat("a", 33), "jobs.check.steps[0].name", "up to 31"},
-		{"a step called none", "name: list", "name: none", "jobs.check.steps[0].name", "not none"},
 		{"a name given twice", "name: post-check", "name: pre-check", "jobs.patch.steps[3].name",
 			"pre-check is the name of an earlier step too"},
 		{"run and reboot in one step", "        reboot: if_requested\n",
@@ -234,24 +237,6 @@ func TestProblems(t *testing.T) {
 			"jobs.patch.steps[reboot].timeout", "reboot_limit.boot_timeout"},
 		{"a reboot's retry", "reboot: if_requested", "reboot: if_requested\n        retry: {every: 30s}",
 			"jobs.patch.steps[reboot].retry", "is not tried again"},
-		{"a reboot's undo", "reboot: if_requested", "reboot: if_requested\n        undo: post-check",
-			"jobs.patch.steps[reboot].undo", "cannot be undone"},
-		{"an undo that has the lease when its step does not", preCheck, preCheck + "\n        undo: post-check",
-			"jobs.patch.steps[pre-check].undo", "post-check has lease: true and this step does not"},
-		{"an undo that is not a step", dnfPatch, dnfPatch + "        undo: post-chek\n", "jobs.patch.steps[patch].undo",
-			"no step called post-chek; did you mean post-check?"},
-		{"an undo that is nothing like a step", dnfPatch, dnfPatch + "        undo: unpause\n", "jobs.patch.steps[patch].undo",
-			"no step called unpause; its steps are patch, post-check, pre-check, reboot"},
-		{"an undo that comes first", dnfPatch, dnfPatch + "        undo: pre-check\n", "jobs.patch.steps[patch].undo",
-			"has to be a later step"},
-		{"its own undo", dnfPatch, dnfPatch + "        undo: patch\n", "jobs.patch.steps[patch].undo", "has to be a later step"},
-		{"an undo that reboots", dnfPatch, dnfPatch + "        undo: reboot\n", "jobs.patch.steps[patch].undo", "is a reboot"},
-		{"an undo outside the lease", "      - name: patch\n        lease: true\n" + dnfPatch + "      - name: reboot\n        lease: true\n" +
-			"        reboot: if_requested\n      - name: post-check\n        lease: true\n",
-			"      - name: patch\n        lease: true\n" + dnfPatch + "        undo: post-check\n      - name: post-check\n",
-			"jobs.patch.steps[patch].undo", "post-check needs lease: true"},
-		{"an undo after the point of no return", "      - name: reboot\n", "      - name: late\n        lease: true\n" + dnfPatch +
-			"        undo: post-check\n      - name: reboot\n", "jobs.patch.steps[late].undo", "step patch is the point of no return"},
 		{"a zero timeout", dnfCheck, dnfCheck + "        timeout: 0s\n", "jobs.check.steps[list].timeout", "longer than 0"},
 		{"a relative program", "run: [/usr/libexec/upkeep/jobs/dnf-check]", "run: [dnf-check]", "jobs.check.steps[list].run",
 			"is not a clean absolute path"},
@@ -290,7 +275,7 @@ func TestProblems(t *testing.T) {
 		{"a server's window without minutes", "jobs:\n", "jobs:\n  x:\n    remote_limit: {window: 2-5}\n    steps: [{name: a, " + preCheck + "}]\n",
 			"jobs.x.remote_limit.window", "is not a window"},
 		{"such a window beside the one for reboots", "jobs:\n", "reboot_limit: {window: \"02:00-05:00\"}\njobs:\n  x:\n    remote_limit: {window: 2-5}\n" +
-			"    steps: [{name: a, " + preCheck + "}, {name: b, reboot: always, undo: none}]\n", "jobs.x.remote_limit.window", "is not a window"},
+			"    steps: [{name: a, " + preCheck + "}, {name: b, reboot: always}]\n", "jobs.x.remote_limit.window", "is not a window"},
 		{"an interval longer than runs are kept", "jobs:\n", "jobs:\n  x:\n    remote_limit: {min_interval: 31d}\n    steps: [{name: a, " + preCheck + "}]\n",
 			"jobs.x.remote_limit.min_interval", "31d is longer than runs.keep, 30d"},
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
@@ -442,58 +427,48 @@ const (
 	leased = "lease: true"
 )
 
-// TestSteps: jobs that pass, each with the warnings it gets.
+// TestSteps: jobs that pass, each with the warnings it gets, and one that does not.
 func TestSteps(t *testing.T) {
-	const noCheck, forgotten = "nothing checks this machine before the lease is given back", "runs after the lease is given back"
+	const last, forgotten = "is the last step with the lease. After it the agent takes it that the machine is well", "runs after the lease is given back"
+	const reboot = "nothing checks this machine after the reboot"
 	type warnings map[string]string // by step
 	for _, tc := range []struct {
 		name, yaml string
 		group      bool
 		from, to   int // the steps with the lease
-		noReturn   int
-		closing    int
 		warn       warnings
 	}{
-		{"drained, then patched", steps("{name: drain, lease: true, undo: uncordon, "+drain+"}", "{name: look, lease: true, undo: none, "+tcp+"}",
+		{"drained, then patched", steps("{name: drain, lease: true, "+drain+"}", "{name: look, lease: true, "+tcp+"}",
 			"{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: always}", "{name: uncordon, lease: true, "+back+", "+again+"}",
-			"{name: post-check, lease: true, "+tcp+", "+again+"}", "{name: report, lease: false, "+tcp+"}"), true, 0, 6, 2, 5, nil},
-		{"never with the lease", steps("{name: dump, " + patch + "}"), true, 0, 0, -1, -1, nil},
-		{"a snapshot, on a single", steps("{name: snapshot, undo: remove, "+drain+"}", "{name: dump, "+patch+"}", "{name: remove, "+back+"}"), false, 0, 0, -1, -1, nil},
-		{"a snapshot, in a group", steps("{name: snapshot, undo: remove, "+drain+"}", "{name: dump, "+patch+"}", "{name: remove, "+back+"}"), true, 0, 0, -1, -1,
-			warnings{"snapshot": "give it and remove lease: true, or two members can be out at once; if it does not, lease: false"}},
-		{"a snapshot, in a group, meant", steps("{name: snapshot, lease: false, undo: remove, "+drain+"}", "{name: remove, "+back+"}"), true, 0, 0, -1, -1, nil},
-		{"a drain without the lease", steps("{name: drain, undo: uncordon, "+drain+"}", "{name: patch, lease: true, "+patch+"}",
-			"{name: post-check, lease: true, "+tcp+", "+again+"}", "{name: uncordon, "+back+"}"), true, 1, 3, 1, 2,
-			warnings{"drain": "has something to put back and runs without the lease"}},
-		{"a drain without the lease, on a single", steps("{name: drain, undo: uncordon, "+drain+"}", "{name: patch, lease: true, "+patch+"}",
-			"{name: post-check, lease: true, "+tcp+", "+again+"}", "{name: uncordon, "+back+"}"), false, 1, 3, 1, 2, warnings{"uncordon": forgotten}},
-		{"everything can be put back", steps("{name: failover, lease: true, undo: failback, "+drain+"}", "{name: look, lease: true, undo: none, "+tcp+"}",
-			"{name: failback, lease: true, undo: none, "+back+"}", "{name: post-check, lease: true, undo: none, "+tcp+", "+again+"}"), true, 0, 4, -1, 3, nil},
-		{"it ends with putting things back", steps("{name: failover, lease: true, undo: failback, "+drain+"}", "{name: patch, lease: true, "+patch+"}",
-			"{name: failback, lease: true, "+back+", "+again+"}"), true, 0, 3, 1, -1, warnings{"failback": noCheck}},
-		{"nothing checks the reboot", steps("{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}"), true, 0, 2, 0, -1,
-			warnings{"reboot": noCheck}},
-		{"nothing checks the patch", steps("{name: patch, lease: true, " + patch + ", " + again + "}"), true, 0, 1, 0, -1, warnings{"patch": noCheck}},
-		{"nothing checks the patch on a single", steps("{name: patch, lease: true, " + patch + ", " + again + "}"), false, 0, 1, 0, -1, warnings{"patch": noCheck}},
+			"{name: post-check, lease: true, "+tcp+", "+again+"}", "{name: report, lease: false, "+tcp+"}"), true, 0, 6, nil},
+		{"never with the lease", steps("{name: dump, " + patch + "}"), true, 0, 0, nil},
+		{"it ends with the reboot, in a group", steps("{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}"), true, 0, 2,
+			warnings{"reboot": reboot + ". Let the last step with the lease be a check, with retry: the next member may go down after it"}},
+		{"it ends with the reboot, on a single", steps("{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}"), false, 0, 2,
+			warnings{"reboot": reboot}},
+		{"only a patch, in a group", steps("{name: patch, lease: true, " + patch + ", " + again + "}"), true, 0, 1, warnings{"patch": last}},
+		{"only a patch, on a single", steps("{name: patch, lease: true, " + patch + ", " + again + "}"), false, 0, 1, warnings{"patch": last}},
 		{"the check comes after the lease", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}", "{name: post-check, "+tcp+"}"),
-			true, 0, 2, 0, -1, warnings{"post-check": forgotten, "restart": "put a check after it"}},
-		{"the last step with the lease has one try", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}"), true, 0, 2, 0, -1,
+			true, 0, 2, warnings{"post-check": forgotten, "restart": "otherwise put a check after it"}},
+		{"the same, on a single", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}", "{name: post-check, "+tcp+"}"),
+			false, 0, 2, warnings{"post-check": forgotten}},
+		{"the last step with the lease has one try", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}"), true, 0, 2,
 			warnings{"restart": "If it is a check, give it retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it"}},
 		{"a try that hangs uses up the time for tries", steps("{name: a, lease: false, "+tcp+", retry: {every: 30s}}", "{name: b, "+tcp+", timeout: 14m, retry: {every: 61s, for: 15m}}",
-			"{name: c, "+tcp+", timeout: 14m, retry: {every: 1m, for: 15m}}"), true, 0, 0, -1, -1,
+			"{name: c, "+tcp+", timeout: 14m, retry: {every: 1m, for: 15m}}"), true, 0, 0,
 			warnings{"a": "is not tried again if it hangs: one try may take 1h, its timeout, and retry starts none later than 1h after the step began", "b": "one try may take 14m"}},
 		{"one try after a reboot", steps("{name: reboot, lease: true, reboot: always}", "{name: uncordon, lease: true, "+back+"}",
-			"{name: post-check, lease: true, "+tcp+", "+again+"}"), true, 0, 3, 0, 2,
+			"{name: post-check, lease: true, "+tcp+", "+again+"}"), true, 0, 3,
 			warnings{"uncordon": "runs right after a reboot, when services may still be starting, and has one try"}},
 		{"a patch without the lease", steps("{name: patch, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}", "{name: post-check, lease: true, "+tcp+", "+again+"}"),
-			true, 1, 3, 1, 2, warnings{"reboot": "only steps without the lease can ask for this reboot"}},
+			true, 1, 3, warnings{"reboot": "only steps without the lease can ask for this reboot"}},
 		{"only a look at whether it needs a reboot", steps("{name: look, lease: false, "+tcp+"}", "{name: reboot, lease: true, reboot: if_requested}",
-			"{name: post-check, lease: true, "+tcp+", "+again+"}"), true, 1, 3, 1, 2, nil},
-		{"a second program on a line of its own", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, /usr/libexec/upkeep/jobs/dnf-check]}"), true, 0, 0, -1, -1,
+			"{name: post-check, lease: true, "+tcp+", "+again+"}"), true, 1, 3, nil},
+		{"a second program on a line of its own", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, /usr/libexec/upkeep/jobs/dnf-check]}"), true, 0, 0,
 			warnings{"look": "/usr/libexec/upkeep/jobs/dnf-check is a program too, and here it is only an argument of /usr/libexec/upkeep/checks/tcp"}},
 		{"a program as an option's value", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, --use, \"/usr/libexec/upkeep/jobs/dnf-check -9\", -p, /usr/libexec/upkeep/jobs/dnf-check]}"),
-			true, 0, 0, -1, -1, nil},
-		{"an argument that others can write", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, /opt/venv/bin/python]}"), true, 0, 0, -1, -1,
+			true, 0, 0, nil},
+		{"an argument that others can write", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, /opt/venv/bin/python]}"), true, 0, 0,
 			warnings{"look": "If /usr/libexec/upkeep/checks/tcp runs it, it runs as root, and /opt/venv/bin/python: directory /opt/venv is writable"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -505,21 +480,15 @@ func TestSteps(t *testing.T) {
 				t.Fatal(err)
 			}
 			j := c.Jobs["job"]
-			if from, to := j.LeaseSteps(); from != tc.from || to != tc.to || j.NoReturn() != tc.noReturn || j.ClosingCheck() != tc.closing {
-				t.Errorf("with the lease %d to %d, no return from %d, closing check %d; want %d to %d, %d, %d", from, to, j.NoReturn(), j.ClosingCheck(),
-					tc.from, tc.to, tc.noReturn, tc.closing)
-			}
-			for i, s := range j.Steps {
-				if why := j.WhyNotClosing(s.Name); (why == "") != (i == tc.closing) {
-					t.Errorf("step %s is not the closing check: %q", s.Name, why)
-				}
+			if from, to := j.LeaseSteps(); from != tc.from || to != tc.to {
+				t.Errorf("with the lease %d to %d, want %d to %d", from, to, tc.from, tc.to)
 			}
 			r := Check(c, machineFS().files())
 			wrong := 0
-			if tc.group && tc.to > 0 && tc.closing < 0 { // a group's job without a closing check, and only that, is refused
+			if tc.group && tc.to > 0 && j.Steps[tc.to-1].Reboot != "" { // the only thing here that is refused
 				wrong = 1
 			}
-			if len(r.Problems) != wrong || len(r.Problems)+len(r.Warnings) != len(tc.warn) || wrong > 0 && !strings.HasSuffix(r.Problems[0].Msg, ". A job of a group needs such a check") {
+			if len(r.Problems) != wrong || len(r.Problems)+len(r.Warnings) != len(tc.warn) {
 				t.Fatalf("problems %v, warnings %v; want %d of both, and %d problems", r.Problems, r.Warnings, len(tc.warn), wrong)
 			}
 			for _, w := range append(r.Warnings, r.Problems...) {
@@ -532,34 +501,11 @@ func TestSteps(t *testing.T) {
 	}
 }
 
-func TestWhyNotClosing(t *testing.T) {
-	const run, lease, retry = "run: [/x]", "lease: true, run: [/x]", "retry: {every: 30s}"
-	for _, tc := range []struct{ steps, why string }{
-		{"{name: check, " + lease + ", undo: none, " + retry + "}", ""},
-		{"{name: patch, " + lease + "}, {name: check, " + lease + ", " + retry + "}", ""},
-		{"{name: patch, " + lease + "}", "the job has no step check"},
-		{"{name: patch, " + lease + "}, {name: check, " + run + ", " + retry + "}", "step check has no lease: true"},
-		{"{name: check, " + lease + ", " + retry + "}, {name: patch, " + lease + "}", "step patch has the lease after step check"},
-		{"{name: patch, " + lease + "}, {name: check, lease: true, reboot: always}", "step check is a reboot"},
-		{"{name: drain, " + lease + ", undo: check}, {name: check, " + lease + ", " + retry + "}", "step check is the undo of step drain"},
-		{"{name: patch, " + lease + "}, {name: check, " + lease + "}", "step check has no retry"},
-		{"{name: check, " + lease + ", " + retry + "}", "step check is the point of no return, as no step before it has lease: true without an undo"},
-	} {
-		c, err := Parse([]byte("version: 1\nagent_name: a.example.com\nupkeep_server: {name: b.example.com}\njobs: {job: {steps: [" + tc.steps + "]}}\n"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if why := c.Jobs["job"].WhyNotClosing("check"); why != tc.why {
-			t.Errorf("%s: %q", tc.steps, why)
-		}
-	}
-}
-
 // TestOneProblemPerMistake: a forgotten mark is told once.
 func TestOneProblemPerMistake(t *testing.T) {
 	for name, y := range map[string]string{
 		"a reboot": strings.Replace(base, "      - name: reboot\n        lease: true\n", "      - name: reboot\n", 1),
-		"an undo step": steps("{name: drain, lease: true, undo: uncordon, "+drain+"}", "{name: patch, lease: true, "+patch+"}", "{name: uncordon, "+back+"}",
+		"a step between two with the lease": steps("{name: drain, lease: true, "+drain+"}", "{name: patch, lease: true, "+patch+"}", "{name: uncordon, "+back+"}",
 			"{name: post-check, lease: true, "+tcp+"}"),
 		"run and reboot": steps("{name: both, lease: true, reboot: always, "+patch+", timeout: 0s}", "{name: post-check, lease: true, "+tcp+", "+again+"}"),
 	} {
@@ -617,8 +563,9 @@ func TestParseErrors(t *testing.T) {
 			"    steps:\n      list:\n"+dnfCheck, 1), "jobs.check.steps: expected a list of steps, each with a name and run or reboot, got keys and their values"},
 		{"a retry that is a number", strings.Replace(base, "retry: {every: 30s, for: 15m}", "retry: 3", 1),
 			"jobs.patch.steps[post-check].retry: expected how often to try again and for how long, such as {every: 30s, for: 1h}, got the number 3"},
-		{"an empty undo", strings.Replace(base, dnfPatch, dnfPatch+"        undo: \"\"\n", 1),
-			"jobs.patch.steps[patch].undo: is empty; give a value, or leave the key out"},
+		{"an undo, of version 0.1.0", strings.Replace(base, dnfPatch, dnfPatch+"        undo: post-check\n", 1),
+			"jobs.patch.steps[patch]: unknown key undo; no step is reverted any more: take it out. A run that stops at a step with the lease leaves the agent blocked, " +
+				"and once somebody has repaired the machine, sudo upkeep-agent resume goes on with it."},
 		{"an empty reboot", strings.Replace(base, "reboot: if_requested", `reboot: ""`, 1),
 			"jobs.patch.steps[reboot].reboot: is empty; give a value, or leave the key out"},
 		{"a typo in the second step of that name", strings.Replace(strings.Replace(base, "- name: patch", "- name: pre-check", 1), "lease: true", "leas: true", 1),

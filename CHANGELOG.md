@@ -19,6 +19,9 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 Between the first step and the last, nothing alerts about a machine that is blocked.
 
+**Before you upgrade the agents,** if a job in `agent.yaml` has `undo`: take those lines out, and restart the agent. The new agent does not start with a config that has one, and says so. Nothing is reverted any more, also not by an agent of
+0.1.0 with such a config. Look at the steps with `lease: true` too: if one can exit with 12, such as a download that finds no mirror, put that part into a step of its own before the first one with the lease. From there on 12 blocks the agent now.
+
 **Before you upgrade the server,** if it has `people:` in `server.yaml`: the page, the API and `upkeepctl` move from port 443 to 9443, unless `people.listen` says which port.
 
 - **To go along:** see that nothing else listens on 9443, or the server does not start. After the upgrade open that port, close 443 if nothing else uses it, and change the page's address in
@@ -31,7 +34,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
 
 **The command `upkeep` is called `upkeep-agent` now,** with the same commands: `sudo upkeep-agent status`. The upgrade takes `/usr/bin/upkeep` away. If you put a link there yourself, delete it.
 
-- **Before the upgrade,** add rules of `sudo` for the new name, with the commands in them, such as `/usr/bin/upkeep-agent status`. After it, delete those for `/usr/bin/upkeep`. Look at a rule for all of `/usr/bin/upkeep-agent` too: in 0.1.0 that program could not start or abort a job, or end a lease. Now such a rule allows `run`, `abort`, `unblock` and `lease`, and `register`, `add` and `key`, which decide whom the machine believes.
+- **Before the upgrade,** add rules of `sudo` for the new name, with the commands in them, such as `/usr/bin/upkeep-agent status`. After it, delete those for `/usr/bin/upkeep`. Look at a rule for all of `/usr/bin/upkeep-agent` too: in 0.1.0 that program could not start or abort a job, or end a lease. Now such a rule allows `run`, `abort`, `resume` and `lease`, and `register`, `add` and `key`, which decide whom the machine believes.
 - **Right after the upgrade of each machine,** change the name in your scripts, also in those of your jobs, and in a job of `agent.yaml` that runs `/usr/bin/upkeep`: the agent cannot use such a config.
 
 **The package `upkeep-server` needs `upkeepctl` now:** on the server's machine, install both together, such as `sudo dnf install ./upkeep-server-*.rpm ./upkeepctl-*.rpm`, and leave `upkeepctl` there. Whoever removes it, removes the server.
@@ -60,6 +63,17 @@ of the unit. If you need one of your own, change its path right after the upgrad
   - **If an old list is put back,** the log, the page, `upkeepctl agents`, `upkeep-server add` and `check-config` name the line that is wrong, and the key that belongs there, if the machine is still to have one.
   - **Each line that comes into the list of machines, changes or goes** is in Activity and in the server's log. An agent's *Connection* has its key, and since when.
   - **In the API:** agents have `key`, with `hash`, `since`, `out`, `before`, `newer`, `of`, `first` and `also`. New is `also_quarantined`, who is not in the list of machines and is quarantined. The end of a quarantine takes `key` and `same_key`, and answers with the key that it let in. Its start and its end have in `also` the other agents that it cuts off or lets in.
+- **A job that blocked its agent goes on where it had stopped:** `sudo upkeep-agent resume`, once you have repaired the machine, runs the step that failed again and then every step after it. With `--from-step STEP` you say where to begin, and the run names what you
+  left out. It takes the place of `upkeep-agent unblock`, which only ran the last check: what was left of the job, you had to do by hand.
+  - **In a group** it asks the other members for the lease again and runs the peer checks before it does anything. Only the last step with the lease can run without them.
+  - **An agent that was blocked by 0.1.0** does not know at which step, so there `--from-step` is needed.
+  - **The schedule goes on** at its next time once the resumed run has succeeded. After an `unblock` it stayed blocked. To hold it back, pause it.
+- **Upkeep reverts nothing any more,** and `undo` is gone. It cannot know what a script did, or whether another one reverts it. Until the first step with the lease has begun, a failure, an exit code 11 or 12 or an abort ends the run, as before. From then on the run gets to its end or leaves the
+  agent blocked: 12 is a failure, 11 goes on, and an abort is refused. That was so only from the first step without an `undo` on.
+  - **`check-config`** refuses in a group a job whose last step with the lease is a reboot, and warns where that step does not look like a check. It refused both, and more, before.
+  - **In the job log** `UPKEEP_RESUMES` names the run that a resumed one goes on with, and `UPKEEP_UNBLOCKS` is gone.
+  - **The alerts** `UpkeepBlocked`, `UpkeepScheduleBlocked` and `UpkeepNoSuccess` have other texts.
+- **A machine without `systemd-logind`** may not have rebooted at the step for it: once its journal has been stopped, `dbus-broker` never says that there is no such service. The agent asks systemd first whether there is one.
 - **A fact belongs to the step that reported it,** and *Before* and *After* are gone. A run's facts stand under the names of its steps, so you see where each came from. A run has at most 128 facts, and the same key of two steps is two. In a run with more, the last value of a key takes the place of its oldest.
   - **In the API:** `/agents/A/runs/R/facts` gives each fact with its `step`, `key` and `value`. `before` and `after` are gone. The server changes the facts that it has when it first starts. That takes some seconds, or minutes with a very large database, and its log says so.
 - **Prometheus scrapes each agent and the server,** and node_exporter is not needed any more. The agent's metrics are on port 9138, and the server's on
@@ -116,7 +130,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **The list of agents can be of one job:** who has it and who does not, when it last ran, when it last succeeded, and when it runs next. *Oldest first* has those on top where it never
   succeeded. The search leads there too, with "Job patch, on 26 agents". `upkeepctl agents --job patch` and `/agents?job=patch` say the same.
 - **A check that was tried a hundred times is a few lines on a run's page:** tries with the same output and the same end are folded, but for the first and the last. One that says something else
-  is always shown. From where a run has more output than `runs.max_output` nothing is folded, and the agent says in each step that some is missing, and where the machine has the rest. *Copy* takes one step or all output, with every try and without control characters, and there is one beside `sudo upkeep-agent unblock` too. *Find in output* has arrows, and a run and each of its steps say when they
+  is always shown. From where a run has more output than `runs.max_output` nothing is folded, and the agent says in each step that some is missing, and where the machine has the rest. *Copy* takes one step or all output, with every try and without control characters, and there is one beside `sudo upkeep-agent resume` too. *Find in output* has arrows, and a run and each of its steps say when they
   began and ended, to the second. The output's text is larger, and the agent's own lines have a line at their left, in place of italics.
 - ***Run now* on a schedule says on which agents it would run,** by name, and why not on each of the others: paused, quarantined, not connected, busy, blocked, without the job, outside its
   `remote_limit` or too soon by it. It says too where only the steps before the lease would run, as the group gives none now, and if now is outside the schedule's days or window.

@@ -255,7 +255,7 @@ func TestScheduleRun(t *testing.T) {
 }
 
 // A failure skips the agents that are left and blocks the schedule, which then starts no run, until the job succeeds on
-// the agent that failed. A run that had nothing to do is not enough, and neither is an unblock.
+// the agent that failed. A run that had nothing to do is not enough, and neither is one of version 0.1.0 that only unblocked the agent.
 func TestFailureBlocks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet()
@@ -289,16 +289,8 @@ func TestFailureBlocks(t *testing.T) {
 			t.Fatal("a blocked schedule started")
 		}
 		w.logs.expect(t, "schedule lb did not start at 2000-01-02 02:00: it is blocked")
-		w.s.succeeded("c.example.com", "patch", "patch-7", true) // another agent
-		w.s.succeeded("a.example.com", "reboot", "reboot-3", true)
-		said := 0
-		w.s.says = func(string) bool { said++; return said == 1 }
-		for range 5 { // of an older agent, which does not mark unblock runs, and may send that as often as it likes
-			w.s.succeeded("a.example.com", "patch", "patch-2", false)
-		}
-		if n := strings.Count(w.logs.String(), "but the agent's version does not say whether that was"); n != 1 {
-			t.Errorf("the log has it %d times", n)
-		}
+		w.s.succeeded("c.example.com", "patch", "patch-7") // another agent
+		w.s.succeeded("a.example.com", "reboot", "reboot-3")
 		if w.status("lb").Blocked == nil {
 			t.Fatal("unblocked by another agent's or another job's success")
 		}
@@ -308,11 +300,11 @@ func TestFailureBlocks(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		w.s.succeeded("a.example.com", "patch", "patch-8", true)
+		w.s.succeeded("a.example.com", "patch", "patch-8")
 		if w.status("lb").Blocked == nil {
 			t.Fatal("unblocked by the success of a run before the one that failed")
 		}
-		w.s.succeeded("a.example.com", "patch", "patch-2", true)
+		w.s.succeeded("a.example.com", "patch", "patch-2")
 		if w.status("lb").Blocked != nil {
 			t.Fatal("still blocked")
 		}
@@ -709,7 +701,7 @@ func TestStopAgain(t *testing.T) {
 		if _, err := w.s.runNow("p", "kabs", "now"); err != nil {
 			t.Errorf("the schedule is still held: %v", err)
 		}
-		w.s.succeeded("c.example.com", "patch", "patch-1", true)
+		w.s.succeeded("c.example.com", "patch", "patch-1")
 		if w.status("p").Blocked != nil {
 			t.Error("c's success did not clear the block")
 		}

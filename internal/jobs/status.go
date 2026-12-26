@@ -13,7 +13,7 @@ import (
 // Status is what the agent is doing, and how its jobs ended last.
 type Status struct {
 	Running *Running       `json:"running,omitempty"`
-	Blocked []Block        `json:"blocked,omitempty"` // by what, if it is; upkeep-agent unblock takes the first
+	Blocked []Block        `json:"blocked,omitempty"` // by what, if it is; upkeep-agent resume takes the first
 	Lease   *Lease         `json:"lease,omitempty"`   // nil on a machine that is in no group
 	Reboot  *PendingReboot `json:"reboot,omitempty"`  // the one that the machine still needs, if it does
 	Jobs    []LastRun      `json:"jobs"`              // every job of the config, by name
@@ -36,20 +36,19 @@ type Running struct {
 	Passes int `json:"passes,omitempty"`
 	// What keeps the run from going on, such as a full disk.
 	Stuck string `json:"stuck,omitempty"`
-	// The run that blocked the agent, if this one is to unblock it.
-	Unblocks *runner.RunID `json:"unblocks,omitempty"`
+	// The run that blocked the agent, if this one goes on with it.
+	Resumes *runner.RunID `json:"resumes,omitempty"`
 }
 
-// LastRun is how a job ended the last time. One that only unblocked the agent does not count.
+// LastRun is how a job ended the last time. One of 0.1.0 that only unblocked the agent does not count.
 type LastRun struct {
-	Job       string        `json:"job"`
-	Run       *runner.RunID `json:"run,omitempty"` // nil if it has never run
-	Result    Result        `json:"result,omitempty"`
-	Why       string        `json:"why,omitempty"`
-	Ended     time.Time     `json:"ended,omitzero"`
-	Warned    []string      `json:"warned,omitempty"`    // the steps that passed with a warning
-	Unblocked *runner.RunID `json:"unblocked,omitempty"` // the run that unblocked the agent after it
-	Rebooted  bool          `json:"rebooted,omitempty"`  // the machine has rebooted since a run that ended as reboot pending
+	Job      string        `json:"job"`
+	Run      *runner.RunID `json:"run,omitempty"` // nil if it has never run
+	Result   Result        `json:"result,omitempty"`
+	Why      string        `json:"why,omitempty"`
+	Ended    time.Time     `json:"ended,omitzero"`
+	Warned   []string      `json:"warned,omitempty"`   // the steps that passed with a warning
+	Rebooted bool          `json:"rebooted,omitempty"` // the machine has rebooted since a run that ended as reboot pending
 }
 
 // Status reads it from the runs' own files, which say where each run is before it goes on.
@@ -63,7 +62,7 @@ func (e *Engine) Status() (Status, error) {
 		if r, err := e.load(id); err == nil {
 			step := r.Steps[r.Step]
 			s.Running = &Running{Run: id, By: r.By, Since: r.Started, Step: r.Plan.Steps[r.Step].Name, StepSince: step.Started,
-				Try: r.Try, NextTry: r.WaitUntil, Stuck: e.stuck, Unblocks: r.Unblocks}
+				Try: r.Try, NextTry: r.WaitUntil, Stuck: e.stuck, Resumes: r.Resumes}
 			if r.Try > 1 || !r.WaitUntil.IsZero() {
 				s.Running.Failed = step.Note
 			}
@@ -114,20 +113,7 @@ func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
 		case err != nil:
 			l.Run, l.Why = &id, "it cannot be read: "+err.Error()
 			return l
-		case r.Result == "":
-		case r.Unblocks != nil:
-			switch {
-			case !r.unblocked() || l.Unblocked != nil:
-			case r.Unblocks.Job == job && slices.Contains(numbers, r.Unblocks.Number):
-				l.Unblocked = &id // that run comes next
-			default:
-				// The run that blocked the agent is not on this machine, which was restored or rebuilt since. Shown with
-				// a run before it, the unblock would seem to be that one's.
-				l.Run, l.Result, l.Ended, l.Warned = &id, r.Result, r.Ended, r.warned()
-				l.Why = "it unblocked the agent, which " + r.Unblocks.Title() + " had blocked. This machine has no record of " +
-					"that run: it was restored or rebuilt since"
-				return l
-			}
+		case r.Result == "" || r.onlyChecked():
 		default:
 			l.Run, l.Result, l.Why, l.Ended, l.Warned = &id, r.Result, r.reason(), r.Ended, r.warned()
 			if r.BootID != e.bootID {

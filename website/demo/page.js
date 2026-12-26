@@ -424,7 +424,7 @@ const needs = (a) => ["bad", "warn"].includes(status(a)[0]) || unmet(a) || unkno
 const changeOf = (a) => (unmet(a) ? a.last : a.last_change);
 const endOf = (a, job) => (job ? a.last : changeOf(a));
 const noEnd = (a, job) => (a.runs_unknown || !a.version ? "unknown" : job || a.lease_jobs ? "never" : "none"); // only its config says which jobs would
-// One that blocked the agent is its last change only once a later run of the job has passed: the unblock, before any other. A reboot that
+// One that blocked the agent is its last change only once a later run has passed: first of all the one that resumed it. A reboot that
 // waits is in the status, for as long as it does.
 const asChange = (a, r) => (r === a.last_change && r.result === "blocked" ? ["idle", "Blocked", "unblocked since"] : res(r.result).slice(0, 2));
 const NONE = { none: "No step of its jobs has lease: true, so Upkeep cannot tell which of them may change the machine", never: "No run of the jobs in its config counts as a change, as far as the server knows" };
@@ -602,8 +602,10 @@ const crumbs = (...parts) => h("p", { class: "bc" }, parts.filter(Boolean).flatM
 // A command to run on a machine, with a button that copies it. A browser lets a page copy only over HTTPS.
 const COPIES = !!globalThis.navigator?.clipboard;
 const toRunH = (cmd) => [h("code", {}, cmd), COPIES ? [" ", h("button", { type: "button", class: "btn sm", "data-act": "copy", "data-v": cmd, "aria-label": "Copy " + cmd }, "Copy")] : null];
-// An agent's sentence, and in it the command that ends a block.
-const withRun = (text) => text.split(/(sudo upkeep-agent unblock)/).map((x, i) => (i % 2 ? toRunH(x) : x));
+// An agent's sentence, and in it the command that ends a block. One of version 0.1.0 has unblock.
+const withRun = (text) => text.split(/(sudo upkeep-agent (?:unblock|resume(?: --from-step [\w-]+)?))/).map((x, i) => (i % 2 ? toRunH(x) : x));
+// What to do about a block, by the step that the run stopped at, as jobs.ThenResume has it.
+const resumeH = (step) => ["Look at the machine, repair what is wrong, and then run there: ", toRunH("sudo upkeep-agent resume" + (step ? "" : " --from-step STEP")), step ? [" It runs step ", h("b", {}, step), " again, and every step after it."] : " Name the step to go on from."];
 const note = (c, ...kids) => h("div", { class: ("note " + c).trim() }, h("div", {}, kids));
 const noteWith = (button, ...of) => { const n = note(...of); if (button) n.append(button); return n; };
 // The way to the guide: to its part with this id, named by its heading.
@@ -811,7 +813,7 @@ function notesOf(a, c, said = []) {
   if (a.status === "down") out.push(note("bad", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
   if (a.said_at && (a.blocked || a.reboot || a.lease)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
   for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), run(b.run), ": ", b.why, " ",
-    h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), "Look at the machine, do what is left, and then run there: ", toRunH("sudo upkeep-agent unblock"), guideA("failures", "When something fails")));
+    h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), resumeH(b.step), guideA("failures", "When something fails")));
   if (a.more_blocked) out.push(note("bad", plural(a.more_blocked, "more run") + " blocked it"));
   if (a.outside) out.push(note("bad", h("b", {}, "It says that it is in group ", groupA(a.differs_in), ", and none of that group's members names it."), " It gets no lease there, and the group's schedules leave it out.", guideA("lease-rules", "How the lease works")));
   else if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), ` have ${differsT(a.differs_in)}.`), " None of them can take the lease until they are the same.", guideA("lease-rules", "How the lease works")));
@@ -1327,27 +1329,34 @@ function runDraw() {
   const [c, word, more] = end ? res(end.result) : v.first ? ["run", "Running"] : ["idle", "Nothing of it yet"];
   put($("x-m"), h("span", {}, S(v.cut && !end ? "warn" : c, v.cut && !end ? "Cut off" : word, failed ? "at " + failed.name : more)), v.first ? h("span", {}, gone ? "its end is not known" : end ? took(end.at - v.first.at) : forH(v.first.at)) : null,
     v.first ? h("small", { title: full(v.first.at) + (end && !gone ? " – " + full(end.at) : "") }, during(v.first.at, gone ? null : end?.at), v.first.by ? [", ", byH(v.first.by, v.is?.schedule_run)] : "") : null, v.summary ? h("span", {}, `“${v.summary}”`) : null);
-  // Once its point of no return has started a command, the agent aborts it no more.
-  const late = v.parts.some((p) => p.ran && p.kind === "step" && stepIn(v.c, cur.job, p.name)?.no_return);
+  // Once a step with the lease has started a command, the agent aborts it no more, and one that goes on with a blocked run never.
+  const resumed = /^started, to go on with /.test(v.first?.text), late = resumed || v.parts.some((p) => p.ran && p.kind === "step" && stepIn(v.c, cur.job, p.name)?.lease);
   const asked = v.aborting || Date.now() - (v.asked || 0) < 30000; // an older agent does not say that it refuses
   put($("x-acts"), byHand(cur.job) ? null : end ? runBtn(a, v.c, cur.job, "Run again…") : v.first ? btn(asked && !late ? "Aborting…" : "Abort", "abort", { a: a.name, r: cur.run },
     barred() || (late && "The change has started, so stopping now could leave the machine half done") || (!a.connected && "It is not connected") || (asked && "It was asked to"), "red") : null);
-  const here = end && (a.blocked || []).some((b) => b.run === cur.run) && !/sudo upkeep-agent unblock/.test(end.text), said = failed?.said;
+  const here = end && !/sudo upkeep-agent (unblock|resume)/.test(end.text) && (a.blocked || []).find((b) => b.run === cur.run), said = failed?.said;
   const same = cur.run.replace(/\.\d+$/, ""), taken = same !== cur.run, lost = taken && gone; // whose name another took: patch-1.1
   put($("x-res"),
     taken ? note(lost ? "bad" : "", h("b", {}, lost ? "Its end never came:" : "An older run:"), ` the machine was rebuilt or restored ${lost ? "in the middle of it" : "since"}, and there is another `, runA(cur.agent, same), ".") : null,
     v.cut && !end ? note("warn", h("b", {}, "Its output stopped here:"), ` ${v.cut}. It goes on by itself once the server answers.`) : null,
     v.refused && !end ? note("warn", h("b", {}, "Not aborted:"), ` ${v.refused}.`) : null,
     end && !lost && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " ", withRun(cap(failed ? whyOf(end.text).replace(`Step ${failed.name}: `, "") : whyOf(end.text))), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
-      here ? [h("br"), "It still blocks the agent. Look at the machine, and then run there: ", toRunH("sudo upkeep-agent unblock")] : null) : null,
+      here ? [h("br"), "It still blocks the agent. ", resumeH(here.step)] : null) : null,
     !end && offline(a) ? note("bad", h("b", {}, "It is not connected."), " The run carries on there, and its output arrives when it is back.") : null);
   // The steps: those it came to, and those of the config that it did not. What the config was in an old run is not known: with
   // a step that the config does not have any more, only the run's own are listed; and a run that passed came to all it had to.
   const cfg = jobIn(v.c, cur.job)?.steps || [], rows = [], had = new Set(v.parts.filter((p) => p.kind === "step").map((p) => p.name));
+  // One of version 0.1.0 that only unblocked the agent ran the last step with the lease alone.
   const fits = v.first && [...had].every((n) => cfg.some((s) => s.name === n)) && !/^started, to unblock/.test(v.first?.text), upto = cfg.findLastIndex((s) => had.has(s.name));
+  // A resumed run begins at a step, and the agent says which ones root left out.
+  const [, from, , out] = (resumed && v.first.text.match(/^started, to go on with .*? from step ([\w-]+)(.* left out ([\w, -]+)$)?/)) || [], start = cfg.findIndex((s) => s.name === from);
   let next = 0;
   const missing = (to) => {
     for (; fits && next < to; next++) {
+      if (next < start) {
+        if (out?.split(", ").includes(cfg[next].name)) rows.push({ name: cfg[next].name, off: true, left: true });
+        continue;
+      }
       const s = cfg[next], maybe = s.reboot === "if_requested", before = next > 0 && v.parts.find((p) => p.name === cfg[next - 1].name);
       const over = maybe && before && (next < upto || c === "ok") && end?.result !== "reboot pending"; // the run went past it
       if (!had.has(s.name) && (over || (next > upto && c !== "ok"))) rows.push({ name: s.name, off: true, past: over && !runBad(v, before), maybe });
@@ -1360,7 +1369,7 @@ function runDraw() {
   }
   missing(cfg.length);
   const stayed = (p) => (end && !gone && p.kind === "step" && p.to && !runBad(v, p) ? noReboot(stepIn(v.c, cur.job, p.name), p.to - p.from, end.result) : "");
-  const icon = (p) => (p.off ? (end || p.past ? "idle" : "wait") : runBad(v, p) ? "bad" : !end && p === last ? "run" : end && p === last && c !== "ok" && (!failed || end.result === "lost") ? (c === "bad" ? "warn" : c) : stayed(p) ? "idle" : p.kind === "lease" ? "key" : "ok");
+  const icon = (p) => (p.off ? (end || p.past || p.left ? "idle" : "wait") : runBad(v, p) ? "bad" : !end && p === last ? "run" : end && p === last && c !== "ok" && (!failed || end.result === "lost") ? (c === "bad" ? "warn" : c) : stayed(p) ? "idle" : p.kind === "lease" ? "key" : "ok");
   const usual = (p) => {
     const t = v.runs.filter((r) => r.result === "succeeded").flatMap((r) => (r.steps || []).filter((s) => s.name === p.name && s.to).map((s) => s.to - s.from)).slice(0, 15).sort((x, y) => x - y);
     return t.length < 3 ? null : t[t.length >> 1];
@@ -1369,7 +1378,7 @@ function runDraw() {
   put($("x-steps"),
     h("button", { type: "button", "data-act": "part", "data-v": "", "aria-current": v.sel === "" ? "true" : null }, ic("idle"), h("span", { class: "off" }, "all output"), h("small")),
     rows.map((p) => h("button", { type: "button", "data-act": "part", "data-v": p.name, class: p.key && end?.result !== "deferred" ? "k" : null, disabled: !!p.off, title: p.off ? null : p.to && (end || p !== last) ? during(p.from, p.to) : gone ? during(p.from) + ", and its end is not known" : "since " + during(p.from), "aria-current": v.sel === p.name && !p.off ? "true" : null },
-      ic(icon(p)), h("span", { class: p.off ? "off" : null }, p.name, p.maybe && !end && !p.past ? " if needed" : ""), h("small", {}, p.off || stayed(p) ? "" : p.to && (end || p !== last) ? took(p.to - p.from) : gone ? "" : forH(p.from)), stayed(p) ? h("em", {}, stayed(p)) : running && p === last ? h("em", {}, "usually " + took(running)) : p.off && (end || p.past) ? h("em", {}, p.past ? "not needed" : "not reached") : null)));
+      ic(icon(p)), h("span", { class: p.off ? "off" : null }, p.name, p.maybe && !end && !p.past ? " if needed" : ""), h("small", {}, p.off || stayed(p) ? "" : p.to && (end || p !== last) ? took(p.to - p.from) : gone ? "" : forH(p.from)), stayed(p) ? h("em", {}, stayed(p)) : running && p === last ? h("em", {}, "usually " + took(running)) : p.left ? h("em", {}, "left out") : p.off && (end || p.past) ? h("em", {}, p.past ? "not needed" : "not reached") : null)));
   log.classList.toggle("one", v.sel !== "");
   for (const p of v.parts) p.el.hidden = v.sel !== "" && p.name !== v.sel;
   if (v.sel !== v.was) {
@@ -1536,13 +1545,13 @@ function pastH(g, x, d, byRun, all) {
 }
 const pastScale = (x, byRun) => { const P = turnsOf(x).filter((t) => t.run && t.started).map((t) => spanOf(runOfTurn(x, t, byRun))); return P.length ? scaleOf(P) : null; };
 // Who had the lease and when, as the members' runs say it, the latest first. A run that blocked its agent keeps the lease
-// until another ends it: the one that unblocks the agent.
+// until the one that goes on with it ends it.
 function leaseLog(g, runs) {
   const all = [];
   for (const r of runs.filter((x) => g.members.includes(x.agent))) {
     const say = (t, what) => all.push({ t, what: what + (byHand(r.job) ? ", by hand" : ""), r });
     if (r.lease_taken) say(r.lease_taken, "took");
-    if (r.lease_over) say(r.lease_over, r.lease_taken || byHand(r.job) ? "was done" : "was unblocked");
+    if (r.lease_over) say(r.lease_over, "was done");
     else if (r.lease_taken && r.result && !byHand(r.job)) say(r.ended, r.result === "blocked" ? "keeps it, blocked" : "was done");
   }
   return all.sort((a, b) => b.t - a.t);
@@ -1741,7 +1750,7 @@ PAGES.schedule = {
     put($("x-ban"),
       sc ? null : note("", h("b", {}, "Removed."), changes[0] ? ` ${at(changes[0].at)}, by ${changes[0].by}: ${changes[0].reason}` : ""),
       st.blocked ? noteWith(sc ? btn("Resume anyway…", "sanyway", { s: sc.name }, barred(), "sm") : null, "bad", h("b", {}, "Blocked"), " since " + at(st.blocked.at), h("ul", {}, st.blocked.failed.map((f) => h("li", {}, agentA(f.agent), ": ", f.why, f.run ? [". ", h("a", { href: runHref(f.agent, f.run) }, h("u", {}, "See the output"))] : null))),
-        `It starts no run until ${sc ? sc.job : "its job"} succeeds on ${st.blocked.failed.length === 1 ? "it" : "each"}. An unblock, or a run with nothing to do or a reboot pending, is not enough.`) : null,
+        `It starts no run until ${sc ? sc.job : "its job"} succeeds on ${st.blocked.failed.length === 1 ? "it" : "each"}, resumed or in a new run. One with nothing to do or a reboot pending is not enough.`) : null,
       st.paused ? note("", h("b", {}, "Paused"), pausedT(st.paused), st.paused.until && st.next && !st.blocked && !st.frozen ? h("p", {}, `By itself it starts again ${at(st.next)}${yours()}.`) : null) : null,
       sc && st.frozen ? note("", h("b", {}, `Freeze ${freezeT(st.frozen)}`), `: ${dot(st.frozen.reason)}`, st.next && !st.blocked && (!st.paused || st.paused.until) ? ` By itself it starts again ${at(st.next)}${yours()}.` : "") : null,
       sc && skipsOne(st) ? noteWith(btn("Undo", "sunskip", { s: sc.name }, barred(), "sm"), "", h("b", {}, `It skips its start ${at(st.skipped.start)}${yours()}`), `, by ${st.skipped.by}: ${st.skipped.reason}`) : null,
@@ -1917,9 +1926,8 @@ const DO = {
       body: [steps.length ? h("p", {}, steps.map(stepName).join(" → ")) : null, on ? h("p", {}, h("b", {}, `${runT(on.run)} is running on it.`), " It refuses another one until that has ended.") : null, g && steps.some((s) => s.lease) ? h("p", { class: "mu" }, `It needs the lease of group ${g}${holder ? `, which ${host(holder.name)} holds now` : ""}.`) : null, freeze ? h("p", {}, frozenT(freeze)) : null] };
   },
   abort: (a, r) => {
-    const last = jobIn(RV?.c, jobOf(r))?.steps?.find((s) => s.no_return)?.name;
     return { title: `Abort ${runT(r)}?`, ok: "Abort", path: agentDo(a, `runs/${enc(r)}/abort`), said: "Abort sent", then: () => { if (RV) [RV.asked, RV.refused] = [Date.now(), null]; },
-      body: h("p", {}, last ? `It ends before ${last}, and puts back what it did.` : "It ends early, and puts back what it did.") };
+      body: h("p", {}, "It stops at the step that it is at, and no other step runs.") };
   },
   pause: (a) => {
     const x = agentOf(a), w = (x.next || []).find((n) => n.waits);

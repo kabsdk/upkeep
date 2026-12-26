@@ -17,7 +17,7 @@ scripts with tests, not code in the agent.
 | `jobs/dnf-needed` | k3s01-03, ceph01-03 | exits 11 if no updates wait and no reboot is needed, so that a node is not drained for nothing |
 | `jobs/k8s-node drain`, `jobs/k8s-node uncordon` | k3s01-03 | cordon and drain within 15 minutes (exit 12 if a PodDisruptionBudget blocks); uncordon once the node is Ready on this boot |
 | `jobs/ceph-node prepare`, `jobs/ceph-node resume` | ceph01-03 | `ok-to-stop` for its monitor, OSD and metadata server (exit 12 if not), `noout` for this node, and the active manager moved elsewhere; `noout` cleared once every daemon runs and the OSD is up. Not cephadm's maintenance mode, which leaves the daemons off if nobody ends it, and refuses a node with a service that has no second |
-| `checks/cluster-ok` | k3s01-03, ceph01-03, as `shared_check` and the closing check | the node's own cluster is whole: every node, workload and database of k3s, or every monitor, OSD and PG of Ceph. A warning in Ceph passes, a flag such as `noout` does not. `--later` exits 12 instead of 1, for the check before a job |
+| `checks/cluster-ok` | k3s01-03, ceph01-03, as `shared_check` and in the last step with the lease | the node's own cluster is whole: every node, workload and database of k3s, or every monitor, OSD and PG of Ceph. A warning in Ceph passes, a flag such as `noout` does not. `--later` exits 12 instead of 1, for the check before a job |
 | `checks/node-peer` | k3s01-03, as `peer_check` | the other node answers: its API server or its kubelet. For a Ceph node, `checks/tcp` asks for its monitor's port |
 | `checks/zfs-pool-ok` | storage01 | pool clean, no resilver, module built for the installed kernel |
 | `checks/tcp`, `checks/unit-active`, and per-service checks | everywhere | |

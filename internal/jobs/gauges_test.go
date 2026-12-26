@@ -124,8 +124,8 @@ func TestDates(t *testing.T) {
 	})
 }
 
-// A run that only unblocks the agent, and one that ends as reboot pending, are not successes.
-func TestDatesNotSuccesses(t *testing.T) {
+// One that goes on with a blocked run to the job's end is a success, and one that ends as reboot pending is not.
+func TestDatesOfSuccesses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cmds.exits["post-check"] = []int{1, 1, 1, 1, 1, 1, 1, 1}
@@ -137,10 +137,11 @@ func TestDatesNotSuccesses(t *testing.T) {
 			t.Fatalf("blocked: %+v", g.Blocked)
 		}
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
-		m.unblock()
+		resumed := m.goOn("")
 		m.Wait()
-		if g := m.Gauges(); len(g.Blocked) > 0 || !g.Jobs["patch"].Succeeded.IsZero() {
-			t.Errorf("unblocked: %+v, %+v", g.Blocked, g.Jobs["patch"])
+		succeeded := m.read(resumed).Ended
+		if g := m.Gauges(); len(g.Blocked) > 0 || !g.Jobs["patch"].Succeeded.Equal(succeeded) {
+			t.Errorf("resumed: %+v, %+v", g.Blocked, g.Jobs["patch"])
 		}
 
 		// patch asks for a reboot, and the machine has been up for less than the reboot limit's min_uptime.
@@ -151,7 +152,7 @@ func TestDatesNotSuccesses(t *testing.T) {
 			t.Fatalf("%s: %s", r.Result, r.reason())
 		}
 		g := m.Gauges()
-		if d := g.Jobs["patch"]; !d.Succeeded.IsZero() {
+		if d := g.Jobs["patch"]; !d.Succeeded.Equal(succeeded) {
 			t.Errorf("after reboot pending: %+v", d)
 		}
 		if p := g.Reboot; p == nil || p.Run != id || p.Step != "patch" || !p.Since.Equal(m.read(id).Steps[1].Ended) {

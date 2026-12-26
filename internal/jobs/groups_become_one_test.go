@@ -71,8 +71,8 @@ func TestTwoPairsBecomeOneGroupMidRun(t *testing.T) {
 		if r := two.read(id); r.Result != Deferred {
 			t.Errorf("a third member: %s: %s", r.Result, r.reason())
 		}
-		one.unblocks(t)
-		three.unblocks(t)
+		one.resumes("post-check") // app03 would not say yes to any other step
+		three.resumes("post-check")
 		one.has("")
 		three.has("")
 		id = two.start("k3s")

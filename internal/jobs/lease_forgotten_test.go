@@ -140,15 +140,14 @@ func TestRunsCountFromTheMachinesOwn(t *testing.T) {
 		time.Sleep(10 * time.Second)
 		one.has("for k3s #3")
 		one.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1, 1} }) // two tries each
+		resumes := uint64(3)
 		for _, want := range []uint64{1, 2, 4} {
-			id, err := one.Unblock("root", here)
-			if err != nil {
-				t.Fatal(err)
-			}
+			id := one.goOn("post-check")
 			one.Wait()
-			if r := one.read(id); id.Number != want || r.Unblocks == nil || r.Unblocks.Number != 3 {
+			if r := one.read(id); id.Number != want || r.Resumes == nil || r.Resumes.Number != resumes {
 				t.Errorf("%s, want #%d: %s: %s", id.Title(), want, r.Result, r.reason())
 			}
+			resumes = want
 		}
 		one.has("")
 		if b := one.block(); b != nil {
@@ -175,8 +174,8 @@ func TestRunsCountFromTheMachinesOwn(t *testing.T) {
 	})
 }
 
-// A member asks about a lease that never was, of a job that this machine's config does not have. upkeep-agent unblock says to
-// put the job back, and a job of that name with a closing check is the way out: nothing else has to be deleted.
+// A member asks about a lease that never was, of a job that this machine's config does not have. upkeep-agent resume says to
+// put the job back, and a job of that name with a step that has the lease is the way out: nothing else has to be deleted.
 func TestMadeUpLeaseOfAnUnknownJob(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -186,25 +185,21 @@ func TestMadeUpLeaseOfAnUnknownJob(t *testing.T) {
 			Lease: lease.Lease{ID: "neverwas", Run: runner.RunID{Job: "nosuch", Number: runner.MaxNumber}, By: "root", Since: time.Now()}})
 		time.Sleep(10 * time.Second)
 		one.has("for nosuch #9007199254740992")
-		_, err := one.Unblock("root", here)
-		refuses(t, err, "it was blocked by nosuch #9007199254740992, and the config that the agent runs with has no job nosuch any more. Put the job back in ")
+		_, err := one.Resume("root", "post-check", false, here)
+		refuses(t, err, "nosuch #9007199254740992 blocked it, and the config that the agent runs with has no job nosuch any more. Put the job back in ")
 		_, err = one.Release("root", here)
 		refuses(t, err, "the machine has the lease for nosuch #9007199254740992, and not to work on it by hand")
 		one.down()
 		c, err := agentconfig.Parse([]byte("version: 1\nagent_name: " + one.name + "\nupkeep_server: {name: patch01.example.com}" +
 			fmt.Sprintf(groupConfig, one.name+", "+two.name) + "jobs:" + testJobs +
-			"  nosuch:\n    steps:\n      - {name: post-check, lease: true, undo: none, run: [/post-check], retry: {every: 30s, for: 1m}}\n"))
+			"  nosuch:\n    steps:\n      - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		c.Jobs["nosuch"].Steps[0].Retry.Stable.Duration = 0
 		one.cfg = c
 		one.up()
-		id, err := one.Unblock("root", here)
-		if err != nil {
-			t.Fatal(err)
-		}
-		one.Wait()
+		id := one.resumes("post-check")
 		if r := one.read(id); r.Result != Succeeded || id.Number != 1 {
 			t.Errorf("%s: %s: %s", id.Title(), r.Result, r.reason())
 		}

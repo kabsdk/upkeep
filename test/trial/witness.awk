@@ -1,6 +1,6 @@
 # Reads the trial's witness, and says where it breaks a rule. Each line is MACHINE WHAT, then more for some, and the time
 # last, which the rules do not read:
-#   down, up        the group's job took the member down, and its closing check passed;
+#   down, up        the group's job took the member down, and its last step passed;
 #   boot ID, halt   the machine booted with that boot ID, and shut down in order: a power cut writes nothing;
 #   by-trial X      the trial did X to the machine: kill, shutdown, start, copy NAME, restore NAME, and others.
 # The rules:
@@ -8,7 +8,7 @@
 #   - no machine shuts down by itself unless it is down, as when the agent reboots it;
 #   - the trial starts only a machine that it stopped, or that shut down in order;
 #   - each boot has a boot ID of its own;
-#   - a member restored from a copy of its disk that was taken while it was down is down again, until its closing check
+#   - a member restored from a copy of its disk that was taken while it was down is down again, until its last step
 #     passes.
 # With -v end=1 nobody may be down at the end either. Exits 1 at the first line that breaks a rule.
 function broke(why) {

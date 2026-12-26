@@ -102,13 +102,13 @@ const KINDS = {
   lb: { checks: [check("unit-active", "haproxy.service"), check("unit-active", "keepalived.service")], services: ["haproxy.service"] },
   ldap: { checks: [check("unit-active", "slapd.service"), check("tcp", "127.0.0.1:636"), check("ldap-search")], services: ["slapd.service"] },
   postgres: { checks: [check("unit-active", "postgresql-16.service"), own("pg-ready")], facts: [own("pg-facts")], services: ["postgresql-16.service"],
-    before: [["failover", own("pg-failover"), "failback"], ["post-failover-check", own("pg-cluster-ok"), "none"]], after: ["failback", own("pg-failback")], closing: [own("pg-cluster-ok")] },
+    before: [["failover", own("pg-failover")], ["post-failover-check", own("pg-cluster-ok")]], after: ["failback", own("pg-failback")], final: [own("pg-cluster-ok")] },
   k3s: { checks: [check("unit-active", "k3s.service"), check("k8s-node-ready")], services: ["k3s.service"],
-    before: [["drain", [LIB + "jobs/k8s-drain", "--timeout=15m"], "uncordon"]], after: ["uncordon", [LIB + "jobs/k8s-uncordon"]] },
-  ceph: { noReboot: true, checks: [check("unit-active", "ceph.target")], opening: [check("ceph-ok-to-stop")], closing: [check("ceph-health-ok")], every: 60, tries: 12 * 3600,
-    before: [["enter-maintenance", [LIB + "jobs/ceph-maintenance", "enter"], "leave-maintenance"]], after: ["leave-maintenance", [LIB + "jobs/ceph-maintenance", "exit"]] },
+    before: [["drain", [LIB + "jobs/k8s-drain", "--timeout=15m"]]], after: ["uncordon", [LIB + "jobs/k8s-uncordon"]] },
+  ceph: { noReboot: true, checks: [check("unit-active", "ceph.target")], opening: [check("ceph-ok-to-stop")], final: [check("ceph-health-ok")], every: 60, tries: 12 * 3600,
+    before: [["enter-maintenance", [LIB + "jobs/ceph-maintenance", "enter"]]], after: ["leave-maintenance", [LIB + "jobs/ceph-maintenance", "exit"]] },
   worker: { checks: [check("unit-active", "worker.service"), check("http", "http://127.0.0.1:9000/healthz")], services: ["worker.service"],
-    before: [["pause-work", own("worker-pause"), "resume-work"]], after: ["resume-work", own("worker-resume")] },
+    before: [["pause-work", own("worker-pause")]], after: ["resume-work", own("worker-resume")] },
   upkeep: { checks: [check("unit-active", "upkeep-server.service"), check("tcp", "127.0.0.1:8443")], services: ["upkeep-server.service"] },
   ci: { checks: [check("unit-active", "jenkins.service"), check("http", "http://127.0.0.1:8080/login")], services: ["jenkins.service"] },
   home: { checks: [check("http", "http://127.0.0.1:8123/")], services: ["docker.service"] },
@@ -164,14 +164,14 @@ let primary = agent("db01"); // of the databases
 function jobsOf(k, group) {
   const checks = [...k.checks, [LIB + "jobs/dnf-facts"], ...(k.facts || [])];
   const pre = { name: "pre-check", run: [...(k.opening || []), ...checks], timeout: 120 };
-  const before = (k.before || []).map(([name, argv, undo]) => ({ name, lease: true, undo, run: [argv] }));
+  const before = (k.before || []).map(([name, argv]) => ({ name, lease: true, run: [argv] }));
   const after = k.after ? [{ name: k.after[0], lease: true, run: [k.after[1]], timeout: 120, every: 30, tries: 900 }] : [];
-  const post = { name: "post-check", lease: true, run: [...(k.closing || []), ...checks], timeout: 120, every: k.every || 30, tries: k.tries || 3600 };
+  const post = { name: "post-check", lease: true, run: [...(k.final || []), ...checks], timeout: 120, every: k.every || 30, tries: k.tries || 3600 };
   const reboot = (when) => ({ name: "reboot", lease: true, reboot: when });
   return {
     __proto__: null, // so that it has no job "constructor"
     "find-updates": [{ name: "list-updates", run: [[LIB + "jobs/dnf-check"]], timeout: 300 }],
-    patch: [pre, ...before, { name: "patch", lease: true, run: [[LIB + "jobs/dnf-patch"]] }, reboot("if_requested"), ...after, post],
+    patch: [pre, { name: "download", run: [[LIB + "jobs/dnf-download"]], timeout: 1800 }, ...before, { name: "patch", lease: true, run: [[LIB + "jobs/dnf-patch"]] }, reboot("if_requested"), ...after, post],
     ...(k.noReboot ? {} : { reboot: [pre, ...before, reboot("always"), ...after, post] }), // its patch does what is needed
   };
 }
@@ -185,7 +185,6 @@ function yaml(a) {
     for (const s of steps) {
       lines.push(`      - name: ${s.name}`);
       if (s.lease) lines.push("        lease: true");
-      if (s.undo) lines.push(`        undo: ${s.undo}`);
       if (s.reboot) lines.push(`        reboot: ${s.reboot}`);
       else if (s.run.length === 1) lines.push(`        run: ${argv(s.run[0])}`);
       else lines.push("        run:", ...s.run.map((c) => `          - ${argv(c)}`));
@@ -233,6 +232,8 @@ function refresh(a) {
   const newest = Math.max(10, ...KERNELS.filter(([, t]) => t <= now()).map(([n]) => n));
   if (newest > a.installed) a.pending = [...kernelPackages(newest), ...a.pending.filter((p) => !p.kernel)];
 }
+// outOfDate sees to it that there is something to install on these machines: a run of patch without anything ends before it needs the lease.
+const outOfDate = (...hosts) => { for (const a of hosts.map(agent)) if (!a.pending.length) a.pending.push(PACKAGES[0]); };
 const some = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
 const secure = (a) => a.pending.filter((p) => p.security).length;
 const outdated = (a) => a.installed > a.kernel; // it runs an older kernel than it has
@@ -249,14 +250,17 @@ function* needsRestarting(m) {
   for (const line of outdated(m.a) ? ["Core libraries or services have been updated since boot-up:", "  * kernel", "", "Reboot is required to fully utilize these updates."]
     : ["No core libraries or services have been updated since boot-up.", "Reboot should not be necessary."]) m.out(line);
 }
-function* upgrade(m) {
+// upgrade is dnf upgrade: only says that it stops after the download.
+function* upgrade(m, only) {
   const list = m.a.pending, fresh = list.filter((p) => p.beside), newer = list.filter((p) => !p.beside), wide = "=".repeat(86);
-  const size = (mb) => (mb >= 1 ? mb.toFixed(1) + " M" : Math.max(1, Math.round(mb * 1024)) + " k"), full = (p) => `${p.name}-${p.version}.x86_64`;
+  const size = (mb) => (mb >= 1 ? mb.toFixed(1) + " M" : Math.max(1, Math.round(mb * 1024)) + " k"), full = (p) => `${p.name}-${p.version}.x86_64`, file = (p) => full(p).replace(/-\d+:/, "-") + ".rpm";
   const row = (p) => " " + p.name.padEnd(27) + "x86_64".padEnd(9) + p.version.padEnd(29) + "baseos".padEnd(12) + size(p.size).padStart(7);
-  m.out("+ dnf -y upgrade --refresh");
-  for (const [repo, speed, kb, s] of [["BaseOS", "7.9", "4.1", 1.1], ["AppStream", " 12", "4.5", 0.5], ["Extras", "5.6", "2.9", 0.4]]) {
-    yield s;
-    m.out(`${("Rocky Linux 9 - " + repo).padEnd(46)}${speed} kB/s | ${kb} kB     00:00`);
+  m.out(only ? "+ dnf -y upgrade --refresh --downloadonly" : "+ dnf -y upgrade --cacheonly");
+  if (only) {
+    for (const [repo, speed, kb, s] of [["BaseOS", "7.9", "4.1", 1.1], ["AppStream", " 12", "4.5", 0.5], ["Extras", "5.6", "2.9", 0.4]]) {
+      yield s;
+      m.out(`${("Rocky Linux 9 - " + repo).padEnd(46)}${speed} kB/s | ${kb} kB     00:00`);
+    }
   }
   yield 1.5;
   m.out("Dependencies resolved.");
@@ -271,12 +275,15 @@ function* upgrade(m) {
   if (fresh.length) m.out(`Install  ${String(fresh.length).padStart(2)} Packages`);
   if (newer.length) m.out(`Upgrade  ${String(newer.length).padStart(2)} Packages`);
   const total = Math.max(1, Math.round(list.reduce((n, p) => n + p.size, 0)));
-  m.out("", `Total download size: ${total} M`, "Downloading Packages:");
-  for (const [i, p] of list.entries()) {
-    yield 0.2 + p.size / 30;
-    m.out(`(${i + 1}/${list.length}): ${full(p).replace(/-\d+:/, "-")}.rpm`.padEnd(56) + `${between(4, 34).toFixed(1).padStart(5)} MB/s | ${size(p.size).padStart(6)}     00:0${Math.min(9, Math.round(p.size / 20))}`);
+  if (only) {
+    m.out("", `Total download size: ${total} M`, "DNF will only download packages for the transaction.", "Downloading Packages:");
+    for (const [i, p] of list.entries()) {
+      yield 0.2 + p.size / 30;
+      m.out(`(${i + 1}/${list.length}): ${file(p)}`.padEnd(56) + `${between(4, 34).toFixed(1).padStart(5)} MB/s | ${size(p.size).padStart(6)}     00:0${Math.min(9, Math.round(p.size / 20))}`);
+    }
+    return void m.out("-".repeat(86), "Total".padEnd(56) + `${between(18, 30).toFixed(1).padStart(5)} MB/s | ${(total + " M").padStart(6)}     00:0${Math.min(9, Math.round(total / 25))}`, "Complete!", "The downloaded packages were saved in cache until the next successful transaction.");
   }
-  m.out("-".repeat(86), "Total".padEnd(56) + `${between(18, 30).toFixed(1).padStart(5)} MB/s | ${(total + " M").padStart(6)}     00:0${Math.min(9, Math.round(total / 25))}`);
+  m.out("", `Total size: ${total} M`, "Downloading Packages:", ...list.map((p) => `[SKIPPED] ${file(p)}: Already downloaded`));
   for (const [s, line] of [[0.6, "Running transaction check"], [0.4, "Transaction check succeeded."], [0.3, "Running transaction test"], [1.2, "Transaction test succeeded."], [0.1, "Running transaction"]]) {
     yield s;
     if (m.a.trouble.packages && s === 1.2) {
@@ -380,9 +387,16 @@ const SCRIPTS = {
     updateFacts(m);
     m.fact("summary", m.a.pending.length ? `${some(m.a.pending.length, "update")} pending, ${secure(m.a)} security` : "up to date");
   },
-  *"dnf-patch"(m) {
+  // Before the lease: with nothing to install and no reboot to do, the run ends here.
+  *"dnf-download"(m) {
     refresh(m.a);
-    if (m.a.trouble.packages && !m.a.pending.includes(PACKAGES[0])) m.a.pending.push(PACKAGES[0]);
+    if (m.a.trouble.packages) outOfDate(m.a.host);
+    yield* upgrade(m, true);
+    if (m.a.pending.length || outdated(m.a)) return;
+    m.fact("summary", "nothing to install");
+    return 11;
+  },
+  *"dnf-patch"(m) {
     const n = m.a.pending.length, failed = yield* upgrade(m);
     if (failed) return failed;
     m.a.pending = [];
@@ -390,10 +404,6 @@ const SCRIPTS = {
     yield 0.5;
     yield* needsRestarting(m);
     m.fact("updates.pending", 0);
-    if (!n && !outdated(m.a)) {
-      m.fact("summary", "nothing to install");
-      return 11;
-    }
     if (!outdated(m.a)) {
       const services = KINDS[m.a.kind].services || [];
       m.out("+ needs-restarting -s", ...services);
@@ -422,7 +432,7 @@ const SCRIPTS = {
         m.out(`error when evicting pods/"postgres-0" -n "media" (will retry after 5s): Cannot evict pod as it would violate the pod's disruption budget.`);
       }
       yield 295;
-      return m.no(12, "error: timed out waiting for the condition after 15m0s", "still on the node: media/postgres-0 (PodDisruptionBudget media/postgres)");
+      return m.no(1, "error: timed out waiting for the condition after 15m0s", "still on the node: media/postgres-0 (PodDisruptionBudget media/postgres)");
     }
     for (const p of pods) {
       yield between(3, 12);
@@ -465,7 +475,7 @@ const SCRIPTS = {
   *"pg-cluster-ok"(m) {
     m.out("+ repmgr cluster show", " ID | Name | Role    | Status    | Upstream", "----+------+---------+-----------+----------",
       ...GROUPS.db.members.map((n, i) => { const a = AGENTS.get(n), p = a === primary; return ` ${i + 1}  | ${a.host} | ${p ? "primary" : "standby"} | ${p ? "* running" : "  running"} | ${p ? "" : primary.host}`; }));
-    if (m.a.trouble.behind && m.a.moved) return m.no(12, `${m.a.host} is 412 MB behind; the limit is 16 MB`);
+    if (m.a.trouble.behind && m.a.moved) return m.no(1, `${m.a.host} is 412 MB behind; the limit is 16 MB`);
   },
   *"pg-failover"(m) {
     if (primary !== m.a) return m.no(0, `${m.a.host} is a standby: nothing to move`);
@@ -509,8 +519,9 @@ function goes(ms) { // Go's 1m10s, 17m0s and 2h0m0s
   const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
   return (h ? h + "h" : "") + (h || m ? m + "m" : "") + (s % 60) + "s";
 }
-const title = (run) => run.replace(/-(\d+)$/, " #$1");
-const UNBLOCK = ". Look at the machine, do what is left, and then: sudo upkeep-agent unblock";
+const title = (run) => run.replace(/-(\d+)$/, " #$1"), jobOf = (run) => run.replace(/-\d+$/, "");
+const thenResume = (step) => (step ? `. Look at the machine, repair what is wrong, and then: sudo upkeep-agent resume, which runs step ${step} again and every step after it`
+  : ". Look at the machine, repair what is wrong, and name the step to go on from: sudo upkeep-agent resume --from-step STEP");
 
 const RUNS = []; // of every agent, the latest last
 
@@ -538,7 +549,7 @@ function ask(a, job, by) {
   if (a.running) return { refused: `it is running ${title(a.running.run)}, and runs one job at a time` };
   if (!Object.hasOwn(a.jobs, job)) return { refused: `the config has no job "${job}"; its jobs are ${Object.keys(a.jobs).sort().join(", ")}` };
   if (b && needs(a, job)) {
-    return { refused: `it is blocked since ${stamp(b.since)}, and ${job} needs the lease. The reason is ${title(b.run)}, ${b.why}. Look at the machine, then run upkeep-agent unblock on it, as root` };
+    return { refused: `it is blocked since ${stamp(b.since)}, and ${job} needs the lease. The reason is ${title(b.run)}, ${b.why}. Look at the machine, then run upkeep-agent resume on it, as root` };
   }
   const leased = needs(a, job), began = startedOn(a, job), again = tooMany(a, job);
   if (again) {
@@ -548,20 +559,23 @@ function ask(a, job, by) {
   return { run: starting(a, job, "the Upkeep server, for " + by) };
 }
 
-// starting starts a run. unblocks is the run that blocked the agent, for root's upkeep-agent unblock: that is a run of the closing check alone.
-function starting(a, job, by, unblocks) {
+// starting starts a run. resumes is what blocked the agent, for root's upkeep-agent resume, and from the step that it begins at.
+function starting(a, job, by, resumes, from) {
   a.numbers[job] = (a.numbers[job] || 0) + 1;
-  const r = { agent: a.name, run: `${job}-${a.numbers[job]}`, job, by, unblocks, started: now(), told: 0, messages: [], facts: [],
+  const r = { agent: a.name, run: `${job}-${a.numbers[job]}`, job, by, started: now(), told: 0, messages: [], facts: [],
     readers: new Set(), ends: [] }; // who is told of each message, and of its end
   hands(a, () => {
     a.runs.push(r);
     RUNS.push(r);
   });
   a.running = r;
-  tell(r, { text: `started${unblocks ? `, to unblock the agent, which ${title(unblocks)} blocked` : ""}, asked for by ${by}`, by });
-  go(carryOut(a, r, unblocks), r);
+  tell(r, { text: `started${resumes ? `, to go on with ${title(resumes.run)} from step ${from}${resumes.step === from ? ", where it had stopped" : ""}` : ""}, asked for by ${by}${resumes && !resumes.step ? ". Nobody knows where it had stopped" : ""}`, by });
+  go(carryOut(a, r, resumes, from), r);
   return r;
 }
+// The step that root resumes the job of a blocked agent from: where it stopped, or if nobody knows, the one after the reboot.
+const goesOnAt = (a) => { const [b] = a.blocked, steps = a.jobs[jobOf(b.run)]; return b.step || steps[steps.findIndex((s) => s.reboot) + 1].name; };
+const goOn = (a, by) => { const [b] = a.blocked; return starting(a, jobOf(b.run), by, b, goesOnAt(a)); }; // upkeep-agent resume
 const runOf = (a, name) => a.runs.find((r) => r.run === name);
 
 // Each step has a fact once, with its last value, and what was said last stands last.
@@ -574,29 +588,30 @@ function putFact(facts, is) {
 const factsBy = (facts) => [...new Set(facts.toReversed().map((f) => f.step))].reverse().flatMap((step) => facts.filter((f) => f.step === step).sort((x, y) => (x.key < y.key ? -1 : 1)));
 
 const ABORTED = Symbol(); // thrown to leave what an abort cuts short
-function* carryOut(a, r, unblocks) {
-  const steps = a.jobs[r.job], g = GROUPS[a.group], { peer, shared } = groupOf(a) || {}, needs = steps.findIndex((s) => s.lease), closing = steps.findLastIndex((s) => s.lease);
-  const noReturn = steps.findIndex((s) => s.lease && !s.undo), begun = r.begun = new Set(), facts = []; // begun: the steps of which a command has started
+function* carryOut(a, r, resumes, from) {
+  const steps = a.jobs[r.job], g = GROUPS[a.group], { peer, shared } = groupOf(a) || {}, needs = steps.findIndex((s) => s.lease), final = steps.findLastIndex((s) => s.lease);
+  const begun = r.begun = new Set(), idle = new Set(), facts = []; // begun: the steps of which a command has started; idle: those that had nothing to do
   let asked = "", stays = "", warned = "", wants = null; // the step that asked for the reboot; what to say of the job's reboot step if one is still needed; the step that had a warning; the reboot that is pending once the run ends
-  let step = steps[unblocks ? closing : 0], commands = 0, runs = false, early = "", unsure = false; // runs: a command does; unsure: nobody knows whether it still has the lease
+  let step = resumes ? steps.find((s) => s.name === from) : steps[0], commands = 0, unsure = false; // unsure: nobody knows whether it still has the lease
   let aborted = "", stop = false; // who aborted it, and that nothing is waited for because of that
+  const underway = () => !!resumes || [...begun].some((s) => s.lease); // then it gets to its end, or leaves the agent blocked
   const say = (text, more) => tell(r, { text, ...more });
   function* rest(seconds) {
     yield seconds;
     if (stop) throw ABORTED;
   }
 
-  // An abort: Run.abort in internal/jobs/run.go says when the run goes on all the same.
+  // An abort: Run.abort in internal/jobs/run.go.
   r.abort = (by) => {
     if (aborted || a.running !== r) return;
-    const i = steps.indexOf(step), past = noReturn >= 0 && (i > noReturn || (i === noReturn && begun.has(step)));
-    const no = unblocks ? "" : early ? `is ending already, as ${early}, and is putting back what it did`
-      : past ? `is past its point of no return, step ${steps[noReturn].name}: the machine may be half changed, so the run goes on to its end` : "";
-    if (no) return say(`an abort is refused: ${title(r.run)} ${no}`, { by });
+    if (underway()) {
+      return say(`an abort is refused: ${title(r.run)} ${resumes ? `goes on with ${title(resumes.run)}, which had blocked the agent: it gets to its end, or leaves the agent blocked again`
+        : `has begun its first step with the lease, ${steps[needs].name}: the machine may be half changed, so the run goes on to its end`}`, { by });
+    }
     aborted = by;
-    stop = !(runs && begun.has(step) && steps.some((s) => s.name === step.undo));
-    say(`aborted by ${by}${stop ? "" : `; step ${step.name} finishes its try first, which can take up to ${lasts(step.timeout || 3600)}`}`, { by });
-    if (stop) r.wake();
+    stop = true;
+    say(`aborted by ${by}`, { by });
+    r.wake();
   };
 
   // The command with the next number. what is the part of the run that it belongs to, and of its step, if it has one.
@@ -604,7 +619,6 @@ function* carryOut(a, r, unblocks) {
     const n = ++commands, at = now(), line = `command ${two(n)}, ${argv.join(" ")}`, reported = [];
     let quiet = true, code;
     say(`${what}: ${line}`, of && { step: of.name });
-    runs = true;
     yield* rest(between(0.2, 0.7));
     const out = (...lines) => { quiet = false; for (const text of lines) tell(r, { command: n, text }); };
     const script = SCRIPTS[argv[0].split("/").pop()]({
@@ -620,7 +634,6 @@ function* carryOut(a, r, unblocks) {
       }
       yield* rest(value);
     }
-    runs = false;
     const news = reported.filter(([key, value]) => facts.find((f) => f.step === of.name && f.key === key)?.value !== value);
     for (const [key, value] of news) {
       const is = { step: of.name, key, value }, at = now();
@@ -709,7 +722,7 @@ function* carryOut(a, r, unblocks) {
       stays = " after the job's reboot step"; // if a later step asks for one
       return say(`step ${step.name}: not needed`, { step: step.name });
     }
-    const why = limit(a) || (g && [...begun].some((s) => s.lease) && (yield* checks(false)));
+    const why = limit(a) || (g && underway() && (yield* checks(false)));
     if (why) {
       stays = `; not rebooted: ${why}`;
       return say(`step ${step.name}: not rebooted: ${why}`, { step: step.name });
@@ -747,24 +760,35 @@ function* carryOut(a, r, unblocks) {
     say(`step ${step.name}: warning: nobody knows whether the machine still has the lease: ${names.join(" and ")} did not answer`, { step: step.name, bad: true });
   }
 
-  // A step with its tries: how the run ends because of it, and why, or nothing if it passed. phase is what it is for, once the run ends early.
-  function* carry(step, phase) {
-    const i = steps.indexOf(step), at = now(), last = i === closing, list = [...step.run, ...(last && g ? shared : [])];
-    const passes = last && g ? 1 + Math.ceil(60 / step.every) : 1; // in a group the closing check has to go on passing for a minute
+  // Before a resumed run goes on: why it does not, or "".
+  function* again() {
+    say("it asks the other members of the group for the lease again, before it goes on. If one does not answer within 1m, the agent stays blocked");
+    yield between(0.3, 1.5);
+    for (let waited = 0; mute().length && waited < 60; waited++) yield 1;
+    if (mute().length) {
+      return `not every other member has said yes to the lease: ${waits(mute(), [])}. If this machine is well already, its last step with the lease can run without them: sudo upkeep-agent resume --from-step ${steps[final].name}`;
+    }
+    say("the machine still has the lease: every other member says so");
+    const why = yield* checks(false);
+    return why && `step ${step.name} is not started, because ${why}`;
+  }
+
+  // A step with its tries: how the run ends because of it, and why, or nothing if it passed.
+  function* carry(step) {
+    const at = now(), last = step === steps[final], list = [...step.run, ...(last && g ? shared : [])], codes = [];
+    const passes = last && g ? 1 + Math.ceil(60 / step.every) : 1; // in a group the last step with the lease has to go on passing for a minute
     for (let n = 1, passed = 0; ; n++) {
       let bad = "";
       for (const argv of list) {
-        const both = !step.run.includes(argv), first = !begun.has(step);
+        const both = !step.run.includes(argv);
         begun.add(step);
-        const c = yield* command(argv, `step ${step.name}${n > 1 ? `, try ${n}` : ""}${phase ? ", " + phase : ""}`, step);
-        const ends = !phase && !last && (noReturn < 0 || i < noReturn || (i === noReturn && first)) && { 11: "nothing to do", 12: "deferred" }[c.code];
+        const c = yield* command(argv, `step ${step.name}${n > 1 ? `, try ${n}` : ""}`, step);
+        codes.push(c.code);
         if (c.code === 10 && !both) asks();
-        const where = `step ${step.name}${n > 1 ? `, try ${n} in ${took(now() - at)}` : ""}: `;
-        if (ends && aborted) throw ABORTED;
+        const where = `step ${step.name}${n > 1 ? `, try ${n} in ${took(now() - at)}` : ""}: `, ends = !underway() && { 11: "nothing to do", 12: "deferred" }[c.code];
         if (ends) return { as: ends, why: where + c.line };
-        if (!c.code || (c.code === 10 && !both) || (c.code === 11 && !phase && !last)) continue;
-        bad = (both ? "the shared check, " : "") + c.line + (both ? ", and it passes only with 0" : c.code !== 11 && c.code !== 12 ? "" : last ? ", but the closing check passes only with 0 or 10"
-          : phase ? ", but putting things back passes only with 0 or 10" : `, but the run is past its point of no return, step ${steps[noReturn].name}`);
+        if (!c.code || ([10, 11].includes(c.code) && !both)) continue;
+        bad = (both ? "the shared check, " : "") + c.line + (both ? ", and it passes only with 0" : c.code === 12 ? ", but a step with the lease has begun, so the run cannot wait" : "");
         if (passed) bad = `it had passed ${passed === 1 ? "once" : `${passed} times in a row`}, and then ${bad}`;
         if (!step.every || now() - at + step.every * 1000 > step.tries * 1000) {
           say(`step ${step.name} failed after ${took(now() - at)}: ${bad}`, { step: step.name, bad: true });
@@ -774,9 +798,8 @@ function* carryOut(a, r, unblocks) {
       }
       if (bad) say(`step ${step.name}: ${bad}; the next try is in ${took(step.every * 1000)}`, { step: step.name, bad: true });
       else if (++passed === passes) {
-        say(`step ${step.name} passed in ${took(now() - at)}`, { step: step.name });
-        if (aborted && !phase) throw ABORTED;
-        return null;
+        if (codes.every((c) => c === 11)) idle.add(step);
+        return void say(`step ${step.name} passed in ${took(now() - at)}`, { step: step.name });
       } else say(`step ${step.name} passed ${passed} of ${passes} times in a row; the next try is in ${took(step.every * 1000)}`, { step: step.name });
       if (bad) passed = 0;
       yield* rest(step.every);
@@ -785,49 +808,39 @@ function* carryOut(a, r, unblocks) {
 
   let end = null; // {as, why}, once the run does not end well
   try {
-    if (unblocks) end = yield* carry(step, "closing check");
-    else for (step of steps) {
-      const why = g && step === steps[needs] && (yield* lease());
+    const why = resumes && g && (yield* again());
+    if (why) end = { why };
+    else for (step of steps.slice(steps.indexOf(step))) {
+      const why = g && !resumes && step === steps[needs] && (yield* lease());
       end = why ? { as: "deferred", why: `step ${step.name} ${why}` } : (yield* step.reboot ? reboot() : carry(step)) || null;
       if (end) break;
     }
   } catch (e) {
     if (e !== ABORTED) throw e;
     end = { as: "aborted", why: "aborted by " + aborted };
-    runs = false;
   }
-  if (!unblocks && end && end.as !== "blocked" && [...begun].some((s) => s.lease)) {
-    early = end.as;
-    if (!aborted) say(`it ends early, as ${early}: ${end.why}`);
-    // What was done is put back, and the closing check says whether the lease may be given back.
-    for (const s of [...new Set([...begun].map((x) => steps.find((y) => y.name === x.undo)).filter(Boolean)), steps[closing]]) {
-      const worse = yield* carry(s, s === steps[closing] ? "closing check" : "putting back");
-      if (worse) end = { as: "blocked", why: `${end.why}; then ${worse.why}`, step: worse.step };
-      if (worse) break;
-    }
-  }
+  if (end && resumes) Object.assign(end, { as: "blocked", step: step.name });
 
   let { as, why } = end || { as: "succeeded", why: "" };
-  if (unblocks) {
-    if (!end) a.blocked = a.blocked.filter((b) => b.run !== unblocks);
-  } else if (as === "blocked") a.blocked = [...a.blocked, { run: r.run, step: end.step, why, since: now() }];
-  if (unblocks ? !end : as !== "blocked") over();
+  const was = a.blocked.find((b) => b === resumes);
+  a.blocked = a.blocked.filter((b) => b !== resumes);
+  if (as === "blocked") a.blocked = [...a.blocked, { run: r.run, step: end.step, why, since: was?.since || now() }];
+  else over();
   // Run.changed in internal/jobs/run.go, and Run.finish.
-  const changed = !["nothing to do", "deferred"].includes(early || as) && (as === "blocked" || noReturn >= 0) &&
-    steps.some((s, i) => s.lease && i !== closing && begun.has(s) && (as === "blocked" || i >= noReturn) && !steps.some((x) => x.undo === s.name));
+  const changed = steps.some((s, i) => s.lease && begun.has(s) && !idle.has(s) && (i < final || i === needs));
   const well = ["succeeded", "nothing to do"].includes(as), its = steps.find((s) => s.reboot);
-  if (!unblocks && (asked || (a.reboot && its && well))) {
-    why = [why, `a reboot is still needed: ${asker()} asked for it${!its ? ", and this job has no reboot step" : stays || ", and the run ended before its reboot step"}`].filter(Boolean).join("; ");
+  if (asked || (a.reboot && its && well)) {
+    why = [why, `a reboot is still needed: ${asker()} asked for it${!its ? ", and this job has no reboot step" : resumes && steps.indexOf(its) < steps.findIndex((s) => s.name === from) ? ", and the run began after its reboot step"
+      : stays || ", and the run ended before its reboot step"}`].filter(Boolean).join("; ");
     if (as === "succeeded" || (well && its)) as = "reboot pending";
   }
-  const text = unblocks ? (end ? `the agent stays blocked: ${why}${UNBLOCK}` : "the closing check passed, so the agent takes every job again")
-    : `${as} after ${took(now() - r.started)}${warned && `, with a warning at step ${warned}`}${why && ": " + why}${as === "blocked" ? UNBLOCK : ""}`, ended = now();
+  const text = `${as} after ${took(now() - r.started)}${warned && `, with a warning at step ${warned}`}${why && ": " + why}${as === "blocked" ? thenResume(end.step) : ""}`, ended = now();
   a.running = null;
   a.reboot ||= wants;
   hands(a, () => Object.assign(r, { ended, result: as, text, changed }));
-  say(text, { result: as, bad: FAILED.includes(as) || !!(unblocks && end) || undefined });
+  say(text, { result: as, bad: FAILED.includes(as) || undefined });
   hands(a, () => {
-    if (as === "succeeded" && !unblocks) succeeded(r);
+    if (as === "succeeded") succeeded(r);
     for (const f of r.ends) f(as);
   });
 }
@@ -1351,9 +1364,11 @@ ago(40, "23:00", () => away(agent("k3s02"), 3));
 ago(30, "17:00", () => runNow("k3s01", "reboot", "bob", "try the drain before the k3s schedule"));
 ago(28, "01:59", () => afterPatch("backup01", { lock: 2 }));
 ago(21, "01:59", () => wrong("db01", { behind: true }, 1));
+ago(21, "08:52", () => goOn(agent("db01"), "alice as root"));
 ago(20, "13:00", () => runNow("game01", "reboot", "alice", "the game server is stuck"));
 ago(20, "01:59", () => wrong("ldap01", { replication: true }, 2));
 ago(19, "01:59", () => wrong("k3s02", { budget: true }, 3));
+ago(19, "08:31", () => goOn(agent("k3s02"), "bob as root"));
 ago(17, "15:24", () => away(agent("game01"), 7));
 ago(14, "01:59", () => wrong("wrk04", { unit: "worker.service" }, 1));
 ago(14, "09:36", () => runNow("wrk04", "patch", "bob", "the worker runs again"));
@@ -1405,7 +1420,7 @@ function stepsOf(messages) {
 }
 const summary = (r) => r.facts.findLast((f) => f.key === "summary")?.value;
 // Whether a run of the job that began after the one of a fact passed without it.
-const oldFact = (a, f) => a.runs.some((r) => r.job === f.job && !r.unblocks && PASSED.includes(r.result) && r.started > a.runs.find((x) => x.run === f.run).started) || undefined;
+const oldFact = (a, f) => a.runs.some((r) => r.job === f.job && PASSED.includes(r.result) && r.started > a.runs.find((x) => x.run === f.run).started) || undefined;
 const short = ({ run, job, started, ended, result }) => ({ run, job, started, ended, result });
 const full = (r) => ({ ...short(r), agent: r.agent, by: r.by, text: r.text, steps: stepsOf(r.messages), summary: summary(r), lease_taken: r.leaseTaken, lease_over: r.leaseOver });
 
@@ -1509,7 +1524,7 @@ function coming() {
 function agentInfo(a) {
   const said = a.connected ? a : a.said, latest = a.runs.at(-1), running = latest && !latest.result ? latest : undefined, newest = {}; // of each job, the last run that passed or stays
   for (const r of a.runs) if (r.result) newest[r.job] = r;
-  const leased = Object.keys(a.jobs).filter((j) => needs(a, j)), done = a.runs.filter((r) => r.result && leased.includes(r.job) && !r.unblocks).reverse(), change = done.find((r) => r.changed ?? ["succeeded", "reboot pending", "blocked"].includes(r.result)), idle = done.find((r) => r === change || PASSED.includes(r.result));
+  const leased = Object.keys(a.jobs).filter((j) => needs(a, j)), done = a.runs.filter((r) => r.result && leased.includes(r.job)).reverse(), change = done.find((r) => r.changed ?? ["succeeded", "reboot pending", "blocked"].includes(r.result)), idle = done.find((r) => r === change || PASSED.includes(r.result));
   const lasts = Object.values(newest).sort((x, y) => y.started - x.started), last = lasts.find((r) => ["failed", "blocked", "deferred"].includes(r.result)) || lasts[0];
   const { quarantined, paused } = a, away = !quarantined && !a.connected, down = downFor(a);
   const status = quarantined ? "quarantined" : down ? "down" : away ? "lost" : a.blocked.length ? "blocked" : differ(a.group) ? "config differs" : running ? "running" : a.reboot ? "reboot pending" : paused ? "paused" : "online";
@@ -1547,8 +1562,7 @@ function config(a) {
   return {
     group: a.group, members: g?.members, boot_timeout: goes(BOOT_TIMEOUT), reboot_window: a.window, time_zone: "UTC", version: VERSION, heard: a.heard, file: yaml(a), file_sha256: hashed(yaml(a)), peer_check: g && argvs(g.peer), shared_check: g && argvs(g.shared),
     jobs: Object.entries(a.jobs).map(([name, steps]) => {
-      const back = steps.find((s) => s.lease && !s.undo);
-      return { name, remote: true, lease: !!back, reboot: steps.some((s) => s.reboot), steps: steps.map((s) => ({ name: s.name, lease: s.lease, reboot: s.reboot, no_return: s === back || undefined })) };
+      return { name, remote: true, lease: steps.some((s) => s.lease), reboot: steps.some((s) => s.reboot), steps: steps.map((s) => ({ name: s.name, lease: s.lease, reboot: s.reboot })) };
     }),
   };
 }
@@ -1628,7 +1642,7 @@ const ANSWERS = {
     const agents = all.filter((a) => !without.includes(a.name)).map((a) => {
       const { last, last_change, nothing_to_do, next, ...info } = agentInfo(a);
       if (!job) return { ...info, last, last_change, nothing_to_do, next };
-      const runs = a.runs.filter((r) => r.job === job && r.result && !r.unblocks), of = [runs.at(-1), runs.findLast((r) => ["succeeded", "nothing to do"].includes(r.result))].map((r) => r && short(r));
+      const runs = a.runs.filter((r) => r.job === job && r.result), of = [runs.at(-1), runs.findLast((r) => ["succeeded", "nothing to do"].includes(r.result))].map((r) => r && short(r));
       const [one, success] = of, left = next?.filter((n) => n.job === job);
       return { ...info, last: one, last_success: success, last_reboot: one?.result !== "reboot pending" ? undefined : info.reboot?.since <= one.ended ? "waits" : "done", next: left?.length ? left : undefined };
     });
@@ -1664,7 +1678,7 @@ const ANSWERS = {
   "/agents/{agent}/runs/{run}/facts": (q, name, run) => ({ facts: factsBy(knownRun(name, run).facts) }),
   "/agents/{agent}/runs/{run}/config": (q, name, run) => {
     const a = known(name), r = knownRun(name, run), is = versionAt(a, r.started), good = ["succeeded", "nothing to do", "reboot pending"], than = (v) => (v.sha256 === is.sha256 ? { ...v, file: undefined } : v);
-    const p = r.result && !good.includes(r.result) && a.runs.findLast((x) => x.job === r.job && x.started < r.started && good.includes(x.result) && !x.unblocks);
+    const p = r.result && !good.includes(r.result) && a.runs.findLast((x) => x.job === r.job && x.started < r.started && good.includes(x.result));
     return { ...is, now: { ...than(versionAt(a, now())), heard: a.heard }, passed: p ? { run: p.run, ...than(versionAt(a, p.started)) } : undefined };
   },
   "/schedules": () => ({ revision: doc.revision, time_zone: zone, schedules: doc.schedules, freezes: doc.freezes.filter((f) => f.to >= dayOf(now())), frozen: freezeAt(now()), warnings: warnings(doc.schedules).map((w) => `schedule ${w.of}: ${w.text}`),
@@ -1980,7 +1994,7 @@ const CONTROLS = {
   "Things going wrong": {
     packages: { is() {
       const a = agent("chat01"), { run, schedule, how } = patched(), sc = run?.settings || schedule;
-      if (a.trouble.packages) return ["Repair chat01's packages", "chat01's next patch goes well" + (a.blocked.length ? ", once root has run upkeep-agent unblock on it." : ".")];
+      if (a.trouble.packages) return ["Repair chat01's packages", "chat01's next patch goes well" + (a.blocked.length ? ", once root has run upkeep-agent resume on it." : ".")];
       const all = "chat01's patch fails and blocks it" + (sc?.stop_on_failure ? ", the agents after it are skipped, and the schedule is blocked." : ".");
       return ["Break chat01's packages", run ? `In schedule ${run.schedule} #${run.n} ${all}` : !schedule ? how + "The patch fails and blocks chat01."
         : `${then("schedule apps")}${GOING.apps ? `, when ${srunT("apps", GOING.apps.run.n)} has ended` : ""}: ${all}`];
@@ -2014,19 +2028,21 @@ const CONTROLS = {
       act() {
         const a = agent("ldap02"), on = a.console;
         toggle(a.trouble, "hangs", true);
+        outOfDate("ldap01");
         a.console = null;
         if (on) at(now() + 20_000, on);
         return pageOf("ldap02");
       } },
-    behind: { is: () => { const a = agent("db01"); return a.trouble.behind ? ["Let db01 catch up", "db01's next patch goes well."] : ["Let db01 fall behind after its failover", runs(a, "patch", "post-failover-check") + "The check after the failover says not now, and db01 is the primary again."]; },
+    behind: { is: () => { const a = agent("db01"); return a.trouble.behind ? ["Let db01 catch up", "db01's next patch goes well."] : ["Let db01 fall behind after its failover", runs(a, "patch", "post-failover-check") + "The check after the failover fails, so db01 is blocked at that step, and db02 serves."]; },
       off: () => { const a = agent("db01"); return !a.trouble.behind && unfit(a, "patch"); },
-      act() { toggle(agent("db01").trouble, "behind", true); return pageOf("db01"); } },
+      act() { toggle(agent("db01").trouble, "behind", true); outOfDate("db01"); return pageOf("db01"); } },
     config: { is: () => (agent("ldap02").edited ? ["Put the check back into ldap02's group block", "ldap01 and ldap02 agree again, so they can have the lease."]
       : ["Take a check out of ldap02's group block", "Root edits the config on ldap02. When the members do not agree, none of them gets the lease."]),
       off: () => { const a = agent("ldap02"); return gone(a) || (a.running && `ldap02 runs ${title(a.running.run)}, and its agent takes a new config when it restarts`); },
       act() {
         const a = agent("ldap02");
         toggle(a, "edited", { peer: GROUPS.ldap.peer.slice(0, 1) });
+        outOfDate("ldap01", "ldap02");
         drops(a, "disconnected");
         at(now() + 2000, () => comes(a));
         return "#/groups/ldap";
@@ -2036,12 +2052,12 @@ const CONTROLS = {
       act() { toggle(agent("storage01").trouble, "resilver", true); return pageOf("storage01"); } },
   },
   "What people do outside this page": {
-    unblock: { is: () => { const a = blockedNow()?.host || "a blocked machine"; return [`Fix ${a} and run upkeep-agent unblock on it`, `The closing check has to pass, in a group for a minute. Then ${a} takes every job again.`]; },
+    resume: { is: () => { const a = blockedNow(); return [`Fix ${a?.host || "a blocked machine"} and run upkeep-agent resume on it`, a ? `${title(a.blocked[0].run)} goes on from step ${goesOnAt(a)}. When it succeeds, ${a.host} takes every job again.` : "Its job goes on from the step that failed."]; },
       off: () => { const a = blockedNow(); return !a ? "No machine is blocked" : a.running && `${a.host} runs ${title(a.running.run)}`; },
       act() {
-        const a = blockedNow(), { run } = a.blocked[0];
+        const a = blockedNow();
         Object.assign(a, { trouble: {}, away: false });
-        const r = starting(a, run.replace(/-\d+$/, ""), "alice as root", run);
+        const r = goOn(a, "alice as root");
         return a.connected ? `${pageOf(a.host)}/runs/${r.run}` : pageOf(a.host);
       } },
     key: { is: () => { const a = agent("ldap02"); return a.keyless ? ["Put ldap02's new key in the lists of machines", "Once the machine is rebuilt, on the server and on ldap01. " + back(a, "so ldap01 can have the lease too")]
@@ -2049,6 +2065,7 @@ const CONTROLS = {
       act() {
         const a = agent("ldap02");
         a.keyless = !a.keyless;
+        outOfDate("ldap01");
         const was = a.key;
         if (was) was.gone = now();
         a.key = a.keyless ? undefined : newKey(now());
@@ -2081,6 +2098,7 @@ const CONTROLS = {
         return differ("ldap") && "The group blocks of ldap01 and ldap02 differ, so neither gets it";
       },
       act() {
+        outOfDate("ldap01", "ldap02");
         const no = ["ldap01", "ldap02"].map((h) => [h, ask(agent(h), "patch", "mallory").refused]).filter(([, why]) => why);
         return ["#/groups/ldap", no.map(([h, why]) => `${h} refuses: ${why}.`).join(" ")];
       } },

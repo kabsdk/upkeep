@@ -128,7 +128,7 @@ func TestGuideHasOneExample(t *testing.T) {
 		}
 	}
 	for _, m := range regexp.MustCompile(`/usr/libexec/upkeep/(?:jobs|checks)/([a-z0-9-]+)`).FindAllStringSubmatch(text, -1) {
-		if !slices.Contains([]string{"dnf-patch", "web-answers", "facts"}, m[1]) && !strings.HasPrefix(m[1], "lb-") {
+		if !slices.Contains([]string{"dnf-download", "dnf-patch", "web-answers", "facts"}, m[1]) && !strings.HasPrefix(m[1], "lb-") {
 			t.Errorf("website/index.html has another script, %s", m[1])
 		}
 	}

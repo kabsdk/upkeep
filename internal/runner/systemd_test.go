@@ -532,6 +532,7 @@ func TestSystemdRestartsUnderACommand(t *testing.T) {
 		{"daemon-reexec", "systemctl daemon-reexec"},
 		{"the bus restarts", `pid() { systemctl show -p MainPID --value dbus.service; }; old=$(pid)
 systemctl restart "$(systemctl show -p Id --value dbus.service)" || systemctl kill -s KILL dbus.service
+systemctl is-active -q systemd-logind && systemctl restart systemd-logind # Debian's answers nobody without this
 sleep 1; [ "$(pid)" != "$old" ] || { echo "the bus is still $old"; exit 1; }`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -136,7 +136,7 @@ func TestOldRuns(t *testing.T) {
 			m.start("pg")
 			m.Wait()
 		}
-		// patch #2 blocks the agent, and #3 and #4 do not unblock it. k3s #2 cannot be read,
+		// patch #2 blocks the agent, and #3 and #4, which go on with it, fail too. k3s #2 cannot be read,
 		// so nobody knows whether #1 is the last that counts.
 		m.start("patch")
 		m.Wait()
@@ -146,7 +146,7 @@ func TestOldRuns(t *testing.T) {
 		m.start("patch")
 		m.Wait()
 		for range 2 {
-			m.unblock()
+			m.goOn("")
 			m.Wait()
 		}
 		if err := os.WriteFile(m.runFile(runner.RunID{Job: "k3s", Number: 2}), []byte("{"), 0o600); err != nil {
@@ -197,24 +197,24 @@ func TestOldRuns(t *testing.T) {
 		changed(2*keep, "backup-4")
 		time.Sleep(4 * time.Hour) // nobody has to do anything for it
 		synctest.Wait()
-		const want = "backup-0 backup-4 k3s-1 k3s-2 lost+found patch-1-copy patch-2 patch-3 patch-4 pg-0 pg-2 removed-2"
+		const want = "backup-0 backup-4 k3s-1 k3s-2 lost+found patch-1-copy patch-4 pg-0 pg-2 removed-2"
 		if got := there(); got != want {
 			t.Errorf("got  %s\nwant %s", got, want)
 		}
-		if got := log.String(); strings.Count(got, `msg="deleted, as it is older than runs.keep, 10d" run=`) != 6 || !strings.Contains(got, " run=patch-1 job=patch\n") {
+		if got := log.String(); strings.Count(got, `msg="deleted, as it is older than runs.keep, 10d" run=`) != 8 || !strings.Contains(got, " run=patch-1 job=patch\n") {
 			t.Errorf("the log says %s", got)
 		}
 		if s, err := m.Status(); err != nil || *s.Jobs[slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Job == "patch" })].Run != s.Blocked[0].Run {
 			t.Errorf("%+v, %v", s, err)
 		}
-		// Once it is unblocked and has patched again, they are not needed any more. The agent does it when it starts, too.
+		// Once it has been resumed and has patched again, they are not needed any more. The agent does it when it starts, too.
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
-		m.unblock()
+		m.goOn("")
 		m.Wait()
 		m.start("patch")
 		m.Wait()
 		m.down()
-		changed(2*keep, "patch-2", "patch-3", "patch-4", "patch-5", "patch-6")
+		changed(2*keep, "patch-4", "patch-5", "patch-6")
 		m.up()
 		synctest.Wait()
 		defer m.down()
@@ -307,13 +307,10 @@ func TestCopiesAreNoRuns(t *testing.T) {
 		m.cmds.exits["patch"] = []int{1}
 		m.start("patch")
 		m.Wait()
-		id, err := m.Unblock("root", here)
-		if err != nil {
-			t.Fatal(err)
-		}
+		id := m.goOn("")
 		m.Wait()
 		if r := m.read(id); r.Result != Succeeded {
-			t.Fatalf("not unblocked: %s: %s", r.Result, r.reason())
+			t.Fatalf("%s: %s", r.Result, r.reason())
 		}
 		m.start("backup")
 		m.Wait()

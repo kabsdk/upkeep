@@ -223,7 +223,7 @@ func TestByHandCutShort(t *testing.T) {
 	}
 }
 
-// The agent cannot read the run with which root takes the lease, or ends it. That blocks nothing: no job could be unblocked
+// The agent cannot read the run with which root takes the lease, or ends it. That blocks nothing: no job could be resumed
 // for it. The machine keeps what it had.
 func TestByHandUnreadable(t *testing.T) {
 	for _, c := range []struct {
@@ -342,7 +342,7 @@ func TestByHandRefused(t *testing.T) {
 		refuses(t, err, "it is running patch #1, and runs one job at a time")
 		one.Wait()
 		_, err = one.Take("root", here)
-		refuses(t, err, "the machine has the lease already, because patch #1 blocked the agent. It keeps it until upkeep-agent unblock")
+		refuses(t, err, "the machine has the lease already, because patch #1 blocked the agent. It keeps it until that has been resumed: sudo upkeep-agent resume")
 		_, err = one.Release("root", here)
 		refuses(t, err, "the machine has the lease for patch #1, and not to work on it by hand")
 		if s, err := one.Status(); err != nil || s.Lease == nil || !s.Lease.Held || s.Lease.Mine.Run.Job != "patch" {
@@ -352,7 +352,7 @@ func TestByHandRefused(t *testing.T) {
 }
 
 // Root has the lease, and a job blocked the agent: the machine does not know of one of the two until later. Neither
-// upkeep-agent unblock nor upkeep-agent lease release alone ends both.
+// upkeep-agent resume nor upkeep-agent lease release alone ends both.
 func TestByHandAndBlocked(t *testing.T) {
 	blocks := func(m *member) {
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1} })
@@ -362,10 +362,11 @@ func TestByHandAndBlocked(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		job  string // of the block
+		from string // the step to go on from
 		how  func(t *testing.T, n *network, one *member)
 	}{
 		// A server that is in bad hands kept a question from long ago, and the machine was rebuilt since.
-		{"an old question about a lease by hand", "k3s #1", func(t *testing.T, n *network, one *member) {
+		{"an old question about a lease by hand", "k3s #1", "", func(t *testing.T, n *network, one *member) {
 			one.hand(one.Take, Succeeded, handTaken)
 			old := one.Member().View().Mine
 			one.hand(one.Release, Succeeded, handReleased)
@@ -379,7 +380,7 @@ func TestByHandAndBlocked(t *testing.T) {
 			n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: n.all[1].name, To: one.name, Lease: *old})
 			n.set(func(n *network) { n.cut = "" })
 		}},
-		{"an old question about a job's, after a restore", "k3s #1", func(t *testing.T, n *network, one *member) {
+		{"an old question about a job's, after a restore", "k3s #1", "post-check", func(t *testing.T, n *network, one *member) {
 			one.hand(one.Take, Succeeded, handTaken)
 			old := *one.Member().View().Mine
 			old.ID, old.Run = "old", runner.RunID{Job: "k3s", Number: 1}
@@ -400,7 +401,7 @@ func TestByHandAndBlocked(t *testing.T) {
 				_, err := one.Start("patch", "root", false, here)
 				refuses(t, err, c.job)
 				_, err = one.Release("root", here)
-				refuses(t, err, c.job+" blocked the agent, so the machine keeps the lease. First: sudo upkeep-agent unblock")
+				refuses(t, err, c.job+" blocked the agent, so the machine keeps the lease. First: sudo upkeep-agent resume")
 				defers := func() {
 					t.Helper()
 					id := two.start("patch")
@@ -411,7 +412,7 @@ func TestByHandAndBlocked(t *testing.T) {
 				}
 				defers()
 				one.cmds.set(func(f *fakeCommands) { clear(f.exits) })
-				one.unblocks(t)
+				one.resumes(c.from)
 				if s, _ := one.Status(); len(s.Blocked) > 0 {
 					t.Errorf("%+v", s.Blocked)
 				}
@@ -501,14 +502,14 @@ func TestByHandBlockedMeanwhile(t *testing.T) {
 		n.set(func(n *network) { n.cut = "" })
 		time.Sleep(10 * time.Second)
 		one.has("to work on it by hand")
-		one.unblocks(t)
+		one.resumes("uncordon")
 		one.hand(one.Release, Succeeded, handReleased)
 		one.has("")
 	})
 }
 
-// While root asks for the lease, the machine hears of a job's lease that it had forgotten. Root's was never there, so the
-// unblock ends all of it.
+// While root asks for the lease, the machine hears of a job's lease that it had forgotten. Root's was never there, so
+// resuming the job ends all of it.
 func TestByHandAskedAndBlocked(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -521,7 +522,7 @@ func TestByHandAskedAndBlocked(t *testing.T) {
 		})
 		one.hand(one.Take, Deferred, "the machine does not have the lease: the agent is blocked by k3s #1, ")
 		n.set(func(n *network) { n.cut = "" })
-		one.unblocks(t)
+		one.resumes("uncordon")
 		one.has("")
 	})
 }

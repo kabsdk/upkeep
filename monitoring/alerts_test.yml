@@ -380,8 +380,8 @@ tests:
               description: &blocked >-
                 A step with the lease failed, so the machine may be down or half changed. In a group the agent keeps
                 the lease, and no other member goes down until it is unblocked. On the machine, sudo upkeep-agent status
-                says which run blocked it, and why. Look at the machine, do by hand what is left, and then: sudo
-                upkeep-agent unblock. If the agent has stopped or cannot be reached, this is what it said last. If the machine is
+                says at which step, and why. Look at the machine, repair what is wrong, and then: sudo
+                upkeep-agent resume. If the agent has stopped or cannot be reached, this is what it said last. If the machine is
                 gone for good, take it out of Prometheus's targets: an hour later this ends.
       - eval_time: 9m
         alertname: UpkeepBlocked
@@ -631,7 +631,8 @@ tests:
               summary: "Schedule lb-nightly is blocked: patch failed on lb02"
               description: &scheduleblocked >-
                 The schedule starts no run until patch succeeds on each agent that it failed on, or someone resumes it
-                anyway. upkeepctl schedules says in which run, and why. Repair what failed, then run the job there:
+                anyway. upkeepctl schedules says in which run, and why. If that agent is blocked, repair the machine and run
+                there: sudo upkeep-agent resume. Else repair what failed, then run the job:
                 upkeepctl run lb02 patch --reason TEXT. Or, if the next agent may go on anyway: upkeepctl schedule
                 resume lb-nightly --anyway --reason TEXT. If the server has stopped or cannot be reached, this is what it
                 said last. If its machine is gone for good, take it out of Prometheus's targets: an hour later this ends.
@@ -745,7 +746,7 @@ tests:
               summary: patch has not succeeded on web01 for 15d 0h 0m 0s
               description: &nosuccess >-
                 Neither succeeded nor had nothing to do in 14 days, or since the agent first had the job. A run that
-                waits for a reboot does not count, and nor does an unblock. The next run that succeeds ends this
+                waits for a reboot does not count. The next run that succeeds ends this
                 alert. On the machine: sudo upkeep-agent status, and the job's last run.
       - eval_time: 16d
         alertname: UpkeepNoSuccess

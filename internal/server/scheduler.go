@@ -211,7 +211,6 @@ type scheduler struct {
 	wake chan struct{}
 	// changed is told when a schedule's state changes, such as a block, so the metrics say it soon. It never waits.
 	changed func()
-	says    func(agent string) bool // whether one more line about what an agent sends may go into the log; nil if any may
 
 	mu     sync.Mutex
 	doc    Document
@@ -1178,28 +1177,16 @@ func (s *scheduler) finish(g *going) {
 	s.note(Entry{Kind: actRun, Text: r.Summary, By: r.By, Schedule: r.Schedule, N: r.N, Result: r.Result})
 }
 
-// succeeded clears what a job's success on an agent clears: that agent's part of each block of a schedule of the job. A
-// run of upkeep-agent unblock does not, nor one that had nothing to do or left a reboot pending (decision 23).
+// succeeded clears what a job's success on an agent clears: that agent's part of each block of a schedule of the job. One that had nothing
+// to do or left a reboot pending does not (decision 23).
 //
 // The success of a run that began before the one that failed clears nothing: an agent can hand in an end late.
-//
-// marks says whether the agent marks runs of upkeep-agent unblock. One that does not, as an older version, may have sent the
-// success of one: it clears nothing, and the journal says so.
-func (s *scheduler) succeeded(agent, job, run string, marks bool) {
+func (s *scheduler) succeeded(agent, job, run string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, sc := range s.doc.Schedules {
 		st := s.states[sc.Name]
 		if sc.Job != job || st == nil || st.Blocked == nil {
-			continue
-		}
-		if !marks && slices.ContainsFunc(st.Blocked.Failed, func(f Failure) bool { return f.Agent == agent }) {
-			if s.says != nil && !s.says(agent) {
-				continue
-			}
-			s.log.Warn(fmt.Sprintf("schedule %s stays blocked: %s succeeded on %s, but the agent's version does not say whether that was "+
-				"a run of upkeep-agent unblock, which does not count; update the agent, or resume the schedule anyway", sc.Name, run, agent),
-				"schedule", sc.Name, "agent", agent, "agent_run", run)
 			continue
 		}
 		n := len(st.Blocked.Failed)

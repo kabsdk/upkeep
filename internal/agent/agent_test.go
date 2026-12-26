@@ -30,7 +30,7 @@ type fakeEngine struct {
 	start   func(job, by string) (runner.RunID, error)
 	running bool
 	abort   func(run runner.RunID, by string) error
-	unblock func(by string) (runner.RunID, error)
+	resume  func(by, from string) (runner.RunID, error)
 	hand    func(by string, there func() bool, what string) (runner.RunID, error)
 	forget  func(member, by string) (string, error)
 	status  error
@@ -47,9 +47,9 @@ func (f *fakeEngine) Current() (runner.RunID, bool) { return patch15, f.running 
 func (f *fakeEngine) Status() (jobs.Status, error) {
 	return jobs.Status{Blocked: []jobs.Block{{Run: patch15}}}, f.status
 }
-func (f *fakeEngine) Unblock(by string, there func() bool) (runner.RunID, error) {
-	f.there = there
-	return f.unblock(by)
+func (f *fakeEngine) Resume(by, from string, ignoreLimit bool, there func() bool) (runner.RunID, error) {
+	f.there, f.ignored = there, ignoreLimit
+	return f.resume(by, from)
 }
 func (f *fakeEngine) Take(by string, there func() bool) (runner.RunID, error) {
 	return f.hand(by, there, "take")
@@ -163,8 +163,8 @@ func TestAsk(t *testing.T) {
 		return nil
 	}
 	is(t, asked(t, socket, Request{Do: DoAbort}), all...)
-	f.abort = func(runner.RunID, string) error { return jobs.Refused{Why: "it is past its point of no return"} }
-	is(t, asked(t, socket, Request{Do: DoAbort}), "refused : refused: it is past its point of no return")
+	f.abort = func(runner.RunID, string) error { return jobs.Refused{Why: "nothing is reverted"} }
+	is(t, asked(t, socket, Request{Do: DoAbort}), "refused : refused: nothing is reverted")
 	// An abort that cannot be written down goes on all the same.
 	f.abort = func(runner.RunID, string) error { return errors.New("the disk is full") }
 	var got []string
@@ -180,8 +180,16 @@ func TestAsk(t *testing.T) {
 	telling.Wait()
 	is(t, got, "the disk is full", "started", "Installing <kernel>", "succeeded after 3m")
 
-	f.unblock = func(string) (runner.RunID, error) { tell(); return patch15, nil }
-	is(t, asked(t, socket, Request{Do: DoUnblock}), all...)
+	from := "nobody has asked"
+	f.resume = func(_, step string) (runner.RunID, error) { from = step; tell(); return patch15, nil }
+	is(t, asked(t, socket, Request{Do: DoResume}), all...)
+	if from != "" || f.ignored {
+		t.Errorf("resumed from %q, ignoring the reboot limit: %v", from, f.ignored)
+	}
+	is(t, asked(t, socket, Request{Do: DoResume, Step: "reboot", IgnoreLimit: true}), all...)
+	if from != "reboot" || !f.ignored {
+		t.Errorf("resumed from %q, ignoring the reboot limit: %v", from, f.ignored)
+	}
 
 	did := ""
 	f.hand = func(_ string, _ func() bool, what string) (runner.RunID, error) {
@@ -224,11 +232,11 @@ func TestNotices(t *testing.T) {
 		s.hub.Event(jobs.Event{Run: patch15, Text: "it ended", Result: ends})
 		return patch15, nil
 	}
-	f.unblock = func(by string) (runner.RunID, error) { return f.start("patch", by) }
+	f.resume = func(by, _ string) (runner.RunID, error) { return f.start("patch", by) }
 	f.abort = func(_ runner.RunID, by string) error { _, err := f.start("patch", by); return err }
 	const notice = "notice : agent.yaml has changed"
 	is(t, asked(t, socket, Request{Do: DoRun, Job: "new"}), notice, "refused : refused: the config has no such job")
-	is(t, asked(t, socket, Request{Do: DoUnblock}), notice, "ended patch #15: it ended failed")
+	is(t, asked(t, socket, Request{Do: DoResume}), notice, "ended patch #15: it ended failed")
 	is(t, asked(t, socket, Request{Do: DoAbort}), "ended patch #15: it ended failed")
 	for ends = range map[jobs.Result]bool{jobs.Failed: true, jobs.Blocked: true, jobs.Succeeded: false, jobs.Deferred: false} {
 		var last Message
@@ -244,12 +252,6 @@ func TestNotices(t *testing.T) {
 		if last := s.hub.last[len(s.hub.last)-1]; last.Reboots != reboots {
 			t.Errorf("%+v", last)
 		}
-	}
-	// It unblocked the agent from one run, and another one still blocks it.
-	var last Message
-	s.hub.Event(jobs.Event{Run: patch15, Text: "it ended", Result: jobs.Blocked, StillBlocks: &runner.RunID{Job: "k3s", Number: 3}})
-	if last = s.hub.last[len(s.hub.last)-1]; last.Folder != "/var/lib/upkeep/runs/k3s-3" {
-		t.Errorf("%+v", last)
 	}
 }
 
@@ -300,9 +302,9 @@ type lateEngine struct {
 }
 
 func (l *lateEngine) Start(_, by string, _ bool, there func() bool) (runner.RunID, error) {
-	return l.Unblock(by, there)
+	return l.Resume(by, "", false, there)
 }
-func (l *lateEngine) Unblock(_ string, there func() bool) (runner.RunID, error) {
+func (l *lateEngine) Resume(_, _ string, _ bool, there func() bool) (runner.RunID, error) {
 	l.asked <- there()
 	return patch15, jobs.Refused{}
 }
@@ -318,7 +320,7 @@ func TestWithoutAnswer(t *testing.T) {
 	defer l.Close()
 	defer func(was time.Duration) { answerTime = was }(answerTime)
 	answerTime = 50 * time.Millisecond
-	for _, req := range []Request{{Do: DoStatus}, {Do: DoRun, Job: "patch"}, {Do: DoUnblock}} {
+	for _, req := range []Request{{Do: DoStatus}, {Do: DoRun, Job: "patch"}, {Do: DoResume}} {
 		if err := Ask(t.Context(), socket, req, nil); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Errorf("%s: err = %v", req.Do, err)
 		}
@@ -450,13 +452,15 @@ func TestBadRequests(t *testing.T) {
 	_, socket, _ := serving(t, &fakeEngine{})
 	for req, why := range map[string]string{
 		"{\"do\": \"run\", \"job\": \"patch\", \"args\": [\"-x\"]}\n": `unknown field "args"`,
-		"{\"do\": \"run\"}\n":                                     "run needs a job",
-		"{\"do\": \"abort\", \"job\": \"patch\"}\n":               "nothing else takes one",
-		"{\"do\": \"forget\"}\n":                                  "forget needs a member",
-		"{\"do\": \"take\", \"member\": \"app02.example.com\"}\n": "nothing else takes one",
-		"{\"do\": \"reboot\"}\n":                                  `cannot "reboot"`,
-		"{\"do\": \"unblock\", \"ignore_reboot_limit\": true}\n":  "only run can ignore the reboot limit",
-		"{\"do\": \"abort\"} {\"do\": \"unblock\"}\n":             "more after its end",
+		"{\"do\": \"run\"}\n":                                          "run needs a job",
+		"{\"do\": \"abort\", \"job\": \"patch\"}\n":                    "nothing else takes one",
+		"{\"do\": \"forget\"}\n":                                       "forget needs a member",
+		"{\"do\": \"take\", \"member\": \"app02.example.com\"}\n":      "nothing else takes one",
+		"{\"do\": \"reboot\"}\n":                                       `cannot "reboot"`,
+		"{\"do\": \"abort\", \"ignore_reboot_limit\": true}\n":         "only run and resume can ignore the reboot limit",
+		"{\"do\": \"run\", \"job\": \"patch\", \"step\": \"patch\"}\n": "only resume takes a step",
+		"{\"do\": \"unblock\"}\n":                                      `cannot "unblock"`,
+		"{\"do\": \"abort\"} {\"do\": \"resume\"}\n":                   "more after its end",
 		"patch\n": "cannot be read",
 		"\n":      "cannot be read",
 		"{\"do\": \"" + strings.Repeat("x", maxRequest) + "\"}\n": "no line of at most 4096 bytes",

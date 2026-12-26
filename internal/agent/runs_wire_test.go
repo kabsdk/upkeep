@@ -482,8 +482,8 @@ func TestPeopleOnTheWire(t *testing.T) {
 }
 
 // Schedules over the people port, run against an agent on the wire: what the agent's Hello said of its config, a change
-// with its revision, a run now, a failure that blocks the schedule, an unblock that does not end the block, and a success
-// that does.
+// with its revision, a run now, a failure that blocks the schedule, and the success of the job once
+// somebody has resumed it, which ends that.
 func TestSchedulesOnTheWire(t *testing.T) {
 	k := newKnown(t)
 	m := newMember(t, k, "a.example.com")
@@ -561,14 +561,14 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	}
 	eventually(t, "the agent was asked for patch", func() bool { return f.lastSeq() == 1 })
 	at := time.Unix(1_797_000_000, 0) // before the server's clock, which it would keep a later one to
-	tell := func(id runner.RunID, result jobs.Result, changed bool, unblocks *runner.RunID) {
+	tell := func(id runner.RunID, result jobs.Result, changed bool, resumes *runner.RunID) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Join(runs, id.String()), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		at = at.Add(time.Second)
-		o.Event(jobs.Event{Run: id, At: at, Text: "started", Unblocks: unblocks})
-		o.Event(jobs.Event{Run: id, At: at, Text: "ended", Result: result, Changed: &changed, Unblocks: unblocks})
+		o.Event(jobs.Event{Run: id, At: at, Text: "started", Resumes: resumes})
+		o.Event(jobs.Event{Run: id, At: at, Text: "ended", Result: result, Changed: &changed, Resumes: resumes})
 	}
 	status := func() string {
 		return call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules", "", 200)
@@ -579,19 +579,19 @@ func TestSchedulesOnTheWire(t *testing.T) {
 		!strings.Contains(got, `"agent":"a.example.com","state":"failed","run":"patch-1"`) {
 		t.Errorf("runs: %s", got)
 	}
-	// upkeep-agent unblock's run succeeds: the schedule stays blocked. The job's own success ends it.
-	tell(runner.RunID{Job: "patch", Number: 2}, jobs.Succeeded, false, &runner.RunID{Job: "patch", Number: 1})
+	// Somebody resumes the job on the machine. While it fails again the schedule stays blocked, and once it succeeds, it starts as before.
+	tell(runner.RunID{Job: "patch", Number: 2}, jobs.Blocked, true, &runner.RunID{Job: "patch", Number: 1})
 	eventually(t, "the server has patch-2", func() bool {
 		info, ok, _ := store.Run(m.name, "patch-2")
 		return ok && info.Result != ""
 	})
 	if !strings.Contains(status(), `"blocked":{`) {
-		t.Fatal("an unblock ended the schedule's block")
+		t.Fatal("a resumed run that failed ended the schedule's block")
 	}
-	tell(runner.RunID{Job: "patch", Number: 3}, jobs.Succeeded, false, nil)
+	tell(runner.RunID{Job: "patch", Number: 3}, jobs.Succeeded, false, &runner.RunID{Job: "patch", Number: 2})
 	eventually(t, "the block is over", func() bool { return !strings.Contains(status(), `"blocked":{`) })
-	if change, idle, err := store.LastChange(m.name, []string{"patch"}); err != nil || change == nil || change.Run != "patch-1" || idle == nil || idle.Run != "patch-3" {
-		t.Errorf("the server goes by the results, and not by what the agent says of a change: %+v, %+v, %v", change, idle, err)
+	if change, idle, err := store.LastChange(m.name, []string{"patch"}); err != nil || change == nil || change.Run != "patch-2" || idle == nil || idle.Run != "patch-3" {
+		t.Errorf("the last change and the last run that had nothing to do: %+v, %+v, %v", change, idle, err)
 	}
 
 	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/schedules/nightly/pause", `{"reason":"the network is down"}`, 200)
@@ -778,7 +778,7 @@ func TestOutboxReopen(t *testing.T) {
 func TestOutboxWithoutEnd(t *testing.T) {
 	dir := t.TempDir()
 	line, end := `{"at":1,"text":"started"}`+"\n", `{"at":2,"text":"over","result":"succeeded"}`+"\n"
-	for run, data := range map[string]string{"patch-1": line, "patch-2": line, "unblock-1": line, "patch-3": line + end + line, "patch-4": "{\n", "patch-5": "{\n", "find-1": ""} {
+	for run, data := range map[string]string{"patch-1": line, "patch-2": line, "backup-1": line, "patch-3": line + end + line, "patch-4": "{\n", "patch-5": "{\n", "find-1": ""} {
 		os.Mkdir(filepath.Join(dir, run), 0o700)
 		if data != "" { // of find-1 only the folder is left
 			os.WriteFile(filepath.Join(dir, run, outboxFile), []byte(data), 0o600)
@@ -817,7 +817,7 @@ func TestOutboxWithoutEnd(t *testing.T) {
 		}
 	}
 	check("patch-1", 2, "succeeded", "succeeded after 5s")
-	check("unblock-1", 2, resultLost, "its end is not known")
+	check("backup-1", 2, resultLost, "its end is not known")
 	check("patch-4", 2, resultLost, "its end is not known")
 	check("find-1", 2, resultLost, "its end is not known")
 	if r := sent["patch-3"]; r == nil || len(r.Msgs) != 2 || r.Msgs[1].Result != "" {

@@ -192,5 +192,5 @@ func (r *Run) counts() bool {
 	if r.Plan.LeaseTo > 0 && (r.Result == NothingToDo || r.Result == Deferred) {
 		steps = steps[r.Plan.LeaseFrom:r.Plan.LeaseTo]
 	}
-	return r.Unblocks == nil && slices.ContainsFunc(steps, func(s StepRecord) bool { return s.Commands > 0 })
+	return !r.onlyChecked() && slices.ContainsFunc(steps, func(s StepRecord) bool { return s.Commands > 0 })
 }

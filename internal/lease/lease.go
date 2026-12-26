@@ -412,6 +412,14 @@ func (m *Machine) Keep(run runner.RunID, by string, since time.Time) Out {
 	return m.again(Lease{Run: run, By: by, Since: since})
 }
 
+// Anew is for a machine that is to go on after nobody looked at it for a while: what the others said before that does not count.
+func (m *Machine) Anew() Out {
+	if m.State.Mine == nil {
+		return Out{}
+	}
+	return m.again(*m.State.Mine)
+}
+
 // Asks is what to send, again and again until the machine has the lease or gives up: an Ask to every member that has not
 // said yes, and Opens.
 func (m *Machine) Asks() []Message {

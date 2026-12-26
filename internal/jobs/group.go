@@ -24,13 +24,15 @@ const (
 	// Before the first step with the lease: the lease, and then the peer and shared checks. Nothing has changed yet, so a
 	// run that does not get past it is Deferred.
 	GuardLease Guard = "lease"
-	// After a boot: the lease again. The machine may have been restored from a backup of when it had it.
+	// After a boot, and before a blocked run goes on: the lease again. The machine may have been restored from a backup of when it had it.
 	GuardBoot Guard = "boot"
+	// Before the first command of a run that goes on with a blocked one: the peer checks.
+	GuardPeers Guard = "peers"
 	// Before root's lease is over: the shared checks (decision 33).
 	GuardShared Guard = "shared"
 )
 
-// Confirm says what a run does after a boot if somebody does not say whether the machine still has the lease.
+// Confirm says what a run does if somebody does not say whether the machine still has the lease, after a boot or before a blocked run goes on.
 type Confirm string
 
 // The values of Confirm.
@@ -38,8 +40,12 @@ const (
 	// The machine was back in time, or only its group has changed: the run goes on. An Upkeep server that is down must not keep a patched
 	// machine out of service.
 	ConfirmMay Confirm = "may"
-	// It was away for long, or its clock is behind, so it may be a restored one: the agent is blocked.
+	// It was away for long, or its clock is behind, so it may be a restored one: the agent is blocked. So is one that is to go on with a
+	// blocked run: nobody looked at the lease since, and the machine may have been set back to when it had it.
 	ConfirmMust Confirm = "must"
+	// Nobody is asked, and no peer is checked: root goes on at the last step with the lease, by name. Otherwise two machines of which each
+	// says that it has the lease could never be unblocked.
+	ConfirmNever Confirm = "never"
 )
 
 const (
@@ -62,16 +68,21 @@ type group struct {
 }
 
 // withLease says whether the run is at a step that needs the lease.
-func (r *Run) withLease() bool {
-	return r.Phase == Forward && r.Step >= r.Plan.LeaseFrom && r.Step < r.Plan.LeaseTo
-}
+func (r *Run) withLease() bool { return r.Step >= r.Plan.LeaseFrom && r.Step < r.Plan.LeaseTo }
 
 // leased says whether the run has the lease and has started a command with it. Until then it has changed nothing, and an
-// agent that restarts asks for the lease again: it may have a config that puts the machine in a group. A reboot that was
-// skipped does not count.
-func (r *Run) leased() bool {
-	before := r.Steps[r.Plan.LeaseFrom:r.Step]
-	return r.Held && (r.touched() || slices.ContainsFunc(before, func(s StepRecord) bool { return s.Commands > 0 }))
+// agent that restarts asks for the lease again: it may have a config that puts the machine in a group.
+func (r *Run) leased() bool { return r.Held && r.underway() }
+
+// beforeFirst says whether the run's next command is its first one that relies on the lease, so that the peers are checked right before it.
+func (r *Run) beforeFirst() bool {
+	switch {
+	case !r.withLease() || r.Confirm == ConfirmNever:
+		return false
+	case r.Resumes != nil:
+		return !r.touched() && !slices.ContainsFunc(r.Steps[:r.Step], func(s StepRecord) bool { return s.Commands > 0 })
+	}
+	return !r.leased()
 }
 
 // guards says whether the run has to get past a guard before anything else happens, or has to end.
@@ -79,7 +90,7 @@ func (r *Run) guards(now time.Time) bool {
 	switch {
 	case r.Running && r.begun:
 		return false
-	case r.Held && r.Confirm != "":
+	case r.Held && (r.Confirm == ConfirmMay || r.Confirm == ConfirmMust):
 		if r.Running {
 			r.takeBack()
 		}
@@ -96,8 +107,18 @@ func (r *Run) guards(now time.Time) bool {
 		r.Guard, r.Confirm = GuardBoot, ConfirmMay
 		return true
 	}
-	if !r.withLease() || r.leased() {
+	if !r.beforeFirst() {
 		return false
+	}
+	if r.Resumes != nil {
+		if !r.group.others || !r.old(now) {
+			return false
+		}
+		if r.Running {
+			r.takeBack()
+		}
+		r.Guard = GuardPeers
+		return true
 	}
 	if r.unchecked() {
 		if r.Running {
@@ -129,23 +150,15 @@ func (r *Run) guards(now time.Time) bool {
 	return false
 }
 
-// unchecked says whether the run could only give the lease back without a closing check, and there is somebody who would go
-// next. A job of a group has that check, but the run may have begun when the machine was a single.
+// unchecked says whether the lease would end with a reboot, so that nothing has checked the machine when the next member goes. check-config
+// refuses such a job in a group, but the run may have begun when the machine was a single.
 func (r *Run) unchecked() bool { return r.group.others && r.Hand == "" && r.Plan.Closing < 0 }
 
-// blockUnchecked ends such a run at its last step with the lease, whether it got there or put back what it did.
-func (r *Run) blockUnchecked(now time.Time) {
-	if r.AbortedBy != "" && r.Phase == Forward { // on the way back the run says so already
-		r.because("aborted by " + r.AbortedBy)
-	}
-	r.failed("nothing checked the machine: "+noCheck, true, now)
-}
-
-const noCheck = "the run began with a config in which its job has no closing check, and the machine is in a group now"
+const noCheck = "the run began with a config in which a reboot is the last step of its job with the lease, and the machine is in a group now"
 
 // unsure says whether the run had the lease, and has heard since that another member has it, or may have it.
 func (r *Run) unsure() bool {
-	return r.Held && r.group.gone != nil && (r.group.gone() != "" || r.group.third())
+	return r.Held && r.Confirm != ConfirmNever && r.group.gone != nil && (r.group.gone() != "" || r.group.third())
 }
 
 // old says whether the checks of the others have not passed yet in this process, or too long ago.
@@ -154,11 +167,16 @@ func (r *Run) old(now time.Time) bool { return r.checked.IsZero() || now.Sub(r.c
 // needsChecks says whether the first command with the lease, or the reboot, has waited for so long that the checks of the
 // others are old by now.
 func (r *Run) needsChecks(now time.Time) bool {
-	return r.group.others && r.withLease() && !r.leased() && r.old(now)
+	return r.group.others && r.beforeFirst() && r.old(now)
 }
 
 // pass goes on after a guard. How long that took does not count as standing still.
-func (r *Run) pass(now time.Time) { r.Guard, r.Confirm, r.Began = "", "", now }
+func (r *Run) pass(now time.Time) {
+	r.Guard, r.Began = "", now
+	if r.Confirm != ConfirmNever {
+		r.Confirm = ""
+	}
+}
 
 // notNow ends a run that does not get past the lease's guard.
 func (r *Run) notNow(so, why string, now time.Time) {
@@ -166,7 +184,7 @@ func (r *Run) notNow(so, why string, now time.Time) {
 	if r.Hand == "" {
 		why = "step " + r.Plan.Steps[r.Step].Name + " " + so + why
 	}
-	r.endEarly(Deferred, why, now)
+	r.end(Deferred, why, now)
 }
 
 // What so says in notNow.
@@ -181,14 +199,14 @@ func (r *Run) lose(why string, now time.Time) {
 		r.takeBack()
 	}
 	r.pass(now)
+	if r.Resumes == nil {
+		r.Confirm = ConfirmMust // the machine may have been restored, and then the step that its files name is an old one: see stoppedAt
+	}
 	if rec := &r.Steps[r.Step]; !rec.Started.IsZero() && rec.Ended.IsZero() {
 		rec.failed("the run ended", now)
 	}
 	r.failed(why, true, now)
 }
-
-// givenUp says whether the run was aborted before its first step with the lease.
-func (r *Run) givenUp() bool { return r.Phase != Forward || r.Result != "" }
 
 // unconfirmed adds a warning to the reboot step.
 func (r *Run) unconfirmed(why string) {
@@ -200,10 +218,15 @@ func (r *Run) unconfirmed(why string) {
 	rec.Warning = strings.TrimPrefix(rec.Warning+"; nobody knows whether the machine still has the lease: "+why, "; ")
 }
 
-// newShared says whether the closing check's try began with other shared checks than the group has now: the agent has restarted
+// atLast says whether the run is at the step with which the group's shared checks run: the last one with the lease.
+func (r *Run) atLast() bool {
+	return r.group.shared != nil && r.Hand == "" && r.Step == r.Plan.LeaseTo-1 && !r.atReboot()
+}
+
+// newShared says whether the try of that step began with other shared checks than the group has now: the agent has restarted
 // with another config. What that try says does not count.
 func (r *Run) newShared() bool {
-	if r.group.shared == nil || r.Step != r.Plan.Closing || r.Try == 0 {
+	if !r.atLast() || r.Try == 0 {
 		return false
 	}
 	checks, timeout := r.group.shared()
@@ -211,10 +234,10 @@ func (r *Run) newShared() bool {
 	return s.CheckTimeout != timeout || !slices.EqualFunc(s.Run[len(s.Run)-s.Shared:], checks, func(a []string, b agentconfig.Command) bool { return slices.Equal(a, b) })
 }
 
-// share gives the closing check the group's shared checks, as they are now. They are tried again with it, and the lease is
-// only over once they have passed too, as often as the check has to.
+// share gives the last step with the lease the group's shared checks, as they are now. They are tried again with it, and the lease is
+// only over once they have passed too, as often as the step has to.
 func (r *Run) share() {
-	if r.group.shared == nil || r.Step != r.Plan.Closing {
+	if !r.atLast() {
 		return
 	}
 	if r.newShared() {
@@ -268,12 +291,10 @@ func (e *Engine) shared() ([]agentconfig.Command, time.Duration) {
 // inGroup is what a run has to know of the group now.
 func (e *Engine) inGroup(r *Run) group {
 	g := group{others: !e.lease.Alone(), shared: e.shared}
-	if r.Unblocks == nil { // that only looks at the machine, and then the lease is over, whoever else has it
-		g.gone = func() string { return e.gone(r.ID) }
-		g.third = func() bool { v := e.lease.View(); return v.Again && v.Third != "" }
-		if r.Hand != Release {
-			g.dropped = e.dropped
-		}
+	g.gone = func() string { return e.gone(r) }
+	g.third = func() bool { v := e.lease.View(); return v.Again && v.Third != "" }
+	if r.Hand != Release {
+		g.dropped = e.dropped
 	}
 	return g
 }
@@ -291,14 +312,21 @@ func (e *Engine) dropped() string {
 	return strings.Join(all, "; ")
 }
 
-// gone says why a run that had the lease may not go on. Since a boot the machine asks for it again, and another member has
-// it, or says that this machine had another one since.
-func (e *Engine) gone(id runner.RunID) string {
+// gone says why a run that had the lease may not go on. The machine asks for it again, and another member has it, or says that this
+// machine had another one since. One that goes on with a blocked run has the lease of that one, or of one before it: the block says
+// whether another member has told of a later one.
+func (e *Engine) gone(r *Run) string {
 	v := e.lease.View()
-	switch {
-	case v.Mine == nil || !v.Again:
+	if v.Mine == nil || !v.Again {
 		return ""
-	case v.Mine.Run != id:
+	}
+	other := v.Mine.Run != r.ID
+	if r.Resumes != nil {
+		b := e.blockOf(r.ID.Job)
+		other = b != nil && b.Run != *r.Resumes
+	}
+	switch {
+	case other:
 		return "the machine may have been restored from a backup: another member says that it had the lease " + v.Mine.Purpose() + " since"
 	case v.Refused != "":
 		return "another member has the lease now, and this machine had it before it booted or its group changed: " + v.Refused +
@@ -314,6 +342,13 @@ func (e *Engine) block() *Block {
 	return e.agent.blocked()
 }
 
+// blockOf is what a job blocks the agent for, or nil.
+func (e *Engine) blockOf(job string) *Block {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.agent.blockOf(job)
+}
+
 // guard finds out what the run is to get past. It says false when ctx ended.
 func (e *Engine) guard(ctx context.Context, r *Run) bool {
 	defer e.waits("")
@@ -326,10 +361,14 @@ func (e *Engine) guard(ctx context.Context, r *Run) bool {
 			return ctx.Err() == nil
 		}
 		all = e.peerChecks()
+	case GuardPeers: // not the shared checks: the service may lack just this machine
+		all = e.peerChecks()
 	}
-	checks, _ := e.shared()
-	for _, c := range checks {
-		all = append(all, check{"the shared check", "", c})
+	if r.Guard != GuardPeers {
+		checks, _ := e.shared()
+		for _, c := range checks {
+			all = append(all, check{"the shared check", "", c})
+		}
 	}
 	why, ok := e.checks(ctx, r, all)
 	if b := e.block(); ok && why == "" && b != nil && r.Hand == Release { // since it has started
@@ -338,8 +377,7 @@ func (e *Engine) guard(ctx context.Context, r *Run) bool {
 	switch now := time.Now(); {
 	case !ok:
 		return false
-	case r.givenUp():
-		r.pass(now)
+	case r.Result != "": // aborted
 	case why != "" && r.Hand == Release:
 		r.pass(now)
 		r.because(why)
@@ -367,8 +405,7 @@ func (e *Engine) getLease(ctx context.Context, r *Run) bool {
 		v, now := e.lease.View(), time.Now()
 		b := e.block()
 		switch {
-		case r.givenUp():
-			r.pass(now)
+		case r.Result != "": // aborted
 			return true
 		case b != nil: // since it has started: another member has told the machine of a lease that it had
 			r.notNow(needsLease, "the agent is blocked by "+b.Run.Title()+", "+b.Why, now)
@@ -437,10 +474,14 @@ func (e *Engine) silent() (why, then string) {
 func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 	long := max(askFor, e.cfg.RebootLimit.BootTimeout.Duration)
 	waits, limit := "it asks the other members of the group for the lease again, because the machine has booted or its group has changed. ", askFor
-	if r.Confirm == ConfirmMust {
+	resumes := r.Resumes != nil && r.beforeFirst()
+	switch {
+	case resumes:
+		waits = "it asks the other members of the group for the lease again, before it goes on. If one does not answer within " + show(limit) + ", the agent stays blocked"
+	case r.Confirm == ConfirmMust:
 		limit = long
 		waits += "It was away for long, or its clock is behind, so if one does not answer within " + show(limit) + ", the agent is blocked"
-	} else {
+	default:
 		waits += "If one does not answer within " + show(limit) + ", the run goes on"
 	}
 	say := func(what string) {
@@ -451,7 +492,10 @@ func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 	waited := false // for a third one
 	for late := time.After(limit); ; {
 		v := e.lease.View()
-		if why := e.gone(r.ID); why != "" {
+		if why := e.gone(r); why != "" {
+			if resumes {
+				why += alone(r.Plan.Steps[r.Plan.LeaseTo-1].Name)
+			}
 			r.lose(why, time.Now())
 			return true
 		}
@@ -470,6 +514,8 @@ func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 			why, then := e.silent()
 			third := e.lease.View().Third
 			switch {
+			case resumes:
+				r.lose("not every other member has said yes to the lease: "+why+then+alone(r.Plan.Steps[r.Plan.LeaseTo-1].Name), time.Now())
 			case r.Confirm == ConfirmMust:
 				r.lose("the machine was away for longer than reboot_limit.boot_timeout, "+show(e.cfg.RebootLimit.BootTimeout.Duration)+", or its clock is "+
 					"behind. So it may have been restored from a backup of when it had the lease: "+why+then, time.Now())
@@ -486,6 +532,11 @@ func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 			return true
 		}
 	}
+}
+
+// alone is what root can do if the others do not say yes to a run that is to go on with a blocked one. last is the job's last step with the lease.
+func alone(last string) string {
+	return ". If this machine is well already, its last step with the lease can run without them: sudo upkeep-agent resume --from-step " + last
 }
 
 // checks runs checks that belong to no step, one after the other, and says why one did not pass. An abort stops the one that
@@ -566,14 +617,24 @@ func (e *Engine) write(r *Run) error {
 	if err := durable.WriteJSON(e.runFile(r.ID), r); err != nil {
 		return err
 	}
-	if r.Held || r.Guard == GuardLease || r.Unblocks != nil || r.Hand == Release { // for the last two, see over
+	if r.Held || r.Guard == GuardLease || r.Hand == Release { // for the last one, see over
+		return nil
+	}
+	v := e.lease.View()
+	if r.Resumes != nil {
+		if err := e.lift(*r.Resumes); err != nil {
+			return err
+		}
+		if err := e.lease.Over(func(l lease.Lease) bool { return !l.ByHand() && e.block() == nil }); err != nil {
+			return err
+		}
+		r.gaveBack = r.gaveBack || r.group.others && v.Mine != nil && e.lease.View().Mine == nil
 		return nil
 	}
 	// The lease is this run's if it names the run, and the machine had not forgotten it: one that another member told it of
-	// is not, also if its run had the same number, as on a machine that was restored. Only upkeep-agent unblock or upkeep-agent lease
+	// is not, also if its run had the same number, as on a machine that was restored. Only upkeep-agent resume or upkeep-agent lease
 	// release ends that one. By its ID, which is another one once the machine hears of a lease that it had forgotten: so
 	// what the view says of it is still true when it ends.
-	v := e.lease.View()
 	if v.Mine == nil || v.Mine.Run != r.ID || v.Forgot {
 		return nil
 	}
@@ -581,6 +642,18 @@ func (e *Engine) write(r *Run) error {
 	// One that never got the lease had nothing to give back.
 	r.gaveBack = r.gaveBack || err == nil && r.group.others && v.Held && e.lease.View().Mine == nil
 	return err
+}
+
+// lift ends the block by a run: one that goes on with it has passed the job's last step with the lease. If another member has told of a later
+// lease meanwhile, the block names that one's run, and stays.
+func (e *Engine) lift(run runner.RunID) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	is := func(b Block) bool { return b.Run == run }
+	if !slices.ContainsFunc(e.agent.Blocked, is) {
+		return nil
+	}
+	return e.change(func(a *agentState) { a.Blocked = slices.DeleteFunc(a.Blocked, is) })
 }
 
 // tidyLease is for an agent that has just started. If the machine has the lease and no run is going on, some run must have
@@ -607,7 +680,7 @@ func (e *Engine) tidyLease() error {
 	}
 	r, err := e.load(v.Mine.Run)
 	switch {
-	case err == nil && (r.Result != "" && r.Result != Blocked || e.unblocked(r.ID)):
+	case err == nil && (r.Result != "" && r.Result != Blocked || e.resumed(r.ID)):
 		return e.lease.Over(func(l lease.Lease) bool { return l.ID == v.Mine.ID })
 	case err == nil:
 		return e.blockFor(*v.Mine, has+"it never ended well")
@@ -617,16 +690,16 @@ func (e *Engine) tidyLease() error {
 	return e.blockFor(*v.Mine, has+"it cannot be read: "+err.Error())
 }
 
-// unblocked says whether a later run of the same job has unblocked the agent since that one had blocked it. Then the lease
-// was over too, and only an agent that does not know lease.json, an older one, leaves it.
-func (e *Engine) unblocked(id runner.RunID) bool {
+// resumed says whether a later run of the same job went on with that one, which had blocked the agent, and passed the last step with the
+// lease. Then the lease was over too, and only an agent that lost agent.json before it had written that down gets here.
+func (e *Engine) resumed(id runner.RunID) bool {
 	runs, err := e.numbers()
 	return err == nil && slices.ContainsFunc(runs[id.Job], func(n uint64) bool {
 		if n <= id.Number {
 			return false
 		}
 		r, err := e.load(runner.RunID{Job: id.Job, Number: n})
-		return err == nil && r.Unblocks != nil && *r.Unblocks == id && r.unblocked()
+		return err == nil && r.Resumes != nil && r.Result != "" && !r.Held
 	})
 }
 
@@ -640,18 +713,13 @@ func (e *Engine) forgot(l lease.Lease) error {
 		"backup, or went down while it asked for the lease")
 }
 
+// blockFor blocks the agent for a lease. If its job blocks it already, this one was later, and nobody knows at which step the machine is.
 func (e *Engine) blockFor(l lease.Lease, why string) error {
-	by := current{RunID: l.Run}
-	if r, err := e.load(l.Run); err == nil {
-		by.Closing = r.closing()
-	}
 	e.mu.Lock()
-	was := len(e.agent.Blocked)
-	err := e.change(func(a *agentState) { a.block(by, why, time.Now()) })
-	blocked := len(e.agent.Blocked) > was
+	err := e.change(func(a *agentState) { a.block(Block{Run: l.Run, Why: why, Since: time.Now()}) })
 	e.mu.Unlock()
-	if err == nil && blocked {
-		e.tell(Event{Run: l.Run, At: time.Now(), Bad: true, Result: Blocked, Text: string(Blocked) + ": " + why + ". " + ThenUnblock})
+	if err == nil {
+		e.tell(Event{Run: l.Run, At: time.Now(), Bad: true, Result: Blocked, Text: string(Blocked) + ": " + why + ". " + ThenResume("")})
 	}
 	return err
 }

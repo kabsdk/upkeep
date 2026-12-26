@@ -174,14 +174,14 @@ type AgentInfo struct {
 	// failure's place.
 	//
 	// Where only the agents that have one job are asked for, that job's: the newest run that ended, and the newest that succeeded or had
-	// nothing to do. Neither is one that was only to unblock the agent. Then Next has only that job, and there is no LastChange or NothingToDo.
+	// nothing to do. Neither is one of version 0.1.0 that only unblocked the agent. Then Next has only that job, and there is no LastChange or NothingToDo.
 	Last        *RunInfo `json:"last,omitempty"`
 	LastSuccess *RunInfo `json:"last_success,omitempty"`
 	// Then also what became of the reboot that Last left to do, if it ended as reboot pending: "waits", or "done" once the machine has
 	// rebooted. Neither while the server does not know.
 	LastReboot string `json:"last_reboot,omitempty"`
 	// Of its jobs that need the lease (LeaseJobs), the newest run that may have changed the machine, as its agent said; and the newest
-	// since that passed and does not count as one, if there is one. Not one that was only to unblock the agent.
+	// since that passed and does not count as one, if there is one. Not one of version 0.1.0 that only unblocked the agent.
 	LastChange  *RunInfo `json:"last_change,omitempty"`
 	NothingToDo *RunInfo `json:"nothing_to_do,omitempty"`
 	// For one in a group, when it last ended the group's lease: until then it may have been down.

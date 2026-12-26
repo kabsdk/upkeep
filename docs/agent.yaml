@@ -33,9 +33,11 @@
 #       still needs one, exit 10
 #   12  not now: try the job again later
 #   any other code, a signal or a timeout: failed
-# With 11 and 12 a command says that it changed nothing itself, and the run ends
-# early: see undo. Put a script around a tool whose own exit codes mean
-# something else, such as rsync's 10, 11 and 12.
+# With 11 and 12 a command says that it changed nothing itself. That is so until
+# the first step with the lease has begun. From then on 11 means that this step
+# had nothing to do, and the run goes on, and 12 is a failure. Put a script
+# around a tool whose own exit codes mean something else, such as rsync's 10, 11
+# and 12.
 #
 # Every command is an argv list, never a shell string: the program's absolute
 # path, then its arguments. The program's file must be owned by root and
@@ -108,17 +110,11 @@ checks: &checks
 #                 Where the mark looks forgotten, check-config asks, until the
 #                 step says lease: true or lease: false.
 #                 Let the last step with the lease be a check, with retry: it
-#                 decides whether the next member may go, and `upkeep-agent unblock`
-#                 runs it again. In a group every job with the lease needs it.
-#   undo: NAME    The later step that puts back what this one did. It also runs
-#                 when the run ends early: by exit 11 or 12, by an abort,
-#                 because a step without the lease failed, or because the run
-#                 was held up for too long. `undo: none` says that there is
-#                 nothing to put back, as after a check.
-#                 The first step with the lease and without an undo, such as a
-#                 patch, is the point of no return: once its first command has
-#                 started nobody can abort the run, and after that command 12
-#                 is a failure and 11 means go on.
+#                 decides whether the next member may go. In a group it cannot
+#                 be a reboot.
+#                 Once the first step with the lease has begun, nobody can
+#                 abort the run. So put what can say "not now", such as a
+#                 download, into a step before it.
 #   timeout: 1h   For one try of the step, all its commands together. With
 #                 retry, give it a much shorter one, such as 2m for a check: a
 #                 try that hangs takes all of it.
@@ -129,16 +125,17 @@ checks: &checks
 #                 step after a reboot, when services may still be starting.
 #                 With stable: 5m beside them, the step also has to go on passing
 #                 for that long. A failure starts the count again. In a group,
-#                 the last check with the lease has stable: 1m unless you say
+#                 the last step with the lease has stable: 1m unless you say
 #                 otherwise, so here it passes three times in a row before the
 #                 next member may go. 0s is for one pass.
 #
-# When a step with the lease fails, the agent is blocked: no later step and no
-# undo runs, it keeps the lease, and it takes no other job that needs one. A
-# person looks at the machine, does what is left, and runs `upkeep-agent unblock` as
-# root on it. When another step fails, what was done is put back, and the job
-# has failed. The same goes for a step up to the point of no return whose
-# script could never be started, as when it is missing: it has changed nothing.
+# When a step with the lease fails, the agent is blocked: no later step runs, it
+# keeps the lease, and it takes no other job that needs one. Upkeep reverts
+# nothing. A person looks at the machine, repairs what is wrong, and runs
+# `upkeep-agent resume` as root on it: that runs the step again, and every step
+# after it. When another step fails, the job has failed, and nothing is blocked.
+# The same goes for the first step with the lease if its script could never be
+# started, as when it is missing: it has changed nothing.
 #
 # Beside a job's steps, if you need them:
 #   remote: false  Only root can start the job, through the local socket.
@@ -159,6 +156,9 @@ jobs:
       - name: pre-check
         run: *checks
         timeout: 2m
+      - name: download                    # without the lease: it can fail or have nothing to do
+        run: [/usr/libexec/upkeep/jobs/dnf-download]
+        timeout: 30m
       - name: patch
         lease: true
         run: [/usr/libexec/upkeep/jobs/dnf-patch]   # exits 10 as long as a reboot is needed
@@ -173,7 +173,8 @@ jobs:
         retry: {every: 30s, for: 10m}
 
 # How soon this machine may reboot again, and how long it may take. Root can
-# ignore the limit for one run, with `upkeep-agent run <job> --ignore-reboot-limit`.
+# ignore the limit for one run, with `--ignore-reboot-limit` after
+# `upkeep-agent run <job>` or `upkeep-agent resume`.
 # The Upkeep server cannot.
 reboot_limit:
   min_uptime: 2h                      # refuse a reboot sooner than this after boot; 0 for none
@@ -242,7 +243,7 @@ group:
 # journalctl -t upkeep-agent _UID=0.
 #
 # Root on this machine asks the agent with `upkeep-agent run <job>`, `upkeep-agent watch`,
-# `upkeep-agent abort`, `upkeep-agent unblock` and `upkeep-agent status`, and in a group with
+# `upkeep-agent abort`, `upkeep-agent resume` and `upkeep-agent status`, and in a group with
 # `upkeep-agent lease`, `upkeep-agent lease take` and `upkeep-agent lease release`. The agent
 # listens on /run/upkeep/agent.sock, a socket for root alone. It reads this file
 # when it starts: after a change, restart it, which a running job survives.

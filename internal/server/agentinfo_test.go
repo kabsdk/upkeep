@@ -18,7 +18,7 @@ func goodConfig() *upkeepv1.AgentConfig {
 	return &upkeepv1.AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}, BootTimeoutMs: 600000, RebootWindow: "02:00-05:00",
 		TimeZone: "Europe/Copenhagen", Jobs: []*upkeepv1.JobInfo{
 			{Name: "patch", Remote: true, Lease: true, Reboot: true, RemoteWindow: "01:00-05:00", RemoteMinIntervalMs: 16 * 3600000,
-				Steps: []*upkeepv1.JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true, NoReturn: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}},
+				Steps: []*upkeepv1.JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}},
 			{Name: "find-updates", Remote: true},
 		}}
 }
@@ -36,7 +36,7 @@ func TestAgentConfig(t *testing.T) {
 		c.job("find-updates").Lease || c.job("nope") != nil {
 		t.Errorf("read %+v", c)
 	}
-	if want := []JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true, NoReturn: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}; !slices.Equal(c.job("patch").Steps, want) ||
+	if want := []JobStep{{Name: "pre-check"}, {Name: "patch", Lease: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}; !slices.Equal(c.job("patch").Steps, want) ||
 		c.job("find-updates").Steps != nil {
 		t.Errorf("steps %+v", c.Jobs)
 	}
@@ -126,9 +126,9 @@ func TestAgentConfig(t *testing.T) {
 func TestHeard(t *testing.T) {
 	var logs bytes.Buffer
 	s := &Server{log: slog.New(slog.NewTextHandler(&logs, nil)), now: time.Now, configs: map[string]*AgentConfig{}, said: map[string]string{},
-		marks: map[string]bool{}, store: NewMemoryStore()}
+		store: NewMemoryStore()}
 	s.heard("a.example.com", &upkeepv1.Hello{Config: goodConfig()})
-	if c, _ := s.configOf("a.example.com"); c == nil || c.Group != "lb" || !s.marks["a.example.com"] {
+	if c, _ := s.configOf("a.example.com"); c == nil || c.Group != "lb" {
 		t.Fatalf("kept %+v", c)
 	}
 	if got, _ := s.store.Configs(); got["a.example.com"] == nil {
@@ -141,12 +141,11 @@ func TestHeard(t *testing.T) {
 	}
 	s.heard("a.example.com", &upkeepv1.Hello{Version: "v0.9"})
 	c, why := s.configOf("a.example.com")
-	if got, _ := s.store.Configs(); c != nil || got["a.example.com"] != nil || why != "its version, v0.9, does not say what its config is" ||
-		s.marks["a.example.com"] {
+	if got, _ := s.store.Configs(); c != nil || got["a.example.com"] != nil || why != "its version, v0.9, does not say what its config is" {
 		t.Errorf("what an agent that now says nothing said before was kept, or why not: %q", why)
 	}
 	s.heard("a.example.com", &upkeepv1.Hello{Config: &upkeepv1.AgentConfig{TooMany: true}})
-	if c, why := s.configOf("a.example.com"); c != nil || !strings.Contains(why, "more than 256 jobs or members") || !s.marks["a.example.com"] {
+	if c, why := s.configOf("a.example.com"); c != nil || !strings.Contains(why, "more than 256 jobs or members") {
 		t.Errorf("too many: %v, %q", c, why)
 	}
 }

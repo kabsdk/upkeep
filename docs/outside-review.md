@@ -83,7 +83,7 @@ and after the server got an older copy of its database back.
 
 ### Task 5: one machine at a time
 
-**Should be true:** two members of a group never have the lease at the same time. A member gives it back only after its closing check,
+**Should be true:** two members of a group never have the lease at the same time. A member gives it back only after its job's last step with the lease,
 the last step with the lease, has passed. If that check fails, the member keeps the lease until somebody has looked at the machine.
 
 **Try:** messages that are lost, late, doubled or in another order; a member that reboots while it asks, while it has the lease and while it gives
