@@ -6,8 +6,8 @@
   --ok:light-dark(#1d7a3e,#5fd08a);--warn:light-dark(#8a5a00,#f0bf55);--bad:light-dark(#b42318,#ff8a80);--info:light-dark(#1d5fa8,#7db7ff);--mk:light-dark(#e0b400,#ffd84a);
   --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+html:focus-within{scroll-behavior:smooth} /* only after a click on this page: a link from another one lands at once */
+@media (prefers-reduced-motion:reduce){html:focus-within{scroll-behavior:auto}}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Manrope,system-ui,-apple-system,"Segoe UI",sans-serif}
 a{color:inherit;text-decoration-color:var(--bd);text-underline-offset:3px}
 a:hover{text-decoration-color:currentColor}

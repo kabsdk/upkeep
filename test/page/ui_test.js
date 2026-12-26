@@ -3301,6 +3301,9 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   await pg.keyboard.press("ArrowUp");
   await pg.keyboard.press("Enter");
   await pg.waitForURL(site + "keys.html#rename");
+  await pg.waitForFunction(() => scrollY > 0);
+  const lands = await pg.evaluate(() => document.getElementById("rename").getBoundingClientRect().y);
+  assert.ok(Math.abs(lands) < 90, `the section is ${lands} px away, so the page is still scrolling`);
   assert.equal((await look("renaming xyzzy"))[0], first[0]); // a word that no page has takes nothing away
   assert.deepEqual(await look("xyzzy"), []);
   assert.equal(await says.innerText(), "Nothing in the guide has this word.");
