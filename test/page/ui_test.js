@@ -3001,7 +3001,9 @@ test("a control says what it does, and leads to the page that shows it", async (
   await pg.click('#break button:has-text("Repair chat01")');
   await pg.evaluate("demo.pace(1)");
   await pg.click('#break button:has-text("Start a resilver")');
-  assert.match(await says(), /^Start a resilver on storage01: .* At 1× a patch takes minutes, as it does on a machine\. 60× shows it in seconds\.$/);
+  assert.match(await says(), /^Start a resilver on storage01: .* so the patch is deferred\.$/);
+  await pg.click('#break button:has-text("Fix backup01")');
+  assert.match(await says(), /^Fix backup01 .* In real time that takes minutes or longer\. 60× is sixty times as fast\.$/);
   // One that cannot be used now says why, and changes nothing.
   await pg.evaluate(`demo.press(demo.controls["Somebody acts"].updates)`);
   const out = pg.locator('#break button:has-text("Publish new updates")'), hash = await pg.evaluate("location.hash");
@@ -3010,6 +3012,10 @@ test("a control says what it does, and leads to the page that shows it", async (
   await out.click({ force: true });
   assert.equal(await says(), "Publish new updates, with a kernel: not now. They are out.");
   assert.equal(await pg.evaluate("location.hash"), hash);
+  // A run that a control has made is gone after Start again, so it leads to Agents.
+  await Promise.all([pg.waitForEvent("load"), pg.click('#demo button:has-text("Start again")')]);
+  await pg.locator("#demo").waitFor();
+  assert.equal(await pg.evaluate("location.hash"), "#/agents");
   await pg.done();
 });
 
@@ -3020,6 +3026,11 @@ test("a double click on a control counts once, and another role says what it may
   await pg.click('#demo button:has-text("viewer")');
   await says.getByText("A viewer can only look.").waitFor();
   assert.equal(await toast().count(), 0);
+  await go(pg, "#/agents"); // a long page
+  await pg.evaluate(() => scrollTo({ top: 600, behavior: "instant" }));
+  await pg.click('#demo button:has-text("operator")');
+  await toast().getByText("An operator can do").waitFor();
+  await pg.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
   await pg.getByRole("button", { name: /^Break something/ }).click();
   assert.ok(!(await says.isVisible()));
   await pg.click('#demo button:has-text("admin")');
@@ -3034,6 +3045,27 @@ test("a double click on a control counts once, and another role says what it may
   assert.equal(await pg.locator('#demo button:has-text("admin")').getAttribute("aria-pressed"), "true");
   pg.wrong.splice(0); // the page says that the server is away
   await pg.context().close();
+});
+
+test("with the demo's controls open, a run's newest output and the foot of the sidebar are in the window, and a focus is never under the bar", async () => {
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    const pg = await open("#/agents/app01" + M + "/runs/patch-12", { width }); // which goes on
+    await pg.setViewportSize({ width, height });
+    const ends = () => pg.evaluate(() => ["#o-log", ".rail .foot"].map((x) => Math.round(document.querySelector(x).getBoundingClientRect().bottom)));
+    await pg.waitForFunction(() => document.querySelector("#o-log").getBoundingClientRect().bottom <= innerHeight, null, { timeout: 3000 }).catch(() => {});
+    assert.ok((await ends()).every((y) => y <= height), `${width} x ${height}: ${await ends()}`);
+    await pg.getByRole("button", { name: /^Break something/ }).click();
+    await pg.waitForFunction(() => { const y = document.querySelector("#o-log").getBoundingClientRect().bottom; return y <= innerHeight && y > innerHeight - 60; });
+    await go(pg, "#/agents");
+    await pg.evaluate(() => scrollTo({ top: 700, behavior: "instant" }));
+    await pg.locator("#x-b a").last().focus();
+    for (let i = 0; i < 25; i++) {
+      await pg.keyboard.press("Shift+Tab");
+      const top = await pg.evaluate(() => { const e = document.activeElement; return e.closest("#demo, .rail") ? 99 : e.getBoundingClientRect().top; });
+      assert.ok(top >= 52, `a focus at ${top}`);
+    }
+    await pg.done();
+  }
 });
 
 test("the demo's bar stays in view, its controls fold away and stay so, and neither covers the page", async () => {

@@ -1990,9 +1990,9 @@ function patched() {
   if (its && its.on === !how) return { run: its.run };
   return { how, schedule: how && !held(a) && apps?.job === "patch" && agentsOf(apps).includes(a) ? apps : null };
 }
-const CONTROLS = {
+const CONTROLS = { // slow: the names under which a run has to go on before anything is to be seen
   "Something breaks": {
-    packages: { is() {
+    packages: { slow: /^Break/, is() {
       const a = agent("chat01"), { run, schedule, how } = patched(), sc = run?.settings || schedule;
       if (a.trouble.packages) return ["Repair chat01's packages", "chat01's next patch goes well" + (a.blocked.length ? ", once root has run upkeep-agent resume on it." : ".")];
       const all = "chat01's patch fails and blocks it" + (sc?.stop_on_failure ? ", the agents after it are skipped, and the schedule is blocked." : ".");
@@ -2005,7 +2005,7 @@ const CONTROLS = {
         toggle(agent("chat01").trouble, "packages", true);
         return !agent("chat01").trouble.packages ? pageOf("chat01") : run ? `#/schedules/${run.schedule}/runs/${run.n}` : schedule ? "#/schedules/apps" : pageOf("chat01");
       } },
-    network: { is() {
+    network: { slow: /^Cut/, is() {
       const a = agent("game01"), its = turnOf(a), goesOn = "What runs on game01 goes on, and its output comes later.";
       if (a.cut) return ["Restore game01's network", back(a, "and sends what it kept")];
       const turn = !its ? "" : its.on ? `After 15 minutes schedule ${its.run.schedule} #${its.run.n} counts game01 as lost.` : `If game01 is still cut off at its turn in schedule ${its.run.schedule} #${its.run.n}, it is skipped.`;
@@ -2019,7 +2019,7 @@ const CONTROLS = {
         else tries(a);
         return pageOf("game01");
       } },
-    boot: { is() {
+    boot: { slow: /hang$|console$/, is() {
       const a = agent("ldap02");
       if (a.console) return ["Fix ldap02 at the console", "ldap02 boots, and goes on with its run."];
       return a.trouble.hangs ? ["Let ldap02 boot again", "ldap02's next reboot goes well."] : ["Let ldap02's next boot hang", runs(a, "reboot", "reboot") + "ldap02 keeps the lease, so ldap01 cannot have it, and after 15 minutes ldap02 counts as lost."];
@@ -2033,7 +2033,7 @@ const CONTROLS = {
         if (on) at(now() + 20_000, on);
         return pageOf("ldap02");
       } },
-    behind: { is: () => { const a = agent("db01"); return a.trouble.behind ? ["Let db01 catch up", "db01's next patch goes well."] : ["Let db01 fall behind after its failover", runs(a, "patch", "post-failover-check") + "The check after the failover fails, so db01 is blocked at that step, and db02 serves."]; },
+    behind: { slow: /fall behind/, is: () => { const a = agent("db01"); return a.trouble.behind ? ["Let db01 catch up", "db01's next patch goes well."] : ["Let db01 fall behind after its failover", runs(a, "patch", "post-failover-check") + "The check after the failover fails, so db01 is blocked at that step, and db02 serves."]; },
       off: () => { const a = agent("db01"); return !a.trouble.behind && unfit(a, "patch"); },
       act() { toggle(agent("db01").trouble, "behind", true); outOfDate("db01"); return pageOf("db01"); } },
     config: { is: () => (agent("ldap02").edited ? ["Put the check back into ldap02's group block", "ldap01 and ldap02 agree again, so they can have the lease."]
@@ -2052,7 +2052,7 @@ const CONTROLS = {
       act() { toggle(agent("storage01").trouble, "resilver", true); return pageOf("storage01"); } },
   },
   "Somebody acts": {
-    resume: { is: () => { const a = blockedNow(); return [`Fix ${a?.host || "a blocked machine"} and run upkeep-agent resume on it`, a ? `${title(a.blocked[0].run)} goes on from step ${goesOnAt(a)}. When it succeeds, ${a.host} takes every job again.` : "Its job goes on from the step that failed."]; },
+    resume: { slow: /^Fix/, is: () => { const a = blockedNow(); return [`Fix ${a?.host || "a blocked machine"} and run upkeep-agent resume on it`, a ? `${title(a.blocked[0].run)} goes on from step ${goesOnAt(a)}. When it succeeds, ${a.host} takes every job again.` : "Its job goes on from the step that failed."]; },
       off: () => { const a = blockedNow(); return !a ? "No machine is blocked" : a.running && `${a.host} runs ${title(a.running.run)}`; },
       act() {
         const a = blockedNow();
@@ -2089,7 +2089,7 @@ const CONTROLS = {
       } },
   },
   "The server is hijacked": {
-    both: { is: () => ["Ask ldap01 and ldap02 for patch at once", "Only one gets the lease, as the members decide that and not the server. That one is patched: such a server can start any job that a config has."],
+    both: { slow: /^Ask/, is: () => ["Ask ldap01 and ldap02 for patch at once", "Only one gets the lease, as the members decide that and not the server. That one is patched: such a server can start any job that a config has."],
       off() {
         for (const a of [agent("ldap01"), agent("ldap02")]) {
           const why = unfit(a, "patch") || (a.running && `${a.host} runs ${title(a.running.run)}, and takes no other job`);
@@ -2128,13 +2128,14 @@ globalThis.demo = { controls: CONTROLS, press, pace, now, agents: AGENTS, be }; 
 
 // The bar above the page has all of it, and the page below is what Upkeep's server shows.
 const BAR = `
-:root{--demo:52px}
-body{padding-top:var(--demo)}
-.rail{top:var(--demo);height:calc(100vh - var(--demo))}
-main.fit{height:calc(100vh - var(--demo))}
+:root{--demo:52px;scroll-padding-top:calc(var(--demo) + 8px)}
+body{padding-top:var(--demo);align-content:start}
+.rail{top:var(--demo);height:calc(100vh - var(--above));overflow-y:auto}
+main.fit{height:max(400px,calc(100vh - var(--above)))}
 .new{top:calc(var(--demo) + 12px)}
 #demo{position:fixed;inset:0 0 auto;z-index:30;height:var(--demo);display:flex;align-items:center;gap:0 24px;padding:0 20px;background:var(--key);color:var(--kink);white-space:nowrap}
 #demo b{font-weight:800}
+#demo :focus-visible{outline-color:var(--kink)}
 #demo time{font-variant-numeric:tabular-nums}
 #demo a{text-decoration:underline;text-underline-offset:3px}
 #demo .pick{display:flex;align-items:center;gap:8px}
@@ -2171,7 +2172,7 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
     looks.push(() => b.setAttribute("aria-pressed", v === is()));
     return b;
   })));
-  const told = h("p", { role: "status" }, "Press one, and see below what Upkeep makes of it.");
+  const told = h("p", { role: "status" }, "This bar and its buttons are not part of Upkeep. Press one of these, and see below what Upkeep makes of it.");
   const tell = (...what) => {
     put(told, ...what);
     const { height, bottom } = told.getBoundingClientRect();
@@ -2184,7 +2185,7 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
       if (name !== b.textContent) return fill(); // it is about something else since the last look
       if (off) return tell(h("b", {}, name + ": "), "not now. " + off + ".");
       const { to, says } = press(c);
-      tell(h("b", {}, name + ": "), says, rate === 1 && " At 1× a patch takes minutes, as it does on a machine. 60× shows it in seconds.");
+      tell(h("b", {}, name + ": "), says, rate === 1 && c.slow?.test(name) && " In real time that takes minutes or longer. 60× is sixty times as fast.");
       fill();
       location.hash = to;
     });
@@ -2201,7 +2202,7 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
   const panel = h("div", { id: "break", role: "region", "aria-label": "Break something" },
     Object.entries(CONTROLS).map(([heading, of]) => h("div", {}, h("h2", {}, heading), h("div", { class: "acts" }, Object.values(of).map(control)))), told);
   const opens = button("", () => {
-    const show = panel.hidden || scrollY > 0;
+    const show = panel.hidden || panel.getBoundingClientRect().bottom <= bar.getBoundingClientRect().bottom; // or scrolled away
     pref("demo", show ? "open" : "folded");
     folded(!show);
     if (show) scrollTo(0, 0);
@@ -2218,12 +2219,18 @@ globalThis.addEventListener?.("DOMContentLoaded", () => {
       if (cur.failed) route();
       else redraw(); // which keeps what the visitor has typed into the editor
     }),
-    opens, button("Start again", () => location.reload()), h("a", { class: "far", href: "../" }, "About Upkeep"));
+    opens, button("Start again", () => { location.hash = "#/agents"; location.reload(); }), h("a", { class: "far", href: "../" }, "About Upkeep"));
   folded(pref("demo") ? pref("demo") === "folded" : innerWidth < 700); // on a phone they would fill the screen
   fill();
   clocks();
   setInterval(() => { clocks(); fill(); }, 1000);
   document.body.prepend(bar, panel);
+  // As much of the window as the bar and the controls take now: the page below fits into the rest, with a run's newest output.
+  const above = () => document.documentElement.style.setProperty("--above", Math.max(0, bar.getBoundingClientRect().bottom, panel.getBoundingClientRect().bottom) + "px");
+  new ResizeObserver(above).observe(panel);
+  new ResizeObserver(above).observe(bar);
+  addEventListener("scroll", above, { passive: true });
+  above();
 });
 
 live();

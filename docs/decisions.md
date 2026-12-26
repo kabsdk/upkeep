@@ -2274,7 +2274,7 @@ other lacked: Back brought a person back only on the server's page, and any old 
 - **What the demo answers is still written by hand,** after the server's code. `make page-test` compares it with `test/page/api.json`, which is
   made from the types of the server's answers. It finds a field that is missing, or that has another name or type, and a path that the page asks
   for and the demo does not have. It does not find a value that the server would not give.
-- **The demo says that it is one, in a bar of its own above the page,** in another colour than anything of Upkeep's. It has the time, the speed, the role, and every way to break
+- **The demo says that it is one, in a bar of its own above the page.** It has the time, the speed, the role, and every way to break
   something, without a menu or a dialog to open (the owner, 26 December 2026; it was one button at the top of the sidebar, and nobody found the speed). What Upkeep is for shows
   only when a machine goes wrong.
 - **The demo is in UTC:** its server, and the browser's clock on its page. It replays 13 weeks each time that somebody opens it. In the
