@@ -579,7 +579,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 		!strings.Contains(got, `"agent":"a.example.com","state":"failed","run":"patch-1"`) {
 		t.Errorf("runs: %s", got)
 	}
-	// upkeep unblock's run succeeds: the schedule stays blocked. The job's own success ends it.
+	// upkeep-agent unblock's run succeeds: the schedule stays blocked. The job's own success ends it.
 	tell(runner.RunID{Job: "patch", Number: 2}, jobs.Succeeded, false, &runner.RunID{Job: "patch", Number: 1})
 	eventually(t, "the server has patch-2", func() bool {
 		info, ok, _ := store.Run(m.name, "patch-2")

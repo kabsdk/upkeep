@@ -86,7 +86,7 @@ type agentState struct {
 	// and min_interval goes by it. Nothing for a job whose last run an older version of the agent started.
 	Began   map[string]time.Time `json:"began,omitempty"`
 	Current *current             `json:"current,omitempty"` // the run that is going on, or was when the agent stopped
-	Blocked []Block              `json:"blocked,omitempty"` // one for each job that blocked it; upkeep unblock takes the first
+	Blocked []Block              `json:"blocked,omitempty"` // one for each job that blocked it; upkeep-agent unblock takes the first
 	Reboot  *PendingReboot       `json:"reboot,omitempty"`
 	Request *Answered            `json:"request,omitempty"` // the Upkeep server's last job request, and its answer
 	// When the runs began that the Upkeep server started, of each job, the latest last: no more than StartsAnHour of each.
@@ -388,10 +388,10 @@ func (e *Engine) start(job, by string, may func(*agentconfig.Job) error, ignoreL
 	if _, to := j.LeaseSteps(); to > 0 {
 		if b := e.agent.blocked(); b != nil {
 			return none, refused("it is blocked since %s, and %s needs the lease. The reason is %s, %s. Look at the machine, "+
-				"then run upkeep unblock on it, as root", b.Since.Format(time.DateTime+" MST"), job, b.Run.Title(), b.Why)
+				"then run upkeep-agent unblock on it, as root", b.Since.Format(time.DateTime+" MST"), job, b.Run.Title(), b.Why)
 		}
 		if l := e.lease.View().Mine; l != nil && l.ByHand() {
-			return none, refused("%s needs the lease, and root has it since %s, %s, asked for by %s. When the machine is well again: sudo upkeep lease release", job,
+			return none, refused("%s needs the lease, and root has it since %s, %s, asked for by %s. When the machine is well again: sudo upkeep-agent lease release", job,
 				l.Since.Local().Format(time.DateTime+" MST"), l.Purpose(), l.By)
 		}
 		if why := e.dropped(); why != "" {
@@ -448,7 +448,7 @@ func (e *Engine) unblock(by string, there func() bool) (runner.RunID, error) {
 	if b == nil {
 		return none, refused("it isn't blocked")
 	}
-	const again = "in %s, and then: sudo upkeep check-config && sudo systemctl restart upkeep-agent && sudo upkeep unblock"
+	const again = "in %s, and then: sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep-agent unblock"
 	j, ok := e.cfg.Jobs[b.Run.Job]
 	if !ok {
 		return none, refused("it was blocked by %s, and the config that the agent runs with has no job %s any more. Put the job back "+again,
@@ -621,7 +621,7 @@ func (e *Engine) waits(what string) {
 // It counts from what this machine did itself, and from nothing else. A machine that was restored or rebuilt hears from the
 // others of its lease, and of the run that it was for, which its own files don't have. That name is another member's word:
 // the next run doesn't take it, such as the one that unblocks the agent, and nothing is counted from it. Else a member
-// that says "the highest number there is" would leave this machine without a next run, and so without upkeep unblock.
+// that says "the highest number there is" would leave this machine without a next run, and so without upkeep-agent unblock.
 func (e *Engine) number(job string) (uint64, error) {
 	runs, err := e.numbers()
 	n := max(e.agent.Numbers[job], slices.Max(append(runs[job], 0)))
@@ -1079,7 +1079,7 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 		v := r.verdict(time.Now(), left)
 		now := e.lease.View()
 		if l := now.Mine; r.unblocked() && left == nil && l != nil && l.ByHand() {
-			v.Text += ". Root has the lease too, until sudo upkeep lease release"
+			v.Text += ". Root has the lease too, until sudo upkeep-agent lease release"
 		}
 		if l := now.Mine; r.Hand == Take && !r.Held && l != nil && l.ByHand() && now.Forgot { // not this run's: write left it
 			v.Text = string(r.Result) + ": " + r.Why + ". But root had the lease before, and this machine had forgotten that: another member says so. " + seeLease

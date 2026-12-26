@@ -272,7 +272,7 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 				msg = "; there is no such setting any more: take it out. Prometheus scrapes the agent once upkeep-metrics.socket is enabled"
 			}
 			if k.Value == "tls" && t == reflect.TypeFor[Config]() {
-				msg = "; there are no certificates any more: take it out. sudo upkeep key makes this machine's key, and says what comes next"
+				msg = "; there are no certificates any more: take it out. sudo upkeep-agent key makes this machine's key, and says what comes next"
 			}
 			w.add(path, at, k, "unknown key "+text.Key(k.Value)+msg)
 			continue

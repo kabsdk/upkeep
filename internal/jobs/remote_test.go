@@ -49,14 +49,14 @@ func TestStartRemote(t *testing.T) {
 			refuses(t, err, why)
 		}
 
-		no("ours", "the config has remote: false for ours, so only root on this machine can start it: sudo upkeep run ours")
+		no("ours", "the config has remote: false for ours, so only root on this machine can start it: sudo upkeep-agent run ours")
 		m.start("ours")
 		m.Wait()
 
 		remote("at-night")
 		time.Sleep(6 * time.Hour)
 		no("at-night", "the config doesn't let the Upkeep server start at-night now: it is 06:00 by this machine's clock, and remote_limit.window is 22:00-06:00. "+
-			"Root on this machine can: sudo upkeep run at-night")
+			"Root on this machine can: sudo upkeep-agent run at-night")
 		m.start("at-night")
 		m.Wait()
 		time.Sleep(16 * time.Hour)
@@ -333,7 +333,7 @@ func TestTenAnHour(t *testing.T) {
 		for _, job := range []string{"patch", "by-day", "limited"} {
 			refuses(t, remote(job), job+" isn't started: the Upkeep server started 10 runs of the jobs that need the lease in the last hour, and the agent takes no more than "+
 				"10 an hour from it, so not before "+first.Add(time.Hour).UTC().Format(time.DateTime)+" UTC by this machine's clock. No setting changes that. "+
-				"If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep run "+job)
+				"If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep-agent run "+job)
 		}
 		if err := remote("harmless"); err != nil {
 			t.Error(err)

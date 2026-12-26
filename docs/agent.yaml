@@ -18,7 +18,7 @@
 # start a job at all, and when the machine may reboot. Until version 1, names
 # may still change.
 #
-# `upkeep check-config` checks the file; run it as root. The deployment
+# `upkeep-agent check-config` checks the file; run it as root. The deployment
 # runs it on every new version before putting it in place, and again on every
 # run, and
 # the agent refuses a config it can't use: an unknown key, a key with no
@@ -60,7 +60,7 @@ agent_name: app01.infra.example.com
 # takes nothing from a machine whose key /etc/upkeep/machines doesn't give this
 # name. Without that line, or without /etc/upkeep/agent.key, the config is still
 # accepted, with a warning: the agent runs local jobs, but isn't connected.
-# `sudo upkeep key` makes the key, and says what comes next.
+# `sudo upkeep-agent key` makes the key, and says what comes next.
 upkeep_server:
   name: upkeep01.infra.example.com
   address: upkeep01.infra.example.com:8443
@@ -86,7 +86,7 @@ checks: &checks
 # job is refused, and the refusal is logged here and on the Upkeep server. The
 # names of jobs and steps are yours: a lower-case letter, then lower-case
 # letters, digits and hyphens. Only a job named lease is refused: that is what
-# `upkeep lease take` is called in the list of runs.
+# `upkeep-agent lease take` is called in the list of runs.
 #
 # A job is a list of steps, run in this order. Each has a name and either
 #   run      one command, or a list of commands that run in order; or
@@ -108,7 +108,7 @@ checks: &checks
 #                 Where the mark looks forgotten, check-config asks, until the
 #                 step says lease: true or lease: false.
 #                 Let the last step with the lease be a check, with retry: it
-#                 decides whether the next member may go, and `upkeep unblock`
+#                 decides whether the next member may go, and `upkeep-agent unblock`
 #                 runs it again. In a group every job with the lease needs it.
 #   undo: NAME    The later step that puts back what this one did. It also runs
 #                 when the run ends early: by exit 11 or 12, by an abort,
@@ -135,7 +135,7 @@ checks: &checks
 #
 # When a step with the lease fails, the agent is blocked: no later step and no
 # undo runs, it keeps the lease, and it takes no other job that needs one. A
-# person looks at the machine, does what is left, and runs `upkeep unblock` as
+# person looks at the machine, does what is left, and runs `upkeep-agent unblock` as
 # root on it. When another step fails, what was done is put back, and the job
 # has failed. The same goes for a step up to the point of no return whose
 # script could never be started, as when it is missing: it has changed nothing.
@@ -173,7 +173,7 @@ jobs:
         retry: {every: 30s, for: 10m}
 
 # How soon this machine may reboot again, and how long it may take. Root can
-# ignore the limit for one run, with `upkeep run <job> --ignore-reboot-limit`.
+# ignore the limit for one run, with `upkeep-agent run <job> --ignore-reboot-limit`.
 # The Upkeep server can't.
 reboot_limit:
   min_uptime: 2h                      # refuse a reboot sooner than this after boot; 0 for none
@@ -208,7 +208,7 @@ runs:
 # can look at the same moment, and both go down. A member goes down only when every other one has said yes to it. So one
 # that is gone for good has to be taken out here, on the others. In a group of
 # two, leave the whole block out of the one that is left. If it had the lease,
-# first run sudo upkeep lease forget NAME on every member that is left: until
+# first run sudo upkeep-agent lease forget NAME on every member that is left: until
 # then, check-config refuses a config without it, as it may be down mid-run.
 group:
   name: app
@@ -241,8 +241,8 @@ group:
 # job this agent ran and who asked, goes to the systemd journal:
 # journalctl -t upkeep-agent _UID=0.
 #
-# Root on this machine asks the agent with `upkeep run <job>`, `upkeep watch`,
-# `upkeep abort`, `upkeep unblock` and `upkeep status`, and in a group with
-# `upkeep lease`, `upkeep lease take` and `upkeep lease release`. The agent
+# Root on this machine asks the agent with `upkeep-agent run <job>`, `upkeep-agent watch`,
+# `upkeep-agent abort`, `upkeep-agent unblock` and `upkeep-agent status`, and in a group with
+# `upkeep-agent lease`, `upkeep-agent lease take` and `upkeep-agent lease release`. The agent
 # listens on /run/upkeep/agent.sock, a socket for root alone. It reads this file
 # when it starts: after a change, restart it, which a running job survives.

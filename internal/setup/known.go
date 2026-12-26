@@ -61,11 +61,11 @@ func (o PutOut) Why(when func(int64) string) string {
 			until = ", which the list had until " + when(n.Until)
 		}
 		return fmt.Sprintf("the list of machines has an old key for it again, %s, which a quarantine put out on %s. Its key is %s%s: put that line back, "+
-			"which sudo upkeep key prints on that machine, and see what wrote the old one", o.Key.Short(), when(o.At), n.Key.Short(), until)
+			"which sudo upkeep-agent key prints on that machine, and see what wrote the old one", o.Key.Short(), when(o.At), n.Key.Short(), until)
 	}
 	if o.Of != "" {
-		return fmt.Sprintf("the list of machines has a key for it, %s, that a quarantine of %s put out on %s. Put in the line that sudo upkeep key prints on that machine. If that has the same key, it needs another one: sudo upkeep key --new there, once its agent is stopped",
+		return fmt.Sprintf("the list of machines has a key for it, %s, that a quarantine of %s put out on %s. Put in the line that sudo upkeep-agent key prints on that machine. If that has the same key, it needs another one: sudo upkeep-agent key --new there, once its agent is stopped",
 			o.Key.Short(), o.Of, when(o.At))
 	}
-	return fmt.Sprintf("a quarantine put its key, %s, out on %s. If the machine is gone for good, take its line out. Else it needs another key: sudo upkeep key --new on that machine, once its agent is stopped", o.Key.Short(), when(o.At))
+	return fmt.Sprintf("a quarantine put its key, %s, out on %s. If the machine is gone for good, take its line out. Else it needs another key: sudo upkeep-agent key --new on that machine, once its agent is stopped", o.Key.Short(), when(o.At))
 }

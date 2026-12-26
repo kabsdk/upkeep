@@ -56,7 +56,7 @@ func TestByHandLeftAlone(t *testing.T) {
 		one.up()
 		_, err := one.Start("k3s", "root", false, here)
 		refuses(t, err, "k3s needs the lease, and root has it since 2000-01-01 ")
-		refuses(t, err, "When the machine is well again: sudo upkeep lease release")
+		refuses(t, err, "When the machine is well again: sudo upkeep-agent lease release")
 		if s, err := one.Status(); err != nil || s.Lease == nil || s.Lease.Mine == nil || s.Lease.Group != "" {
 			t.Errorf("the status says %+v, %v", s.Lease, err)
 		}
@@ -117,7 +117,7 @@ func TestLeftAloneWithANote(t *testing.T) {
 	const why = "this machine said yes to the lease of app02.example.com since 2000-01-01 "
 	const then = ", to work on it by hand, asked for by kabs as root, and hasn't heard that it is over, and app02.example.com isn't in the " +
 		"group's members any more. It may be down in the middle of its run, and this machine waits until it says that it is over. If it can't, " +
-		"put it back in the group, or if it will never come back: sudo upkeep lease forget app02.example.com"
+		"put it back in the group, or if it will never come back: sudo upkeep-agent lease forget app02.example.com"
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()

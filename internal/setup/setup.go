@@ -1,5 +1,5 @@
-// Package setup is what root does with a machine's key and with its list of machines: the commands key and add, which upkeep and
-// upkeep-server both have (decision 81). Nothing in it talks to another machine, and nothing that it prints is secret.
+// Package setup is what root does with a machine's key and with its list of machines: the commands key and add, which
+// upkeep-agent and upkeep-server both have, and the agent's register (decision 81). Nothing in it talks to another machine, and nothing that it prints is secret.
 package setup
 
 import (
@@ -33,7 +33,7 @@ const ServerConfig = "/etc/upkeep/server.yaml"
 
 // Machine is this machine, as one of the two programs sees it.
 type Machine struct {
-	Program string // as root types it: upkeep or upkeep-server
+	Program string // upkeep-agent or upkeep-server
 	Kind    keys.Kind
 	Config  string // the file that has its name
 	Other   string // the other program's. If it is there, the list is that one's too
@@ -61,7 +61,7 @@ func (m Machine) knows() (Known, error) {
 	return m.Knows()
 }
 
-// Command does what the words after the program's name ask for, key or add. It is false if they were wrong.
+// Command does what the words after the program's name ask for: key, add, or an agent's register. It is false if they were wrong.
 func (m Machine) Command(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, ok bool) {
 	const another = "--new"
 	var words []string
@@ -73,10 +73,12 @@ func (m Machine) Command(args []string, stdin io.Reader, stdout, stderr io.Write
 		}
 		words = append(words, a)
 	}
-	if (args[0] == "add" || args[0] == "key") && !m.root(args, stderr) {
+	if !m.root(args, stderr) {
 		return 2, true
 	}
 	switch {
+	case args[0] == "register" && m.Kind == keys.Agent && len(words) == 3 && words[0] == "--server" && !strings.HasPrefix(words[1], "-"):
+		return m.add([]string{string(keys.Server), words[1], words[2]}, replace, stdin, stdout, stderr), true
 	case args[0] == "add" && !slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, "-") }):
 		return m.add(words, replace, stdin, stdout, stderr), true
 	case args[0] == "key" && len(words) == 0:
@@ -382,13 +384,14 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 	if no := (*machines.RefusedError)(nil); errors.As(err, &no) {
 		fail(err)
 		fmt.Fprintln(stderr, "Nothing is added.")
-		if again := fmt.Sprintf("sudo %s add --new", m.Program); no.New && len(args) > 0 {
+		if no.New && len(args) > 0 {
+			var said []string
 			for _, l := range lines { // and not args: this gets copied
-				again += " " + l.String()
+				said = append(said, l.String())
 			}
-			fmt.Fprintf(stderr, "If that is meant: %s\n", again)
+			fmt.Fprintf(stderr, "If that is meant: %s\n", adding(m.Kind, true, said...))
 		} else if no.New {
-			fmt.Fprintf(stderr, "If that is meant, give the same lines to %s\n", again)
+			fmt.Fprintf(stderr, "If that is meant, give the same lines to %s\n", adding(m.Kind, true))
 		}
 		return 1
 	}
@@ -414,7 +417,7 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 			why = "the Upkeep server goes on with the list that it had. With only the new lines it would put out " + some(lost)
 		}
 		fail(fmt.Errorf("%s has no line that counts, and %s. "+
-			"Put the file back first, or add the lines of all agents at once: sudo upkeep key prints each on its machine", m.List, why))
+			"Put the file back first, or add the lines of all agents at once: sudo upkeep-agent key prints each on its machine", m.List, why))
 		fmt.Fprintln(stderr, "Nothing is added.")
 		return 1
 	}
@@ -471,7 +474,7 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 		m.next(n, k, "", here || made, among, stdout)
 	case m.Kind == keys.Agent:
 		if !told {
-			fmt.Fprintln(stdout, "Nothing is missing here. The others need the line that sudo upkeep key prints.")
+			fmt.Fprintln(stdout, "Nothing is missing here. The others need the line that sudo upkeep-agent key prints.")
 		}
 		m.start(false, stdout)
 	case n.name != "":
@@ -542,15 +545,12 @@ func (m Machine) next(n named, k *keys.Key, old string, changed bool, among func
 	if data, err := m.Files.ReadFile(m.List); err == nil {
 		list = machines.Read(data)
 	}
-	add := "add"
-	if old == n.name {
-		add = "add --new"
-	}
+	replaces := old == n.name
 	if m.Kind == keys.Server {
 		if changed {
 			fmt.Fprintln(w, "Keep a copy of the key's file where your passwords are: without it, every agent needs a new line.")
 		}
-		fmt.Fprintf(w, "Each agent needs this line. On its machine:\n  sudo upkeep %s %s\n", add, k.Line())
+		fmt.Fprintf(w, "Each agent needs this line. On its machine:\n  %s\n", adding(keys.Agent, replaces, k.Line()))
 	} else {
 		servers, members := []string{n.server}, n.members
 		for _, o := range list.Servers {
@@ -568,11 +568,11 @@ func (m Machine) next(n named, k *keys.Key, old string, changed bool, among func
 			on = "If this machine's line isn't there yet, on"
 		}
 		if len(servers) > 0 {
-			fmt.Fprintf(w, "%s %s:\n  sudo upkeep-server %s %s\n", on, some(servers), add, k.Line())
+			fmt.Fprintf(w, "%s %s:\n  %s\n", on, some(servers), adding(keys.Server, replaces, k.Line()))
 			on = "On"
 		}
 		if len(members) > 0 {
-			fmt.Fprintf(w, "%s %s:\n  sudo upkeep %s %s\n", on, and(members), add, k.Line())
+			fmt.Fprintf(w, "%s %s:\n  %s\n", on, and(members), adding(keys.Agent, replaces, k.Line()))
 		}
 		if among == nil && slices.ContainsFunc(members, func(o string) bool { return list.Agents[o].Key == nil }) {
 			fmt.Fprintln(w, "Or collect the lines of all of them first: both commands take any number at once, from standard input, and the same ones can go to every machine.")
@@ -586,6 +586,19 @@ func (m Machine) next(n named, k *keys.Key, old string, changed bool, among func
 	if m.Kind == keys.Server || len(of(list.Servers, n.server)) > 0 { // else add says it, once the server's line is there
 		m.start(changed, w)
 	}
+}
+
+// adding is what root types to put lines into the list of a machine of that kind. An agent registers with a server, and adds the members of
+// its group. With another, a line may take the place of the one that is there.
+func adding(on keys.Kind, another bool, lines ...string) string {
+	verb := "add"
+	if server, ok := strings.CutPrefix(strings.Join(lines, " "), string(keys.Server)+" "); ok && on == keys.Agent && len(lines) == 1 {
+		verb, lines = "register", []string{"--server " + server}
+	}
+	if another {
+		verb += " --new"
+	}
+	return strings.Join(append([]string{"sudo", service(on), verb}, lines...), " ")
 }
 
 // start says how the program starts with what is new, or at all.
@@ -616,7 +629,7 @@ func (m Machine) lines(args []string, stdin io.Reader, stderr io.Writer) ([]mach
 	}
 	if f, ok := stdin.(*os.File); ok {
 		if _, err := unix.IoctlGetTermios(int(f.Fd()), unix.TCGETS); err == nil {
-			fmt.Fprintln(stderr, "Paste the lines here, each as sudo upkeep key or sudo upkeep-server key prints it on its machine, and end with Ctrl+D on a new line:")
+			fmt.Fprintln(stderr, "Paste the lines here, each as sudo upkeep-agent key or sudo upkeep-server key prints it on its machine, and end with Ctrl+D on a new line:")
 		}
 	}
 	data, err := io.ReadAll(io.LimitReader(stdin, machines.MaxSize+1))
@@ -644,7 +657,7 @@ func (m Machine) own() []machines.Own {
 	return all
 }
 
-// service is the program that uses the key.
+// service is the program that uses the key, and its unit.
 func service(k keys.Kind) string {
 	if k == keys.Server {
 		return "upkeep-server"

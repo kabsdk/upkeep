@@ -326,7 +326,7 @@ func TestMemberShows(t *testing.T) {
 	}
 	before := m.View()
 	begin := time.Now()
-	if err := opens(is); err == nil || !strings.Contains(err.Error(), "sudo upkeep add --new") {
+	if err := opens(is); err == nil || !strings.Contains(err.Error(), "sudo upkeep-agent add --new") {
 		t.Fatal(err)
 	}
 	select {
@@ -346,7 +346,7 @@ func TestMemberShows(t *testing.T) {
 	}
 	// The member may be the one that has an old line.
 	to = is.Hash()
-	if err := opens(was); err == nil || !strings.Contains(err.Error(), "and there: sudo upkeep add --new") {
+	if err := opens(was); err == nil || !strings.Contains(err.Error(), "and there: sudo upkeep-agent add --new") {
 		t.Fatal(err)
 	}
 	if s := m.View().Strange[was.Name]; s.Key != to || !s.Mine {

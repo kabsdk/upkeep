@@ -207,7 +207,7 @@ func Add(data []byte, add []Machine, here Here, replace bool) ([]byte, []Change,
 		if more := len(names) - Most; more > 0 {
 			names, last = names[:Most+1], fmt.Sprintf("%d more", more)
 		}
-		twice = append(twice, fmt.Sprintf("%s and %s would have the same key here, and each machine has one of its own. On each of them, sudo upkeep key prints the right one: give all their lines to a single add --new",
+		twice = append(twice, fmt.Sprintf("%s and %s would have the same key here, and each machine has one of its own. On each of them, sudo upkeep-agent key prints the right one: give all their lines to a single add --new",
 			strings.Join(names[:len(names)-1], ", "), last))
 		delete(has, *c.Key)
 	}
@@ -236,7 +236,7 @@ func program(k keys.Kind) string {
 	if k == keys.Server {
 		return "upkeep-server"
 	}
-	return "upkeep"
+	return "upkeep-agent"
 }
 
 // notOurs says why a line can't be right because of a key that this machine has itself, or nothing.

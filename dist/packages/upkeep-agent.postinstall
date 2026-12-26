@@ -50,7 +50,7 @@ esac
 systemctl restart upkeep-agent.service upkeep-connect.service || :
 if ! systemctl is-active -q upkeep-agent.service; then
 	echo "upkeep-agent: the agent doesn't run. Once what is wrong is repaired, it starts by itself:" >&2
-	if why=$(upkeep check-config 2>&1); then # it isn't the config
+	if why=$(upkeep-agent check-config 2>&1); then # it isn't the config
 		why=$(journalctl -t upkeep-agent _UID=0 -n 5 -o cat --no-pager)
 	fi
 	printf '%s\n' "$why" >&2 # as it is: the echo of Debian's sh would read codes such as \n in it

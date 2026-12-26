@@ -430,14 +430,14 @@ func TestEndOfAQuarantine(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := "the list of machines has an old key for it again, " + first + ", which a quarantine put out on " + start + ". Its key is " + was.Hash().Short() + ", which the list had until " + when() +
-		": put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one"
+		": put that line back, which sudo upkeep-agent key prints on that machine, and see what wrote the old one"
 	refused := func(times int) {
 		t.Helper()
 		s, err := w.dial(old)
 		if err == nil {
 			err = s.Send(hello("a.example.com"))
 		}
-		expectEnd(t, s, err, codes.PermissionDenied, "a quarantine on the Upkeep server put this machine's key out, so it needs another one: sudo upkeep key --new here, once the agent is stopped")
+		expectEnd(t, s, err, codes.PermissionDenied, "a quarantine on the Upkeep server put this machine's key out, so it needs another one: sudo upkeep-agent key --new here, once the agent is stopped")
 		w.expectLog("it says that it is a.example.com, and " + out)
 		w.srv.mu.Lock()
 		defer w.srv.mu.Unlock()
@@ -503,7 +503,7 @@ func TestEndOfAQuarantine(t *testing.T) {
 	w.lists("a.example.com", "b.example.com", "c.example.com")
 	code, body = w.ends("a.example.com", `{"reason":"rebuilt"}`)
 	expect(409, "the list of machines has an old key for a.example.com again, "+was.Hash().Short()+", since ", code, body)
-	expect(409, ". Until "+when()+" it had "+another+": put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one", code, body)
+	expect(409, ". Until "+when()+" it had "+another+": put that line back, which sudo upkeep-agent key prints on that machine, and see what wrote the old one", code, body)
 
 	// An end without a key in the list lets in nobody, and the keys stay out.
 	w.quarantines("a.example.com")
@@ -622,7 +622,7 @@ func TestOldListOfWhoLeft(t *testing.T) {
 		w.srv.mu.Lock()
 		o := w.srv.outOf(a, old.Hash())
 		w.srv.mu.Unlock()
-		if o == nil || o.Newer != nil || !strings.Contains(o.Why(w.srv.sched.when), ". If the machine is gone for good, take its line out. Else it needs another key: sudo upkeep key --new on that machine, once its agent is stopped") {
+		if o == nil || o.Newer != nil || !strings.Contains(o.Why(w.srv.sched.when), ". If the machine is gone for good, take its line out. Else it needs another key: sudo upkeep-agent key --new on that machine, once its agent is stopped") {
 			t.Errorf("rebuilt %v: %+v", rebuilt, o)
 		}
 		w.quarantines(a)
@@ -1259,7 +1259,7 @@ func TestKeyUnderAnotherName(t *testing.T) {
 		t.Fatal(code, body)
 	}
 	if code, body := w.ends(c, `{"reason":"x","same_key":true}`); code != 409 || !strings.Contains(body, "that a quarantine of "+a+" put out on ") ||
-		!strings.Contains(body, ". It stays out. Put in the line that sudo upkeep key prints on that machine. If that has the same key, the machine needs another key, and its new line has to be in the list.") {
+		!strings.Contains(body, ". It stays out. Put in the line that sudo upkeep-agent key prints on that machine. If that has the same key, the machine needs another key, and its new line has to be in the list.") {
 		t.Errorf("c's quarantine: %d %s", code, body)
 	}
 	if k := info(c).Key; k.Of != a || k.Before {
@@ -1516,7 +1516,7 @@ func TestWrongLineIsNotTheNewerOne(t *testing.T) {
 	if w.srv.status(i, ""); i.Key.Out == 0 || i.Key.Newer != nil {
 		t.Errorf("b's key: %+v", i.Key)
 	}
-	if got := w.srv.putOutInList(); len(got) != 1 || !strings.Contains(got[0], "Else it needs another key: sudo upkeep key --new") {
+	if got := w.srv.putOutInList(); len(got) != 1 || !strings.Contains(got[0], "Else it needs another key: sudo upkeep-agent key --new") {
 		t.Errorf("of the list it says %q", got)
 	}
 	w.connect(a)

@@ -82,7 +82,7 @@ func TestPostinstallShowsTheLogAsItIs(t *testing.T) {
 	for _, name := range []string{"upkeep-agent", "upkeep-server"} {
 		t.Run(name, func(t *testing.T) {
 			bin := t.TempDir()
-			for _, p := range []string{"systemd-sysusers", "sleep", "upkeep", name} {
+			for _, p := range []string{"systemd-sysusers", "sleep", name} {
 				write(t, filepath.Join(bin, p), "#!/bin/sh\nexit 0\n", 0o755)
 			}
 			// The service was running, and doesn't after its restart.
@@ -145,7 +145,7 @@ func TestPostinstallNamesTheOldPath(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			bin := t.TempDir()
 			unit, dropIn := filepath.Join(bin, "etc.service"), filepath.Join(bin, "own.conf")
-			for _, p := range []string{"systemd-sysusers", "upkeep", "upkeep-agent"} {
+			for _, p := range []string{"systemd-sysusers", "upkeep-agent"} {
 				write(t, filepath.Join(bin, p), "#!/bin/sh\nexit 0\n", 0o755)
 			}
 			path, dropIns := "/usr/lib/systemd/system/upkeep-connect.service", "/usr/lib/systemd/system/service.d/of-the-system.conf"

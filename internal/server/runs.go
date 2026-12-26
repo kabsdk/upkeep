@@ -529,7 +529,7 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 		marks := s.marks[sess.name]
 		s.mu.Unlock()
 		for _, m := range r.GetMsgs() {
-			// A success clears the agent's part of a schedule's block, unless upkeep unblock ran it (decision 23).
+			// A success clears the agent's part of a schedule's block, unless upkeep-agent unblock ran it (decision 23).
 			if e := m.GetEvent(); e.GetResult() == "succeeded" && e.GetUnblocks() == "" && s.sched != nil {
 				s.sched.succeeded(sess.name, jobOf(r.GetRun()), r.GetRun(), marks)
 			}

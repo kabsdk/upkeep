@@ -1179,11 +1179,11 @@ func (s *scheduler) finish(g *going) {
 }
 
 // succeeded clears what a job's success on an agent clears: that agent's part of each block of a schedule of the job. A
-// run of upkeep unblock doesn't, nor one that had nothing to do or left a reboot pending (decision 23).
+// run of upkeep-agent unblock doesn't, nor one that had nothing to do or left a reboot pending (decision 23).
 //
 // The success of a run that began before the one that failed clears nothing: an agent can hand in an end late.
 //
-// marks says whether the agent marks runs of upkeep unblock. One that doesn't, as an older version, may have sent the
+// marks says whether the agent marks runs of upkeep-agent unblock. One that doesn't, as an older version, may have sent the
 // success of one: it clears nothing, and the journal says so.
 func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 	s.mu.Lock()
@@ -1198,7 +1198,7 @@ func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 				continue
 			}
 			s.log.Warn(fmt.Sprintf("schedule %s stays blocked: %s succeeded on %s, but the agent's version doesn't say whether that was "+
-				"a run of upkeep unblock, which doesn't count; update the agent, or resume the schedule anyway", sc.Name, run, agent),
+				"a run of upkeep-agent unblock, which doesn't count; update the agent, or resume the schedule anyway", sc.Name, run, agent),
 				"schedule", sc.Name, "agent", agent, "agent_run", run)
 			continue
 		}

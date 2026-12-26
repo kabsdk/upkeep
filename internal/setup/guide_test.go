@@ -60,8 +60,8 @@ func TestGuideFirstKeys(t *testing.T) {
 		runs  string
 		names []string
 	}{
-		{upkeep01, "sudo upkeep-server key", []string{"sudo upkeep add server", "sudo upkeep-server check-config && "}},
-		{app01, "sudo upkeep add server", []string{"sudo upkeep-server add agent", "sudo upkeep check-config && "}},
+		{upkeep01, "sudo upkeep-server key", []string{"sudo upkeep-agent register --server ", "sudo upkeep-server check-config && "}},
+		{app01, "sudo upkeep-agent register --server ", []string{"sudo upkeep-server add agent", "sudo upkeep-agent check-config && "}},
 		{upkeep01, "sudo upkeep-server add agent", nil},
 	} {
 		upkeep01.runs = i == 2 // the command before starts it
@@ -117,8 +117,8 @@ func TestGuideManyMachines(t *testing.T) {
 			"ssh": `#!/bin/bash
 [ "$1" = -n ] && shift
 case "$*" in
-  "` + upkeep01 + ` sudo upkeep-server key" | app*" sudo upkeep key") cat "$1";;
-  "` + upkeep01 + ` sudo upkeep-server add" | app*" sudo upkeep add") cat >"$1.got";;
+  "` + upkeep01 + ` sudo upkeep-server key" | app*" sudo upkeep-agent key") cat "$1";;
+  "` + upkeep01 + ` sudo upkeep-server add" | app*" sudo upkeep-agent add") cat >"$1.got";;
   *) echo "nobody plays ssh $*" >&2;;
 esac
 `} {
@@ -145,7 +145,7 @@ esac
 func TestGuideRename(t *testing.T) {
 	_, s, _ := strings.Cut(guidetest.Section(t, "keys"), `id="rename"`)
 	s, _, _ = strings.Cut(s, "</ol>")
-	command := regexp.MustCompile(`<code>sudo upkeep (key[^<]*)</code>`).FindStringSubmatch(s)
+	command := regexp.MustCompile(`<code>sudo upkeep-agent (key[^<]*)</code>`).FindStringSubmatch(s)
 	if command == nil {
 		t.Fatal("the steps for another name have no command for the key")
 	}

@@ -225,7 +225,7 @@ func TestTwoPairsBecomeOneGroupByHand(t *testing.T) {
 		one.has("again to work on it by hand")
 		three.has("again to work on it by hand")
 		if s, err := one.Status(); err != nil || s.Lease == nil || !strings.Contains(s.Lease.Waits, three.name+" has it since") {
-			t.Errorf("upkeep status on %s doesn't say who else has the lease: %v, %+v", one.name, err, s.Lease)
+			t.Errorf("upkeep-agent status on %s doesn't say who else has the lease: %v, %+v", one.name, err, s.Lease)
 		}
 		id := two.start("k3s")
 		two.Wait()

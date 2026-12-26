@@ -762,7 +762,7 @@ func TestGuideFailedNight(t *testing.T) {
 		time.Sleep(24 * time.Hour)
 		one.has("for patch #1")
 		one.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
-		n.add("app01: you repair app01, and run sudo upkeep unblock")
+		n.add("app01: you repair app01, and run sudo upkeep-agent unblock")
 		one.unblocks(t)
 		n.patches(one, false, Succeeded)
 
@@ -773,7 +773,7 @@ func TestGuideFailedNight(t *testing.T) {
 		guidetest.Same(t, strings.Split(strings.TrimSpace(got), "\n"), want)
 	})
 	if got, want := guidetest.Desc(t, "failed-night"), "app01 has the lease, and has patched and rebooted. Its closing check fails until its retry runs out. It tells the server that patch failed, "+
-		"and that the agent is blocked. It keeps the lease. The schedule is blocked and skips app02, which stays up and serves. A person repairs app01 and runs sudo upkeep unblock. "+
+		"and that the agent is blocked. It keeps the lease. The schedule is blocked and skips app02, which stays up and serves. A person repairs app01 and runs sudo upkeep-agent unblock. "+
 		"The closing check and the shared check pass three times in a row, and app01 tells app02 that the lease is over. The schedule is still blocked, so a person starts patch on "+
 		"app01 through the server. app01 has the lease meanwhile, and patch succeeds. Now the block is over, and the next night is a normal one."; got != want {
 		t.Errorf("the picture is described as %q, and it goes %q", got, want)

@@ -236,7 +236,7 @@ func changes(files []file, program os.FileInfo, path string, more func() []strin
 			return ""
 		}
 		return strings.Join(all, " and ") + " changed, and the agent doesn't use that yet. To use it: " + reload +
-			"sudo upkeep check-config && sudo systemctl restart upkeep-agent"
+			"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
 	}
 }
 

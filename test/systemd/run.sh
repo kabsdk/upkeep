@@ -55,7 +55,6 @@ for u in upkeep-metrics upkeep-server-metrics; do
 	docker exec "$name" mkdir /usr/lib/$u
 done
 cat dist/sysusers/*.conf | grep -v '^u upkeep-connect ' | docker exec -i "$name" sh -c 'cat >/usr/lib/sysusers.d/upkeep.conf' # a test makes that one
-docker exec "$name" ln -s upkeep-agent /usr/bin/upkeep
 docker exec "$name" sh -ec 'chown -R root:root /usr/bin/upkeep* /usr/libexec/upkeep-agent /usr/bin/*.test /etc/systemd/system/upkeep-agent.service /usr/lib/systemd/system/upkeep-*
 	systemd-sysusers; systemctl daemon-reload' >/dev/null 2>&1
 

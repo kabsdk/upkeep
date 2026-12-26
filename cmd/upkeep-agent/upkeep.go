@@ -22,25 +22,28 @@ import (
 )
 
 const usage = `Usage, as root:
-  upkeep status     show what is running, whether the agent is blocked or the machine needs a reboot, and how each job ended last
-  upkeep run JOB    start a job, and show its output until it ends; Ctrl+C only stops watching
+  upkeep-agent status     show what is running, whether the agent is blocked or the machine needs a reboot, and how each job ended last
+  upkeep-agent run JOB    start a job, and show its output until it ends; Ctrl+C only stops watching
       --ignore-reboot-limit   this run may reboot the machine whatever reboot_limit in the config says
-  upkeep watch      show the output of the job that is running, until it ends
-  upkeep abort      stop the job that is running, and put back what it did
-  upkeep unblock    run the closing check of the job that blocked the agent; if it passes, the agent takes every job again
-  upkeep lease      show whether this machine has its group's lease, and which other member may have it
-  upkeep lease take      take it to work on the machine by hand, so that no other member goes down for a job meanwhile
-  upkeep lease release   give it back, once the group's shared checks pass
-  upkeep lease forget NAME   forget the lease that this machine said yes to, of a member that is gone for good
+  upkeep-agent watch      show the output of the job that is running, until it ends
+  upkeep-agent abort      stop the job that is running, and put back what it did
+  upkeep-agent unblock    run the closing check of the job that blocked the agent; if it passes, the agent takes every job again
+  upkeep-agent lease      show whether this machine has its group's lease, and which other member may have it
+  upkeep-agent lease take      take it to work on the machine by hand, so that no other member goes down for a job meanwhile
+  upkeep-agent lease release   give it back, once the group's shared checks pass
+  upkeep-agent lease forget NAME   forget the lease that this machine said yes to, of a member that is gone for good
 
-  upkeep check-config [FILE]   check the agent's config (default ` + agentconfig.DefaultPath + `; - for stdin)
-  upkeep key                   print this machine's line for the lists of the others, and make its key if there is none
-      --new                    make another key in its place: the others need the new line then
-  upkeep add [LINE]            put the line of the Upkeep server, or of a member of the group, into ` + machines.Path + `;
-                               without LINE, any number of them from stdin
-      --new                    also a line that takes the place of another
-  upkeep daemon                run the agent; the service upkeep-agent does this
-  upkeep version               print the version
+  upkeep-agent register --server NAME HASH   have this machine's agent believe the Upkeep server of that name by its key, make the
+                                    agent's own key if there is none, and print the command that lets the agent in on the server
+      --new                         also if that server had another key here
+  upkeep-agent add [LINE]           put the line of a member of the group into ` + machines.Path + `; without LINE, any number of
+                                    lines from stdin, the server's too
+      --new                         also a line that takes the place of another
+  upkeep-agent key                  print this machine's line for the lists of the others, and make its key if there is none
+      --new                         make another key in its place: the others need the new line then
+  upkeep-agent check-config [FILE]  check the agent's config (default ` + agentconfig.DefaultPath + `; - for stdin)
+  upkeep-agent daemon               run the agent; the service upkeep-agent does this
+  upkeep-agent version              print the version
 
 It ends with exit code 0 if that went well, 1 if it didn't or was refused, and 2 if it was called wrongly or couldn't read its
 input or config, or if the agent couldn't be asked or has stopped answering, as when the job reboots the machine.
@@ -73,17 +76,17 @@ func askAgent(args []string, stdout, stderr io.Writer) int {
 		req.Do, req.Member, show = agent.DoForget, args[2], showLease
 	default:
 		if hint := forUpkeepctl(args); hint != "" {
-			fmt.Fprintf(stderr, "upkeep: %s\n", hint)
+			fmt.Fprintf(stderr, "upkeep-agent: %s\n", hint)
 			return 2
 		}
 		if !slices.Contains([]string{agent.DoRun, agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus, leaseCommand}, args[0]) {
-			fmt.Fprintf(stderr, "upkeep: there is no command %q\n", args[0])
+			fmt.Fprintf(stderr, "upkeep-agent: there is no command %q\n", args[0])
 		}
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
 	if os.Geteuid() != 0 {
-		fmt.Fprintf(stderr, "upkeep: only root may do this: sudo upkeep %s\n", asked)
+		fmt.Fprintf(stderr, "upkeep-agent: only root may do this: sudo upkeep-agent %s\n", asked)
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -91,7 +94,7 @@ func askAgent(args []string, stdout, stderr io.Writer) int {
 	return ask(ctx, agentconfig.Socket, req, show, stdout, stderr)
 }
 
-// forUpkeepctl says how to ask the Upkeep server, to somebody who gives upkeep the arguments of upkeepctl.
+// forUpkeepctl says how to ask the Upkeep server, to somebody who gives upkeep-agent the arguments of upkeepctl.
 func forUpkeepctl(args []string) string {
 	var words []string // without flags and their values
 	for i := 0; i < len(args); i++ {
@@ -104,14 +107,14 @@ func forUpkeepctl(args []string) string {
 	switch {
 	case len(words) == 0:
 	case words[0] == "config":
-		return "for the config of the machine that you are on: sudo upkeep check-config. What the Upkeep server knows of another's: upkeepctl config AGENT"
+		return "for the config of the machine that you are on: sudo upkeep-agent check-config. What the Upkeep server knows of another's: upkeepctl config AGENT"
 	case slices.Contains([]string{"agent", "agents", "facts", "runs", "schedule", "schedules", "sign-in", "sign-out", "token"}, words[0]):
 		return "this is about the machine that you are on. For all of them there is upkeepctl, which asks the Upkeep server: upkeepctl " + words[0]
 	case words[0] == agent.DoRun && len(words) == 3:
-		return fmt.Sprintf("this starts a job on the machine that you are on, and takes only the job: sudo upkeep run %s. Through the Upkeep server, on another one: "+
+		return fmt.Sprintf("this starts a job on the machine that you are on, and takes only the job: sudo upkeep-agent run %s. Through the Upkeep server, on another one: "+
 			"upkeepctl run %s %s --reason TEXT", words[2], words[1], words[2])
 	case (words[0] == agent.DoWatch || words[0] == agent.DoAbort) && len(words) > 1:
-		return fmt.Sprintf("this is about the job that runs on the machine that you are on: sudo upkeep %s. Through the Upkeep server, for another one: "+
+		return fmt.Sprintf("this is about the job that runs on the machine that you are on: sudo upkeep-agent %s. Through the Upkeep server, for another one: "+
 			"upkeepctl %s AGENT RUN", words[0], words[0])
 	}
 	return ""
@@ -125,13 +128,13 @@ func ask(ctx context.Context, socket string, req agent.Request, show func(io.Wri
 		case agent.Output:
 			fmt.Fprintln(stdout, "  "+text.Line(m.Text))
 		case agent.Refused:
-			fmt.Fprintln(stderr, "upkeep: "+text.Line(m.Text))
+			fmt.Fprintln(stderr, "upkeep-agent: "+text.Line(m.Text))
 		case agent.Notice:
 			if req.Do == agent.DoForget { // what was done
 				fmt.Fprintln(stdout, capital(text.Line(m.Text)))
 				break
 			}
-			fmt.Fprintln(stderr, "upkeep: note: "+text.Line(m.Text))
+			fmt.Fprintln(stderr, "upkeep-agent: note: "+text.Line(m.Text))
 		case agent.Ended:
 			fmt.Fprintln(stdout, m.Run, text.Line(m.Text))
 			if m.Folder != "" {
@@ -156,11 +159,11 @@ func ask(ctx context.Context, socket string, req agent.Request, show func(io.Wri
 		goesOn = "what runs goes on"
 		switch req.Do {
 		case agent.DoRun:
-			starts = "If " + req.Job + " hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
+			starts = "If " + req.Job + " hasn't started yet, it won't now. To see whether it has: sudo upkeep-agent status\n"
 		case agent.DoUnblock:
-			starts = "If the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep status\n"
+			starts = "If the unblock hasn't started yet, it won't now. To see whether it has: sudo upkeep-agent status\n"
 		case agent.DoTake, agent.DoRelease:
-			starts = "If that hasn't started yet, it won't now. To see whether the machine has the lease: sudo upkeep lease\n"
+			starts = "If that hasn't started yet, it won't now. To see whether the machine has the lease: sudo upkeep-agent lease\n"
 		case agent.DoAbort:
 			starts = "It may still abort the job once it answers again. If the agent restarts first, abort it again\n"
 		}
@@ -169,31 +172,31 @@ func ask(ctx context.Context, socket string, req agent.Request, show func(io.Wri
 	case err == nil:
 		return code
 	case ctx.Err() != nil && starts != "":
-		fmt.Fprintf(stderr, "\nupkeep: stopped waiting; the agent hasn't answered yet\n%s", starts)
+		fmt.Fprintf(stderr, "\nupkeep-agent: stopped waiting; the agent hasn't answered yet\n%s", starts)
 		return 130
 	case ctx.Err() != nil:
-		goesOn += "\nTo see it again: sudo upkeep watch"
+		goesOn += "\nTo see it again: sudo upkeep-agent watch"
 		if req.Do != agent.DoAbort {
-			goesOn += "\nTo stop it:      sudo upkeep abort"
+			goesOn += "\nTo stop it:      sudo upkeep-agent abort"
 		}
-		fmt.Fprintf(stderr, "\nupkeep: stopped watching; %s\n", goesOn)
+		fmt.Fprintf(stderr, "\nupkeep-agent: stopped watching; %s\n", goesOn)
 		return 130
 	case errors.Is(err, agent.ErrCutOff) && starts != "":
 		if req.Do == agent.DoAbort { // a new agent doesn't know of it, unless the run had taken it in
-			starts = "If the job still runs, abort it again: sudo upkeep abort\n"
+			starts = "If the job still runs, abort it again: sudo upkeep-agent abort\n"
 		}
-		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts\n%sWhy it stopped:  %s\n", err, starts, seeLog)
+		fmt.Fprintf(stderr, "upkeep-agent: %v, as when it restarts\n%sWhy it stopped:  %s\n", err, starts, seeLog)
 	case errors.Is(err, agent.ErrCutOff) && reboots:
-		fmt.Fprintf(stderr, "upkeep: the machine reboots, and %s after the boot\nTo see it then:          sudo upkeep watch\n"+
-			"To see how it has ended: sudo upkeep status\n", goesOn)
+		fmt.Fprintf(stderr, "upkeep-agent: the machine reboots, and %s after the boot\nTo see it then:          sudo upkeep-agent watch\n"+
+			"To see how it has ended: sudo upkeep-agent status\n", goesOn)
 	case errors.Is(err, agent.ErrCutOff):
-		fmt.Fprintf(stderr, "upkeep: %v, as when it restarts; %s if its first command had started\nTo see whether it does: sudo upkeep status\n"+
-			"To see it again:        sudo upkeep watch\nWhy it stopped:         %s\n", err, goesOn, seeLog)
+		fmt.Fprintf(stderr, "upkeep-agent: %v, as when it restarts; %s if its first command had started\nTo see whether it does: sudo upkeep-agent status\n"+
+			"To see it again:        sudo upkeep-agent watch\nWhy it stopped:         %s\n", err, goesOn, seeLog)
 	case errors.Is(err, os.ErrDeadlineExceeded):
-		fmt.Fprintf(stderr, "upkeep: the agent runs, but hasn't answered in 30 seconds. Its disk may hang. A job that is running carries on, also "+
+		fmt.Fprintf(stderr, "upkeep-agent: the agent runs, but hasn't answered in 30 seconds. Its disk may hang. A job that is running carries on, also "+
 			"if you restart the agent.\n%sWhat it said last:   %s\nTo restart it:       sudo systemctl restart upkeep-agent\n", starts, seeLog)
 	default:
-		fmt.Fprintf(stderr, "upkeep: %v\nIs it running? See %s\n", err, seeLog)
+		fmt.Fprintf(stderr, "upkeep-agent: %v\nIs it running? See %s\n", err, seeLog)
 	}
 	return 2
 }
@@ -237,15 +240,15 @@ func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 		switch {
 		case len(blocked) > 0:
 			lines = append(lines, "the agent is blocked too, by "+blocked[0].Run.Title()+". The machine keeps the lease until you have run both, in this order: "+
-				"sudo upkeep unblock, and then sudo upkeep lease release")
+				"sudo upkeep-agent unblock, and then sudo upkeep-agent lease release")
 		case !l.Held && l.Again:
-			lines = append(lines, "don't go on before this says that the machine has it. Or give it up: sudo upkeep lease release")
+			lines = append(lines, "don't go on before this says that the machine has it. Or give it up: sudo upkeep-agent lease release")
 		case !l.Held || l.Checks == jobs.ChecksRun:
 		case l.Checks == jobs.ChecksCut:
 			lines = append(lines, "but the checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down: "+
-				"sudo upkeep lease release, and then sudo upkeep lease take")
+				"sudo upkeep-agent lease release, and then sudo upkeep-agent lease take")
 		default:
-			lines = append(lines, "when the machine is well again: sudo upkeep lease release")
+			lines = append(lines, "when the machine is well again: sudo upkeep-agent lease release")
 		}
 	}
 	for _, o := range l.Others {
@@ -256,17 +259,17 @@ func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 		lines = append(lines, fmt.Sprintf("a machine that was taken out of the group may have it: %s, since %s, %s, asked for by %s. This machine "+
 			"said yes to that, and hasn't heard that it is over. It may be down in the middle of its run, so no job that needs the lease runs here, "+
 			"and no other member gets it from this machine, until it says that it is over. If it can't, put it back in the group, or if it will "+
-			"never come back: sudo upkeep lease forget %s", o.Member, at(o.Since), o.Purpose(), text.Line(o.By), o.Member))
+			"never come back: sudo upkeep-agent lease forget %s", o.Member, at(o.Since), o.Purpose(), text.Line(o.By), o.Member))
 	}
 	for _, o := range l.OtherKeys {
 		if o.Mine {
 			lines = append(lines, fmt.Sprintf("a lease message from %s, at %s, is for another key, %s, than this machine has, so it got no answer. "+
-				"If %[1]s still has that one for this machine, nobody in the group gets the lease until it has the new line: sudo upkeep key here prints it, and there: "+
-				"sudo upkeep add --new, and then restart the agent", o.Member, at(o.At), o.Key.Short()))
+				"If %[1]s still has that one for this machine, nobody in the group gets the lease until it has the new line: sudo upkeep-agent key here prints it, and there: "+
+				"sudo upkeep-agent add --new, and then restart the agent", o.Member, at(o.At), o.Key.Short()))
 			continue
 		}
 		lines = append(lines, fmt.Sprintf("a lease message that says it is from %s, at %s, has another key, %s, than this machine has for it, so it got no answer. "+
-			"If that machine has a new key, nobody in the group gets the lease until this one has its line: sudo upkeep key there prints it, and here: sudo upkeep add --new, and then restart the agent", o.Member, at(o.At), o.Key.Short()))
+			"If that machine has a new key, nobody in the group gets the lease until this one has its line: sudo upkeep-agent key there prints it, and here: sudo upkeep-agent add --new, and then restart the agent", o.Member, at(o.At), o.Key.Short()))
 	}
 	if l.Mute != "" {
 		lines = append(lines, "this machine answers no other member, so none of them gets the lease: "+text.Line(l.Mute))
@@ -371,9 +374,9 @@ func showStatus(to io.Writer, s agent.Status, metrics string) {
 			fmt.Fprintln(to, "          The machine can't ask for the lease. To do it now, see that every other member is well, and then: sudo systemctl reboot")
 		default:
 			if l != nil {
-				first = "sudo upkeep lease take, and then "
+				first = "sudo upkeep-agent lease take, and then "
 			}
-			fmt.Fprintln(to, "          The next run that gets to a reboot step does it. To do it now: sudo upkeep run JOB --ignore-reboot-limit,\n"+
+			fmt.Fprintln(to, "          The next run that gets to a reboot step does it. To do it now: sudo upkeep-agent run JOB --ignore-reboot-limit,\n"+
 				"          with a job that has one, or "+first+"sudo systemctl reboot")
 		}
 	}

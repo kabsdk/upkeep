@@ -235,7 +235,7 @@ func printable(s string, n int) bool {
 // goes on: the lease runs through it, and the schedules can do without.
 //
 // It also keeps why the server has nothing of an agent's config, when it hasn't, and whether the agent marks the runs of
-// upkeep unblock, which only an agent that says something of its config does.
+// upkeep-agent unblock, which only an agent that says something of its config does.
 func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	pc := hello.GetConfig()
 	c, err := agentConfig(pc, hello.GetVersion(), s.now())

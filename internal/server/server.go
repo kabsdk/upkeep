@@ -115,7 +115,7 @@ type Server struct {
 	configs    map[string]*AgentConfig // what each agent last said of its config
 	statuses   map[string]*agentStatus // what each agent last said of its state, since the server started
 	said       map[string]string       // why the server has nothing of an agent's config, when it knows
-	marks      map[string]bool         // whether the agent marks the runs of upkeep unblock (decision 44)
+	marks      map[string]bool         // whether the agent marks the runs of upkeep-agent unblock (decision 44)
 	refused    journal.Few             // connections on the agents' port
 	hourly     journal.Few             // and those that turned has
 	nameless   map[string]*turned      // whoever refused the server, and so gave no name, as name.turned

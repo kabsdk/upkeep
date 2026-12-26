@@ -29,7 +29,8 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 **If you have a unit, a drop-in or a script of your own with `/usr/bin/upkeep-connect`:** the upgrade moves that program to `/usr/libexec/upkeep-agent/upkeep-connect`, and with the old path the agent isn't connected afterwards. Before you upgrade an agent, delete your copy
 of the unit. If you need one of your own, change its path right after the upgrade: the package says which file it is. If you copied the program to `/usr/bin` yourself, delete it there after the upgrade.
 
-**If a sudo rule allows one of the two** without saying which commands, name them in it, such as `/usr/bin/upkeep status`. `add` is to decide who may start jobs on the machine. `/usr/bin/upkeep` now has `check-config`, `key`, `add` and `daemon` too, and `/usr/bin/upkeep-agent` has `run`, `abort`, `unblock` and `lease`.
+**The command `upkeep` is called `upkeep-agent` now,** with the same commands: `sudo upkeep-agent status`. The upgrade takes `/usr/bin/upkeep` away. Change it in your scripts and in the rules of `sudo`. Name the commands in such a rule, as in `/usr/bin/upkeep-agent status`: the whole
+program also has `register`, `add` and `key`, which decide whom the machine believes. If you put a link at `/usr/bin/upkeep` yourself, delete it.
 
 **The package `upkeep-server` needs `upkeepctl` now:** on the server's machine, install both together, such as `sudo dnf install ./upkeep-server-*.rpm ./upkeepctl-*.rpm`, and leave `upkeepctl` there. Whoever removes it, removes the server.
 
@@ -37,19 +38,19 @@ of the unit. If you need one of your own, change its path right after the upgrad
   `UPKEEP_SERVER` or `~/.config/upkeep/server` counts first.
 - **`upkeepctl` sends the token in `~/.config/upkeep/token` only to the server in `~/.config/upkeep/server`.** A script that sets `UPKEEP_SERVER` to another one, or has no such file, has to set `UPKEEP_TOKEN_FILE` too, or it stops and says so. It also stops if one of the two is set and empty.
 - **Without `HOME`, as in a systemd unit, `upkeepctl` uses the account's own directory.** Until now it found no address and no token there.
-- **No certificates, no CA and no CRL.** `sudo upkeep key` and `sudo upkeep-server key` make a machine's key and print one line, which isn't secret. `add` puts it into `/etc/upkeep/machines` of those who have to know it: the server knows its agents, and an agent the server and its group. Whoever isn't
+- **No certificates, no CA and no CRL.** Each machine makes one key, and prints one line for it, which isn't secret. `sudo upkeep-agent register --server NAME HASH` lets an agent know its server, and prints the command that lets the agent in there: `sudo upkeep-server add agent NAME HASH`. The lines are in `/etc/upkeep/machines`: the server knows its agents, and an agent the server and its group. Whoever isn't
   in the file isn't let in or believed. Taking a line out puts a machine out within 30 seconds, without a restart of the server. An agent whose line is the only one in the file stays there, with `none` in place of the hash. No key expires.
   - **Gone:** the program and package `upkeep-ca`; `certificates` of `upkeep-agent` and `upkeep-server`; `tls` in `agent.yaml`, and `tls` and `agents` in `server.yaml`; `UPKEEP_CA` and `ca.pem` of `upkeepctl`.
   - **`upkeepctl` elsewhere than on the server** knows the server by its hash, on the same line as the address in `~/.config/upkeep/server` or `UPKEEP_SERVER`. Without a hash, the system's CAs decide, as with `people.tls`. It stops, and sends nothing, where `UPKEEP_CA` or `ca.pem` is left and there is no hash.
   - **A proxy and `curl`** trust the one file that `upkeep-server key --pem` prints. It has two certificates, as not every system can check the first.
   - **`upkeep-connect` has no key any more:** root's process signs for its connection. So whoever got into it and is thrown out has nothing left.
-  - **Somebody who isn't let in is on the page and in the server's log,** by the name and address, and why. On the machine, `sudo upkeep status` says it and prints the command for the server.
+  - **Somebody who isn't let in is on the page and in the server's log,** by the name and address, and why. On the machine, `sudo upkeep-agent status` says it and prints the command for the server.
   - **Members that have different keys for one of them** give each other no lease, and the page names the one.
   - **For Prometheus:** `upkeep_certificate_expiry_timestamp_seconds` is gone. `upkeep_server_people_certificate_expiry_timestamp_seconds` is of `people.tls`, and `UpkeepCertificateExpires` only of that one. New are `upkeep_server_list_usable` and the alert `UpkeepServerListUnusable`: the server can't use its list of machines, and goes on with the one that it had.
   - **`upkeep-server check-config` exits 1 also** when the server couldn't start again with its key or its list, or would let nobody in. A line that isn't right is a warning.
   - **In the API:** `certificate` and `expires` of an agent are gone, and the filter and the status that a certificate expires. New are `refused`, `no_key`, `member_keys` and `keys_differ`, and of the server `list_problem`, `list_lines`, `refused` and `people_certificate_until`.
 - **Built with Go 1.27.**
-- **`upkeep` and `upkeepctl` point to each other** when one is called with what the other takes, such as `upkeep run app01 patch`.
+- **`upkeep-agent` and `upkeepctl` point to each other** when one is called with what the other takes, such as `upkeep-agent run app01 patch`.
 - **`check-config` doesn't repeat what looks like no config,** of a file that it was given by mistake, such as a private key. Until now that ended up in the log of whatever ran it.
 - **A key that was put out stays out.** A quarantine puts out every key that the agent has had, and its end lets in only the one that the list of machines has at that moment, which the page and `upkeepctl` show. If that is still the one from before, the end is refused, unless you say that nobody else can have it: a box to tick on the page, or
   `upkeepctl agent quarantine AGENT --end --same-key --reason TEXT`. A machine that has left the list can be quarantined too, and `upkeepctl agents` and the page's *Upkeep server* name it.
@@ -57,10 +58,9 @@ of the unit. If you need one of your own, change its path right after the upgrad
   - **If an old list is put back,** the log, the page, `upkeepctl agents`, `upkeep-server add` and `check-config` name the line that is wrong, and the key that belongs there, if the machine is still to have one.
   - **Each line that comes into the list of machines, changes or goes** is in Activity and in the server's log. An agent's *Connection* has its key, and since when.
   - **In the API:** agents have `key`, with `hash`, `since`, `out`, `before`, `newer`, `of`, `first` and `also`. New is `also_quarantined`, who isn't in the list of machines and is quarantined. The end of a quarantine takes `key` and `same_key`, and answers with the key that it let in. Its start and its end have in `also` the other agents that it cuts off or lets in.
-- **`upkeep` has every command on an agent's machine,** `sudo upkeep check-config` too. `upkeep-agent` takes the same ones, so scripts go on working.
 - **Prometheus scrapes each agent and the server,** and node_exporter isn't needed any more. The agent's metrics are on port 9138, and the server's on
   9139. Both are off until you enable `upkeep-metrics.socket` and `upkeep-server-metrics.socket`, and then for the machine itself alone, until you give
-  them another address. What answers is a program of its own that can read the metrics and do nothing else. `upkeep status` and `check-config` say where they are.
+  them another address. What answers is a program of its own that can read the metrics and do nothing else. `upkeep-agent status` and `check-config` say where they are.
   `metrics.textfile` is gone.
 - **Values from before a program stopped aren't shown as new any more.** There is `upkeep_agent_up` and `upkeep_server_up`, 0 when it has stopped, and nothing else then.
 - **Alerts:** new are `UpkeepNotScraped`, for a machine on which nothing answers, or another program does, and `UpkeepAgentMetricsMissing`, for an agent that nobody has told Prometheus of.
@@ -114,7 +114,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **The list of agents can be of one job:** who has it and who doesn't, when it last ran, when it last succeeded, and when it runs next. *Oldest first* has those on top where it never
   succeeded. The search leads there too, with "Job patch, on 26 agents". `upkeepctl agents --job patch` and `/agents?job=patch` say the same.
 - **A check that was tried a hundred times is a few lines on a run's page:** tries with the same output and the same end are folded, but for the first and the last. One that says something else
-  is always shown. From where a run has more output than `runs.max_output` nothing is folded, and the agent says in each step that some is missing, and where the machine has the rest. *Copy* takes one step or all output, with every try and without control characters, and there is one beside `sudo upkeep unblock` too. *Find in output* has arrows, and a run and each of its steps say when they
+  is always shown. From where a run has more output than `runs.max_output` nothing is folded, and the agent says in each step that some is missing, and where the machine has the rest. *Copy* takes one step or all output, with every try and without control characters, and there is one beside `sudo upkeep-agent unblock` too. *Find in output* has arrows, and a run and each of its steps say when they
   began and ended, to the second. The output's text is larger, and the agent's own lines have a line at their left, in place of italics.
 - ***Run now* on a schedule says on which agents it would run,** by name, and why not on each of the others: paused, quarantined, not connected, busy, blocked, without the job, outside its
   `remote_limit` or too soon by it. It says too where only the steps before the lease would run, as the group gives none now, and if now is outside the schedule's days or window.
@@ -159,7 +159,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
   that it worked.
 - **The guide's chapter *Keys* begins with what to do when:** a new machine, one that is sold, rebuilt, renamed, stolen or broken into, and the server moved or lost. It has the commands for many machines at
   once, and what a program has to know that writes these files.
-- **`upkeep check-config` says `known by 2 keys` behind the server** if the list has two lines for it, as with a spare key, or if somebody put one there. `upkeepctl agents` says so when the server's list has no agent, instead of nothing.
+- **`upkeep-agent check-config` says `known by 2 keys` behind the server** if the list has two lines for it, as with a spare key, or if somebody put one there. `upkeepctl agents` says so when the server's list has no agent, instead of nothing.
   "Which server?" has the hash in its example, and the last line of `upkeep-server restore` also has the server start after a boot.
 - **A machine that has left the server's list counts in no group any more.** Until the server restarted, a schedule went by what it had last said, as after another name for a machine, and warned of the old one.
 - **`upkeepctl` gives up after 10 seconds** when a firewall drops what it sends, where it said nothing for two minutes. `upkeepctl token` refuses an end that has passed, and says what to do

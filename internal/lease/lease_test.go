@@ -545,7 +545,7 @@ func TestOtherBlock(t *testing.T) {
 	} {
 		n := newNet(t, "ldap01", "ldap02")
 		n.machines["ldap02"].Group = other
-		n.refused("ldap01", "the group block in the config of ldap02, or the key of a member in its list of machines, isn't the same as here. `upkeep check-config` shows")
+		n.refused("ldap01", "the group block in the config of ldap02, or the key of a member in its list of machines, isn't the same as here. `upkeep-agent check-config` shows")
 		if len(n.machines["ldap02"].State.Notes) > 0 {
 			t.Errorf("%s: ldap02 noted it all the same", name)
 		}

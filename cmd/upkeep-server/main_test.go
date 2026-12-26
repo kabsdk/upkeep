@@ -81,7 +81,7 @@ func TestRun(t *testing.T) {
 		{[]string{"check-config", filepath.Join(dir, "a-directory.yaml")}, "", 2, "", "a-directory.yaml isn't a regular file\n"},
 		{[]string{"check-config", "-"}, "version: 1\nname: upkeep.example.com\n", 0, "stdin: ok\n", ""},
 		{[]string{"check-config", "-"}, "version: 1\nname: upkeep.example.com\nagents: [a.example.com]\ntls:\n  cert: /etc/upkeep/tls/server.pem\n", 1, "",
-			"stdin: 2 problems; the server can't use it\n  line 3: agents: the agents are in /etc/upkeep/machines now, each with its key: take it out. On an agent's machine, sudo upkeep key prints its line\n" +
+			"stdin: 2 problems; the server can't use it\n  line 3: agents: the agents are in /etc/upkeep/machines now, each with its key: take it out. On an agent's machine, sudo upkeep-agent key prints its line\n" +
 				"  line 4: tls: there are no certificates any more: take it out. sudo upkeep-server key makes this server's key, and says what comes next\n"},
 		{[]string{"check-config", "--file"}, "", 2, "", "Usage:"},
 		{[]string{"check-config", good, bad}, "", 2, "", "Usage:"},

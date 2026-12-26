@@ -111,7 +111,7 @@ func TestStartsWithoutTheLease(t *testing.T) {
 		}
 		seq++
 		a := m.Requested(seq, m.boot, "harmless", "kabs")
-		if want := "harmless isn't started: the Upkeep server started it 10 times in the last hour"; !strings.Contains(a.Refused, want) || !strings.Contains(a.Refused, "Root on this machine can: sudo upkeep run harmless") {
+		if want := "harmless isn't started: the Upkeep server started it 10 times in the last hour"; !strings.Contains(a.Refused, want) || !strings.Contains(a.Refused, "Root on this machine can: sudo upkeep-agent run harmless") {
 			t.Errorf("refused with %q, want %q", a.Refused, want)
 		}
 		m.Wait()
@@ -377,7 +377,7 @@ func TestLastRunGone(t *testing.T) {
 					_, err = m.StartRemote("limited", "the schedule nightly", here)
 					refuses(t, err, "limited #1 began at "+began.UTC().Format(time.DateTime)+" UTC, and what the agent kept of it in "+m.runsDir()+
 						" is gone, so it takes it that the run changed the machine: remote_limit.min_interval is 16h, so not before "+
-						began.Add(16*time.Hour).UTC().Format(time.DateTime)+" UTC by this machine's clock. Root on this machine can: sudo upkeep run limited")
+						began.Add(16*time.Hour).UTC().Format(time.DateTime)+" UTC by this machine's clock. Root on this machine can: sudo upkeep-agent run limited")
 					time.Sleep(15 * time.Hour)
 					if _, err := m.StartRemote("limited", "the schedule nightly", here); err != nil {
 						t.Errorf("when the interval is over: %v", err)

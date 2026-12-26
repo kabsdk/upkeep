@@ -109,7 +109,7 @@ func (m *member) identity(t *testing.T, lines ...string) setup.Identity {
 }
 
 func (m *member) machine() setup.Machine {
-	return setup.Machine{Program: "upkeep", Kind: keys.Agent, Files: agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: m.dir},
+	return setup.Machine{Program: "upkeep-agent", Kind: keys.Agent, Files: agentconfig.Files{FS: agentconfig.OS, Owner: uint32(os.Getuid()), Top: m.dir},
 		AgentKey: filepath.Join(m.dir, "agent.key"), List: filepath.Join(m.dir, "machines")}
 }
 
@@ -455,12 +455,12 @@ func TestWireCant(t *testing.T) {
 		{name: "no line for the server", lines: []string{mine, b.key.Line(), c.key.Line()},
 			server: "/machines has no line that counts for the Upkeep server, upkeep.example.com. On that machine, sudo upkeep-server key prints it"},
 		{name: "no line for a member", lines: []string{server, b.key.Line()},
-			lease: "/machines has no line that counts for c.example.com, from this machine's group. On each machine, sudo upkeep key prints its line" + until},
+			lease: "/machines has no line that counts for c.example.com, from this machine's group. On each machine, sudo upkeep-agent key prints its line" + until},
 		{name: "a member without a key", lines: []string{server, b.key.Line(), "agent c.example.com none"},
 			lease: "/machines has no key (none) for c.example.com, from this machine's group" + until},
 		{name: "no key", does: func(m *member) { os.Remove(filepath.Join(m.dir, "agent.key")) }, lines: []string{server, b.key.Line(), c.key.Line()},
-			server: "/agent.key: sudo upkeep key makes it, and prints this machine's line for the others",
-			lease:  "/agent.key: sudo upkeep key makes it, and prints this machine's line for the others", none: true},
+			server: "/agent.key: sudo upkeep-agent key makes it, and prints this machine's line for the others",
+			lease:  "/agent.key: sudo upkeep-agent key makes it, and prints this machine's line for the others", none: true},
 		{name: "a key that others can read", does: func(m *member) { os.Chmod(filepath.Join(m.dir, "agent.key"), 0o644) }, lines: []string{server, b.key.Line(), c.key.Line()},
 			server: "/agent.key can't be used", lease: "/agent.key can't be used", none: true},
 		{name: "a list that others can write", does: func(m *member) { os.Chmod(filepath.Join(m.dir, "machines"), 0o666) }, lines: []string{server, b.key.Line(), c.key.Line()},
@@ -616,7 +616,7 @@ func TestWireGivesNoKey(t *testing.T) {
 	}
 }
 
-// When the server refused this machine's key, upkeep status has the whole command for the server's machine.
+// When the server refused this machine's key, upkeep-agent status has the whole command for the server's machine.
 func TestWireRefused(t *testing.T) {
 	k := newKnown(t)
 	a := newMember(t, k, "a.example.com")

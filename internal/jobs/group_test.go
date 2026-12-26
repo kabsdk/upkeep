@@ -523,8 +523,8 @@ func TestGroupHolderSwitchedOff(t *testing.T) {
 		if r.Result != Deferred || !strings.HasPrefix(why, "step drain needs the lease, and app02.example.com didn't answer; this machine noted that "+
 			"app02.example.com has the lease since ") || !strings.Contains(why, ", for reboot #1, asked for by root, and hasn't heard that it is over. "+
 			"Nobody gets the lease until every member answers. One that has the lease may be down in the middle of its run: bring it back, and see "+
-			"with upkeep status on it whether its run goes on or it is blocked. Only if it will never come back, run on this machine and on every "+
-			"other member that is left: sudo upkeep lease forget app02.example.com, and then take it out of the group's members") {
+			"with upkeep-agent status on it whether its run goes on or it is blocked. Only if it will never come back, run on this machine and on every "+
+			"other member that is left: sudo upkeep-agent lease forget app02.example.com, and then take it out of the group's members") {
 			t.Errorf("%s: %s", r.Result, why)
 		}
 	})
@@ -556,7 +556,7 @@ func TestGroupRestoredWithTheLease(t *testing.T) {
 		one.has("again for reboot #1")
 		_, err := one.Take("root", here)
 		refuses(t, err, "this machine had the lease for reboot #1, and isn't sure of it since it booted, its group changed or it lost its files. Don't take it down "+
-			"before sudo upkeep lease says that it has it. Now: app02.example.com has it since ")
+			"before sudo upkeep-agent lease says that it has it. Now: app02.example.com has it since ")
 		two.Wait()
 		one.unblocks(t)
 		one.has("")

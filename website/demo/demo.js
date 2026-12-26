@@ -510,7 +510,7 @@ function goes(ms) { // Go's 1m10s, 17m0s and 2h0m0s
   return (h ? h + "h" : "") + (h || m ? m + "m" : "") + (s % 60) + "s";
 }
 const title = (run) => run.replace(/-(\d+)$/, " #$1");
-const UNBLOCK = ". Look at the machine, do what is left, and then: sudo upkeep unblock";
+const UNBLOCK = ". Look at the machine, do what is left, and then: sudo upkeep-agent unblock";
 
 const RUNS = []; // of every agent, the latest last
 
@@ -538,17 +538,17 @@ function ask(a, job, by) {
   if (a.running) return { refused: `it is running ${title(a.running.run)}, and runs one job at a time` };
   if (!Object.hasOwn(a.jobs, job)) return { refused: `the config has no job "${job}"; its jobs are ${Object.keys(a.jobs).sort().join(", ")}` };
   if (b && needs(a, job)) {
-    return { refused: `it is blocked since ${stamp(b.since)}, and ${job} needs the lease. The reason is ${title(b.run)}, ${b.why}. Look at the machine, then run upkeep unblock on it, as root` };
+    return { refused: `it is blocked since ${stamp(b.since)}, and ${job} needs the lease. The reason is ${title(b.run)}, ${b.why}. Look at the machine, then run upkeep-agent unblock on it, as root` };
   }
   const leased = needs(a, job), began = startedOn(a, job), again = tooMany(a, job);
   if (again) {
     return { refused: `${job} isn't started: the Upkeep server started ${leased ? `${began.length} runs of the jobs that need the lease` : `it ${began.length} times`} in the last hour, and the agent takes no more than ${MOST} an hour from it, `
-      + `so not before ${stamp(again)} by this machine's clock. No setting changes that. If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep run ${job}` };
+      + `so not before ${stamp(again)} by this machine's clock. No setting changes that. If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep-agent run ${job}` };
   }
   return { run: starting(a, job, "the Upkeep server, for " + by) };
 }
 
-// starting starts a run. unblocks is the run that blocked the agent, for root's upkeep unblock: that is a run of the closing check alone.
+// starting starts a run. unblocks is the run that blocked the agent, for root's upkeep-agent unblock: that is a run of the closing check alone.
 function starting(a, job, by, unblocks) {
   a.numbers[job] = (a.numbers[job] || 0) + 1;
   const r = { agent: a.name, run: `${job}-${a.numbers[job]}`, job, by, unblocks, started: now(), told: 0, messages: [], facts: {},
@@ -643,7 +643,7 @@ function* carryOut(a, r, unblocks) {
     const no = [], third = [], place = (o) => g.members.indexOf(o.name);
     for (const o of others(a).filter((x) => talks(a, x))) {
       const has = o.lease, [of] = Object.values(o.noted).filter((l) => l.agent !== a.name);
-      if (o.edited !== a.edited) no.push(`the group block in the config of ${o.name}, or the key of a member in its list of machines, isn't the same as here. \`upkeep check-config\` shows one hash of both, to compare; an agent uses new ones once it has been restarted`);
+      if (o.edited !== a.edited) no.push(`the group block in the config of ${o.name}, or the key of a member in its list of machines, isn't the same as here. \`upkeep-agent check-config\` shows one hash of both, to compare; an agent uses new ones once it has been restarted`);
       else if (has?.held) no.push(`${o.name} has it since ${stamp(has.since)}, for ${title(has.run)}, asked for by ${has.by}`);
       else if (has && place(o) < place(a)) no.push(`${o.name} asks for it too, for ${title(has.run)}, and comes first in the group's members`);
       else if (!has && of) third.push(`${o.name} hasn't heard whether the lease that ${of.agent} got for ${title(of.run)} is over`);
@@ -654,9 +654,9 @@ function* carryOut(a, r, unblocks) {
   function waits(names, third) {
     const noted = names.map((n) => a.noted[n]).filter(Boolean);
     return [names.length && `${names.join(" and ")} didn't answer`, ...noted.map((l) => `this machine noted that ${l.agent} has the lease since ${stamp(l.since)}, for ${title(l.run)}, asked for by ${l.by}, and hasn't heard that it is over`), ...third].filter(Boolean).join("; ")
-      + (noted.length ? `${EVERY}. One that has the lease may be down in the middle of its run: bring it back, and see with upkeep status on it whether its run goes on or it is blocked. Only if it will never come back, `
-        + `run on this machine and on every other member that is left: ${noted.map((l) => "sudo upkeep lease forget " + l.agent).join(", and ")}, and then take it out of the group's members`
-        : names.length ? `${EVERY}: see whether each is up and its agent runs, and take one that is gone for good out of the group's members. One that is up may have an old key of this machine, or this machine an old one of its: sudo upkeep lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep key on each prints its line for the other` : "");
+      + (noted.length ? `${EVERY}. One that has the lease may be down in the middle of its run: bring it back, and see with upkeep-agent status on it whether its run goes on or it is blocked. Only if it will never come back, `
+        + `run on this machine and on every other member that is left: ${noted.map((l) => "sudo upkeep-agent lease forget " + l.agent).join(", and ")}, and then take it out of the group's members`
+        : names.length ? `${EVERY}: see whether each is up and its agent runs, and take one that is gone for good out of the group's members. One that is up may have an old key of this machine, or this machine an old one of its: sudo upkeep-agent lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep-agent key on each prints its line for the other` : "");
   }
   // Why the run doesn't get the lease, or "".
   function* lease() {
@@ -1727,7 +1727,7 @@ const endQuarantine = (body, name) => {
   if (!a.quarantined) throw conflict("it isn't quarantined");
   if (body.key && body.key !== (k?.hash || "none")) throw conflict(`the list of machines has ${!k ? "no key for it any more" : (body.key === "none" ? "a key for it now: " : "another key for it now than the one that you were shown: ") + since}. Look again`);
   const newer = newerOf(a);
-  if (newer && !(body.same_key && k === a.before)) throw conflict(`the list of machines has an old key for ${name} again, ${since}. Until ${when(newer.until)} it had ${brief({ hash: newer.key })}: put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one`);
+  if (newer && !(body.same_key && k === a.before)) throw conflict(`the list of machines has an old key for ${name} again, ${since}. Until ${when(newer.until)} it had ${brief({ hash: newer.key })}: put that line back, which sudo upkeep-agent key prints on that machine, and see what wrote the old one`);
   if (k?.out && k !== a.before) throw conflict(`the list of machines has an old key for ${name}, ${since}. It stays out. If the machine is gone for good, take its line out. Else the machine needs another key, and its new line has to be in the list. The guide has the steps, under "Somebody has broken into a machine"`);
   if (body.same_key && !k?.out) throw conflict(`the list of machines ${k ? "has another key for it than before the quarantine: " + since : "has no key for it"}. So it can't be ended with the same key`);
   if (k?.out && !body.same_key) throw conflict(`the list of machines still has the key that ${name} had before the quarantine: ${since}. Whoever may have taken it would be let in again. The machine needs another key first, and its new line has to be in the list. The guide has the steps, under "Somebody has broken into a machine"`);
@@ -1971,7 +1971,7 @@ const CONTROLS = {
   "Things going wrong": {
     packages: { is() {
       const a = agent("chat01"), { run, schedule, how } = patched(), sc = run?.settings || schedule;
-      if (a.trouble.packages) return ["Repair chat01's packages", "chat01's next patch goes well" + (a.blocked.length ? ", once root has run upkeep unblock on it." : ".")];
+      if (a.trouble.packages) return ["Repair chat01's packages", "chat01's next patch goes well" + (a.blocked.length ? ", once root has run upkeep-agent unblock on it." : ".")];
       const all = "chat01's patch fails and blocks it" + (sc?.stop_on_failure ? ", the agents after it are skipped, and the schedule is blocked." : ".");
       return ["Break chat01's packages", run ? `In schedule ${run.schedule} #${run.n} ${all}` : !schedule ? how + "The patch fails and blocks chat01."
         : `${then("schedule apps")}${GOING.apps ? `, when ${srunT("apps", GOING.apps.run.n)} has ended` : ""}: ${all}`];
@@ -2027,7 +2027,7 @@ const CONTROLS = {
       act() { toggle(agent("storage01").trouble, "resilver", true); return pageOf("storage01"); } },
   },
   "What people do outside this page": {
-    unblock: { is: () => { const a = blockedNow()?.host || "a blocked machine"; return [`Fix ${a} and run upkeep unblock on it`, `The closing check has to pass, in a group for a minute. Then ${a} takes every job again.`]; },
+    unblock: { is: () => { const a = blockedNow()?.host || "a blocked machine"; return [`Fix ${a} and run upkeep-agent unblock on it`, `The closing check has to pass, in a group for a minute. Then ${a} takes every job again.`]; },
       off: () => { const a = blockedNow(); return !a ? "No machine is blocked" : a.running && `${a.host} runs ${title(a.running.run)}`; },
       act() {
         const a = blockedNow(), { run } = a.blocked[0];

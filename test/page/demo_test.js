@@ -378,7 +378,7 @@ test("an agent is paused, quarantined, and refuses", async () => {
 
   const r = await d.run("wrk01", "find-updates");
   assert.deepEqual(await d.run("wrk01", "patch"), { status: 409, error: `it is running ${r.run.replace("updates-", "updates #")}, and runs one job at a time` });
-  assert.match((await d.run("backup01", "patch")).error, /^it is blocked since .* UTC, and patch needs the lease\. The reason is patch #\d+, step post-check, .*\. Look at the machine, then run upkeep unblock on it, as root$/);
+  assert.match((await d.run("backup01", "patch")).error, /^it is blocked since .* UTC, and patch needs the lease\. The reason is patch #\d+, step post-check, .*\. Look at the machine, then run upkeep-agent unblock on it, as root$/);
 });
 
 test("a run is aborted while the machine can be put back", async () => {
@@ -971,7 +971,7 @@ test("a control says what happens at that moment, or why it can't be pressed", a
   const m = d.machine("ldap02"); // an old list is put back
   [m.key.gone, m.keys[0].since, m.key, m.quarantined] = [d.now(), d.now(), m.keys[0], { at: d.now(), by: "x", reason: "y" }];
   assert.deepEqual((await d.agent("ldap02")).key.newer, { key: key.hash, until: d.now() });
-  assert.match((await d.asks(`/agents/${long("ldap02")}/quarantine/end`))[1].error, new RegExp(`^the list of machines has an old key for ldap02\\S+ again, sha256\\S+, since .+\\. Until .+ it had ${key.hash.slice(0, 12)}\\S+: put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one$`));
+  assert.match((await d.asks(`/agents/${long("ldap02")}/quarantine/end`))[1].error, new RegExp(`^the list of machines has an old key for ldap02\\S+ again, sha256\\S+, since .+\\. Until .+ it had ${key.hash.slice(0, 12)}\\S+: put that line back, which sudo upkeep-agent key prints on that machine, and see what wrote the old one$`));
   m.key.since = d.now() + 1; // it had left the list before that
   assert.equal((await d.agent("ldap02")).key.newer, undefined);
   assert.match((await d.asks(`/agents/${long("ldap02")}/quarantine/end`))[1].error, /^the list of machines has an old key for ldap02\S+, sha256\S+, since .+\. It stays out\. If the machine is gone for good, take its line out\. Else the machine needs another key, /);

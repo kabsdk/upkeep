@@ -76,7 +76,7 @@ patch-2: step post-check, try 3, closing check: command 03, /post-check
 patch-2: step post-check: command 03, /post-check: exit code 1; the next try is in 30s
 patch-2: step post-check, try 4, closing check: command 04, /post-check
 patch-2: step post-check failed after 1m34s: command 04, /post-check: exit code 1
-patch-2: the agent stays blocked: step post-check, try 4 in 1m34s: command 04, /post-check: exit code 1. Look at the machine, do what is left, and then: sudo upkeep unblock
+patch-2: the agent stays blocked: step post-check, try 4 in 1m34s: command 04, /post-check: exit code 1. Look at the machine, do what is left, and then: sudo upkeep-agent unblock
 patch-3: started, to unblock the agent, which patch #1 blocked, asked for by kabs as root
 patch-3: step post-check, closing check: command 01, /post-check
 patch-3: step post-check: command 01, /post-check: exit code 1; the next try is in 30s
@@ -189,7 +189,7 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 					_, err := m.Unblock("root", here)
 					refuses(t, err, "it was blocked by patch #1, and only its closing check, step post-check, can unblock it. In the config that the agent "+
 						"runs with, that isn't the closing check of job patch any more: "+c.why+". Repair that in /etc/upkeep/agent.yaml, and then: "+
-						"sudo upkeep check-config && sudo systemctl restart upkeep-agent && sudo upkeep unblock")
+						"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep-agent unblock")
 					if m.agent.blocked() == nil || m.agent.Current != nil || m.agent.Numbers["patch"] > 1 || len(m.cmds.all) != ran {
 						t.Errorf("%+v", m.agent)
 					}
@@ -275,7 +275,7 @@ func TestUnblockUnreadable(t *testing.T) {
 					j.Steps[3].Undo, j.Steps[3].Retry = agentconfig.UndoNone, check.Retry
 				case c.forget:
 					refuses(t, err, "Give the job a last step that checks the machine, with lease: true, undo: none and retry, in /etc/upkeep/agent.yaml")
-					refuses(t, err, "sudo upkeep unblock. Take the step out again afterwards")
+					refuses(t, err, "sudo upkeep-agent unblock. Take the step out again afterwards")
 					check.Name, check.Undo, check.Run = "healthy", agentconfig.UndoNone, agentconfig.Run{{"/healthy"}}
 					j.Steps = append(j.Steps, &check)
 				case c.job == "patch":
@@ -456,7 +456,7 @@ func TestUnblockAborted(t *testing.T) {
 				if r := m.read(id); r.Result != Aborted || r.reason() != "aborted by kabs as root" || len(m.cmds.all) > 4 {
 					t.Errorf("%s: %s, after %d commands", r.Result, r.reason(), len(m.cmds.all))
 				}
-				if got, want := m.told(), "patch-2: the agent stays blocked: aborted by kabs as root. Look at the machine, do what is left, and then: sudo upkeep unblock\n"; !strings.HasSuffix(got, want) {
+				if got, want := m.told(), "patch-2: the agent stays blocked: aborted by kabs as root. Look at the machine, do what is left, and then: sudo upkeep-agent unblock\n"; !strings.HasSuffix(got, want) {
 					t.Errorf("got\n%s", got)
 				}
 				if s, err := m.Status(); err != nil || s.Blocked == nil || s.Jobs[slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Job == "patch" })].Unblocked != nil {
@@ -621,7 +621,7 @@ pg-1: aborted by kabs as root; step failover finishes its try first, which can t
 pg-1: command 02 printed nothing, and passed in 1s
 pg-1: step failover: command 03, /failover 2
 pg-1: step failover failed after 2s: command 03, /failover 2: exit code 1
-pg-1: blocked after 3s: step failover: command 03, /failover 2: exit code 1. Look at the machine, do what is left, and then: sudo upkeep unblock
+pg-1: blocked after 3s: step failover: command 03, /failover 2: exit code 1. Look at the machine, do what is left, and then: sudo upkeep-agent unblock
 `
 		if got := m.told(); got != want {
 			t.Errorf("got\n%s", got)

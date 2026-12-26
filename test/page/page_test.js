@@ -430,7 +430,7 @@ test("the answer to a quarantine names the other machines that it cuts off, and 
   const body = (k) => (P.setD({ ...known, twice: new Set(), agents: [{ name: "a.example.com", status: "quarantined", jobs: [], quarantined: { at: t, by: "x", reason: "y" }, key: { ...key, out: t, ...k } }] }), text([P.DO.unquarantine("a.example.com").body]));
   assert.match(body({ before: true, also }), /\nWith the box ticked, web01, db01 may connect again too\.$/);
   assert.doesNotMatch(body({ before: true }), /ticked/);
-  assert.match(body({ of: "web01.example.com" }), /^The list of machines has a key for it that a quarantine of web01\.example\.com put out: \S+ Put in the line that sudo upkeep key prints on that machine\. If that has the same key, it needs another one\./);
+  assert.match(body({ of: "web01.example.com" }), /^The list of machines has a key for it that a quarantine of web01\.example\.com put out: \S+ Put in the line that sudo upkeep-agent key prints on that machine\. If that has the same key, it needs another one\./);
   assert.match(body({ of: "web01.example.com", first: true }), /: \S+ If that was a false alarm too, end that one first\. Else put in the line that sudo/);
   assert.match(body({}), /^The list of machines has an old key for it: \S+ It stays out, so this can't end before the list has another one, or none\./);
 });
@@ -608,7 +608,7 @@ test("a status says what somebody needs to know next, and its note what to do", 
   assert.deepEqual(S(blocked), ["bad", "Blocked", "at post-check, patch #13", "step post-check, try 3: exit code 2"]);
   assert.equal(S(b({ status: "blocked", blocked: [{ run: "patch-13", why: "it rebooted by itself" }] }))[2], "by patch #13");
   const note = P.notesOf(blocked, null, ["one", "two"])[0];
-  assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, .*sudo upkeep unblock Guide: When something fails$/);
+  assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, .*sudo upkeep-agent unblock Guide: When something fails$/);
   assert.deepEqual(hrefs(note), ["#/agents/a.example.com/runs/patch-13", "#/agents/a.example.com/runs/patch-13?step=post-check", "https://kabsdk.github.io/upkeep/#failures"]);
 
   const reboot = { run: "patch-11", step: "patch", since: t }, jobs = (...L) => ({ config: { jobs: L.map((x) => ({ name: x.toLowerCase(), reboot: x !== x.toLowerCase() })) } });
@@ -638,9 +638,9 @@ test("a status says what somebody needs to know next, and its note what to do", 
 
   // Its key is out. If the list had a newer one, that isn't the machine's fault.
   const out = { hash: "sha256//" + "a".repeat(43) + "=", since: t, out: t };
-  assert.match(says(b({ status: "online", key: out })), /^The server refuses its key, which a quarantine put out .* ago\. If the machine is gone for good, take its line out\. Else it needs another key\. Once the agent there is stopped: sudo upkeep key --new/);
-  assert.match(says(b({ status: "online", key: { ...out, of: "b.example.com" } })), /^The server refuses its key, which a quarantine of b\S* put out .* ago\. Put in the line that sudo upkeep key prints on that machine\. If that has the same key, it needs another one\. Once the agent there is stopped: sudo upkeep key --new/);
-  assert.match(says(b({ status: "online", key: { ...out, newer: { key: "sha256//" + "b".repeat(43) + "=", until: t } } })), /^The server refuses its key, .* ago\. An old list has been put back: until .* it had sha256\/\/bbbbbbbb…\. Put that line back, which sudo upkeep key prints on that machine, and see what wrote the old one\. /);
+  assert.match(says(b({ status: "online", key: out })), /^The server refuses its key, which a quarantine put out .* ago\. If the machine is gone for good, take its line out\. Else it needs another key\. Once the agent there is stopped: sudo upkeep-agent key --new/);
+  assert.match(says(b({ status: "online", key: { ...out, of: "b.example.com" } })), /^The server refuses its key, which a quarantine of b\S* put out .* ago\. Put in the line that sudo upkeep-agent key prints on that machine\. If that has the same key, it needs another one\. Once the agent there is stopped: sudo upkeep-agent key --new/);
+  assert.match(says(b({ status: "online", key: { ...out, newer: { key: "sha256//" + "b".repeat(43) + "=", until: t } } })), /^The server refuses its key, .* ago\. An old list has been put back: until .* it had sha256\/\/bbbbbbbb…\. Put that line back, which sudo upkeep-agent key prints on that machine, and see what wrote the old one\. /);
   assert.doesNotMatch(says(b({ status: "quarantined", quarantined: { at: t, by: "x", reason: "y" }, key: out })), /refuses its key/);
 
   // Whether a group's configs differ, or its members' keys for each other.

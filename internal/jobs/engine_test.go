@@ -540,7 +540,7 @@ func TestBlocked(t *testing.T) {
 		m.Wait()
 		for range 2 { // also after a restart
 			_, err := m.Start("patch", "root", false, here)
-			refuses(t, err, "patch needs the lease. The reason is patch #1, step patch: command 03, /patch: exit code 1. Look at the machine, then run upkeep unblock on it")
+			refuses(t, err, "patch needs the lease. The reason is patch #1, step patch: command 03, /patch: exit code 1. Look at the machine, then run upkeep-agent unblock on it")
 			m.start("backup") // needs no lease
 			m.Wait()
 			m.down()

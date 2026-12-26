@@ -78,7 +78,7 @@ Stand-ins:
   HAProxy metrics, so its HAProxy check failed while HAProxy served on.
 - **Switched off:** `qm stop` from pve04, or `systemctl poweroff --force --force` from
   inside. Both are a stop without a shutdown, and without VRRP's goodbye.
-- **In case 3** root had the lease by hand (`upkeep lease take`), not a job: the lease is
+- **In case 3** root had the lease by hand (`upkeep-agent lease take`), not a job: the lease is
   the same either way, and a by-hand lease stays until it is released.
 - **The probe,** [`test/pair/probe`](../test/pair/probe), asked each VIP for the lab's
   demo site, by HTTP and HTTPS, twice a second, and wrote down when it asked and what came
@@ -103,13 +103,13 @@ Blocked: "since 2026-12-18 15:00:26, by reboot #2: the machine had the lease for
 may have had it, and doesn't know how that ended: it was rebuilt, restored from a backup,
 or went down while it asked for the lease". Root's take of the lease on lbext01 was
 refused: "lbext02.infra.example.com has it since 2026-12-18 14:57:50, for reboot #2,
-asked for by root". A person ran `upkeep unblock`, which ran the closing check and ended
+asked for by root". A person ran `upkeep-agent unblock`, which ran the closing check and ended
 the lease.
 
 - Both down: no. A person: yes, as the machine may be half changed, to look and unblock.
 - For those 1m44s lbext02 itself showed "Blocked: no", while lbext01 said that lbext02 may
   have the lease. The spec allows up to 5 minutes for that.
-- Found: U3 and U4 below. The unblock took the lost run's number, and `upkeep status`
+- Found: U3 and U4 below. The unblock took the lost run's number, and `upkeep-agent status`
   attached the block to an older run. Both are fixed.
 
 **The playbook.** lbext02 was restored while the playbook rebooted it with the lease. The
@@ -196,7 +196,7 @@ Blocked (16:57:23), with the lease kept: "since 2026-12-18 15:57:23, by reboot #
 post-check, try 52 in 29m52s: command 58, /usr/libexec/upkeep/checks/haproxy: exit code
 1". Root's take on lbext01 was refused at 16:29 and again at 16:57:
 "lbext02.infra.example.com has it since 2026-12-18 15:27:15, for reboot #5, asked for by
-root". With the rule gone, `upkeep unblock` passed the closing check three times over a
+root". With the rule gone, `upkeep-agent unblock` passed the closing check three times over a
 minute, and the lease was over.
 
 **The playbook, first version.** lbext01's check after its reboot passed on its first try
@@ -224,12 +224,12 @@ left off for 4.5 minutes. Root's take on lbext01 was refused, and lbext01's own 
 was deferred after a minute: "step reboot needs the lease, and lbext02.infra.example.com
 didn't answer. Nobody gets the lease until every member answers: see whether each is up
 and its agent runs, and take one that is gone for good out of the group's members".
-`upkeep lease` on lbext01 said meanwhile: "another member may have it:
+`upkeep-agent lease` on lbext01 said meanwhile: "another member may have it:
 lbext02.infra.example.com, since 2026-12-18 16:13:11, for reboot #7, asked for by root.
 This machine said yes to that, and hasn't heard that it is over". Switched on at 17:18:10,
 lbext02 was Blocked 8 s later, before ssh answered: "since 2026-12-18 16:18:18, by reboot
 #7: step post-check: the machine rebooted, and not because the agent rebooted it". A
-person ran `upkeep unblock`, which passed the closing check and ended the lease.
+person ran `upkeep-agent unblock`, which passed the closing check and ended the lease.
 
 - Found: U8. The refusal didn't say that lbext02 had the lease, which lbext01 knew, and
   its advice was to take a silent member out of the group, which is what U6 shows to be
@@ -264,7 +264,7 @@ off for 10 minutes by the trial's own hung ssh, and lbext02 in its case 5, first
 Upkeep added `UpkeepBlocked` in cases 4 and 5. Its rules reached Mimir during case 4, so
 cases 1 to 3 had none. It needs the scrape and the rule's evaluation: in case 5 it was
 firing 42 s after the block began, while the machine was still blocked; in case 4 about
-1m40s after, when the trial had unblocked it already. `upkeep status` on each machine said
+1m40s after, when the trial had unblocked it already. `upkeep-agent status` on each machine said
 what blocked it and why, and the journal had every step.
 
 The playbook told nothing beyond its own output: a success in 1a, and in the first version
@@ -303,7 +303,7 @@ block, and in case 4, is unverified, as is all of this paragraph.
 | U1 | The closing check ran the keepalived check twice: as lbext's own check and as the group's shared check | The lab's config, not Upkeep's; left |
 | U2 | Every run that ends Nothing to do says it twice: "nothing to do: step patch: command 05, …/dnf-patch: exit code 11 (nothing to do)" | Left: a run whose earlier step asked for a reboot ends "reboot pending" instead, and then only the exit code's text says that there was nothing to do |
 | U3 | After a restore, the run that unblocked the machine took the number of the run that was lost in the restore, so two runs were "reboot #2" | Fixed (2e3babd), and a run number from another member is bounded since (2b7eca0) |
-| U4 | `upkeep status` on that machine said "reboot #1 … unblocked since by reboot #2"; #1 never blocked anything | Fixed (2e3babd) |
+| U4 | `upkeep-agent status` on that machine said "reboot #1 … unblocked since by reboot #2"; #1 never blocked anything | Fixed (2e3babd) |
 | U5 | A reboot 9m47s after the last boot was refused by `min_uptime: 10m`, as configured | Right, not a fault |
 | U6 | A member taken out of its group while it had noted another's lease went on as a single at once | Fixed: refused until that lease is over or root forgets it (decision 43) |
 | U7 | `UpkeepNoSuccess` fires 14 days after a job's last success, also for jobs only run by hand | As its own comment says; the lab's copy holds only the patch of the machines with a timer, until the server has schedules |
@@ -317,7 +317,7 @@ by the lab's play, whose second run changed nothing.
 
 lbint's nightly patch moved from Jenkins to Upkeep (lab 0a67ee1, and 947a50a after the
 reviews). Until the server has schedules (increment 11), a systemd timer on each member
-runs `upkeep run patch` as root: lbint02 at 02:01 and lbint01 at 02:31, Copenhagen time,
+runs `upkeep-agent run patch` as root: lbint02 at 02:01 and lbint01 at 02:31, Copenhagen time,
 the order of Jenkins' job. Its reboot window is 00:00-05:00 UTC, which holds both times in
 winter and in summer. The patch, its reboot and the checks after it hold the lease, so the
 other member waits; if one still has it when the other's timer fires, that one is deferred

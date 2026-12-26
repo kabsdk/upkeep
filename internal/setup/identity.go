@@ -17,7 +17,7 @@ import (
 
 // Agent is the machine as its agent sees it. InUse is missing.
 func Agent() Machine {
-	m := Machine{Program: "upkeep", Kind: keys.Agent, Config: agentconfig.DefaultPath, Other: ServerConfig, Files: agentconfig.Machine,
+	m := Machine{Program: "upkeep-agent", Kind: keys.Agent, Config: agentconfig.DefaultPath, Other: ServerConfig, Files: agentconfig.Machine,
 		AgentKey: keys.AgentFile, ServerKey: keys.ServerFile, List: machines.Path, Lock: Lock}
 	m.Runs = func() (bool, error) { return scrape.Active(context.Background(), service(m.Kind)+".service") }
 	if u, err := user.Lookup(keys.ServerUser); err == nil { // the server is on this machine too
@@ -168,7 +168,7 @@ func (id Identity) NoMembers(others []string) (all []string) {
 	}
 	const until = "Until then nobody in the group gets the lease"
 	if len(missing) > 0 {
-		all = append(all, fmt.Sprintf("%s has no line that counts for %s, from this machine's group. On each machine, sudo upkeep key prints its line. %s",
+		all = append(all, fmt.Sprintf("%s has no line that counts for %s, from this machine's group. On each machine, sudo upkeep-agent key prints its line. %s",
 			id.path, some(missing), until))
 	}
 	if len(without) > 0 {
