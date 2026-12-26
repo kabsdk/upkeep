@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	oldWords = regexp.MustCompile(`(?i:\bweb ?pages?\b|\bcentral service\b|\b(?:root|signed in|signs? in|sign-in) (?:on|to) (?:the|this) (?:server|page)\b)|\bUI\b`)
+	oldWords = regexp.MustCompile(`(?i:\bweb ?pages?\b|\bcentral service\b|\bclosing checks?\b|\b(?:root|signed in|signs? in|sign-in) (?:on|to) (?:the|this) (?:server|page)\b)|\bUI\b`)
 	aPage    = regexp.MustCompile(`(?i)\b(?:the|this|server's|server's own) page\b`)
 	itsName  = regexp.MustCompile(`^(?: <em>| \*?[A-Z]| (?:of|that|where) )`)
 	server   = regexp.MustCompile(`(?i)\b(?:the|this|your|an?|each|upkeep)[ -](?:upkeep )?server\b`)
@@ -42,7 +42,7 @@ var goesOn = map[string][]string{
 	"internal/server/status.go":       {"the server warns of it once on each stream"},
 }
 
-// misnamed is each word in a text that stood for the server, its machine or the web interface before decision 86. If told, somebody is told where to do something,
+// misnamed is each word in a text that stood for the server, its machine or the web interface before decision 86, or for the last step before decision 85. If told, somebody is told where to do something,
 // so "on the server" is the computer.
 func misnamed(line string, told bool) (bad []string) {
 	for _, at := range oldWords.FindAllStringIndex(line, -1) {
@@ -113,7 +113,7 @@ func TestWordsForTheServer(t *testing.T) {
 		case strings.HasSuffix(name, "_test.go"), strings.HasSuffix(name, ".pb.go"):
 			return
 		case strings.HasSuffix(name, ".go"):
-			texts = literals(text)
+			texts = slices.DeleteFunc(literals(text), func(s string) bool { return s == `"closing check"` }) // 0.1.0 wrote that into a run
 			for _, s := range texts {
 				is := func(q string) bool { return strings.Contains(s, q) }
 				if bad := halfNamed(s); bad != "" && !strings.Contains(s, "CREATE TABLE") && !slices.ContainsFunc(goesOn[name], is) {
