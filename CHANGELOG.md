@@ -31,8 +31,8 @@ of the unit. If you need one of your own, change its path right after the upgrad
 
 **The command `upkeep` is called `upkeep-agent` now,** with the same commands: `sudo upkeep-agent status`. The upgrade takes `/usr/bin/upkeep` away. If you put a link there yourself, delete it.
 
-- **Right after the upgrade of each machine,** change the name in your scripts, also in those of your jobs, and in a job of `agent.yaml` that runs `/usr/bin/upkeep`: the agent can't use such a config.
 - **Before the upgrade,** add rules of `sudo` for the new name, with the commands in them, such as `/usr/bin/upkeep-agent status`. After it, delete those for `/usr/bin/upkeep`. Look at a rule for all of `/usr/bin/upkeep-agent` too: in 0.1.0 that program couldn't start or abort a job, or end a lease. Now such a rule allows `run`, `abort`, `unblock` and `lease`, and `register`, `add` and `key`, which decide whom the machine believes.
+- **Right after the upgrade of each machine,** change the name in your scripts, also in those of your jobs, and in a job of `agent.yaml` that runs `/usr/bin/upkeep`: the agent can't use such a config.
 
 **The package `upkeep-server` needs `upkeepctl` now:** on the server's machine, install both together, such as `sudo dnf install ./upkeep-server-*.rpm ./upkeepctl-*.rpm`, and leave `upkeepctl` there. Whoever removes it, removes the server.
 
