@@ -77,7 +77,12 @@ func (m Machine) Command(args []string, stdin io.Reader, stdout, stderr io.Write
 		return 2, true
 	}
 	switch {
-	case args[0] == "register" && m.Kind == keys.Agent && len(words) == 3 && words[0] == "--server" && !strings.HasPrefix(words[1], "-"):
+	case args[0] == "register" && m.Kind == keys.Agent:
+		// One line and no more, whatever is in quotes.
+		if len(words) != 3 || words[0] != "--server" || strings.HasPrefix(words[1], "-") || len(strings.Fields(words[1]+" "+words[2])) != 2 {
+			fmt.Fprintf(stderr, "%s: register takes %s. On the server, sudo upkeep-server key prints the whole command\n", m.Program, registers)
+			return 2, true
+		}
 		return m.add([]string{string(keys.Server), words[1], words[2]}, replace, stdin, stdout, stderr), true
 	case args[0] == "add" && !slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, "-") }):
 		return m.add(words, replace, stdin, stdout, stderr), true
@@ -88,6 +93,9 @@ func (m Machine) Command(args []string, stdin io.Reader, stdout, stderr io.Write
 	}
 	return 0, false
 }
+
+// registers is what register takes.
+const registers = "--server NAME HASH"
 
 func (m Machine) keyFile() string {
 	if m.Kind == keys.Server {
@@ -110,7 +118,11 @@ func (m Machine) root(args []string, stderr io.Writer) bool {
 		return true
 	}
 	// Without the rest: it may be what another machine printed, and this gets copied.
-	fmt.Fprintf(stderr, "%s: only root may do this: sudo %s %s\n", m.Program, m.Program, args[0])
+	command := args[0]
+	if command == "register" {
+		command += " " + registers
+	}
+	fmt.Fprintf(stderr, "%s: only root may do this: sudo %s %s\n", m.Program, m.Program, command)
 	return false
 }
 
@@ -177,7 +189,7 @@ func (m Machine) lock(stderr io.Writer) (unlock func(), err error) {
 	}
 	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
-		fmt.Fprintf(stderr, "%s: waiting for another key or add on this machine to end\n", m.Program)
+		fmt.Fprintf(stderr, "%s: waiting for another key, register or add on this machine to end\n", m.Program)
 		for err = syscall.EINTR; err == syscall.EINTR; {
 			err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
 		}

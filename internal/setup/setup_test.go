@@ -366,6 +366,9 @@ func TestAddOnServer(t *testing.T) {
 	if m.told != 3 {
 		t.Errorf("told %d times", m.told)
 	}
+	// register is a command of the agent only.
+	m.want(1, "", "upkeep-server: upkeep02.example.com has the key "+two[:16]+"… here, and the new line has "+four[:16]+"…. On that machine, sudo upkeep-server key prints the right one\nNothing is added.\n"+
+		"If that is meant: sudo upkeep-server add --new server upkeep02.example.com "+four+"\n", "", "add", "server", "upkeep02.example.com", four)
 	// Whom the server refuses all the same is said of those that are added. The others are only counted, and one with another key now isn't.
 	at := time.Date(2026, 12, 24, 13, 5, 0, 0, time.Local).UnixMilli()
 	m.out = []PutOut{{Agent: app01, Key: hashOf(one), At: at}, {Agent: app02, Key: hashOf(two), At: at}, {Agent: app02, Key: hashOf(three), At: at}, {Agent: "gone.example.com", Key: hashOf(three), At: at}}
@@ -506,6 +509,11 @@ func TestAddAgain(t *testing.T) {
 	m.do("", "add", "agent", app02, one)
 	m.want(1, "", "upkeep-agent: "+app02+" has the key "+one[:16]+"… here, and the new line has "+two[:16]+"…. On that machine, sudo upkeep-agent key prints the right one\nNothing is added.\n"+
 		"If that is meant: sudo upkeep-agent add --new agent "+app02+" "+two+" agent "+app03+" none\n", "", "add", "agent  "+app02+"\n"+two, "agent", app03+"\t", "none")
+	// register has the server's one line. With others it is add.
+	m.do("", "add", "server", server, three)
+	refused := "upkeep-agent: " + server + " has the key " + three[:16] + "… here, and the new line has " + four[:16] + "…. On that machine, sudo upkeep-server key prints the right one\nNothing is added.\nIf that is meant: sudo upkeep-agent "
+	m.want(1, "", refused+"register --new --server "+server+" "+four+"\n", "", "add", "server", server, four)
+	m.want(1, "", refused+"add --new server "+server+" "+four+" agent "+app03+" none\n", "", "add", "server", server, four, "agent", app03, "none")
 }
 
 // Once all is there, the same lines again, as from a tool that runs add each time, need nothing more.
@@ -631,7 +639,7 @@ func TestLock(t *testing.T) {
 		case <-time.After(200 * time.Millisecond):
 		}
 		unlock()
-		if d := <-waits; d.code != 0 || !strings.HasPrefix(d.errs, "upkeep-agent: waiting for another key or add on this machine to end\n") {
+		if d := <-waits; d.code != 0 || !strings.HasPrefix(d.errs, "upkeep-agent: waiting for another key, register or add on this machine to end\n") {
 			t.Errorf("%q: %+v", args, d)
 		}
 	}

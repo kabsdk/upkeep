@@ -19,7 +19,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/scrape"
 )
 
-// These tests run the agent as its service, and ask it with the upkeep command, as root on a machine made for them:
+// These tests run the agent as its service, and ask it with upkeep-agent, as root on a machine made for them:
 // test/systemd/run.sh runs them in a container, with the program and the service in place. Anywhere else they are
 // skipped.
 

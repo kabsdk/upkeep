@@ -2551,7 +2551,7 @@ took the same ones. Two names for one thing had to be explained wherever one of 
 
 - **There is one name for each program:** `upkeep-agent` on a machine with an agent, `upkeep-server` on the server's, and `upkeepctl` for people. Each has all commands for its own part: the agent's are what root asks it for, `register`, `add`, `key`, `check-config` and `version`.
 - **`upkeep` is gone,** without a link that goes on working. A name that still works is one that people go on using, and that the guide has to explain.
-- **An agent registers, and the server adds it.** `sudo upkeep-agent register --server NAME HASH` says what it is for, and with whom. `add` is left for the members of a group, and for a whole list from standard input.
+- **An agent registers, and the server adds it.** `sudo upkeep-agent register --server NAME HASH` says what it is for, and with whom. `add` takes any line of the list, also from standard input. The programs and the guide name it for the members of a group, and `register` for the server.
 - **`upkeep-connect` and `upkeep-metrics` are in `/usr/libexec/upkeep-agent/`.** They stay programs of their own: the one talks to the network and isn't root (decision 32), and the other is all that whoever breaks into it can start (decision 62).
 - **A rule of sudo's has to name the commands,** such as `/usr/bin/upkeep-agent status`. One for the whole program gives `add` and `register`, which decide whom the machine believes, and what systemd calls for a job's commands.
 - **Rejected:**

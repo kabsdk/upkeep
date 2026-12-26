@@ -530,7 +530,7 @@ func TestForUpkeep(t *testing.T) {
 		"run --ignore-reboot-limit app01 patch --reason x": "upkeepctl run: the Upkeep server can't go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",
 		"run patch":                           "upkeepctl run: takes AGENT and JOB. On the machine itself, root asks the agent: sudo upkeep-agent run patch\n",
 		"check-config /etc/upkeep/agent.yaml": "upkeepctl check-config: each machine does this for itself. On an agent's machine: sudo upkeep-agent check-config. On the server's: sudo upkeep-server check-config\n",
-		"register --server upkeep01 none":     "upkeepctl register: each agent's machine does this for itself. On the machine itself, root asks the agent: sudo upkeep-agent register --server NAME HASH, which sudo upkeep-server key prints on the server's\n",
+		"register --server upkeep01 none":     "upkeepctl register: an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the server's, sudo upkeep-server key prints that command\n",
 		"add --new agent app01 none":          "upkeepctl add: each machine does this for itself. On an agent's machine: sudo upkeep-agent add. On the server's: sudo upkeep-server add\n",
 		"key --pem":                           "upkeepctl key: each machine does this for itself. On an agent's machine: sudo upkeep-agent key. On the server's: sudo upkeep-server key\n",
 		"abort":                               "upkeepctl abort: takes AGENT and RUN. On the machine itself, root asks the agent: sudo upkeep-agent abort\n",

@@ -29,8 +29,10 @@ Between the first step and the last, nothing alerts about a machine that is bloc
 **If you have a unit, a drop-in or a script of your own with `/usr/bin/upkeep-connect`:** the upgrade moves that program to `/usr/libexec/upkeep-agent/upkeep-connect`, and with the old path the agent isn't connected afterwards. Before you upgrade an agent, delete your copy
 of the unit. If you need one of your own, change its path right after the upgrade: the package says which file it is. If you copied the program to `/usr/bin` yourself, delete it there after the upgrade.
 
-**The command `upkeep` is called `upkeep-agent` now,** with the same commands: `sudo upkeep-agent status`. The upgrade takes `/usr/bin/upkeep` away. Change it in your scripts and in the rules of `sudo`. Name the commands in such a rule, as in `/usr/bin/upkeep-agent status`: the whole
-program also has `register`, `add` and `key`, which decide whom the machine believes. If you put a link at `/usr/bin/upkeep` yourself, delete it.
+**The command `upkeep` is called `upkeep-agent` now,** with the same commands: `sudo upkeep-agent status`. The upgrade takes `/usr/bin/upkeep` away. If you put a link there yourself, delete it.
+
+- **Right after the upgrade of each machine,** change the name in your scripts, also in those of your jobs, and in a job of `agent.yaml` that runs `/usr/bin/upkeep`: the agent can't use such a config.
+- **Before the upgrade,** look at your rules of `sudo`, and name the commands in them, such as `/usr/bin/upkeep-agent check-config`. In 0.1.0 that program had no command that starts a job or decides whom the machine believes. Now a rule for all of it allows `run`, `abort`, `unblock` and `lease`, and `register`, `add` and `key`.
 
 **The package `upkeep-server` needs `upkeepctl` now:** on the server's machine, install both together, such as `sudo dnf install ./upkeep-server-*.rpm ./upkeepctl-*.rpm`, and leave `upkeepctl` there. Whoever removes it, removes the server.
 

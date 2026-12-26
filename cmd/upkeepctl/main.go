@@ -322,7 +322,7 @@ func forUpkeep(cmd string, pos []string) string {
 	case cmd == "lease":
 		return "the Upkeep server can't do this. " + there + strings.Join(append([]string{cmd}, pos...), " ")
 	case cmd == "register":
-		return "each agent's machine does this for itself. " + there + cmd + " --server NAME HASH, which sudo upkeep-server key prints on the server's"
+		return "an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the server's, sudo upkeep-server key prints that command"
 	case slices.Contains(ownCommands, cmd):
 		return "each machine does this for itself. On an agent's machine: sudo upkeep-agent " + cmd + ". On the server's: sudo upkeep-server " + cmd
 	case cmd == "run" && len(pos) == 1:

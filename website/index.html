@@ -1551,8 +1551,8 @@ $ upkeepctl runs app01.infra.example.com --job patch --result failed,blocked \
       <tr><td><code>upkeep-agent lease forget NAME</code></td><td>Forgets the lease of a member that is gone for good, which this machine said yes to</td></tr>
       <tr><td><code>upkeep-agent check-config</code></td><td>Says whether the agent <a href="#check-config">can use its config</a>, also of one that isn't in place yet</td></tr>
       <tr><td><code>upkeep-agent key</code></td><td>Prints this machine's line for the others' <a href="#machines">lists</a>, and makes its key if there is none. With <code>--new</code> it makes another in its place</td></tr>
-      <tr><td><code>upkeep-agent register --server NAME HASH</code></td><td>Lets this machine's agent know its Upkeep server, makes the agent's key, and prints the command that lets the agent in on the server. With <code>--new</code>, also if the server has another key than before</td></tr>
-      <tr><td><code>upkeep-agent add LINE</code></td><td>Puts the line of another member of the group into this machine's list. Without <code>LINE</code> it reads any number of lines from its input, the server's too</td></tr>
+      <tr><td><code>upkeep-agent register --server NAME HASH</code></td><td>Lets this machine's agent know its Upkeep server, makes the agent's key if there is none, and prints the command that lets the agent in on the server. With <code>--new</code>, also if that server had another key there, or another server is there, whose line stays</td></tr>
+      <tr><td><code>upkeep-agent add LINE</code></td><td>Puts a line into this machine's list, such as that of another member of the group. Without <code>LINE</code> it reads any number of them from its input</td></tr>
     </table></div>
 <pre><code>app01$ sudo upkeep-agent run patch
 14:04:08 patch #5 started, asked for by ann as root
@@ -1729,7 +1729,7 @@ app02$ sudo upkeep-agent register --server upkeep01.infra.example.com sha256//On
     <ul>
       <li id="from-0-1-0"><b>After 0.1.0 there are no certificates:</b> each machine has <a href="#keys">a key</a>, and the server a list of them. An agent of 0.1.0 doesn't connect to the new server, nor a new one to that of 0.1.0. So do all machines in one go, when no job has to run:
         <ol>
-          <li><a href="#backup">Back up the database</a>, pause the schedules, and wait until no job runs and <code>sudo upkeep-agent lease</code> says on no machine that it has the lease.</li>
+          <li><a href="#backup">Back up the database</a>, pause the schedules, and wait until no job runs and <code>sudo upkeep lease</code>, as 0.1.0 calls it, says on no machine that it has the lease.</li>
           <li>Install the new packages everywhere, on the server <code>upkeepctl</code> with <code>upkeep-server</code>. Until step 4 the server doesn't start, and the agents aren't connected. Root can still run jobs that need no group's lease: on a machine with <code>tls</code> in <code>agent.yaml</code>, once step 3 is done there.</li>
           <li>Take <code>agents</code> and <code>tls</code> out of <code>server.yaml</code>, and <code>tls</code> out of each <code>agent.yaml</code>, if they are there. <code>check-config</code> names them.</li>
           <li>Give every machine <a href="#three-steps">its key and the list</a>, and restart the server and the agents. If one is quarantined, the server can't tell whether its first key is from before. So to end that, once the server has started, give it another with <code>sudo upkeep-agent key --new</code>, or say with <a href="#machine-broken-into"><code>--same-key</code></a> that nobody else can have this one.</li>
@@ -1742,6 +1742,7 @@ app02$ sudo upkeep-agent register --server upkeep01.infra.example.com sha256//On
         off then, with exit 2: <code>sudo upkeep-agent watch</code> shows the rest.</li>
       <li><b>Upgrade the server first,</b> which <a href="#apply-server">restarts it</a>: a newer agent works with an older server, though not with 0.1.0, but the server may not show all of its state.
         Its package requires <code>upkeepctl</code>: install the two together, and leave both there.</li>
+      <li><b>After 0.1.0 the command <code>upkeep</code> is called <code>upkeep-agent</code>,</b> and the upgrade takes <code>/usr/bin/upkeep</code> away. Right after the upgrade of a machine, change the name in your scripts, also in those of your jobs, and in a job of <code>agent.yaml</code> that runs it, or the agent can't use that config. Change your rules of <code>sudo</code> before it, and name the commands in them: one for all of <code>/usr/bin/upkeep-agent</code> now also allows to start jobs, and to decide whom the machine believes.</li>
       <li><b>After 0.1.0 <code>upkeep-connect</code> is in <code>/usr/libexec/upkeep-agent/</code>,</b> and no longer in <code>/usr/bin</code>. With the old path in a unit, a drop-in or a script of your own, the agent isn't connected afterwards.
         So before you upgrade it, delete your copy of the unit. If you need one of your own, change its path right after the upgrade: the package says which file it is.</li>
       <li><b>After 0.1.0 the people port is 9443,</b> where it was 443, unless <code>people.listen</code> says which. Before you upgrade the server, see that nothing else listens on 9443, or it doesn't start.
@@ -1800,8 +1801,8 @@ agent app02.infra.example.com sha256//Q4KgAvWlrnld/LtHTD1G4920VFfEemsY1pdnAusvnZ
       <li><b>A line that can't be used</b> counts for nobody, and <code>check-config</code> names it. A server that runs goes on with what it had while the whole file is missing or empty. Its log, the foot of every page and <code>upkeepctl agents</code> say so. Put the file back before the server restarts, or it knows nobody. Nor does <code>add</code> begin a new one then, without <code>--new</code>.</li>
       <li><b>An old copy of the file</b> lets in again whom you have taken out since, so look at it after you have restored files. A key that <a href="#machine-broken-into">a quarantine</a> put out stays out. <a href="demo/#/activity"><em>Activity</em></a> has each line that came, went or changed on the server.</li>
     </ul>
-    <p><code>sudo upkeep-agent key</code> and <code>sudo upkeep-server key</code> make a machine's key if it has none, and print its line. <code>sudo upkeep-agent add</code> and <code>sudo upkeep-server add</code> put lines
-      into the file, and never put one in place of another without <code>--new</code>.</p>
+    <p><code>sudo upkeep-agent key</code> and <code>sudo upkeep-server key</code> make a machine's key if it has none, and print its line. <code>sudo upkeep-agent register</code> puts the server's line into the file of an agent. <code>sudo upkeep-agent add</code> and <code>sudo upkeep-server add</code> put in
+      those of agents, or any lines from their input. None of them puts one line in place of another without <code>--new</code>.</p>
     <p id="three-steps"><b>Many machines at once:</b> collect the lines of all, and give every machine the same ones. Only the hash is taken from what a machine prints, and the name from your own list:
       a machine that somebody has broken into could print another's. One hash has 52 characters. Here <code>ssh</code> lands on a user whose <code>sudo</code> asks for no password:</p>
 <pre><code>$ server=upkeep01.infra.example.com agents=(app01.infra.example.com app02.infra.example.com)
@@ -1835,7 +1836,7 @@ app01$ sudo upkeep-agent key --new</code></pre>
       <li>Start its agent, and restart those of the other members.</li>
       <li>Write the new name in the schedules and in Prometheus's targets. The server doesn't show the runs that it had under the old name any more.</li>
     </ol>
-    <p id="replace-ca"><b>Another key for the server:</b> <code>sudo upkeep-server key --new</code>. Give every agent the line that it prints, with <code>sudo upkeep-agent register --new</code>, and restart the agents and the server. An agent isn't connected until it has the line, and the same goes for
+    <p id="replace-ca"><b>Another key for the server:</b> <code>sudo upkeep-server key --new</code>. It prints a command, <code>sudo upkeep-agent register --new …</code>. Run that on every agent, and restart the agents and the server. An agent isn't connected until it has the line, and the same goes for
       <a href="#upkeepctl"><code>upkeepctl</code></a> and <a href="#pem">other programs</a>.</p>
     <p id="spare-key"><b>A spare key for the server</b> saves that on the agents, if there are machines that you can't reach quickly. <code>upkeepctl</code> and other programs know one key, and need the new one all the same. An agent may have two lines for the server, and takes either key. So before you give anybody the server's line, make a key, move it off the machine to where your passwords are, and make the
       second one, which the server uses. Write both lines into the file on every agent by hand, and so any later change of them, as <code>add</code> keeps one key for a name. To use the spare one day, put it back and restart the server. If somebody else may have the other one, its line has to go from every agent too, as after <a href="#server-broken-into">a break-in</a>:</p>

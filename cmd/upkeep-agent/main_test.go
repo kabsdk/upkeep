@@ -317,7 +317,9 @@ func TestCommands(t *testing.T) {
 // No text has the command upkeep, which there was until 0.1.0, also where the name and what it does are on two lines.
 func TestNoTextSaysUpkeep(t *testing.T) {
 	between := regexp.MustCompile("\"\\s*\\+\\s*\"|</?[a-z][^>]*>|`|\\s+")
-	old, looked := regexp.MustCompile(`(^|[ ('])upkeep (`+strings.Join(commands(), "|")+`)\b`), 0
+	old, looked := regexp.MustCompile(`(^|[^-/\w.])upkeep (`+strings.Join(commands(), "|")+`)\b|/usr/bin/upkeep([^-\w*]|$)`), 0
+	// The steps for the upgrade say what 0.1.0 had.
+	was := map[string]int{"website/index.html": 2}
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
 		name := filepath.ToSlash(strings.TrimPrefix(path, "../../"))
 		switch {
@@ -328,8 +330,8 @@ func TestNoTextSaysUpkeep(t *testing.T) {
 				return fs.SkipDir
 			}
 			return nil
-		case strings.HasSuffix(name, "_test.go"), name == "CHANGELOG.md", name == "docs/decisions.md", name == "docs/roadmap.md", // what was
-			!slices.Contains([]string{".go", ".md", ".html", ".js", ".yaml", ".yml", ".postinstall", ".preremove", ".service"}, filepath.Ext(name)):
+		case name == "cmd/upkeep-agent/main_test.go", name == "CHANGELOG.md", name == "docs/decisions.md", name == "docs/roadmap.md", // what was
+			!slices.Contains([]string{".go", ".md", ".html", ".js", ".yaml", ".yml", ".sh", ".conf", ".postinstall", ".preremove", ".service"}, filepath.Ext(name)):
 			return nil
 		}
 		b, err := os.ReadFile(path)
@@ -343,7 +345,11 @@ func TestNoTextSaysUpkeep(t *testing.T) {
 			}
 			return " "
 		})), " ")
-		if at := old.FindStringIndex(words); at != nil {
+		found := old.FindAllStringIndex(words, -1)
+		if len(found) == was[name] {
+			return nil
+		}
+		for _, at := range found {
 			t.Errorf("%s: …%s…", name, words[max(0, at[0]-60):min(len(words), at[1]+20)])
 		}
 		return nil

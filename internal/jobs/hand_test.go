@@ -351,8 +351,8 @@ func TestByHandRefused(t *testing.T) {
 	})
 }
 
-// Root has the lease, and a job blocked the agent: the machine doesn't know of one of the two until later. Neither upkeep
-// unblock nor upkeep-agent lease release alone ends both.
+// Root has the lease, and a job blocked the agent: the machine doesn't know of one of the two until later. Neither
+// upkeep-agent unblock nor upkeep-agent lease release alone ends both.
 func TestByHandAndBlocked(t *testing.T) {
 	blocks := func(m *member) {
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1} })

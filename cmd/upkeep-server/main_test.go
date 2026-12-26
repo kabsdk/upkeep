@@ -88,6 +88,7 @@ func TestRun(t *testing.T) {
 		{[]string{"daemon", "now"}, "", 2, "", "Usage:"},
 		{[]string{"certificates"}, "", 2, "", `unknown command "certificates"`},
 		{[]string{"serve"}, "", 2, "", `unknown command "serve"`},
+		{[]string{"register", "--server", "a", "b"}, "", 2, "", "an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. "},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := run(c.args, strings.NewReader(c.stdin), &stdout, &stderr)

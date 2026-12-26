@@ -35,9 +35,9 @@ const usage = `Usage, as root:
 
   upkeep-agent register --server NAME HASH   have this machine's agent believe the Upkeep server of that name by its key, make the
                                     agent's own key if there is none, and print the command that lets the agent in on the server
-      --new                         also if that server had another key here
-  upkeep-agent add [LINE]           put the line of a member of the group into ` + machines.Path + `; without LINE, any number of
-                                    lines from stdin, the server's too
+      --new                         also if that server had another key here, or another server is here, whose line stays
+  upkeep-agent add [LINE]           put a line into ` + machines.Path + `, such as that of another member of the group; without LINE,
+                                    any number of them from stdin
       --new                         also a line that takes the place of another
   upkeep-agent key                  print this machine's line for the lists of the others, and make its key if there is none
       --new                         make another key in its place: the others need the new line then

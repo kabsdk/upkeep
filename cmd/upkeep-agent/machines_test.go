@@ -54,11 +54,21 @@ func TestKeyAndAdd(t *testing.T) {
 			t.Errorf("%s: %d, %s", args, code, errs)
 		}
 	}
-	for _, args := range []string{"key --pem", "key web01", "add --force", "register", "register upkeep01 " + hash, "register --server upkeep01",
-		"register --server --new " + hash, "register --server upkeep01 " + hash + " more", "register --agent web02 " + hash} {
+	for _, args := range []string{"key --pem", "key web01", "add --force"} {
 		if code, out, errs := do("", strings.Fields(args)...); code != 2 || errs != usage || out != "" {
 			t.Errorf("%s: %d, %s", args, code, errs)
 		}
+	}
+	list, _ := os.ReadFile(real.List)
+	for _, args := range [][]string{nil, {"upkeep02", hash}, {"--server", "upkeep02"}, {"--server", "--new", hash}, {"--server=upkeep02", hash}, {hash, "--server", "upkeep02"},
+		{"--server", "upkeep02", hash, "more"}, {"--agent", "web03", hash}, {"--server", "upkeep02 " + hash + " agent web03", hash}, {"--server", "upkeep02", hash + "\nagent web03 " + hash}} {
+		if code, out, errs := do("", append([]string{"register"}, args...)...); code != 2 || out != "" ||
+			errs != "upkeep-agent: register takes --server NAME HASH. On the server, sudo upkeep-server key prints the whole command\n" {
+			t.Errorf("register %q: %d, %s", args, code, errs)
+		}
+	}
+	if now, _ := os.ReadFile(real.List); !bytes.Equal(now, list) {
+		t.Errorf("a wrong call changed the list to\n%s", now)
 	}
 }
 

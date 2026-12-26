@@ -732,8 +732,8 @@ program, so the two are never of different versions ([decision 80](decisions.md)
 | `upkeep-agent lease forget <name>` | Forgets the lease of a member that is gone for good, which this machine said yes to: see [Changing a group](#changing-a-group). Without such a note it changes nothing, and says what it has noted |
 | `upkeep-agent check-config [file]` | Checks the config, as the agent does when it starts, also of a file that isn't in place yet |
 | `upkeep-agent key` | Prints this machine's line for the lists of the others, and makes its key if there is none. With `--new` it makes another: see [Keys and the list of machines](#keys-and-the-list-of-machines) |
-| `upkeep-agent register --server <name> <hash>` | Puts the Upkeep server's line into this machine's list, makes the machine's key if there is none, and prints the command that lets the agent in on the server. With `--new` also if that server had another key here |
-| `upkeep-agent add [line]` | Puts the line of a member of the group into this machine's list, or any number of lines, the server's too, from standard input. With `--new` also one that takes the place of another |
+| `upkeep-agent register --server <name> <hash>` | Puts the Upkeep server's line into this machine's list, makes the machine's key if there is none, and prints the command that lets the agent in on the server. With `--new` also if that server had another key here, or another server is here, whose line stays |
+| `upkeep-agent add [line]` | Puts a line into this machine's list, such as that of another member of the group, or any number of them from standard input. With `--new` also one that takes the place of another |
 
 - Ctrl+C, or a dropped connection, only stops the watching. But if that comes
   before the job has started, because the agent hangs or its disk does, the job

@@ -49,7 +49,7 @@ func TestAbortedTakeKeepsForgottenLease(t *testing.T) {
 }
 
 // A member asks about a lease that never was, for a run with the highest number there is. That blocks this machine, as is
-// known. Once that member is out of the group, root can put this machine right with upkeep's own commands.
+// known. Once that member is out of the group, root can put this machine right with upkeep-agent's own commands.
 func TestMadeUpLeaseCanBeCleared(t *testing.T) {
 	for _, job := range []string{"k3s", lease.JobByHand} {
 		t.Run(job, func(t *testing.T) {
