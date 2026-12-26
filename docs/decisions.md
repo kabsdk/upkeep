@@ -2573,7 +2573,7 @@ What the CA said, "this key is app01's", that list can say itself.
 - **`none` is a line too.** A machine that is off, or not set up yet, holds up no deployment, and whoever puts a machine out sees that it is out.
 - **What is wrong with a line is a warning,** and stops no other line. A tool that refuses the whole file for one machine would keep a revocation from the others.
 - **`register` and `add` instead of a join code.** That is one command on each side, with one line to copy: `upkeep-agent register --server NAME HASH` makes the agent's key too, and prints the server's command, `upkeep-server add agent NAME HASH`. Nothing in it is secret, so nothing in it can leak.
-- **Another key for a name needs `--new`,** which is what a person sees who is about to let a stranger in under a known name. Each line is taken from the terminal of the machine that it is about.
+- **Another key for a name needs `--new`,** which is what a person sees who is about to let a stranger in under a known name. It leaves no other key of that name, or a stolen one would stay beside the one that takes its place. Each line is taken from the terminal of the machine that it is about.
 - **Only the server's key has a copy elsewhere,** where its owner keeps passwords. Without it, a server that is rebuilt has another key, and every agent needs a new line. An agent's key is never copied: a machine that is rebuilt makes another, and only the server and its
   group need the new line.
 - **Neither the package nor a service makes a key.** An image with Upkeep in it would give all its machines one.

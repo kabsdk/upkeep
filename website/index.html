@@ -1929,7 +1929,7 @@ $ upkeepctl runs app01.infra.example.com --job patch --result failed,blocked \
       <tr><td><code>upkeep-agent lease forget NAME</code></td><td>Forgets the lease of a member that is gone for good, which this machine said yes to</td></tr>
       <tr><td><code>upkeep-agent check-config</code></td><td>Says whether the agent <a href="#check-config">can use its config</a>, also of one that isn't in place yet</td></tr>
       <tr><td><code>upkeep-agent key</code></td><td>Prints this machine's line for the others' <a href="#machines">lists</a>, and makes its key if there is none. With <code>--new</code> it makes another in its place</td></tr>
-      <tr><td><code>upkeep-agent register --server NAME HASH</code></td><td>Lets this machine's agent know its Upkeep server, makes the agent's key if there is none, and prints the command that lets the agent in on the server. With <code>--new</code> it also takes another key for that server, or a server with another name. The other server's line then stays in the list</td></tr>
+      <tr><td><code>upkeep-agent register --server NAME HASH</code></td><td>Lets this machine's agent know its Upkeep server, makes the agent's key if there is none, and prints the command that lets the agent in on the server. With <code>--new</code>, the hash that you give takes the place of every other one of that server. Or it takes a server with another name, and the other server's line stays in the list</td></tr>
       <tr><td><code>upkeep-agent add LINE</code></td><td>Puts a line into this machine's list, such as that of another member of the group. Without <code>LINE</code> it reads any number of them from its input</td></tr>
     </table></div>
     <p>For example, this starts a job, stops watching it, and asks how it is going:</p>
@@ -2446,7 +2446,7 @@ upkeep01$ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
       <tr><td><code>sudo upkeep-agent key</code>, <code>sudo upkeep-server key</code></td><td>Prints this machine's line. Makes its key first, if there is none</td></tr>
       <tr><td><code>sudo upkeep-agent register</code></td><td>Puts the server's line into the list of an agent, and makes the agent's key first, if there is none</td></tr>
       <tr><td><code>sudo upkeep-server add</code>, <code>sudo upkeep-agent add</code></td><td>Puts the line of an agent into the list, or any number of lines from its input</td></tr>
-      <tr><td>Each of these with <code>--new</code></td><td><code>key</code> makes another key in the place of the old one. <code>register</code> and <code>add</code> replace a line that is there. Without <code>--new</code> they refuse that</td></tr>
+      <tr><td>Each of these with <code>--new</code></td><td><code>key</code> makes another key in the place of the old one. <code>register</code> and <code>add</code> replace every line of that agent, or of that server. Without <code>--new</code> they refuse another key. But a server's line that is there already stays beside its others, and they say so</td></tr>
     </table></div>
   </div>
 
@@ -2531,7 +2531,7 @@ app01$ sudo upkeep-agent key --new</code></pre>
     <h3>Another key for the server</h3>
     <ol>
       <li>Run <code>sudo upkeep-server key --new</code> on the server. It prints a command, <code>sudo upkeep-agent register --new …</code>.</li>
-      <li>Run that on every agent.</li>
+      <li>Run that on every agent. If you have <a href="#spare-key">a spare key</a>, this takes its line out too: write it in again by hand before the next step.</li>
       <li>Restart every agent.</li>
       <li>Restart the server: <code>sudo systemctl restart upkeep-server</code>. Until then it goes on with the old key.</li>
       <li>Give the new hash to each <a href="#upkeepctl"><code>upkeepctl</code></a>, and the new certificates to <a href="#pem">other programs</a>.</li>
@@ -2550,14 +2550,17 @@ $ for name in "${agents[@]}"; do ssh -n $name sudo systemctl restart upkeep-agen
       <li>Make the spare one on another machine, so that nobody who breaks into the server's can have it. Install <code>upkeep-server</code> there, write a <code>server.yaml</code> with the same <code>name</code>, and run <code>sudo upkeep-server key</code>. It prints the line for the agents.</li>
       <li>There, <code>sudo cat /etc/upkeep/server.key</code> prints the key itself. Keep that text where your passwords are. Then delete <code>server.key</code> and <code>server.yaml</code> on that machine, and remove the package.</li>
       <li>On the server's machine, <code>sudo upkeep-server key</code> makes the one that the server uses.</li>
-      <li>Write both lines into the list on every agent, by hand. Both begin with <code>server upkeep01.infra.example.com</code>, and each has another hash. Also change them by hand later: <code>add</code> keeps one key for a name.</li>
+      <li>Write both lines into the list on every agent, by hand. Both begin with <code>server upkeep01.infra.example.com</code>, and each has another hash. Another <code>register --new</code> later leaves only the line that you give it.</li>
     </ol>
     <p>To use the spare one day, put it back and restart the server. The first command waits for the key: paste it, and end with Enter and Ctrl-D:</p>
 <pre><code>upkeep01$ (umask 077; cat &gt; spare.key)
 upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server spare.key /etc/upkeep/server.key
 upkeep01$ rm spare.key
 upkeep01$ sudo systemctl restart upkeep-server</code></pre>
-    <p>If somebody else may have the other key, its line has to go from every agent too, and each agent has to be restarted, as after <a href="#server-broken-into">a break-in</a>. <code>upkeepctl</code> and other programs know one key only, and need the new one all the same.</p>
+    <p>If somebody else may have the other key, its line has to go from every agent too. <code>sudo upkeep-server key</code> prints the spare key's hash now. <code>--new</code> takes the other line out:</p>
+<pre><code>app01$ sudo upkeep-agent register --new --server upkeep01.infra.example.com HASH
+app01$ sudo systemctl restart upkeep-agent</code></pre>
+    <p><code>upkeepctl</code> and other programs know one key only, and need the new one all the same.</p>
   </div>
 
   <div class="sub" id="pem">
@@ -3010,8 +3013,11 @@ app01$ sudo upkeep-agent lease release</code></pre></li>
 <pre><code>app01$ sudo upkeep-agent register --new --server upkeep01.infra.example.com HASH
 app01$ sudo systemctl restart upkeep-agent</code></pre>
         Until then an agent still believes that whoever has the old key is the server. For many agents, <a href="#replace-ca">two commands do it for all</a>.
-        <p><b>With a spare key, these commands aren't enough:</b> each agent would go on believing the stolen key too. On every one, delete the line with the old hash from <code>/etc/upkeep/machines</code> in an editor, and restart the agent.</p></li>
-      <li><b>Put your copies back</b> that are older than the break-in: <code>/etc/upkeep/machines</code> and <a href="#restore">the database</a>. Look at each line of the list, or <a href="#three-steps">collect the lines again</a>. Write the new hash into the server's own line, if the list has one. If the server's machine had an agent too, somebody has that one's key: delete its line.</li>
+        <p><b>With a spare key,</b> run the same two commands with its hash, which <code>sudo upkeep-server key</code> prints once that key is in its place. The command that it prints has no <code>--new</code>. Without that, each agent goes on believing the stolen key too.</p></li>
+      <li><b>Put your copies back</b> that are older than the break-in: <code>/etc/upkeep/machines</code> and <a href="#restore">the database</a>. Look at each line of the list, or <a href="#three-steps">collect the lines again</a>. If the list has a line of the server itself, put the new one in its place:
+<pre><code>upkeep01$ sudo upkeep-server add --new server upkeep01.infra.example.com HASH</code></pre>
+        If the server's machine had an agent too, somebody has that one's key. Take it out, so that only <code>none</code> stays in its line:
+<pre><code>upkeep01$ sudo upkeep-server add --new agent upkeep01.infra.example.com none</code></pre></li>
       <li><b>Replace each secret that was on it,</b> before the server starts:
         <ul>
           <li>the client secrets for <a href="#sign-in">the sign-in</a> and <a href="#second-factor">the second factor</a>;</li>
@@ -3020,7 +3026,7 @@ app01$ sudo systemctl restart upkeep-agent</code></pre>
           <li>whatever secret a job has printed, or an agent's config has.</li>
         </ul></li>
       <li><b>Check the config, and start the server:</b> <code>sudo upkeep-server check-config</code>, then <code>sudo systemctl enable --now upkeep-server</code>. If you put a copy of the database back, every schedule is paused: <a href="#restore">look at each, and resume it</a>.</li>
-      <li><b>If the server's machine had an agent too,</b> quarantine that one by its name, so that nobody gets in with its old key. Then do the steps for <a href="#machine-broken-into">a machine</a>, but without the rebuild, as that is done. If the server says that this machine isn't in its list, no copy of the database was put back, and it knows no old key of that name. Then leave out the quarantine and its end, and never put back a list with the old line.</li>
+      <li><b>If the server's machine had an agent too,</b> quarantine that one by its name, so that nobody gets in with its old key. Then do the steps for <a href="#machine-broken-into">a machine</a>, but without the rebuild, as that is done. Without a copy of the database that knows the old key, the server can't tell that key from a new one, and only the list keeps it out. So never put back a list with the old line.</li>
       <li><b>Give the server's new hash</b> to every place that uses its API, and only then its new token. With the old hash, a program would send the new token to whoever has the stolen key. For <code>upkeepctl</code> the hash is in <code>~/.config/upkeep/server</code>. For <code>curl</code> and a proxy it is <a href="#pem">the file with the server's certificates</a>.</li>
       <li><b>See which jobs were started.</b> Each agent has that in its own log, which the server can't change. The names in it are what the server said, so they may be made up:
 <pre><code>app01$ sudo journalctl -t upkeep-agent _UID=0 --since 2026-12-20 --grep "asked for by the Upkeep server"</code></pre></li>

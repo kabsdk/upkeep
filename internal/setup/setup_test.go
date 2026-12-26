@@ -181,7 +181,7 @@ func TestKey(t *testing.T) {
 		start = "Then here:\n  sudo upkeep-server check-config && sudo systemctl enable --now upkeep-server\n"
 	)
 	m.want(0, "OWN\n", "/server.key is made, for "+server+".\n"+keep+each+none+start, "", "key")
-	m.want(0, "OWN\n", each+none+start, "", "key")
+	m.want(0, "OWN\n", each+"If somebody else may have another key of this server, write register --new: without that, an agent that has the other key's line goes on believing it.\n"+none+start, "", "key")
 	_, out, _ := m.do("", "key", "--pem")
 	var names []string
 	for rest := []byte(out); ; {
@@ -293,6 +293,42 @@ func TestKeyRefused(t *testing.T) {
 	}
 }
 
+// A server may have two keys in the list, as with a spare one. The one that is given with --new is then the only one, also if it was there: nobody
+// is believed any more who has the other. So with an agent that has two lines by a mistake.
+func TestAddLeavesOneKey(t *testing.T) {
+	const old, spare = "server " + server + " " + one + "\n", "server " + server + " " + two + "\n"
+	m := newMachine(t, keys.Agent, single)
+	m.runs = true
+	m.do("", "key")
+	m.write(m.List, "# ours\n"+old+spare, 0o644)
+	m.want(0, "server "+server+" is there already.\nWhoever has sha256//cPB4j3+j… is believed as "+server+" too, as with a spare key. If that may be somebody else, this leaves only the line above:\n"+
+		"  sudo upkeep-agent register --new --server "+server+" "+two+"\n"+rest, "", "", "register", "--server", server, two)
+	m.want(1, "", "upkeep-agent: "+server+" has the keys sha256//cPB4j3+j… and sha256//ycXLu20u… here, and the new line has "+hashOf(three).Short()+
+		". On that machine, sudo upkeep-server key prints the right one\nNothing is added.\nIf that is meant: sudo upkeep-agent register --new --server "+server+" "+three+"\n",
+		"", "register", "--server", server, three)
+	if got := m.read(m.List); got != "# ours\n"+old+spare {
+		t.Errorf("the list has changed: %s", got)
+	}
+	m.want(0, "server "+server+" has only this line now. Taken out: sha256//cPB4j3+j….\n"+restart, "", "", "register", "--new", "--server", server, two)
+	m.want(0, "server "+server+" is there already.\n"+rest, "", "", "register", "--new", "--server", server, two)
+	if got := m.read(m.List); got != "# ours\n"+spare {
+		t.Errorf("the list is %s", got)
+	}
+	m.write(m.List, old+spare, 0o644)
+	m.want(0, "server "+server+" has its new key, in place of sha256//cPB4j3+j… and sha256//ycXLu20u….\n"+maybe+server+":\n  sudo upkeep-server add OWN\n"+restart, "", "", "register", "--new", "--server", server, three)
+	if got := m.read(m.List); got != "server "+server+" "+three+"\n" {
+		t.Errorf("the list is %s", got)
+	}
+
+	m = newMachine(t, keys.Agent, grouped)
+	m.do("", "key")
+	m.write(m.List, old+"agent "+app02+" "+two+"\nagent "+app02+" "+three+"\nagent "+app03+" "+four+"\n", 0o644)
+	m.want(0, "agent "+app02+" has only this line now, so it counts again. Taken out: sha256//ycXLu20u….\n"+start, "", "", "add", "--new", "agent "+app02+" "+three)
+	if got := m.read(m.List); got != old+"agent "+app02+" "+three+"\nagent "+app03+" "+four+"\n" {
+		t.Errorf("the list is %s", got)
+	}
+}
+
 // A new agent's way: the server's line, then its own on the server, and nothing by hand but the config.
 func TestAdd(t *testing.T) {
 	const its = "server " + server + " " + one
@@ -361,7 +397,7 @@ func TestAddOnServer(t *testing.T) {
 	m.runs = true
 	m.want(0, "server upkeep02.example.com is added. That is a server: the agents need this line, and here it changes nothing.\nThe Upkeep server goes by the list now.\n"+
 		"warning: /machines has no key (none) for "+app02+": who has none can't connect\n", "", "server upkeep02.example.com "+two, "add", "--new")
-	m.want(0, "agent "+app02+" is added.\nThe Upkeep server goes by the list now.\n", "", "agent "+app02+" "+three, "add", "--new")
+	m.want(0, "agent "+app02+" has its new key, in place of a line without a key (none).\nThe Upkeep server goes by the list now.\n", "", "agent "+app02+" "+three, "add", "--new")
 	m.unsure = errors.New("no systemd") // then it is told too
 	m.want(0, "agent "+app02+" is there already.\nThe Upkeep server goes by the list now.\n", "", "agent "+app02+" "+three, "add")
 	if m.told != 3 {
@@ -392,7 +428,7 @@ func TestAddOnServer(t *testing.T) {
 	// Whatever is wrong with this machine, whoever is put out is out at once.
 	m.deaf = nil
 	m.write(m.Config, "a: [\n", 0o644)
-	m.want(0, "agent "+app02+" is here without a key: nobody with its name is believed.\nThe Upkeep server goes by the list now.\n", "", "", "add", "--new", "agent", app02, "none")
+	m.want(0, "agent "+app02+" is here without a key: nobody with its name is believed. Taken out: "+hashOf(three).Short()+".\nThe Upkeep server goes by the list now.\n", "", "", "add", "--new", "agent", app02, "none")
 }
 
 // On a machine that is both, the list is the server's too: no line there is without effect, and its own agent isn't put out by the way.
@@ -483,7 +519,7 @@ func TestAddToLostList(t *testing.T) {
 	// Somebody took app02 out a moment ago, and the server hasn't looked since: that goes on, and is said.
 	m.runs, m.goesBy = true, []string{app01, app02, app03}
 	m.write(m.List, "agent "+app01+" "+one+"\nagent "+app03+" "+three+"\n", 0o644)
-	m.want(0, "agent "+app03+" is here without a key: nobody with its name is believed.\nThe Upkeep server goes by the list now. It had more, and has put out "+app02+": the file has no key for them.\n"+
+	m.want(0, "agent "+app03+" is here without a key: nobody with its name is believed. Taken out: "+hashOf(three).Short()+".\nThe Upkeep server goes by the list now. It had more, and has put out "+app02+": the file has no key for them.\n"+
 		"warning: /machines has no key (none) for "+app03+": who has none can't connect\n", "", "", "add", "--new", "agent", app03, "none")
 	if code, out, errs := m.do("", "add", "agent", "web01.example.com", four); code != 0 || !strings.Contains(out, "has put out "+app02+" and "+app03+":") {
 		t.Errorf("without --new: %d, %s%s", code, out, errs)
@@ -552,7 +588,7 @@ func TestAddOut(t *testing.T) {
 		m := newMachine(t, keys.Agent, grouped)
 		m.write(m.List, "agent "+app02+" "+two+"\n", 0o644)
 		breaks(m)
-		m.want(0, "agent "+app02+" is here without a key: nobody with its name is believed.\n", "", "", "add", "--new", "agent", app02, "none")
+		m.want(0, "agent "+app02+" is here without a key: nobody with its name is believed. Taken out: "+hashOf(two).Short()+".\n", "", "", "add", "--new", "agent", app02, "none")
 		if got := m.read(m.List); got != "agent "+app02+" none\n" {
 			t.Errorf("%s: %s", name, got)
 		}

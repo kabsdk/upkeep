@@ -26,9 +26,17 @@ type Here struct {
 // Change is what became of one line that was to be added.
 type Change struct {
 	Machine
-	Was  *Machine // the line that it took the place of
-	Same bool     // it was there already
+	Same  bool     // it was there already, and nothing has changed
+	Alone bool     // it was there already, and now it is the only one of its name
+	Was   []string // what is gone: the beginning of a key, or what kind of line it was
+	Also  []string // the beginnings of the keys that its name still has beside it
 }
+
+// What a line is called that is gone and had no key.
+const (
+	noKey   = "a line without a key (none)"
+	badLine = "a line that can't be read"
+)
 
 // RefusedError says why nothing was added: one line of text for each reason.
 type RefusedError struct {
@@ -92,7 +100,7 @@ func parse(lines []string, number bool) ([]Machine, error) {
 
 const header = "# Who takes part, and by which key. See https://kabsdk.github.io/upkeep/#machines\n"
 
-// Add puts lines into the file with this data, all of them or none, and says what became of each. It touches no other line.
+// Add puts lines into the file with this data, all of them or none, and says what became of each. It touches no line of another name.
 // replace allows what may be a mistake or worse: another key for a name, and a second server.
 func Add(data []byte, add []Machine, here Here, replace bool) ([]byte, []Change, error) {
 	var why, ask []string // what is refused in any case, and what isn't with replace
@@ -131,19 +139,7 @@ func Add(data []byte, add []Machine, here Here, replace bool) ([]byte, []Change,
 			continue
 		}
 		at := where[id]
-		same := slices.ContainsFunc(at, func(i int) bool { o, err := ParseLine(lines[i]); return err == nil && o.same(m) })
-		switch {
-		case same && (len(at) == 1 || m.Kind == keys.Server):
-			done = append(done, Change{Machine: m, Same: true})
-			continue
-		case len(at) > 1:
-			var in []int
-			for _, i := range at {
-				in = append(in, i+1)
-			}
-			why = append(why, fmt.Sprintf("%s has %d lines here, lines %s: put that right in an editor first", m.Name, len(at), and(in)))
-			continue
-		case len(at) == 0:
+		if len(at) == 0 {
 			if m.Kind == keys.Server {
 				if i := slices.IndexFunc(servers, func(o string) bool { return o != m.Name }); i >= 0 {
 					ask = append(ask, fmt.Sprintf("%s would be a second Upkeep server beside %s, and each may start every job that this machine allows",
@@ -155,22 +151,64 @@ func Add(data []byte, add []Machine, here Here, replace bool) ([]byte, []Change,
 			done = append(done, Change{Machine: m})
 			continue
 		}
-		mine := slices.ContainsFunc(here.Own, func(o Own) bool { return o.Kind == m.Kind && o.Name == m.Name && m.Key != nil })
-		was, err := ParseLine(lines[at[0]])
-		c := Change{Machine: m, Was: &was}
-		switch {
-		case err != nil:
-			ask, c.Was = append(ask, fmt.Sprintf("%s has a line here that can't be read, line %d: %v", m.Name, at[0]+1, err)), nil
-		case was.Key == nil && mine && !here.Both: // nobody else can have made this key, and here nobody goes by the line
-		case was.Key == nil:
-			ask = append(ask, m.Name+" is here without a key (none): it isn't set up yet, or somebody put it out")
-		case m.Key == nil:
-			ask = append(ask, fmt.Sprintf("%s has the key %s here, and with none it would be out", m.Name, was.Key.Short()))
-		default:
-			ask = append(ask, fmt.Sprintf("%s has the key %s here, and the new line has %s. On that machine, sudo %s key prints the right one",
-				m.Name, was.Key.Short(), m.Key.Short(), program(m.Kind)))
+		c := Change{Machine: m}
+		var in []int
+		var has, odd []string // the keys here, and what is to be said of the other lines
+		was := func(what string) {
+			if !slices.Contains(c.Was, what) {
+				c.Was = append(c.Was, what)
+			}
 		}
-		lines[at[0]] = m.String() + "\n"
+		keep := at[0]
+		for _, i := range at {
+			in = append(in, i+1)
+			switch o, err := ParseLine(lines[i]); {
+			case err != nil:
+				odd = append(odd, fmt.Sprintf("%s has a line here that can't be read, line %d: %v", m.Name, i+1, err))
+				was(badLine)
+			case o.same(m):
+				c.Alone, keep = true, i
+			case o.Key == nil:
+				odd = append(odd, fmt.Sprintf("%s is here without a key (none), line %d: it isn't set up yet, or somebody put it out", m.Name, i+1))
+				was(noKey)
+			case !slices.Contains(has, o.Key.Short()):
+				has = append(has, o.Key.Short())
+				was(o.Key.Short())
+			}
+		}
+		// Of an agent with several lines none counts, and of a server each.
+		if c.Alone && (len(at) == 1 || m.Kind == keys.Server && !replace) {
+			done = append(done, Change{Machine: m, Same: true, Also: has})
+			continue
+		}
+		if more := len(odd) - Most; more > 0 {
+			odd = append(odd[:Most], fmt.Sprintf("and %d more such lines of %s", more, m.Name))
+		}
+		mine := slices.ContainsFunc(here.Own, func(o Own) bool { return o.Kind == m.Kind && o.Name == m.Name && m.Key != nil })
+		rightOne := fmt.Sprintf(". On that machine, sudo %s key prints the right one", program(m.Kind))
+		switch {
+		case len(at) == 1 && mine && !here.Both && c.Was[0] == noKey: // nobody else can have made this key, and here nobody goes by the line
+		case len(at) > 1 && m.Kind == keys.Agent:
+			if len(odd) > 0 || m.Key == nil {
+				rightOne = ""
+			}
+			ask = append(ask, fmt.Sprintf("%s has %d lines here, lines %s, so none of them counts%s", m.Name, len(at), and(in), rightOne))
+			ask = append(ask, odd...)
+		case len(has) == 0:
+			ask = append(ask, odd...)
+		case m.Key == nil:
+			ask = append(ask, fmt.Sprintf("%s has the key %s here, and with none it would be out", m.Name, has[0]))
+		default:
+			the := "key "
+			if len(has) > 1 {
+				the = "keys "
+			}
+			ask = append(append(ask, odd...), fmt.Sprintf("%s has the %s here, and the new line has %s%s", m.Name, the+and(has), m.Key.Short(), rightOne))
+		}
+		for _, i := range at {
+			lines[i] = ""
+		}
+		lines[keep] = m.String() + "\n"
 		done = append(done, c)
 	}
 	switch {

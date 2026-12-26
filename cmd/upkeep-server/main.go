@@ -54,7 +54,7 @@ const usage = `Usage:
       --pem                           print what other programs, such as a proxy, trust the server by
   upkeep-server add [LINE]            put an agent's line into ` + machines.Path + `; without LINE, any number of them
                                       from stdin
-      --new                           also a line that takes the place of another
+      --new                           also a line that takes the place of every other one of its name
   upkeep-server backup FILE           write a copy of the server's database to FILE, or to stdout for -; the server may
                                       run meanwhile
   upkeep-server restore FILE          put such a copy in place of the database, which it keeps beside it; the
