@@ -418,7 +418,7 @@ Then here:
   people  none: no page and no API, and upkeepctl only for root on the server's machine
   metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-server-metrics.socket
 warning: /etc/upkeep/machines has no agent whose line counts, so none can connect. An agent's machine prints the command that adds it here when it registers, and later with sudo upkeep-agent key
-Created symlink /etc/systemd/system/multi-user.target.wants/upkeep-server.service → /usr/lib/systemd/system/upkeep-server.service.</code></pre>
+Created symlink '/etc/systemd/system/multi-user.target.wants/upkeep-server.service' → '/usr/lib/systemd/system/upkeep-server.service'.</code></pre>
     <p>The row <code>people</code> says that there is no web page yet. It comes with <a href="#sign-in">sign-in</a>. Until then you use the command <code>upkeepctl</code> on the server. The row <code>metrics</code> is for <a href="#metrics">Prometheus</a>, and can wait.</p>
   </div>
 
@@ -478,15 +478,15 @@ app01.infra.example.com                  online</code></pre>
     <p>Start <code>hello</code> from the server. Whoever starts a job has to give a reason, which the server writes down:</p>
 <pre><code>upkeep01$ sudo upkeepctl run app01.infra.example.com hello --reason "the first run"
 app01.infra.example.com started hello-1
-05:40:00 == started, asked for by the Upkeep server, for ann as root on the server
-05:40:00 == step say-hello: command 01, /usr/bin/echo "hello from app01"
-05:40:00   hello from app01
-05:40:00 == step say-hello passed in 0s
-05:40:00 == succeeded after 0s</code></pre>
+06:15:22 == started, asked for by the Upkeep server, for ann as root on the server
+06:15:22 == step say-hello: command 01, /usr/bin/echo "hello from app01"
+06:15:22   hello from app01
+06:15:22 == step say-hello passed in 0s
+06:15:22 == succeeded after 0s</code></pre>
     <p>The rows with <code>==</code> are from the agent, and the others are what the program printed. The first one says who asked for the run: here the user <code>ann</code>, with <code>sudo</code>. The last one says how it ended.</p>
     <p>The server keeps each run. These commands list them, and show the first one again:</p>
 <pre><code>upkeep01$ sudo upkeepctl runs app01.infra.example.com
-hello-1                  2026-12-26 05:40:00  succeeded
+hello-1                  2026-12-26 06:15:22  succeeded
 upkeep01$ sudo upkeepctl watch app01.infra.example.com hello-1</code></pre>
   </div>
 
