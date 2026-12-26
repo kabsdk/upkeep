@@ -84,9 +84,9 @@ func TestRebootAskedForWithoutLease(t *testing.T) {
 }
 
 func TestServerAddressWithSpaces(t *testing.T) {
-	for _, address := range []string{"patch01.infra.example.com :8443", " :8443", "patch01.infra.example.com:8443", "[::1]:8443"} {
+	for _, address := range []string{"upkeep01.infra.example.com :8443", " :8443", "upkeep01.infra.example.com:8443", "[::1]:8443"} {
 		t.Run(address, func(t *testing.T) {
-			doc := strings.Replace(base, "name: patch01.infra.example.com}", fmt.Sprintf("name: patch01.infra.example.com, address: %q}", address), 1)
+			doc := strings.Replace(base, "name: upkeep01.infra.example.com}", fmt.Sprintf("name: upkeep01.infra.example.com, address: %q}", address), 1)
 			if strings.Contains(address, " ") {
 				slipProblem(t, doc, "upkeep_server.address", "", false)
 				return

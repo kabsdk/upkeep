@@ -9,8 +9,7 @@ Each task stands on its own. Give an AI model one task per session, together wit
 > Do task 1 of docs/outside-review.md in this repository. Read that task and the parts "For every task" and "The report", and leave
 > the other tasks alone.
 
-Upkeep's security is not part of any of them. It has [a review of its own](outside-security-review.md), for other people. The repository
-is private: do not upload it, or parts of it, to a service that its owner has not agreed to.
+Upkeep's security is not part of any of them. It has [a review of its own](outside-security-review.md), for other people.
 
 ---
 

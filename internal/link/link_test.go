@@ -17,10 +17,10 @@ import (
 
 func TestLink(t *testing.T) {
 	var b bytes.Buffer
-	settings := Msg{Settings: &Settings{Name: "ldap01.example.com", Server: "patch01.example.com", Address: "patch01.example.com:8443",
+	settings := Msg{Settings: &Settings{Name: "ldap01.example.com", Server: "upkeep01.example.com", Address: "upkeep01.example.com:8443",
 		Certificate: []byte{1, 2}, ServerKeys: []keys.Hash{{3}, {4}}, Keepalive: 20 * time.Second}}
 	sealed := Msg{Lease: &Lease{To: "ldap02.example.com", Message: sealed.Message{Body: []byte(`{"kind":"ask"}`), Key: []byte{1, 2}, Sig: []byte{3}}}}
-	state := Msg{State: &State{Why: "cannot reach patch01.example.com:8443"}}
+	state := Msg{State: &State{Why: "cannot reach upkeep01.example.com:8443"}}
 	for _, m := range []Msg{settings, sealed, state} {
 		if err := Write(&b, m); err != nil {
 			t.Fatal(err)

@@ -440,7 +440,7 @@ func TestWait(t *testing.T) {
 
 // What gRPC says is put into words, where it is one of the usual ends.
 func TestSaid(t *testing.T) {
-	s := &link.Settings{Address: "patch01.example.com:8443"}
+	s := &link.Settings{Address: "upkeep01.example.com:8443"}
 	for _, c := range []struct {
 		err  error
 		says string
@@ -457,7 +457,7 @@ func TestSaid(t *testing.T) {
 		{status.Error(codes.PermissionDenied, "a.example.com is not in the Upkeep server's list of machines"),
 			": a.example.com is not in the Upkeep server's list of machines"},
 	} {
-		if got := said(s, c.err).Error(); got != "the Upkeep server at patch01.example.com:8443"+c.says {
+		if got := said(s, c.err).Error(); got != "the Upkeep server at upkeep01.example.com:8443"+c.says {
 			t.Errorf("%v: %q", c.err, got)
 		}
 	}

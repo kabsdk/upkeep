@@ -77,7 +77,7 @@ func TestReference(t *testing.T) {
 // base is a small config that passes on machineFS.
 const base = `version: 1
 agent_name: web01.infra.example.com
-upkeep_server: {name: patch01.infra.example.com}
+upkeep_server: {name: upkeep01.infra.example.com}
 jobs:
   check:
     steps:
@@ -205,10 +205,10 @@ func TestProblems(t *testing.T) {
 		{"an IP address", "agent_name: web01.infra.example.com", "agent_name: 10.0.0.1", "agent_name", "IP address"},
 		{"a bad label", "agent_name: web01.infra.example.com", "agent_name: web_01.infra.example.com", "agent_name",
 			"is not a valid DNS name"},
-		{"no server", "upkeep_server: {name: patch01.infra.example.com}\n", "", "upkeep_server.name", "missing"},
-		{"an address without a port", "{name: patch01.infra.example.com}",
-			"{name: patch01.infra.example.com, address: patch01}", "upkeep_server.address", "is not a host and a port"},
-		{"port 0", "{name: patch01.infra.example.com}", "{name: patch01.infra.example.com, address: \"patch01:0\"}",
+		{"no server", "upkeep_server: {name: upkeep01.infra.example.com}\n", "", "upkeep_server.name", "missing"},
+		{"an address without a port", "{name: upkeep01.infra.example.com}",
+			"{name: upkeep01.infra.example.com, address: upkeep01}", "upkeep_server.address", "is not a host and a port"},
+		{"port 0", "{name: upkeep01.infra.example.com}", "{name: upkeep01.infra.example.com, address: \"upkeep01:0\"}",
 			"upkeep_server.address", "no valid port"},
 		{"a capital in a job name", "  check:", "  Check:", "jobs.Check", "is not a valid job name"},
 		{"a job with nothing to do", dnfCheck, "", "jobs.check.steps[list]", "does nothing"},
@@ -516,7 +516,7 @@ func TestOneProblemPerMistake(t *testing.T) {
 }
 
 func TestNoJobs(t *testing.T) {
-	r := checkYAML(t, "version: 1\nagent_name: web01.infra.example.com\nupkeep_server: {name: patch01.infra.example.com}\n")
+	r := checkYAML(t, "version: 1\nagent_name: web01.infra.example.com\nupkeep_server: {name: upkeep01.infra.example.com}\n")
 	if r.OK() || r.Problems[0].Field != "jobs" {
 		t.Fatalf("got %v", r.Problems)
 	}
@@ -573,8 +573,8 @@ func TestParseErrors(t *testing.T) {
 		{"an empty step", strings.Replace(base, "      - name: list\n"+dnfCheck, "      -\n", 1), "jobs.check.steps[0]: has no value"},
 		{"a step that is a name", strings.Replace(base, "      - name: list\n"+dnfCheck, "      - list\n", 1),
 			`jobs.check.steps[0]: expected a step: its keys, such as name and run, got "list"`},
-		{"a list for the first key of a block", strings.Replace(base, "upkeep_server: {name: patch01.infra.example.com}",
-			"upkeep_server:\n  name: [patch01.infra.example.com]", 1), "upkeep_server.name: expected a single value, got a list (line 4)"},
+		{"a list for the first key of a block", strings.Replace(base, "upkeep_server: {name: upkeep01.infra.example.com}",
+			"upkeep_server:\n  name: [upkeep01.infra.example.com]", 1), "upkeep_server.name: expected a single value, got a list (line 4)"},
 		{"an alias to a string where a command goes", "checks:\n  - &tcp [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"]\n" +
 			strings.Replace(base, "name: pre-check\n        "+preCheck, "name: pre-check\n        run: [*tcp, x]", 1),
 			"jobs.patch.steps[pre-check].run[1]: a command is a list"},
@@ -604,8 +604,8 @@ func TestParseErrors(t *testing.T) {
 		{"a bad duration", base + "check_timeout: 60x\n", `"60x" is not a length of time`},
 		{"a negative duration", base + "check_timeout: -5m\n", "is not a length of time"},
 		{"a bad size", base + "runs: {max_output: 5 MB}\n", `"5 MB" is not a size`},
-		{"a list where a mapping goes", strings.Replace(base, "upkeep_server: {name: patch01.infra.example.com}",
-			"upkeep_server: [patch01.infra.example.com]", 1), "upkeep_server: expected keys and their values, got a list"},
+		{"a list where a mapping goes", strings.Replace(base, "upkeep_server: {name: upkeep01.infra.example.com}",
+			"upkeep_server: [upkeep01.infra.example.com]", 1), "upkeep_server: expected keys and their values, got a list"},
 		{"a mapping where a value goes", strings.Replace(base, "version: 1", "version: {a: 1}", 1),
 			"version: expected a number, got keys and their values"},
 		{"a quoted number", strings.Replace(base, "version: 1", `version: "1"`, 1),
@@ -631,7 +631,7 @@ func TestParseErrors(t *testing.T) {
 			"jobs.patch.steps[pre-check].run[1]: has no value; if you mean the text, quote it"},
 		{"every problem at once", strings.Replace(strings.Replace(base, "lease: true", "leas: true", 1),
 			"version: 1", "version: one", 1), "version: expected a number, got \"one\""},
-		{"aliases inside aliases", "version: 1\nagent_name: web01.infra.example.com\nupkeep_server: {name: patch01.infra.example.com}\n" +
+		{"aliases inside aliases", "version: 1\nagent_name: web01.infra.example.com\nupkeep_server: {name: upkeep01.infra.example.com}\n" +
 			"jobs:\n  a: &a {remote: false}\n" +
 			"  b: &b {<<: [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]}\n" +
 			"  c: &c {<<: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]}\n" +
