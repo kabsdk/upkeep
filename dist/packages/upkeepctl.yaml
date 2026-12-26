@@ -9,7 +9,7 @@ maintainer: kabsdk <kabsdk@users.noreply.github.com>
 homepage: https://github.com/kabsdk/upkeep
 license: Apache-2.0
 description: |
-  Upkeep's command for people: agents, runs and schedules, through the server
+  Upkeep's command for people, which asks the Upkeep server
   For the machine that you work on. It asks the Upkeep server, with an API token or signed in.
   Root on the server's own machine needs neither. Root on a machine with an agent has the
   command upkeep-agent instead, in the package of that name.

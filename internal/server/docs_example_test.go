@@ -68,7 +68,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids := strings.Fields(`
-		a-failure a-group a-job a-schedule abort after-a-boot after-a-quarantine agent agent-status agent-trouble alerts api api-examples apply apply-server around
+		a-failure a-group a-job a-schedule abort after-a-boot after-a-quarantine after-the-lease failed-unblocked agent agent-status agent-trouble alerts api api-examples apply apply-server around
 		audit-log backup bad-night begin blocked-otherwise browser-certificate by-hand by-program certificates check-config closing-check
 		coming-up commands concepts config contract copied deferred early ends-a-block example example-check example-job example-patch example-plan example-run
 		exit-codes facts failed-night failures find-by-fact first-agent first-agent-config first-ca first-need first-next first-packages first-run

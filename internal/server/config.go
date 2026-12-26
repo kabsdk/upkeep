@@ -135,7 +135,7 @@ func ReadDraft(path string, f agentconfig.Files) (c *Config, warning string, err
 		return nil, "", &ReadError{err}
 	}
 	if owner != nil {
-		warning = owner.Error() + "; the server refuses to start with a config that root does not own or that others can write"
+		warning = owner.Error() + "; the Upkeep server refuses to start with a config that root does not own or that others can write"
 	}
 	c, err = ParseConfig(data)
 	return c, warning, err
@@ -152,7 +152,7 @@ func (e *ReadError) Unwrap() error { return e.error }
 func Check(cfg *Config, f agentconfig.Files, now time.Time) (problems, warnings []string) {
 	l, problems, missing := load(cfg, f, now)
 	for _, m := range missing {
-		warnings = append(warnings, m+"; the server does not start until it is there")
+		warnings = append(warnings, m+"; the Upkeep server does not start until it is there")
 	}
 	if p := l.people; p != nil {
 		leaf := p.cert.Leaf
@@ -164,15 +164,15 @@ func Check(cfg *Config, f agentconfig.Files, now time.Time) (problems, warnings 
 		}
 		if in := cfg.People.SignIn; in != nil {
 			if u, err := url.Parse(in.URL); err == nil && leaf.VerifyHostname(u.Hostname()) != nil {
-				warnings = append(warnings, fmt.Sprintf("people.tls.cert: %s is not for %s, the page's address in people.sign_in.url; "+
-					"browsers refuse it there, unless a proxy in front has the page", cfg.People.TLS.Cert, u.Hostname()))
+				warnings = append(warnings, fmt.Sprintf("people.tls.cert: %s is not for %s, the address of the web interface in people.sign_in.url; "+
+					"browsers refuse it there, unless a proxy in front answers there", cfg.People.TLS.Cert, u.Hostname()))
 			}
 		}
 	}
 	if cfg.People != nil {
 		for _, t := range cfg.People.Tokens {
 			if end, err := time.Parse(time.DateOnly, t.Expires); err == nil && !now.Before(end) {
-				warnings = append(warnings, fmt.Sprintf("people.tokens: %s expired on %s, and the server refuses it", t.Name, t.Expires))
+				warnings = append(warnings, fmt.Sprintf("people.tokens: %s expired on %s, and the Upkeep server refuses it", t.Name, t.Expires))
 			}
 		}
 	}
@@ -195,7 +195,7 @@ func (p *People) PageElsewhere() string {
 	if err != nil || cmp.Or(u.Port(), "443") == mine || net.ParseIP(host).IsLoopback() {
 		return ""
 	}
-	return fmt.Sprintf("people.sign_in.url's port is %s, and the server has the page on %s: browsers find nothing there, unless a proxy in front leads to it",
+	return fmt.Sprintf("people.sign_in.url's port is %s, and the Upkeep server has the web interface on %s: browsers find nothing there, unless a proxy in front leads to it",
 		cmp.Or(u.Port(), "443"), mine)
 }
 
@@ -228,7 +228,7 @@ func ParseConfig(data []byte) (*Config, error) {
 	if line := nothing(&root, "people", "sign_in", "second_factor"); line > 0 {
 		return nil, fmt.Errorf("line %d: people.sign_in.second_factor has nothing under it. Give it the client_id of the client "+
 			"that asks for a second factor, or the acr that stands for one; write second_factor: {} if everybody signs in with two "+
-			"factors anyway; or leave it out, and the page can only look", line)
+			"factors anyway; or leave it out, and whoever signs in can only look", line)
 	}
 	c.defaults()
 	if problems := c.check(); len(problems) > 0 {
@@ -287,10 +287,10 @@ func (c *Config) check() []string {
 	var all []string
 	problem := func(key, msg string, a ...any) { all = append(all, key+": "+fmt.Sprintf(msg, a...)) }
 	if c.Version != 1 {
-		problem("version", "%d is not known; this server reads version 1", c.Version)
+		problem("version", "%d is not known; this Upkeep server reads version 1", c.Version)
 	}
 	if c.Name == "" {
-		problem("name", "missing; it is the server's full name, as in the agents' lists of machines")
+		problem("name", "missing; it is the Upkeep server's full name, as in the agents' lists of machines")
 	} else if p := agentconfig.NameProblem(c.Name); p != "" {
 		problem("name", "%s", p)
 	}
@@ -379,7 +379,7 @@ func (in *SignIn) check() []string {
 	switch {
 	case err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" ||
 		u.Opaque != "" || strings.HasSuffix(in.URL, "?") || strings.HasSuffix(in.URL, "#"):
-		problem("url", "%s is not the page's address as browsers reach it, https://name or https://name:port, without a path", noPassword(in.URL))
+		problem("url", "%s is not the address of the web interface as browsers reach it, https://name or https://name:port, without a path", noPassword(in.URL))
 	case net.ParseIP(u.Hostname()) == nil && agentconfig.NameProblem(u.Hostname()) != "":
 		problem("url", "%s is not a full name, such as upkeep.example.com", u.Hostname())
 	}
@@ -454,7 +454,7 @@ var (
 
 // gone are the keys of version 0.1 that are not there any more.
 var gone = map[string]string{
-	"tls":    "there are no certificates any more: take it out. sudo upkeep-server key makes this server's key, and says what comes next",
+	"tls":    "there are no certificates any more: take it out. sudo upkeep-server key makes this Upkeep server's key, and says what comes next",
 	"agents": "the agents are in " + machines.Path + " now, each with its key: take it out. On an agent's machine, sudo upkeep-agent key prints its line",
 }
 

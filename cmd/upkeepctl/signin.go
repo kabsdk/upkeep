@@ -27,7 +27,7 @@ func signIn(stdin io.Reader, stdout, stderr io.Writer) int {
 	at, _, err := theServer()
 	if err == nil && at.base == "" {
 		if err = noServer(isSocket(socket)); isRoot() && isSocket(socket) {
-			err = errors.New("root needs no sign-in for the server on this machine: sudo upkeepctl agents. To sign in to another one, " + nameServer)
+			err = errors.New("root needs no sign-in for the Upkeep server on this machine: sudo upkeepctl agents. To sign in to another one, " + nameServer)
 		}
 	}
 	if err != nil {
@@ -69,7 +69,7 @@ func signIn(stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := keep(file, session{at.String(), who.Token}); err != nil {
 		return failed(err)
 	}
-	fmt.Fprintf(stdout, "Signed in as %s, %s, until %s or until you sign out of the page.\n", who.Name, who.Role, time.UnixMilli(who.Until).Local().Format("2006-01-02 15:04"))
+	fmt.Fprintf(stdout, "Signed in as %s, %s, until %s or until you sign out of the web interface.\n", who.Name, who.Role, time.UnixMilli(who.Until).Local().Format("2006-01-02 15:04"))
 	// Whose name the log then has must be no surprise.
 	if t := os.Getenv("UPKEEP_TOKEN_FILE"); t != "" {
 		fmt.Fprintf(stdout, "But UPKEEP_TOKEN_FILE is set here, so upkeepctl uses the API token in %s until you unset it.\n", t)
@@ -92,7 +92,7 @@ func (c *client) page() (string, error) {
 	}
 	resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return "", errors.New("nobody can sign in to this server: its server.yaml has no people.sign_in. Use an API token")
+		return "", errors.New("nobody can sign in to this Upkeep server: its server.yaml has no people.sign_in. Use an API token")
 	}
 	if to, err := resp.Location(); err == nil && to.Scheme == "https" && to.Path == "/sign-in" && to.Query().Has("moved") && hostName.MatchString(to.Host) {
 		return "https://" + to.Host, nil
@@ -173,7 +173,7 @@ func signOut(stdout, stderr io.Writer) int {
 		return 1
 	}
 	if err != nil && !errors.Is(err, errEnded) {
-		fmt.Fprintf(stderr, "upkeepctl sign-out: forgotten here, but the server could not be told, so it stays good there until it ends or you sign out of the page: %v\n", err)
+		fmt.Fprintf(stderr, "upkeepctl sign-out: forgotten here, but the Upkeep server could not be told, so it stays good there until it ends or you sign out of the web interface: %v\n", err)
 		return 1
 	}
 	fmt.Fprintln(stdout, "Signed out.")

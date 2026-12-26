@@ -376,7 +376,7 @@ func (s *Server) cutOff(agent string, at int64) []string {
 	also := s.outWith(agent, at)
 	s.mu.Unlock()
 	for _, a := range also {
-		what := "the quarantine of " + agent + " put its key out, so the server refuses it"
+		what := "the quarantine of " + agent + " put its key out, so the Upkeep server refuses it"
 		s.log.Warn(a+": "+what, "agent", a)
 		s.toSay(Entry{Kind: actConnection, Text: what, Agent: a})
 	}
@@ -394,7 +394,7 @@ func (s *Server) putOutInList() (all []string) {
 	for _, a := range r.names {
 		if k := r.agents[a].Key; k != nil {
 			if o := s.outOf(a, *k); o != nil {
-				all = append(all, fmt.Sprintf("the server refuses %s: %s", a, o.Why(s.sched.when)))
+				all = append(all, fmt.Sprintf("the Upkeep server refuses %s: %s", a, o.Why(s.sched.when)))
 			}
 		}
 	}
@@ -470,7 +470,7 @@ func (s *Server) noteKeys() {
 	s.mu.Unlock()
 	switch {
 	case err != nil && !was:
-		s.log.Error("which keys the agents have in the list of machines cannot be written down: "+err.Error()+". The list counts all the same, and the server tries again every 30 seconds", "error", err)
+		s.log.Error("which keys the agents have in the list of machines cannot be written down: "+err.Error()+". The list counts all the same, and the Upkeep server tries again every 30 seconds", "error", err)
 	case err == nil && was:
 		s.log.Info("which keys the agents have in the list of machines is written down now")
 	}

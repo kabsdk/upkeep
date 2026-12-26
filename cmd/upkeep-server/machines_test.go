@@ -77,7 +77,7 @@ func TestKeyAndAdd(t *testing.T) {
 		t.Errorf("check-config of a config that cannot be used: %d, %s", code, all)
 	}
 	os.WriteFile(installed, []byte("version: 1\nname: upkeep.example.com\n"), 0o644)
-	for _, want := range []string{"warning: " + m.List + " has no key (none) for a.example.com: who has none cannot connect\n", "the server could not start again, or would let nobody in:\n  user upkeep-server cannot read " + m.List + ", which has mode 0640",
+	for _, want := range []string{"warning: " + m.List + " has no key (none) for a.example.com: who has none cannot connect\n", "the Upkeep server could not start again, or would let nobody in:\n  user upkeep-server cannot read " + m.List + ", which has mode 0640",
 		"\n  user upkeep-server cannot read " + m.ServerKey} {
 		if !strings.Contains(errs, want) {
 			t.Errorf("check-config says\n%swant %s", errs, want)
@@ -89,7 +89,7 @@ func TestKeyAndAdd(t *testing.T) {
 	}
 	os.Remove(m.ServerKey)
 	if code, out, errs := do("check-config", installed); code != 1 || !strings.HasPrefix(out, installed+": ok\n") ||
-		!strings.HasPrefix(errs, "the server could not start again, or would let nobody in:\n  there is no "+m.ServerKey+", and agents may know ") {
+		!strings.HasPrefix(errs, "the Upkeep server could not start again, or would let nobody in:\n  there is no "+m.ServerKey+", and agents may know ") {
 		t.Errorf("check-config without the key: %d, %s%s", code, out, errs)
 	}
 	// The key has one line, whatever is wrong with it: here it is another user's, who alone can read it.

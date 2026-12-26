@@ -120,12 +120,9 @@ func alike(name string) string { return norm.NFKC.String(strings.ToLower(norm.NF
 
 // notAPerson says whether the record uses a name for something other than a person who signed in, or could be read so.
 func notAPerson(name string) bool {
-	n := alike(name)
-	for strings.HasSuffix(n, onServer) {
-		n = strings.TrimSuffix(n, onServer)
-	}
-	return n == "root" || strings.HasSuffix(n, rootsWord) || strings.HasPrefix(n, "schedule ") || strings.HasPrefix(n, "upkeep-server ") ||
-		strings.HasPrefix(n, "the upkeep server") || strings.HasPrefix(n, "the agent") || strings.HasSuffix(n, ")") // as nameFor adds
+	n := alike(name) + " "
+	return strings.HasPrefix(n, "root ") || strings.Contains(n, rootsWord+" ") || strings.HasPrefix(n, "schedule ") || strings.HasPrefix(n, "upkeep-server ") ||
+		strings.HasPrefix(n, "the upkeep server") || strings.HasPrefix(n, "the agent") || strings.HasSuffix(n, ") ") // as nameFor adds
 }
 
 // nameFor is what the record calls somebody who signed in as name: that name, unless it is an API token's, something else's or another

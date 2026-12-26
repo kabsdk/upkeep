@@ -181,7 +181,7 @@ const (
 var (
 	errNoSchedule = errors.New("no schedule of that name")
 	errConflict   = errors.New("conflict")
-	errNotStarted = errors.New("the schedules have not started yet, as the server is starting; try again in a moment")
+	errNotStarted = errors.New("the schedules have not started yet, as the Upkeep server is starting; try again in a moment")
 	errShut       = errors.New("the schedule's window is not open") // never leaves the scheduler
 )
 
@@ -296,7 +296,7 @@ func (s *scheduler) sameSkip(sc Schedule) {
 	}
 	if x = x.of(sc, s.loc, s.now()); x != nil {
 		st.Skipped = x
-		s.log.Info(fmt.Sprintf("the server's time zone has changed: schedule %s still skips its start at %s", sc.Name, x.Clock), "schedule", sc.Name)
+		s.log.Info(fmt.Sprintf("the Upkeep server's time zone has changed: schedule %s still skips its start at %s", sc.Name, x.Clock), "schedule", sc.Name)
 		s.saveState(sc.Name)
 	}
 }
@@ -362,7 +362,7 @@ func (s *scheduler) resume(r *SchedRun) {
 		}
 	}
 	s.going[r.Schedule] = g
-	s.log.Warn(fmt.Sprintf("schedule %s #%d went on when the server stopped; it follows the agents that it had asked, and starts no other",
+	s.log.Warn(fmt.Sprintf("schedule %s #%d went on when the Upkeep server stopped; it follows the agents that it had asked, and starts no other",
 		r.Schedule, r.N), "schedule", r.Schedule, "run", r.N)
 	go s.drive(g)
 }
@@ -473,7 +473,7 @@ func (s *scheduler) saysEnd(name string, st *schedState, now time.Time) {
 	st.EndSaid = p.over(now)
 	s.saveState(name)
 	if !st.EndSaid {
-		s.log.Warn(fmt.Sprintf("schedule %s is paused again%s, as %s had it: the server's clock went back to before that", name, s.untilT(p.Until), p.By), "schedule", name)
+		s.log.Warn(fmt.Sprintf("schedule %s is paused again%s, as %s had it: the Upkeep server's clock went back to before that", name, s.untilT(p.Until), p.By), "schedule", name)
 		s.note(Entry{Kind: actAlert, Text: pausedAgain + s.untilT(p.Until) + ", as " + p.By + " had it", Schedule: name})
 		return
 	}
@@ -494,7 +494,7 @@ func (s *scheduler) dueOnce(sc Schedule, now time.Time) {
 	case why != "":
 		why = fmt.Sprintf("%s was %s after %s had asked for it", pick(why == "frozen", "that day", "the schedule"), why, o.By)
 	case now.Sub(at) > lateStart:
-		why = cmpOr(s.unmade[sc.Name], "the server was down or busy then, or its clock was set forward")
+		why = cmpOr(s.unmade[sc.Name], "the Upkeep server was down or busy then, or its clock was set forward")
 	case g != nil:
 		why = fmt.Sprintf("schedule %s #%d still went on", sc.Name, g.run.N)
 	default:
@@ -542,7 +542,7 @@ func (s *scheduler) dueOf(sc Schedule, now time.Time) {
 	if start.IsZero() || start.After(now) {
 		delete(s.unkept, sc.Name) // it was changed since
 		if n := s.after(sc, now); !start.IsZero() && !n.Equal(start) {
-			s.log.Warn(fmt.Sprintf("the server's clock went back: schedule %s starts next at %s, and not at %s", sc.Name, s.when(n.UnixMilli()),
+			s.log.Warn(fmt.Sprintf("the Upkeep server's clock went back: schedule %s starts next at %s, and not at %s", sc.Name, s.when(n.UnixMilli()),
 				s.when(start.UnixMilli())), "schedule", sc.Name)
 			s.next[sc.Name] = n
 		}
@@ -557,7 +557,7 @@ func (s *scheduler) dueOf(sc Schedule, now time.Time) {
 			break
 		}
 		if !s.keptBack(sc, start) {
-			s.missed(sc, start, "the server was down or busy then, or its clock was set forward")
+			s.missed(sc, start, "the Upkeep server was down or busy then, or its clock was set forward")
 		}
 		start = n
 	}
@@ -577,7 +577,7 @@ func (s *scheduler) dueOf(sc Schedule, now time.Time) {
 	case late && unkept != "":
 		s.missed(sc, start, unkept)
 	case late:
-		s.missed(sc, start, "the server was down or busy then, or its clock was set forward")
+		s.missed(sc, start, "the Upkeep server was down or busy then, or its clock was set forward")
 	case g != nil:
 		s.missed(sc, start, fmt.Sprintf("schedule %s #%d still goes on", sc.Name, g.run.N))
 	default:
@@ -704,7 +704,7 @@ func (s *scheduler) saveState(name string) {
 		s.changed()
 	}
 	if err := s.st.SaveState(name, s.state(name)); err != nil {
-		s.log.Warn(fmt.Sprintf("cannot keep the state of schedule %s on the disk; the server knows it until it stops", name),
+		s.log.Warn(fmt.Sprintf("cannot keep the state of schedule %s on the disk; the Upkeep server knows it until it stops", name),
 			"schedule", name, "error", err)
 	}
 }
@@ -713,7 +713,7 @@ func (s *scheduler) saveState(name string) {
 func (s *scheduler) note(e Entry) {
 	e.At = cmp.Or(e.At, s.now().UnixMilli())
 	if err := s.st.SaveEntry(e); err != nil {
-		s.log.Warn("cannot keep what happened for the page's activity: "+err.Error(), "schedule", e.Schedule, "what", e.Text)
+		s.log.Warn("cannot keep what happened for the page Activity: "+err.Error(), "schedule", e.Schedule, "what", e.Text)
 	}
 }
 
@@ -913,7 +913,7 @@ func (r *SchedRun) shut(now time.Time) (why string, over bool) {
 	case !now.Before(until):
 		return "the schedule's window closed at " + r.Settings.Window[6:], true
 	case r.From != 0 && now.Before(from):
-		return "the server's clock was set back to before the schedule's window", from.Sub(now) > 24*time.Hour
+		return "the Upkeep server's clock was set back to before the schedule's window", from.Sub(now) > 24*time.Hour
 	}
 	return "", false
 }
@@ -981,12 +981,12 @@ func (s *scheduler) ask(g *going, i int, agent string) {
 		g.ended <- turnEnd{i, turnSkipped, "it is not connected to the Upkeep server"}
 		return
 	case errors.Is(err, errBusy):
-		g.ended <- turnEnd{i, turnSkipped, "it does not take the server's messages fast enough, so it was not asked"}
+		g.ended <- turnEnd{i, turnSkipped, "it does not take the Upkeep server's messages fast enough, so it was not asked"}
 		return
 	case s.ctx.Err() != nil:
 		return
 	case err != nil:
-		g.ended <- turnEnd{i, turnLost, "the server does not know whether it started the job: " + err.Error()}
+		g.ended <- turnEnd{i, turnLost, "the Upkeep server does not know whether it started the job: " + err.Error()}
 		return
 	}
 	s.mu.Lock()
@@ -1661,7 +1661,7 @@ func (s *scheduler) ahead(text string) (int64, error) {
 	like := now.In(s.loc).AddDate(0, 0, 1).Format(form)
 	t, err := time.Parse(form, text)
 	if err != nil || t.Format(form) != text { // such as 8:00, which Parse takes
-		return 0, fmt.Errorf("%s is not a time such as %s, by the server's clock, %s", short(text), like, s.zone)
+		return 0, fmt.Errorf("%s is not a time such as %s, by the Upkeep server's clock, %s", short(text), like, s.zone)
 	}
 	var at time.Time
 	for _, near := range []time.Duration{-24 * time.Hour, 24 * time.Hour} { // the clocks may change on that day
@@ -1672,9 +1672,9 @@ func (s *scheduler) ahead(text string) (int64, error) {
 	}
 	switch {
 	case at.IsZero():
-		return 0, fmt.Errorf("the server's clock has no %s, as it goes forward then", text)
+		return 0, fmt.Errorf("the Upkeep server's clock has no %s, as it goes forward then", text)
 	case !at.After(now):
-		return 0, fmt.Errorf("%s has passed, by the server's clock, %s", text, s.zone)
+		return 0, fmt.Errorf("%s has passed, by the Upkeep server's clock, %s", text, s.zone)
 	case at.After(now.AddDate(1, 0, 0)):
 		return 0, fmt.Errorf("%s is more than a year from now", text)
 	}
@@ -1809,7 +1809,7 @@ func (s *scheduler) stop(name string, n int64, forget bool, by, reason string) (
 		"schedule", name, "run", n, "by", by, "reason", reason)
 	s.note(Entry{Kind: actPerson, Text: "stopped waiting for " + pick(len(running) == 0, "its agents", strings.Join(running, ", ")), By: by,
 		Reason: reason, Schedule: name, N: n})
-	return fmt.Sprintf("the server no longer waits for %s: each is lost, which counts as a failure, and its run goes on on the "+
+	return fmt.Sprintf("the Upkeep server no longer waits for %s: each is lost, which counts as a failure, and its run goes on on the "+
 		"machine", pick(len(running) == 0, "the agents that it asks", strings.Join(running, ", "))), nil
 }
 

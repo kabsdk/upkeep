@@ -86,6 +86,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 50 | No contractions | The guide, the page, the programs and the documents write `do not` and `cannot` in full, and a test finds what does not |
 | 51 | Facts by step | A fact stands under the step that reported it, on the page and in the API, and there is no before and after any more |
 | 52 | Going on after a failure | `sudo upkeep-agent resume` goes on with a job that blocked the agent, from the step that failed or from the one that root names, and the schedule goes on after it. `unblock` and `undo` are gone, and Upkeep reverts nothing (decision 85) |
+| 53 | One name for each part | The Upkeep server, its machine, the web interface and a page have one name each, in the guide, the web interface, the programs and the documents, and a test finds the others (decision 86). The guide says what an exact time does, and why a check after the lease comes too late |
 
 ## Found on 21 December 2026
 

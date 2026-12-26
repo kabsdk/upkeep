@@ -195,7 +195,7 @@ func (w *world) start() {
 	deadline := time.Now().Add(10 * time.Second)
 	for up := false; !up; time.Sleep(time.Millisecond) { // it has noted who is in its first list
 		if time.Now().After(deadline) {
-			w.t.Fatal("the server does not start")
+			w.t.Fatal("the Upkeep server does not start")
 		}
 		srv.listing.Lock()
 		srv.mu.Lock()
@@ -592,7 +592,7 @@ func TestHello(t *testing.T) {
 	}
 	t.Run("twice", func(t *testing.T) {
 		s := w.connect("a.example.com")
-		expectEnd(t, s, s.Send(hello("a.example.com")), codes.InvalidArgument, "a message of a kind that the server does not take")
+		expectEnd(t, s, s.Send(hello("a.example.com")), codes.InvalidArgument, "a message of a kind that the Upkeep server does not take")
 	})
 }
 

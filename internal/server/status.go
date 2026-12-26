@@ -161,8 +161,8 @@ func (s *Server) reported(sess *session, st *upkeepv1.AgentStatus) {
 	}
 	if err != nil && !sess.warned && s.nameOf(sess.name).said[aboutStream].Take(s.now(), perMinute) {
 		sess.warned = true
-		s.log.Warn(fmt.Sprintf("%s says something of its state that the server cannot use, so its status is only what the "+
-			"server knows, and the page says why; the server warns of it once on each stream: %v", sess.name, err), "agent", sess.name)
+		s.log.Warn(fmt.Sprintf("%s says something of its state that the Upkeep server cannot use, so its status is only what the "+
+			"server knows, and the web interface says why; the server warns of it once on each stream: %v", sess.name, err), "agent", sess.name)
 	}
 	s.statuses[sess.name] = a
 }
@@ -246,7 +246,7 @@ func (s *Server) status(info *AgentInfo, differs string) {
 	}
 	switch {
 	case st == nil:
-		info.StateUnknown = "it has not said it since it connected, as one that is older than the server does not"
+		info.StateUnknown = "it has not said it since it connected, as one that is older than the Upkeep server does not"
 	case st.refused != "":
 		info.StateUnknown = "what it said of its state cannot be used: " + st.refused
 	}

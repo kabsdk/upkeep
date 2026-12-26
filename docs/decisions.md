@@ -2648,7 +2648,7 @@ Decided by the owner, 26 December 2026, after three reviews of the design.
 
 - **`sudo upkeep-agent resume` runs the step that failed again, and then every step after it.** With `--from-step` root says from which step with the lease to go on, and the run names the steps that were left out, and by whom. Naming the reboot step asks for the reboot, and is refused while the reboot limit says no. `unblock` is gone.
 - **Upkeep reverts nothing, in no run,** and `undo` is gone. Upkeep does not know what a script did, so it cannot know what reverts it. A script that was written to do so is the least likely to work after something that nobody expected.
-- **One rule in place of "point of no return" and "closing check".** Once the first step with the lease has begun, a run gets to its end or leaves the agent blocked. Before that, a failure, exit 11, exit 12 or an abort ends it. A resumed run has begun from its start. The last step with the lease is a step like any other, and nothing in the config marks it.
+- **One rule in place of "point of no return" and "closing check".** A failure from the first step with the lease to the last leaves the agent blocked. Before that, a failure, exit 11, exit 12 or an abort ends the run. In a run that goes on with a blocked one, a step with the lease counts as begun from the start. The last step with the lease is a step like any other, and nothing in the config marks it.
 - **What can say "not now" belongs in a step before the lease,** such as the download of a patch. From the first step with the lease on it would block the agent.
 - **Where the agent does not know the step, root has to name it:** on a machine that was restored, also if another member had to remind it of its lease, and when the config has lost the step. The step in a restored file is that of an older moment.
 - **In a group a resumed run asks every other member for the lease again, and runs the peer checks,** before its first step and before a reboot. Only the last step with the lease alone needs neither, if it looks like a check: otherwise two machines that both had the lease in their files after a power failure could never go on. Root names that step for the one that is well.
@@ -2663,3 +2663,28 @@ Decided by the owner, 26 December 2026, after three reviews of the design.
   - A mark in the config for the steps that only check. Upkeep cannot tell whether it is true, and the steps' order says enough.
   - A choice with `resume` that keeps the schedule blocked. `upkeepctl schedule pause` does that, and says who and why.
   - Going on by itself once the checks pass again. Nobody would have looked at the machine.
+
+### 86. The server, its machine, the web interface and a page
+
+Decided by the owner, 26 December 2026.
+
+"The page", "the web page", "the UI" and "the server" stood for the same thing by turns, and "the server" also for the computer. Whoever read "on the server" could not know which was meant.
+
+| Term | What it is |
+|---|---|
+| **Upkeep server** | The program `upkeep-server`, "the server" for short. Nothing else has that name |
+| **Server's machine** | The computer that it runs on |
+| **Web interface** | Everything that it shows in a browser |
+| **Page** | One view in the web interface, with its name: the Schedules page, the run's page |
+| **Agent** | The program `upkeep-agent` on a machine. It goes by the machine's name |
+| **Machine** | A computer that Upkeep maintains |
+| **Web server**, **website** | Only nginx in the guide's example, and what it serves |
+
+- **The full name comes first** in each section of the guide and the README, and in each text that is read by itself: a line of a log, an answer of a program or of the API, an alert. Somebody finds those between the lines of other servers.
+- **The web interface says "the server".** Whoever reads that is looking at it.
+- **What it applies to:** the guide, the README, the web interface, the programs, the alerts and the documents that are kept up to date. `TestWordsForTheServer` finds the old words there.
+- **What stays as it is:** older decisions, the changelog of a release and the roadmap's past rows, where "the page" and "the UI" are the web interface. Comments in the code too: there "the page" is the one HTML page in `internal/server/page/`. And names: `people:` in `server.yaml`, the people port, and every `id` of the guide.
+- **Rejected:**
+  - "Dashboard" and "console". One can change things there, and it is not a terminal.
+  - "Host" or "node" for a machine. Two words for one thing.
+  - The full name everywhere. In a paragraph about the server it is noise.

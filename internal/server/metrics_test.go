@@ -132,10 +132,10 @@ func TestWriteMetrics(t *testing.T) {
 		}
 		time.Sleep(3 * metricsEvery)
 		synctest.Wait()
-		if n := strings.Count(l.String(), "the server cannot write its metrics"); n != 1 {
+		if n := strings.Count(l.String(), "the Upkeep server cannot write its metrics"); n != 1 {
 			t.Errorf("%d warnings:\n%s", n, l)
 		}
-		if !strings.Contains(l.String(), "is not there. The server's unit makes it (RuntimeDirectory=upkeep-server)") {
+		if !strings.Contains(l.String(), "is not there. The Upkeep server's unit makes it (RuntimeDirectory=upkeep-server)") {
 			t.Errorf("not said what to do:\n%s", l)
 		}
 		if err := os.Mkdir(dir, 0o755); err != nil {
@@ -143,7 +143,7 @@ func TestWriteMetrics(t *testing.T) {
 		}
 		time.Sleep(metricsEvery)
 		synctest.Wait()
-		if !strings.Contains(l.String(), "the server writes its metrics again") {
+		if !strings.Contains(l.String(), "the Upkeep server writes its metrics again") {
 			t.Errorf("not said that it works again:\n%s", l)
 		}
 		stop()

@@ -205,7 +205,7 @@ func Made(data []byte, kind Kind) string {
 
 func article(k Kind) string {
 	if k == Server {
-		return "a server"
+		return "an Upkeep server"
 	}
 	return "an agent"
 }

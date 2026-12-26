@@ -43,7 +43,7 @@ func sampleMetrics() *metrics {
 
 func TestMetricsText(t *testing.T) {
 	got := string(sampleMetrics().render())
-	want := `# HELP upkeep_agent_info The agent, its version, its server, and its group with the first 12 characters of the hash of the group block and its keys.
+	want := `# HELP upkeep_agent_info The agent, its version, its Upkeep server, and its group with the first 12 characters of the hash of the group block and its keys.
 # TYPE upkeep_agent_info gauge
 upkeep_agent_info{agent="web01.example.com",version="0.8.0",server="upkeep.example.com",group="web",block="0123456789ab"} 1
 # HELP upkeep_agent_written_timestamp_seconds When the agent wrote this file. It writes it every 30 seconds.

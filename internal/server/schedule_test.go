@@ -193,9 +193,9 @@ func TestWarnings(t *testing.T) {
 	}
 	w := warn(Schedule{Name: "lb", Job: "patch", Targets: []string{"group:lb", "c.example.com", "d.example.com"}, At: "06:30"})
 	for _, want := range []string{
-		"schedule lb: a.example.com refuses patch at 06:30: its remote_limit lets the server start it only in 01:00-05:00, " +
+		"schedule lb: a.example.com refuses patch at 06:30: its remote_limit lets the Upkeep server start it only in 01:00-05:00, " +
 			"by the machine's clock, 05:30 in Etc/UTC",
-		"schedule lb: b.example.com lets the server start patch no sooner than 24h0m0s after its last run began, and the " +
+		"schedule lb: b.example.com lets the Upkeep server start patch no sooner than 24h0m0s after its last run began, and the " +
 			"schedule starts it every 24h0m0s, so it will refuse some of them",
 		"schedule lb: d.example.com has not said what jobs it has yet",
 	} {
@@ -217,7 +217,7 @@ func TestWarnings(t *testing.T) {
 		Schedule{Name: "b2", Job: "backup", Targets: []string{"c.example.com"}, At: "22:30", Days: []string{"sat"}},
 	)
 	for _, want := range []string{
-		"schedule b: c.example.com refuses backup at 23:00-01:30: its remote_limit lets the server start it only in 22:00-01:00, " +
+		"schedule b: c.example.com refuses backup at 23:00-01:30: its remote_limit lets the Upkeep server start it only in 22:00-01:00, " +
 			"by the machine's clock\n",
 		"schedule r: c.example.com lets only root on the machine start restore (remote: false), and will refuse it",
 		"schedule r: a.example.com, b.example.com have no job restore, and will refuse it",
@@ -235,7 +235,7 @@ func TestWarnings(t *testing.T) {
 		Schedule{Name: "b", Job: "backup", Targets: []string{"c.example.com"}, At: "22:00"})
 	for _, want := range []string{
 		"schedule lb: a.example.com may refuse patch at 02:00-04:00: its remote_limit opens at 01:00 by the machine's clock in " +
-			"Etc/UTC, as the schedule starts, and a clock a moment behind the server's is not there yet; start it a minute or more later",
+			"Etc/UTC, as the schedule starts, and a clock a moment behind the Upkeep server's is not there yet; start it a minute or more later",
 		"schedule b: c.example.com may refuse backup at 22:00: its remote_limit opens at 22:00 by the machine's clock, as",
 	} {
 		if !strings.Contains(w, want) {
@@ -287,7 +287,7 @@ func TestMembersAgree(t *testing.T) {
 	k.said = map[string]string{"e.example.com": "its version, v0.9, does not say what its config is"}
 	was := k.listed
 	k.listed = func(a string) bool { return a == "e.example.com" || was(a) }
-	if _, why := k.members("web"); why != "group web has e.example.com, and the server has nothing of its config: its version, "+
+	if _, why := k.members("web"); why != "group web has e.example.com, and the Upkeep server has nothing of its config: its version, "+
 		"v0.9, does not say what its config is" {
 		t.Errorf("web: %q", why)
 	}

@@ -36,7 +36,8 @@ const usage = `Usage, as root:
   upkeep-agent lease forget NAME   forget the lease that this machine said yes to, of a member that is gone for good
 
   upkeep-agent register --server NAME HASH   have this machine's agent believe the Upkeep server of that name by its key, make the
-                                    agent's own key if there is none, and print the command that lets the agent in on the server
+                                    agent's own key if there is none, and print the command for the server's machine
+                                    that lets the agent in
       --new                         also if that server has another key here, which goes, or another server is here, whose
                                     line stays
   upkeep-agent add [LINE]           put a line into ` + machines.Path + `, such as that of another member of the group; without LINE,

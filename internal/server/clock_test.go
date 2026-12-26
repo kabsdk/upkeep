@@ -101,7 +101,7 @@ func TestClockBackWithinRun(t *testing.T) {
 				skew.Store(-int64(back))
 				w.f.end(t, clockA, "backup-1", "succeeded")
 				if back > 24*time.Hour {
-					if r := w.expect(sc.Name, 1, "a succeeded, b skipped"); r.Result != "incomplete" || r.Agents[1].Note != "the server's clock was set back to before the schedule's window" {
+					if r := w.expect(sc.Name, 1, "a succeeded, b skipped"); r.Result != "incomplete" || r.Agents[1].Note != "the Upkeep server's clock was set back to before the schedule's window" {
 						t.Errorf("%s: %+v", r.Result, r.Agents[1])
 					}
 					return

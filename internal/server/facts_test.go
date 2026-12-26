@@ -570,7 +570,7 @@ func TestCameAndWent(t *testing.T) {
 	s.noteCame("a.example.com", "boot-1", "1.0")
 	pp.wait(3 * time.Second)
 	s.noteCame("b.example.com", "boot-1", "1.0")
-	if e, ok := s.allCame(); !ok || e.Text != "all 2 agents connected within 3s of the server's start" {
+	if e, ok := s.allCame(); !ok || e.Text != "all 2 agents connected within 3s of the Upkeep server's start" {
 		t.Errorf("all have connected: %q, %v", e.Text, ok)
 	}
 	if got := feed(""); got != nil {
@@ -611,8 +611,8 @@ func TestCameAndWent(t *testing.T) {
 	s.noteCame("a.example.com", "boot-2", "1.1")
 	pp.wait(time.Hour)
 	s.noteCame("a.example.com", "boot-3", "1.1")
-	if got := feed("?kind=connection")[:2]; !reflect.DeepEqual(got, []string{"a.example.com back after a reboot, before the server knew that it was away",
-		"a.example.com connected again, before the server knew that it was away, version 1.1"}) {
+	if got := feed("?kind=connection")[:2]; !reflect.DeepEqual(got, []string{"a.example.com back after a reboot, before the Upkeep server knew that it was away",
+		"a.example.com connected again, before the Upkeep server knew that it was away, version 1.1"}) {
 		t.Errorf("the feed has %q", got)
 	}
 }
@@ -625,7 +625,7 @@ func TestNotAllCame(t *testing.T) {
 		t.Errorf("too soon, and it says %q", e.Text)
 	}
 	pp.wait(time.Second)
-	if e, ok := pp.srv.allCame(); !ok || e.Text != "1 of 5 agents connected within 2m0s of the server's start, and not a.example.com, c.example.com, d.example.com and 1 more" {
+	if e, ok := pp.srv.allCame(); !ok || e.Text != "1 of 5 agents connected within 2m0s of the Upkeep server's start, and not a.example.com, c.example.com, d.example.com and 1 more" {
 		t.Errorf("%q, %v", e.Text, ok)
 	}
 }

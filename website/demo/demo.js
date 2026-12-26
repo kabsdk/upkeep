@@ -203,7 +203,7 @@ const SAYS = 50, WERE = { backup01: [[4, "timeout: 2m\n        retry: {every: 30
 const configAt = (a, t) => (t < START - SAYS * DAY ? undefined : (WERE[a.name.split(".")[0]] || []).reduce((f, [days, is, was]) => (t < START - days * DAY ? f.replace(is, was) : f), yaml(a)));
 // A hash in name only, as the page just compares them.
 const hashed = (text) => Array.from({ length: 8 }, (_, n) => [...text].reduce((x, c) => Math.imul(x ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261 + n).toString(16).padStart(8, "0")).join("");
-const versionAt = (a, t) => { const file = configAt(a, t); return file ? { sha256: hashed(file), file } : { why: "nobody noted which config it was, as when the agent or the server is of an older version: update both, and the runs that begin after that have it" }; };
+const versionAt = (a, t) => { const file = configAt(a, t); return file ? { sha256: hashed(file), file } : { why: "nobody noted which config it was, as when the agent or the Upkeep server is of an older version: update both, and the runs that begin after that have it" }; };
 
 // ---------- packages: what dnf finds and does ----------
 
@@ -914,8 +914,8 @@ function starts() {
   const came = (all) => {
     const not = [...AGENTS.values()].filter((a) => !a.came).map((a) => a.name), n = AGENTS.size;
     if (server.started !== started || server.away || (not.length && !all)) return;
-    note({ kind: "connection", text: not.length ? `${n - not.length} of ${n} agents connected within ${goes(2 * MIN)} of the server's start, and not ${not.slice(0, 3).join(", ")}${not.length > 3 ? ` and ${not.length - 3} more` : ""}`
-      : `all ${n} agents connected within ${goes(Math.max(...[...AGENTS.values()].map((a) => a.came)) - started)} of the server's start` });
+    note({ kind: "connection", text: not.length ? `${n - not.length} of ${n} agents connected within ${goes(2 * MIN)} of the Upkeep server's start, and not ${not.slice(0, 3).join(", ")}${not.length > 3 ? ` and ${not.length - 3} more` : ""}`
+      : `all ${n} agents connected within ${goes(Math.max(...[...AGENTS.values()].map((a) => a.came)) - started)} of the Upkeep server's start` });
     return true;
   };
   at(last, () => came() || at(started + 2 * MIN, () => came(true)));
@@ -974,10 +974,10 @@ function clockTime(text) { // the clocks may change on that day, and then it may
 // The time that a person means by a text such as 2026-12-30 08:00 (ahead in internal/server/scheduler.go).
 function meant(field, text) {
   const t = /^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(text) ? asUTC(text) : NaN;
-  if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 16).replace("T", " ") !== text) throw no(400, `${field}: ${cut(text)} is not a time such as ${when(now() + DAY)}, by the server's clock, ${zone}`);
+  if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 16).replace("T", " ") !== text) throw no(400, `${field}: ${cut(text)} is not a time such as ${when(now() + DAY)}, by the Upkeep server's clock, ${zone}`);
   const time = clockTime(text);
-  if (time < 0) throw no(400, `${field}: the server's clock has no ${text}, as it goes forward then`);
-  if (time <= now()) throw no(400, `${field}: ${text} has passed, by the server's clock, ${zone}`);
+  if (time < 0) throw no(400, `${field}: the Upkeep server's clock has no ${text}, as it goes forward then`);
+  if (time <= now()) throw no(400, `${field}: ${text} has passed, by the Upkeep server's clock, ${zone}`);
   if (time > now() + 365 * DAY) throw no(400, `${field}: ${text} is more than a year from now`);
   return time;
 }
@@ -1031,13 +1031,13 @@ const sameDays = (f) => (o) => f.from === o.from && f.to === o.to, freezeAt = (t
 function frozenBy(given) {
   if (!given && doc.freezes.length) {
     const f = doc.freezes[0];
-    return { over: [], freezes: [], problems: [`the change says nothing of the freezes, and there is one ${freezeT(f)} (${f.reason}): load the page again, or update upkeepctl and get the schedules again. An empty list of freezes ends them`] };
+    return { over: [], freezes: [], problems: [`the change says nothing of the freezes, and there is one ${freezeT(f)} (${f.reason}): load the web interface again, or update upkeepctl and get the schedules again. An empty list of freezes ends them`] };
   }
   const isDay = (d) => /^\d{4}-\d\d-\d\d$/.test(d) && new Date(asUTC(d + " 00:00") || 0).toISOString().slice(0, 10) === d, all = (given || []).map((f) => ({ from: f.from || "", to: f.to || "", reason: (f.reason || "").trim() }));
   const wrong = (f, i) => (!isDay(f.from) ? `from is ${quoted(f.from)}, and has to be its first day, such as 2026-12-23` : !isDay(f.to) ? `to is ${quoted(f.to)}, and has to be its last day, such as 2027-01-03` : f.to < f.from ? `its last day, ${f.to}, is before its first, ${f.from}`
     : Date.parse(f.to) - Date.parse(f.from) >= 366 * DAY ? "it is longer than 366 days" : !f.reason ? "it needs a reason, as everybody wonders why nothing starts" : all.slice(0, i).some(sameDays(f)) ? "another freeze has the same days" : "");
   const problems = all.flatMap((f, i) => (wrong(f, i) ? [`freeze ${i + 1}: ${wrong(f, i)}`] : [])), over = (f) => f.to < dayOf(now());
-  return { problems, over: problems.length ? [] : all.filter(over).map((f) => `the freeze ${freezeT(f)} is over, as it is ${dayOf(now())} by the server's clock, so it is left out`), freezes: all.filter((f) => !over(f)).sort((a, b) => (a.from + a.to < b.from + b.to ? -1 : 1)) };
+  return { problems, over: problems.length ? [] : all.filter(over).map((f) => `the freeze ${freezeT(f)} is over, as it is ${dayOf(now())} by the Upkeep server's clock, so it is left out`), freezes: all.filter((f) => !over(f)).sort((a, b) => (a.from + a.to < b.from + b.to ? -1 : 1)) };
 }
 const overIn = (freezes) => freezes.filter((f) => f.to < dayOf(now())).map((f) => `unfroze ${freezeDays(f)}, as that is over: ${f.reason}`);
 const freezeChanges = (old, freezes) => [...freezes.flatMap((f) => { const was = old.find(sameDays(f)); return !was ? [`froze ${freezeDays(f)}: ${f.reason}`] : was.reason !== f.reason ? [`changed ${freezeDays(f)}: ${was.reason} → ${f.reason}`] : []; }),
@@ -1170,7 +1170,7 @@ function wait() {
 const thawed = new Set(), startOf = (f) => clockTime(f.from + " 00:00"), endOf = (f) => clockTime(new Date(Date.parse(f.to) + DAY).toISOString().slice(0, 10) + " 00:00"); // the freezes whose end Activity has
 // due starts the schedules whose time has come, once the pauses that end then have ended.
 function due() {
-  const LATE = "the server was down or busy then, or its clock was set forward", didnt = (sc, start, text) => note({ at: start, kind: "alert", schedule: sc.name, text });
+  const LATE = "the Upkeep server was down or busy then, or its clock was set forward", didnt = (sc, start, text) => note({ at: start, kind: "alert", schedule: sc.name, text });
   const ends = (x, text, of) => {
     if (!(x.paused?.until <= now())) return;
     const { until, by, reason } = x.paused;
@@ -1480,7 +1480,7 @@ function turnNow(a, job) {
   if (a.running) return is("refused", "busy", `busy with ${title(a.running.run)} now`);
   if (!a.jobs[job]) return is("refused", "no job", `no job ${job} in the config`);
   if (needed && a.blocked.length) return is("refused", "blocked", "blocked by " + title(a.blocked[0].run));
-  if (many) return is("refused", "many starts", "the server has started as many runs in the last hour as an agent takes", many);
+  if (many) return is("refused", "many starts", "the Upkeep server has started as many runs in the last hour as an agent takes", many);
   if (!needed || !a.group) return is("runs");
   if (differ(a.group)) return is("no lease", "differs", `no lease: the members of group ${a.group} have different configs`);
   const o = others(a).find((x) => x.quarantined || !x.connected || x.lease?.held);
@@ -1706,7 +1706,7 @@ const ANSWERS = {
 };
 // What the server does for each change: who may, at least, and what it answers, with the body, and then what is in the path.
 const conflict = (text) => no(409, text);
-const unreached = (a) => no(503, a.quarantined ? `${a.name} is quarantined, by ${a.quarantined.by} on ${when(a.quarantined.at)}: ${a.quarantined.reason}. The server refuses it until an admin ends that` : `${a.name} is not connected to the Upkeep server`);
+const unreached = (a) => no(503, a.quarantined ? `${a.name} is quarantined, by ${a.quarantined.by} on ${when(a.quarantined.at)}: ${a.quarantined.reason}. The Upkeep server refuses it until an admin ends that` : `${a.name} is not connected to the Upkeep server`);
 function reasonOf(body) {
   const why = (body.reason || "").replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
   if (!why || new TextEncoder().encode(why).length > 1024) throw no(400, "every action needs a reason, for the audit log, of at most 1024 bytes");
@@ -1860,7 +1860,7 @@ const DOES = {
     if (!g.run.stopped) throw conflict(`${srunT(name, n)} is not stopped, so more of its agents may still start; stop it first`);
     note({ kind: "person", text: `stopped waiting for ${names || "its agents"}`, by: YOU, reason, schedule: name, n: g.run.n });
     for (const turn of of) ends(g, turn, "lost", `${YOU} stopped waiting for it: its run goes on on the machine, and when it succeeds there, the schedule goes on`);
-    return [202, { stopped: `the server no longer waits for ${names || "the agents that it asks"}: each is lost, which counts as a failure, and its run goes on on the machine` }];
+    return [202, { stopped: `the Upkeep server no longer waits for ${names || "the agents that it asks"}: each is lost, which counts as a failure, and its run goes on on the machine` }];
   }],
   "PUT /schedules": ["operator", (body) => {
     if (!Number.isSafeInteger(body.revision)) throw no(400, "a change names the revision that it was made from, as GET /api/v1/schedules gives it");
@@ -2051,7 +2051,7 @@ const CONTROLS = {
       off: () => { const a = agent("storage01"); return !a.trouble.resilver && (unfit(a, "patch") || (a.running?.job === "patch" && `Wait until ${title(a.running.run)} on storage01 has ended: its last check looks at the pool too`)); },
       act() { toggle(agent("storage01").trouble, "resilver", true); return pageOf("storage01"); } },
   },
-  "What people do outside this page": {
+  "What people do outside the web interface": {
     resume: { is: () => { const a = blockedNow(); return [`Fix ${a?.host || "a blocked machine"} and run upkeep-agent resume on it`, a ? `${title(a.blocked[0].run)} goes on from step ${goesOnAt(a)}. When it succeeds, ${a.host} takes every job again.` : "Its job goes on from the step that failed."]; },
       off: () => { const a = blockedNow(); return !a ? "No machine is blocked" : a.running && `${a.host} runs ${title(a.running.run)}`; },
       act() {
@@ -2060,7 +2060,7 @@ const CONTROLS = {
         const r = goOn(a, "alice as root");
         return a.connected ? `${pageOf(a.host)}/runs/${r.run}` : pageOf(a.host);
       } },
-    key: { is: () => { const a = agent("ldap02"); return a.keyless ? ["Put ldap02's new key in the lists of machines", "Once the machine is rebuilt, on the server and on ldap01. " + back(a, "so ldap01 can have the lease too")]
+    key: { is: () => { const a = agent("ldap02"); return a.keyless ? ["Put ldap02's new key in the lists of machines", "Once the machine is rebuilt, on the server's machine and on ldap01. " + back(a, "so ldap01 can have the lease too")]
       : ["Take ldap02's key out of the server's list of machines", `As when it may be stolen. Root on the server's machine does that, and the server refuses ldap02 until the list has another key for it. ${then("patch on ldap01")}: it cannot have the lease either.`]; },
       act() {
         const a = agent("ldap02");
@@ -2070,7 +2070,7 @@ const CONTROLS = {
         if (was) was.gone = now();
         a.key = a.keyless ? undefined : newKey(now());
         if (a.key) a.keys.push(a.key);
-        note({ kind: "person", by: "root on the server", agent: a.name, text: a.keyless ? `took the agent's key, ${brief(was)}, out of the list of machines` : `gave the agent its key in the list of machines, ${brief(a.key)}` });
+        note({ kind: "person", by: "root on the server's machine", agent: a.name, text: a.keyless ? `took the agent's key, ${brief(was)}, out of the list of machines` : `gave the agent its key in the list of machines, ${brief(a.key)}` });
         if (a.keyless) drops(a, `disconnected: ${a.name}: ${NO_KEY}`);
         else tries(a);
         return pageOf("ldap02") + "?tab=connection";

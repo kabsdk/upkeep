@@ -618,7 +618,7 @@ func TestRestart(t *testing.T) {
 		if r.Result != "failed" {
 			t.Errorf("result %s", r.Result)
 		}
-		w2.logs.expect(t, "schedule r #1 went on when the server stopped")
+		w2.logs.expect(t, "schedule r #1 went on when the Upkeep server stopped")
 	})
 }
 
@@ -651,7 +651,7 @@ func TestLate(t *testing.T) {
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		if st := w.status("exact"); st.Runs != 0 || !strings.Contains(w.logs.String(),
-			"schedule exact did not start at 2000-01-01 02:00: the server was down or busy then") {
+			"schedule exact did not start at 2000-01-01 02:00: the Upkeep server was down or busy then") {
 			t.Errorf("exact: %+v\n%s", st, w.logs.String())
 		}
 		if r := w.expect("window", 1, "a running"); r.Until != time.Date(2000, 1, 1, 4, 0, 0, 0, time.UTC).UnixMilli() {
@@ -752,7 +752,7 @@ func TestRestartInWindow(t *testing.T) {
 		w4 := newSched(t, f, st)
 		synctest.Wait()
 		m := w4.status("w").Missed
-		if m == nil || m.Why != "the server was down or busy then, or its clock was set forward" || m.Start != time.Date(2000, 1, 2, 2, 0, 0, 0, time.UTC).UnixMilli() {
+		if m == nil || m.Why != "the Upkeep server was down or busy then, or its clock was set forward" || m.Start != time.Date(2000, 1, 2, 2, 0, 0, 0, time.UTC).UnixMilli() {
 			t.Errorf("missed: %+v", m)
 		}
 		if w4.status("w").Runs != 1 {
@@ -828,7 +828,7 @@ func TestWaitOnlyAfterARun(t *testing.T) {
 			Window: "02:00-02:20", Wait: "30m"})
 		time.Sleep(2 * time.Hour)
 		r := w.expect("w", 1, "c refused, a skipped, b running")
-		if !strings.Contains(r.Agents[1].Note, "does not take the server's messages fast enough, so it was not asked") {
+		if !strings.Contains(r.Agents[1].Note, "does not take the Upkeep server's messages fast enough, so it was not asked") {
 			t.Errorf("note %q", r.Agents[1].Note)
 		}
 	})

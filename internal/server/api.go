@@ -461,10 +461,10 @@ func (s *Server) allow(role string, h handler) http.HandlerFunc {
 			}
 			switch {
 			case !who.cli && !s.in.fromPage(r):
-				refuse("the request is not from the page", map[string]any{"error": "this does not come from the page at " + s.in.cfg.URL + ", so it is not done"})
+				refuse("the request is not from the web interface", map[string]any{"error": "this does not come from the web interface at " + s.in.cfg.URL + ", so it is not done"})
 				return
 			case s.in.cfg.SecondFactor == nil:
-				refuse("it can only look", map[string]any{"error": "whoever is signed in can only look on this server, as its server.yaml has no " +
+				refuse("it can only look", map[string]any{"error": "whoever is signed in can only look on this Upkeep server, as its server.yaml has no " +
 					"people.sign_in.second_factor. To change anything, use upkeepctl with an API token, after upkeepctl sign-out"})
 				return
 			case !who.strong:
@@ -501,7 +501,7 @@ func (s *Server) who(r *http.Request) (caller, string) {
 		if p, key, ok := s.in.session(r); ok {
 			return p.caller(key), ""
 		}
-		return caller{}, "not signed in: sign in to the page, or send Authorization: Bearer and an API token"
+		return caller{}, "not signed in: sign in to the web interface, or send Authorization: Bearer and an API token"
 	}
 	return s.token(r)
 }
@@ -557,7 +557,7 @@ func article(role string) string {
 // token is who sent the request, by its API token, or why nobody is.
 func (s *Server) token(r *http.Request) (caller, string) {
 	if s.cfg.People == nil {
-		return caller{}, "the server has no tokens"
+		return caller{}, "the Upkeep server has no tokens"
 	}
 	auth := r.Header.Get("Authorization")
 	secret, ok := strings.CutPrefix(auth, "Bearer ")
@@ -583,7 +583,7 @@ func (s *Server) token(r *http.Request) (caller, string) {
 		}
 	}
 	if found == nil {
-		return caller{}, "an API token that the server does not have, or a sign-in to upkeepctl that has ended"
+		return caller{}, "an API token that the Upkeep server does not have, or a sign-in to upkeepctl that has ended"
 	}
 	end, _ := time.Parse(time.DateOnly, found.Expires)
 	if !s.now().Before(end) {
@@ -836,7 +836,7 @@ func (s *Server) apiAgents(w http.ResponseWriter, r *http.Request, _ caller) {
 		}
 		if err != nil {
 			s.log.Warn(fmt.Sprintf("cannot read %s's runs", a), "agent", a, "error", err)
-			info.RunsUnknown = "the server cannot read them from its database; its journal says why"
+			info.RunsUnknown = "the Upkeep server cannot read them from its database; its journal says why"
 		}
 		s.status(&info, cmpOr(differs[a], outside[a]))
 		if of.Job != "" {
@@ -1276,7 +1276,7 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 		case err != nil && !wrote:
 			done()
 			failed(err)
-			fail(w, http.StatusInternalServerError, "the server cannot read the run: "+err.Error())
+			fail(w, http.StatusInternalServerError, "the Upkeep server cannot read the run: "+err.Error())
 			return
 		case err != nil:
 			done()

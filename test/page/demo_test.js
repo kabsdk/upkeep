@@ -366,7 +366,7 @@ test("an agent is paused, quarantined, and refuses", async () => {
   const q = await d.agent("wrk01");
   assert.deepEqual([q.status, q.connected, d.now() - q.said_at < 30 * SEC, q.lost_since, q.next[0].off], ["quarantined", false, true, undefined, "agent quarantined"]);
   assert.deepEqual((await d.feed(2)).sort(), ["disconnected: quarantined", "quarantined the agent"]);
-  assert.match((await d.run("wrk01", "patch")).error, /^wrk01\S+ is quarantined, by visitor on .*: a try\. The server refuses it until an admin ends that$/);
+  assert.match((await d.run("wrk01", "patch")).error, /^wrk01\S+ is quarantined, by visitor on .*: a try\. The Upkeep server refuses it until an admin ends that$/);
   assert.match(await d.ends(await d.patch("wrk02")), /needs the lease, and wrk01\S+ did not answer\. Nobody gets the lease until every member answers/);
   const { key } = await d.agent("wrk01"), short = key.hash.slice(0, 16) + "…";
   assert.match(key.hash, /^sha256\/\/[A-Za-z0-9+/]{42}A=$/);
@@ -448,7 +448,7 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
 
   // What is not a time, or not one that is still to come.
   const e = demo(), S = (name, what, more) => e.does(`/schedules/${name}/${what}`, { reason: "a try", ...more });
-  for (const [until, why] of [["tomorrow", /^until: tomorrow is not a time such as \S+ 08:00, by the server's clock, UTC$/], ["2026-02-30 08:00", /is not a time/], ["2026-12-01 8:00", /is not a time/], [text(at(0, 1)), /has passed, by the server's clock, UTC$/], [text(at(400, 1)), /is more than a year from now$/]]) {
+  for (const [until, why] of [["tomorrow", /^until: tomorrow is not a time such as \S+ 08:00, by the Upkeep server's clock, UTC$/], ["2026-02-30 08:00", /is not a time/], ["2026-12-01 8:00", /is not a time/], [text(at(0, 1)), /has passed, by the Upkeep server's clock, UTC$/], [text(at(400, 1)), /is more than a year from now$/]]) {
     const [status, { error }] = await S("db", "pause", { until });
     assert.equal(status, 400, until);
     assert.match(error, why);
@@ -539,7 +539,7 @@ test("no schedule starts anything in a freeze, and each goes on after it", async
   assert.match((await put(null))[1].error, /^the schedules were not changed: the change says nothing of the freezes, and there is one from \S+ to \S+ \(the office moves\)/);
   for (const [f, why] of [[days(3, 2), /^freeze 2: its last day, \S+, is before its first, /], [days(1, 367), /^freeze 2: it is longer than 366 days$/], [{ ...days(1, 1), to: "2027-02-30" }, /^freeze 2: to is "2027-02-30", and has to be its last day, /], [{ ...days(1, 1), reason: " " }, /^freeze 2: it needs a reason/], [freezes[0], /^freeze 2: another freeze has the same days$/]])
     assert.match((await put((F) => [...F, f], "/schedules/check", "POST"))[1].problems[0], why);
-  assert.deepEqual((await put((F) => [days(-3, -1), ...F]))[1], { revision: (await d.get("/schedules")).revision, what: [], warnings: [`the freeze from ${day(-3)} to ${day(-1)} is over, as it is ${day(0)} by the server's clock, so it is left out`] });
+  assert.deepEqual((await put((F) => [days(-3, -1), ...F]))[1], { revision: (await d.get("/schedules")).revision, what: [], warnings: [`the freeze from ${day(-3)} to ${day(-1)} is over, as it is ${day(0)} by the Upkeep server's clock, so it is left out`] });
 
   // worker has a start in it, and a run that somebody asked for before.
   const { next, runs } = await of("worker");
@@ -619,7 +619,7 @@ test("a schedule is paused, run, stopped and changed", async () => {
   d.on(10 * SEC);
   assert.deepEqual(await s(run + "/stop"), [202, { stopped: "the agents that run finish, and no other starts" }]);
   assert.match((await s(run + "/stop"))[1].error, /^visitor stopped it already, on .* To count those as lost now, stop waiting for them$/);
-  assert.match((await s(run + "/stop-waiting"))[1].stopped, /^the server no longer waits for k3s01\S+: each is lost/);
+  assert.match((await s(run + "/stop-waiting"))[1].stopped, /^the Upkeep server no longer waits for k3s01\S+: each is lost/);
   assert.deepEqual(await s(run + "/stop"), [409, { error: `schedule k3s #${n} does not go on` }]);
   const { agents: turns, result, by } = await d.sched("k3s", n);
   assert.deepEqual([result, by, ...turns.map((x) => x.state)], ["failed", "visitor", "lost", "skipped", "skipped"]);
@@ -832,7 +832,7 @@ test("a reboot too soon, a member that is silent after a boot, and the server's 
   assert.ok((await d.get("/agents")).agents.filter((a) => a.connected).length < 5);
   assert.equal((await d.feed(20)).filter((x) => /^the Upkeep server started/.test(x)).length, 1);
   d.on(2 * MIN); // ldap01 is quarantined
-  assert.match((await d.feed(40)).join("\n"), new RegExp(`^25 of 26 agents connected within 2m0s of the server's start, and not ${long("ldap01")}$`, "m"));
+  assert.match((await d.feed(40)).join("\n"), new RegExp(`^25 of 26 agents connected within 2m0s of the Upkeep server's start, and not ${long("ldap01")}$`, "m"));
   assert.match(await d.ends(own), /^succeeded/);
   await d.until(async () => (await d.sched("worker", n)).ended, HOUR);
   assert.deepEqual((await d.sched("worker", n)).agents.map((x) => x.state).slice(1), Array(4).fill("skipped"));

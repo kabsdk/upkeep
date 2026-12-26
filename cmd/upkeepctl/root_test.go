@@ -105,7 +105,7 @@ func TestRootAsksTheServerHere(t *testing.T) {
 	if r := (*got)[0]; r.Header.Get("Authorization") != "" || r.Header.Get(server.LoginHeader) != login || r.URL.Path != "/api/v1/agents" {
 		t.Errorf("asked for %s with %v", r.URL, r.Header)
 	}
-	if out := try(t, 2, "sign-in"); !strings.Contains(out, "root needs no sign-in for the server on this machine: sudo upkeepctl agents") {
+	if out := try(t, 2, "sign-in"); !strings.Contains(out, "root needs no sign-in for the Upkeep server on this machine: sudo upkeepctl agents") {
 		t.Errorf("sign-in: %s", out)
 	}
 	n := len(*got)
@@ -164,7 +164,7 @@ func TestRootIsntTheTokensStandIn(t *testing.T) {
 	if err := keep(home("session"), session{Server: "https://upkeep01.infra.example.com:9443", Token: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	const says = "upkeepctl: this asks the server on this machine, as root. Your sign-in to https://upkeep01.infra.example.com:9443 is not used\n"
+	const says = "upkeepctl: this asks the Upkeep server on this machine, as root. Your sign-in to https://upkeep01.infra.example.com:9443 is not used\n"
 	if out := try(t, 0, "agents"); strings.Contains(out, says) {
 		t.Errorf("in a script: %s", out)
 	}
@@ -410,11 +410,11 @@ func TestAddressBeforeSocket(t *testing.T) {
 		t.Errorf("in a script: %s", out)
 	}
 	isTerminal = func(io.Writer) bool { return true }
-	if out := try(t, 1, "agents"); !strings.HasPrefix(out, "upkeepctl: this asks https://127.0.0.1:1, as "+keep+"/server says. Without that address, root asks the server on this machine, and needs no token\n") {
+	if out := try(t, 1, "agents"); !strings.HasPrefix(out, "upkeepctl: this asks https://127.0.0.1:1, as "+keep+"/server says. Without that address, root asks the Upkeep server on this machine, and needs no token\n") {
 		t.Errorf("the file: %s", out)
 	}
 	t.Setenv("UPKEEP_SERVER", "https://127.0.0.1:1")
-	if out := try(t, 1, "agents"); !strings.HasPrefix(out, "upkeepctl: this asks https://127.0.0.1:1, as UPKEEP_SERVER says. Without that address, root asks the server on this machine, and needs no token\n") {
+	if out := try(t, 1, "agents"); !strings.HasPrefix(out, "upkeepctl: this asks https://127.0.0.1:1, as UPKEEP_SERVER says. Without that address, root asks the Upkeep server on this machine, and needs no token\n") {
 		t.Errorf("the environment: %s", out)
 	}
 	isRoot = func() bool { return false }
@@ -431,14 +431,14 @@ func TestWithoutAnAddress(t *testing.T) {
 	got := onServer(t)
 	isRoot = func() bool { return false }
 	const name = "upkeepctl: which server? Name it in UPKEEP_SERVER, or in ~/.config/upkeep/server, such as https://upkeep01.infra.example.com:9443, and behind it, " +
-		"after a space, the hash that sudo upkeep-server key prints there, unless the page has a certificate that the system's CAs answer for"
+		"after a space, the hash that sudo upkeep-server key prints there, unless the web interface has a certificate that the system's CAs answer for"
 	for _, cmd := range []string{"agents", "sign-in"} {
 		if out := try(t, 2, cmd); out != name+". Root needs neither for the one on this machine: sudo upkeepctl\n" {
 			t.Errorf("%s, not root: %s", cmd, out)
 		}
 	}
 	t.Setenv("UPKEEP_SERVER", " ")
-	if out := try(t, 2, "agents"); out != "upkeepctl: UPKEEP_SERVER is set, and empty: give it the server's address, or unset it\n" {
+	if out := try(t, 2, "agents"); out != "upkeepctl: UPKEEP_SERVER is set, and empty: give it the Upkeep server's address, or unset it\n" {
 		t.Errorf("an empty variable: %s", out)
 	}
 	unset(t, "UPKEEP_SERVER")
@@ -496,7 +496,7 @@ func TestTokenIsForItsServer(t *testing.T) {
 		if usual != "" {
 			os.WriteFile(filepath.Join(keep, "server"), []byte(usual+"\n"), 0o600)
 		}
-		want := "is sent only to the server that " + keep + "/server names, and there is no address in that. If the token is for " + srv.line + ", write that there"
+		want := "is sent only to the Upkeep server that " + keep + "/server names, and there is no address in that. If the token is for " + srv.line + ", write that there"
 		if usual != "" {
 			want = "is for " + usual + ", which " + keep + "/server names, and UPKEEP_SERVER names " + srv.line
 		}
@@ -529,10 +529,10 @@ func TestForUpkeep(t *testing.T) {
 		"run patch --ignore-reboot-limit":                  "upkeepctl run: the Upkeep server cannot go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",
 		"run --ignore-reboot-limit app01 patch --reason x": "upkeepctl run: the Upkeep server cannot go over a machine's reboot limit. On the machine itself, root asks the agent: sudo upkeep-agent run patch --ignore-reboot-limit\n",
 		"run patch":                                        "upkeepctl run: takes AGENT and JOB. On the machine itself, root asks the agent: sudo upkeep-agent run patch\n",
-		"check-config /etc/upkeep/agent.yaml":              "upkeepctl check-config: each machine does this for itself. On an agent's machine: sudo upkeep-agent check-config. On the server's: sudo upkeep-server check-config\n",
-		"register --server upkeep01 none":                  "upkeepctl register: an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the server's, sudo upkeep-server key prints that command\n",
-		"add --new agent app01 none":                       "upkeepctl add: each machine does this for itself. On an agent's machine: sudo upkeep-agent add. On the server's: sudo upkeep-server add\n",
-		"key --pem":                                        "upkeepctl key: each machine does this for itself. On an agent's machine: sudo upkeep-agent key. On the server's: sudo upkeep-server key\n",
+		"check-config /etc/upkeep/agent.yaml":              "upkeepctl check-config: each machine does this for itself. On an agent's machine: sudo upkeep-agent check-config. On the Upkeep server's: sudo upkeep-server check-config\n",
+		"register --server upkeep01 none":                  "upkeepctl register: an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the Upkeep server's, sudo upkeep-server key prints that command\n",
+		"add --new agent app01 none":                       "upkeepctl add: each machine does this for itself. On an agent's machine: sudo upkeep-agent add. On the Upkeep server's: sudo upkeep-server add\n",
+		"key --pem":                                        "upkeepctl key: each machine does this for itself. On an agent's machine: sudo upkeep-agent key. On the Upkeep server's: sudo upkeep-server key\n",
 		"abort":                                            "upkeepctl abort: takes AGENT and RUN. On the machine itself, root asks the agent: sudo upkeep-agent abort\n",
 	} {
 		if out := try(t, 2, strings.Fields(args)...); out != want {

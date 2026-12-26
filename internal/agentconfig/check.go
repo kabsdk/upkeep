@@ -385,7 +385,7 @@ func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
 		case s == nil:
 			r.problem(fields[i], "empty; a step has a name and run or reboot")
 		case s.Name == "":
-			r.problem(fields[i]+".name", "missing; the output, the UI and the log show the step by its name")
+			r.problem(fields[i]+".name", "missing; the web interface, the output and the log show the step by its name")
 		case !stepName.MatchString(s.Name):
 			r.problem(fields[i]+".name", "%q is not a valid step name: a lower-case letter, then up to 31 lower-case "+
 				"letters, digits and hyphens", s.Name)
@@ -483,7 +483,7 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 		r.warn(fields[to-1], msg)
 	case !j.EndsWithCheck():
 		r.warn(fields[to-1], "is the last step with the lease. After it the agent takes it that the machine is well, and in a group the next member may go down. If it is a "+
-			"check, give it retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it")
+			"check, give it retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check with lease: true after it")
 	}
 }
 

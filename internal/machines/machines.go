@@ -70,7 +70,7 @@ func ParseLine(line string) (Machine, error) {
 	m := Machine{Kind: keys.Kind(f[0]), Name: f[1]}
 	if f[2] == none {
 		if m.Kind == keys.Server {
-			return Machine{}, errors.New("a server's line needs a key: leave the line out if there is none")
+			return Machine{}, errors.New("an Upkeep server's line needs a key: leave the line out if there is none")
 		}
 		return m, nil
 	}
@@ -149,7 +149,7 @@ func Read(data []byte) *List {
 		}
 		if m.Key != nil {
 			if n, ok := servers[*m.Key]; ok {
-				l.Bad = append(l.Bad, Problem{m.line, fmt.Sprintf("it gives %s the key of the server in line %d, which is no agent's", m.Name, n), m.Name})
+				l.Bad = append(l.Bad, Problem{m.line, fmt.Sprintf("it gives %s the key of the Upkeep server in line %d, which is no agent's", m.Name, n), m.Name})
 				continue
 			}
 			if o, ok := byKey[*m.Key]; ok {

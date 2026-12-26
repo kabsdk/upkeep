@@ -87,7 +87,7 @@ func TestRootsSocket(t *testing.T) {
 	if resp, err := r.c.Get("http://upkeep-server/api/v1/me"); err != nil || resp.StatusCode != 400 {
 		t.Errorf("without the header: %v, %v", resp, err)
 	}
-	for login, want := range map[string]string{"": "root on the server", "ann": "ann as root on the server", "uid 1000": "uid 1000 as root on the server"} {
+	for login, want := range map[string]string{"": "root on the server's machine", "ann": "ann as root on the server's machine", "uid 1000": "uid 1000 as root on the server's machine"} {
 		_, body := r.ask("GET", "/api/v1/me", login, "")
 		var me MeAnswer
 		if err := json.Unmarshal([]byte(body), &me); err != nil || me != (MeAnswer{Name: want, Role: "admin", Via: "root", Changes: true}) {
@@ -119,8 +119,8 @@ func TestRootsSocket(t *testing.T) {
 	if status, body := r.ask("POST", "/api/v1/agents/"+a+"/quarantine", "ann", `{"reason": "its key is out"}`); status != 200 {
 		t.Errorf("a quarantine: %d %s", status, body)
 	}
-	w.expectLog(`msg="ann as root on the server asks for POST /api/v1/agents/a.example.com/quarantine" root="ann as root on the server" from="root's socket"`)
-	if _, body := r.ask("GET", "/api/v1/activity", "", ""); !strings.Contains(body, `"by":"ann as root on the server","reason":"its key is out"`) {
+	w.expectLog(`msg="ann as root on the server's machine asks for POST /api/v1/agents/a.example.com/quarantine" root="ann as root on the server's machine" from="root's socket"`)
+	if _, body := r.ask("GET", "/api/v1/activity", "", ""); !strings.Contains(body, `"by":"ann as root on the server's machine","reason":"its key is out"`) {
 		t.Errorf("Activity has %s", body)
 	}
 	if at := (caller{root: true}).at(); at != rootsSocket {
@@ -135,7 +135,7 @@ func TestRootsSocket(t *testing.T) {
 // Without the directory that the package's unit makes, the log says what to do.
 func TestRootsSocketWithoutItsDirectory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upkeep-server-root", "server.sock")
-	if _, err := ListenRoot(path); err == nil || !strings.HasPrefix(err.Error(), "there is no directory "+filepath.Dir(path)+", which the server's unit makes with RuntimeDirectory=upkeep-server upkeep-server-root.") {
+	if _, err := ListenRoot(path); err == nil || !strings.HasPrefix(err.Error(), "there is no directory "+filepath.Dir(path)+", which the Upkeep server's unit makes with RuntimeDirectory=upkeep-server upkeep-server-root.") {
 		t.Error(err)
 	}
 	unit, err := os.ReadFile("../../dist/systemd/upkeep-server.service")

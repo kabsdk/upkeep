@@ -111,7 +111,7 @@ func (m *metrics) render() []byte {
 	now, g, c, f := m.now(), m.gauges(), m.connection(), m.fixed
 	metric, gauge, labels, seconds := b.Metric, b.Gauge, promtext.Labels, promtext.Seconds
 	gauge("upkeep_agent_info",
-		"The agent, its version, its server, and its group with the first 12 characters of the hash of the group block and its keys.",
+		"The agent, its version, its Upkeep server, and its group with the first 12 characters of the hash of the group block and its keys.",
 		labels("agent", f.agent, "version", f.version, "server", f.server, "group", f.group, "block", f.block)+" 1")
 	gauge("upkeep_agent_written_timestamp_seconds", "When the agent wrote this file. It writes it every 30 seconds.",
 		" "+seconds(now))

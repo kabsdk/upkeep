@@ -40,10 +40,10 @@ answered "n/a".
 ### Simple operation
 
 1. **One obvious way.** Is there one way to do the thing, with the same names in the config, the API, `upkeepctl`,
-   the UI and the docs?
+   the web interface and the docs?
 2. **Errors say what to do.** Does every error name the file, the field or the agent, what is wrong, and what is
    expected? Would an operator at 3 a.m. know what to do next?
-3. **Visible.** Can the operator see the new state or failure without logging in to a machine: in the UI, the API,
+3. **Visible.** Can the operator see the new state or failure without logging in to a machine: in the web interface, the API,
    metrics or `upkeep-agent check-config`?
 4. **Fails safe and recovers.** After a crash, a restart, a reboot or a lost connection, does it carry on or stop in
    a state that is clear and safe? Does it need a person only when a person must decide?
@@ -51,7 +51,7 @@ answered "n/a".
    Does the program itself (`check-config`) refuse a bad one before it is used, so that no tool has to?
 6. **Documented.** Do `docs/architecture.md`, `docs/agent.yaml`, `website/index.html` and `CHANGELOG.md` say what
    changed, in words an operator uses?
-7. **One UI.** Is the demo still the server's page, with the server's fields and limits?
+7. **One web interface.** Is the demo still the server's own, with the server's fields and limits?
    Does the change keep *What every page keeps to* in AGENTS.md?
 
 ## What else to look for
@@ -65,8 +65,8 @@ In this order:
 
 Leave out style that `gofmt` and `go vet` handle, naming taste, restructuring the change does not need, and problems
 that were there before. Mention up to three of those at the end, one line each, under "Seen, not from this change". Name
-every old difference between the demo and the page there too. It holds up neither a merge nor a release, but the author opens
-an issue for it before the merge (*The page and its demo* in AGENTS.md).
+every old difference between the demo and the web interface there too. It holds up neither a merge nor a release, but the author opens
+an issue for it before the merge (*The web interface and its demo* in AGENTS.md).
 
 ## Each finding
 

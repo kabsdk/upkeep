@@ -118,7 +118,7 @@ func zoneOf(name string, stdout io.Writer) *time.Location {
 		return loc
 	}
 	here, _ := time.Now().Zone()
-	fmt.Fprintf(stdout, "the server's time zone is %q, which this machine cannot load: times are shown in its own, %s\n", name, here)
+	fmt.Fprintf(stdout, "the Upkeep server's time zone is %q, which this machine cannot load: times are shown in its own, %s\n", name, here)
 	return time.Local
 }
 
@@ -514,7 +514,7 @@ func (c *client) schedRun(name, at, why string, undo bool, stdout io.Writer) err
 		if err := olderFor("--at", "at", c.postWith(path, why, map[string]any{"at": at}, &r)); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "schedule %s starts once at %s, by the server's clock, whatever its days and window are; --undo takes that back\n", name, at)
+		fmt.Fprintf(stdout, "schedule %s starts once at %s, by the Upkeep server's clock, whatever its days and window are; --undo takes that back\n", name, at)
 	default:
 		if err := c.post(path, why, &r); err != nil {
 			return err
@@ -585,7 +585,7 @@ func (c *client) schedPause(name, until, why string, stdout io.Writer) error {
 			then += "; by itself it starts next on " + on(st.Next)
 		}
 	}
-	fmt.Fprintf(stdout, "paused schedule %s until %s, by the server's clock; a run that goes on finishes%s\n", name, until, then)
+	fmt.Fprintf(stdout, "paused schedule %s until %s, by the Upkeep server's clock; a run that goes on finishes%s\n", name, until, then)
 	return nil
 }
 
@@ -648,7 +648,7 @@ func (c *client) config(agent string, stdout io.Writer) error {
 			parts = append(parts, "reboots")
 		}
 		if j.RemoteWindow != "" {
-			parts = append(parts, "the server may start it in "+j.RemoteWindow)
+			parts = append(parts, "the Upkeep server may start it in "+j.RemoteWindow)
 		}
 		if j.RemoteMinInterval > 0 {
 			parts = append(parts, "at most once in "+time.Duration(j.RemoteMinInterval).String())

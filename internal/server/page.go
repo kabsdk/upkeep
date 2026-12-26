@@ -42,7 +42,7 @@ func (s *Server) handlePage(mux *http.ServeMux) {
 	})
 	if s.in == nil {
 		none := func(w http.ResponseWriter, _ *http.Request) {
-			say(w, http.StatusNotFound, "No sign-in", "Nobody can sign in to this Upkeep server's page: its server.yaml has no "+
+			say(w, http.StatusNotFound, "No sign-in", "Nobody can sign in to this Upkeep server's web interface: its server.yaml has no "+
 				"people.sign_in. upkeepctl works with an API token all the same.")
 		}
 		mux.HandleFunc("GET /sign-in", none)

@@ -26,11 +26,11 @@ import (
 	"github.com/kabsdk/upkeep/internal/keys"
 )
 
-// token writes the token to a file that only its owner can read, never prints it, and prints its SHA-256.
+// token writes the token to a file that only its owner can read, never prints it, and prints its SHA-256, as the guide shows it.
 func TestToken(t *testing.T) {
 	out, soon := filepath.Join(t.TempDir(), "token"), time.Now().AddDate(0, 6, 0).Format(time.DateOnly)
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"token", "kabs", "--role", "operator", "--expires", soon, "--out", out}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"token", "first-steps", "--role", "operator", "--expires", soon, "--out", out}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	data, err := os.ReadFile(out)
@@ -41,6 +41,11 @@ func TestToken(t *testing.T) {
 	sum := sha256.Sum256([]byte(secret))
 	if strings.Contains(stdout.String(), secret) || !strings.Contains(stdout.String(), "sha256: "+hex.EncodeToString(sum[:])) {
 		t.Errorf("printed:\n%s", stdout.String())
+	}
+	_, shown, _ := guidetest.Console(t, "token")
+	want := strings.TrimSpace(shown["upkeepctl token first-steps --role operator --expires 2027-06-30 --out ~/.config/upkeep/token"])
+	if got := strings.NewReplacer(out, "/home/ann/.config/upkeep/token", hex.EncodeToString(sum[:]), "0f3b9c… (64 characters)", soon, "2027-06-30").Replace(strings.TrimSpace(stdout.String())); got != want {
+		t.Errorf("it prints\n%s\nand the guide shows\n%s", got, want)
 	}
 	if fi, _ := os.Stat(out); fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %o", fi.Mode().Perm())
@@ -81,13 +86,13 @@ func TestServersKey(t *testing.T) {
 	}
 	hash := " " + srv.key.Hash().String()
 	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
-	const putHash = "it shows the key of an Upkeep server, which no CA answers for. Put the key's hash behind the address, on the same line: sudo upkeep-server key prints it on the server"
+	const putHash = "it shows the key of an Upkeep server, which no CA answers for. Put the key's hash behind the address, on the same line: sudo upkeep-server key prints it on the server's machine"
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(t.TempDir(), "token"))
 	os.WriteFile(os.Getenv("UPKEEP_TOKEN_FILE"), []byte("s3cret\n"), 0o600)
 	for name, x := range map[string]struct{ line, want string }{
 		"its key":              {srv.line, ""},
-		"another key":          {srv.URL + " " + other.Hash().String(), "the server has another key, " + srv.key.Hash().Short() + ", than the one whose hash is behind its address, " + other.Hash().Short() + ", so nothing was sent to it"},
+		"another key":          {srv.URL + " " + other.Hash().String(), "the Upkeep server has another key, " + srv.key.Hash().Short() + ", than the one whose hash is behind its address, " + other.Hash().Short() + ", so nothing was sent to it"},
 		"a copied certificate": {copied.URL + hash, "invalid signature by the server certificate"},
 		"two certificates":     {both.URL + hash, "does not show the key whose hash is behind its address: it shows 2 certificates"},
 		"a web certificate":    {web.URL + hash, "it shows a key of another kind (RSA) than Upkeep's programs have. With people.tls, or with a proxy in front, leave the hash out"},
@@ -151,11 +156,11 @@ func TestServersAddress(t *testing.T) {
 	file := home("server")
 	os.MkdirAll(filepath.Dir(file), 0o700)
 	for line, want := range map[string]string{
-		"upkeep01.infra.example.com":                         "is not a server's address, such as https://upkeep01.infra.example.com:9443",
-		"http://upkeep01.infra.example.com:9443":             "is not a server's address",
-		hash:                                                 "is not a server's address",
-		"https://ann:hunter2@upkeep.example.com":             "has a user in the server's address",
-		"https://ann@upkeep.example.com:9443 " + hash:        "has a user in the server's address",
+		"upkeep01.infra.example.com":                         "is not the address of an Upkeep server, such as https://upkeep01.infra.example.com:9443",
+		"http://upkeep01.infra.example.com:9443":             "is not the address of an Upkeep server",
+		hash:                                                 "is not the address of an Upkeep server",
+		"https://ann:hunter2@upkeep.example.com":             "has a user in the Upkeep server's address",
+		"https://ann@upkeep.example.com:9443 " + hash:        "has a user in the Upkeep server's address",
 		"https://upkeep.example.com " + hash[:40]:            "behind the address: the key's hash has 40 characters, and not 52: its end is missing",
 		"https://upkeep.example.com " + hash[8:]:             "behind the address: a key's hash begins with sha256//",
 		"https://upkeep.example.com https://b.example.com":   "behind the address: a key's hash begins with sha256//",
@@ -201,7 +206,7 @@ func TestOwnCA(t *testing.T) {
 	os.MkdirAll(filepath.Dir(ca), 0o700)
 	os.WriteFile(home("token"), []byte("s3cret\n"), 0o600)
 	os.WriteFile(ca, []byte("a CA"), 0o644)
-	const hint = "does not go by it any more, so nothing was sent. Put the hash of the server's key behind the address in "
+	const hint = "does not go by it any more, so nothing was sent. Put the hash of the Upkeep server's key behind the address in "
 	for _, where := range []string{home("server"), "UPKEEP_SERVER"} {
 		for _, args := range [][]string{{"agents"}, {"sign-in"}} {
 			for _, set := range []bool{false, true} {
@@ -226,7 +231,7 @@ func TestOwnCA(t *testing.T) {
 	// A sign-in from before is forgotten all the same.
 	os.WriteFile(home("session"), []byte(`{"server":"`+web.URL+`","token":"x"}`), 0o600)
 	unset(t, "UPKEEP_CA")
-	if out := try(t, 1, "sign-out"); !strings.HasSuffix(out, "sign out of the page: "+ca+" is there, and upkeepctl does not go by it any more\n") || asked.Load() || isThere(home("session")) {
+	if out := try(t, 1, "sign-out"); !strings.HasSuffix(out, "sign out of the web interface: "+ca+" is there, and upkeepctl does not go by it any more\n") || asked.Load() || isThere(home("session")) {
 		t.Errorf("sign-out: asked %v: %s", asked.Load(), out)
 	}
 	os.WriteFile(home("server"), []byte(srv.line), 0o600)
@@ -251,7 +256,7 @@ func TestRunFollows(t *testing.T) {
 	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer s3cret" {
 			w.WriteHeader(401)
-			io.WriteString(w, `{"error":"an API token that the server does not have"}`)
+			io.WriteString(w, `{"error":"an API token that the Upkeep server does not have"}`)
 			return
 		}
 		switch r.URL.Path {
@@ -366,7 +371,7 @@ func TestSchedules(t *testing.T) {
 			io.WriteString(w, `{"stopped":"the agents that run finish, and no other starts"}`)
 		case "POST /api/v1/schedules/lb/runs/3/stop-waiting":
 			w.WriteHeader(202)
-			io.WriteString(w, `{"stopped":"the server no longer waits for lb1.example.com"}`)
+			io.WriteString(w, `{"stopped":"the Upkeep server no longer waits for lb1.example.com"}`)
 		case "POST /api/v1/schedules/check":
 			if strings.Contains(asked[len(asked)-1], "nope") {
 				io.WriteString(w, `{"what":[],"problems":["schedule 1 (nope): days has \"x\""],"warnings":[]}`)
@@ -410,7 +415,7 @@ func TestSchedules(t *testing.T) {
 	at := time.UnixMilli(946692000000).Local().Format(time.DateTime)
 	if out := do(0, "agents"); out != "a.example.com                            running patch-4\n"+
 		"b.example.com                            lost since "+at+"; somebody with its name was refused at "+at+", from 192.0.2.7: another key\n"+
-		"b2.example.com                           lost, never connected; the server's list of machines has no key for it\n"+
+		"b2.example.com                           lost, never connected; the Upkeep server's list of machines has no key for it\n"+
 		"c.example.com                            state unknown (what it said cannot be used)\n"+
 		"e.example.com                            runs unknown (the disk)\n"+
 		"old.example.com                          lost\n"+
@@ -465,7 +470,7 @@ func TestSchedules(t *testing.T) {
 
 	if out := do(0, "config", "lb1.example.com"); !strings.Contains(out, "boot_timeout 10m0s") ||
 		!strings.Contains(out, "group lb: lb1.example.com (sha256//AAAAAAAA…), lb2.example.com (none), lb3.example.com\n") ||
-		!strings.Contains(out, "needs the lease; reboots; the server may start it in 01:00-05:00; at most once in 24h0m0s") {
+		!strings.Contains(out, "needs the lease; reboots; the Upkeep server may start it in 01:00-05:00; at most once in 24h0m0s") {
 		t.Errorf("config printed:\n%s", out)
 	}
 	if out := do(0, "config", "lb1.example.com", "patch-4"); out != "jobs:\n\n  patch:\n    steps: []\n" {
@@ -510,7 +515,7 @@ func TestSchedules(t *testing.T) {
 		"and no other starts\n" {
 		t.Errorf("stop printed %q", out)
 	}
-	if out := do(0, "schedule", "stop-waiting", "lb", "3", "--reason", "lb1 hangs"); out != "schedule lb #3: the server no longer waits for lb1.example.com\n" {
+	if out := do(0, "schedule", "stop-waiting", "lb", "3", "--reason", "lb1 hangs"); out != "schedule lb #3: the Upkeep server no longer waits for lb1.example.com\n" {
 		t.Errorf("stop-waiting printed %q", out)
 	}
 	do(0, "schedule", "resume", "lb", "--anyway", "--reason", "fixed by hand")
@@ -527,8 +532,8 @@ func TestSchedules(t *testing.T) {
 	asked = nil
 	do(0, "agent", "pause", "a.example.com", "--reason", "a new disk")
 	do(0, "agent", "resume", "a.example.com", "--reason", "it is in")
-	if out := do(0, "agent", "quarantine", "a.example.com", "--reason", "its key"); !strings.Contains(out, "the server refuses a.example.com until an admin") ||
-		!strings.HasSuffix(out, "\nb.example.com, c.example.com had the same key in the list of machines, now or before, so the server refuses that key there too\n") {
+	if out := do(0, "agent", "quarantine", "a.example.com", "--reason", "its key"); !strings.Contains(out, "the Upkeep server refuses a.example.com until an admin") ||
+		!strings.HasSuffix(out, "\nb.example.com, c.example.com had the same key in the list of machines, now or before, so the Upkeep server refuses that key there too\n") {
 		t.Errorf("quarantine printed %q", out)
 	}
 	for _, x := range [][2]string{{"a", " may connect again, with the key " + (keys.Hash{}).String() + ", which the list of machines has had since " + at + "; those that it had before stay out. sudo upkeep-agent key prints on that machine the one that it really has\n"},
@@ -591,7 +596,7 @@ func TestZoneOf(t *testing.T) {
 	if loc := zoneOf("Europe/Copenhagen", &out); loc.String() != "Europe/Copenhagen" || out.Len() != 0 {
 		t.Errorf("%s, %q", loc, out.String())
 	}
-	if loc := zoneOf("CEST", &out); loc != time.Local || !strings.Contains(out.String(), `the server's time zone is "CEST", which this `+
+	if loc := zoneOf("CEST", &out); loc != time.Local || !strings.Contains(out.String(), `the Upkeep server's time zone is "CEST", which this `+
 		"machine cannot load: times are shown in its own") {
 		t.Errorf("%s, %q", loc, out.String())
 	}
@@ -796,7 +801,7 @@ func TestAgentsOfJob(t *testing.T) {
 	}
 	answer = `{"job":"nope","agents":[],"without":["a.example.com","b.example.com"],"unknown":["c.example.com"]}`
 	if code, out, more := do("agents", "--job", "nope"); code != 0 || asked != "/api/v1/agents?job=nope" || out != "" || more != "no agent is known to have the job nope\n"+
-		"2 do not have the job: a.example.com, b.example.com\n1 may have it, as the server does not know their configs: c.example.com\n" {
+		"2 do not have the job: a.example.com, b.example.com\n1 may have it, as the Upkeep server does not know their configs: c.example.com\n" {
 		t.Errorf("exit %d, asked %q: %s%s", code, asked, out, more)
 	}
 	// What is wrong with the server's list of machines, and whom it refused, are on stderr, so a script's list of agents stays one.
@@ -805,14 +810,14 @@ func TestAgentsOfJob(t *testing.T) {
 			`"refused":[{"name":"b.example.com","from":"192.0.2.7","why":"it is not in the list of machines","at":946692000000,"times":3},{"from":"192.0.2.8","why":"it does not take this server's key","at":946692000000,"times":1}]}`,
 			fmt.Sprintf("%-40s %s\n", "a.example.com", "online"),
 			"the Upkeep server cannot use its list of machines, so it goes on with the one that it had, until it restarts: it is empty\n" +
-				"the server's list of machines: line 3: a line has 3 parts\nthe server's list of machines: line 4: x\n" +
-				"the server refused b.example.com at " + at + ", from 192.0.2.7: it is not in the list of machines\nsomebody at 192.0.2.8 refused the server at " + at + ": it does not take this server's key\n"},
+				"the Upkeep server's list of machines: line 3: a line has 3 parts\nthe Upkeep server's list of machines: line 4: x\n" +
+				"the Upkeep server refused b.example.com at " + at + ", from 192.0.2.7: it is not in the list of machines\nsomebody at 192.0.2.8 refused the Upkeep server at " + at + ": it does not take this server's key\n"},
 		{`{"agents":[],"also_quarantined":[{"name":"gone.example.com","at":946692000000,"by":"eve","reason":"it is sold"}]}`, "",
-			"gone.example.com is quarantined too, and is not in the server's list of machines: by eve since " + at + ": it is sold\nthe server's list of machines has no agent\n"},
-		{`{"agents":[]}`, "", "the server's list of machines has no agent\n"},
+			"gone.example.com is quarantined too, and is not in the Upkeep server's list of machines: by eve since " + at + ": it is sold\nthe Upkeep server's list of machines has no agent\n"},
+		{`{"agents":[]}`, "", "the Upkeep server's list of machines has no agent\n"},
 		{`{"agents":[],"list_problem":"it is not there"}`, "", "the Upkeep server cannot use its list of machines, so no agent can connect: it is not there\n"},
 		{`{"agents":[{"name":"a.example.com","status":"lost","no_key":true,"refused":{"name":"a.example.com","from":"192.0.2.7","why":"it has no key (none) in the list","at":946692000000,"times":2}}]}`,
-			fmt.Sprintf("%-40s %s\n", "a.example.com", "lost; the server's list of machines has no key for it; somebody with its name was refused at "+at+", from 192.0.2.7"), ""},
+			fmt.Sprintf("%-40s %s\n", "a.example.com", "lost; the Upkeep server's list of machines has no key for it; somebody with its name was refused at "+at+", from 192.0.2.7"), ""},
 		{`{"agents":[{"name":"a.example.com","status":"lost","refused":{"name":"a.example.com","from":"192.0.2.7","why":"it has another key","at":946692000000,"times":2}}]}`,
 			fmt.Sprintf("%-40s %s\n", "a.example.com", "lost; somebody with its name was refused at "+at+", from 192.0.2.7: it has another key"), ""},
 	} {

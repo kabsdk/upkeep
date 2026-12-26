@@ -288,7 +288,7 @@ func TestRunOfTheSameName(t *testing.T) {
 	if err := pp.srv.born(asideAgent, "find-updates-901", ahead+80_000, false); err != nil {
 		t.Errorf("an answer that names a new run, past the limit: %v", err)
 	}
-	if log := pp.logs.String(); !strings.Contains(log, "The older run is now patch-1.2") || !strings.Contains(log, "the server takes no other one of that kind for a while") {
+	if log := pp.logs.String(); !strings.Contains(log, "The older run is now patch-1.2") || !strings.Contains(log, "the Upkeep server takes no other one of that kind for a while") {
 		t.Errorf("the log: %s", log)
 	}
 	if e, err := st.Entries(t.Context(), EntryQuery{Limit: 100}); err != nil || !slices.ContainsFunc(e, func(e Entry) bool {

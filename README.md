@@ -22,7 +22,7 @@ at it.
 
 - **An agent runs on each machine,** and does the work there. Its config on that machine has the jobs. A job is a list
   of steps, such as a check, your script and a reboot.
-- **One Upkeep server says when.** It has the schedules, the output of every run, and a web page on which people see
+- **One Upkeep server says when.** It has the schedules, the output of every run, and a web interface in which people see
   what goes on and start jobs by hand.
 - **The server can only name a job.** What the job does is in the agent's config, which only root on that machine can
   change. So somebody who breaks into the server cannot run anything else.
@@ -46,7 +46,7 @@ yet, and settings may change until version 1. What comes next: [docs/roadmap.md]
 | | |
 | --- | --- |
 | The guide | [kabsdk.github.io/upkeep](https://kabsdk.github.io/upkeep/). That of a checkout: `make docs`, then http://127.0.0.1:8088/ |
-| The web page, as a demo | [kabsdk.github.io/upkeep/demo](https://kabsdk.github.io/upkeep/demo/) |
+| The web interface, as a demo | [kabsdk.github.io/upkeep/demo](https://kabsdk.github.io/upkeep/demo/) |
 | The packages | Of [the latest release](https://github.com/kabsdk/upkeep/releases/latest), `.rpm` and `.deb`. From a checkout: `make packages`, with Go 1.27, puts them in `bin/packages/` |
 | Design and decisions | [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md) |
 | Reporting a vulnerability | [SECURITY.md](SECURITY.md) |

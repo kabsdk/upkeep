@@ -51,7 +51,7 @@ func isSocket(path string) bool {
 }
 
 const nameServer = "name it in UPKEEP_SERVER, or in ~/.config/upkeep/server, such as https://upkeep01.infra.example.com:9443, and behind it, " +
-	"after a space, the hash that sudo upkeep-server key prints there, unless the page has a certificate that the system's CAs answer for"
+	"after a space, the hash that sudo upkeep-server key prints there, unless the web interface has a certificate that the system's CAs answer for"
 
 // noServer is for whoever is not root and names no server. here says that there is one on this machine.
 func noServer(here bool) error {

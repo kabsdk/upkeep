@@ -72,28 +72,28 @@ func TestNow(t *testing.T) {
 		want string
 	}{
 		{"fine", agent{st: fine}, "runs"},
-		{"unlisted", agent{st: fine, absent: true}, "skipped, unlisted: not in the server's list of machines"},
+		{"unlisted", agent{st: fine, absent: true}, "skipped, unlisted: not in the Upkeep server's list of machines"},
 		{"paused", agent{st: fine, held: Held{Paused: &Pause{Action: Action{By: "ann"}}}}, "skipped, paused: paused by ann"},
 		{"quarantined", agent{off: true, held: Held{Paused: &Pause{Action: Action{By: "ann"}}, Quarantined: &Action{By: "bob"}}}, "skipped, quarantined: quarantined by bob"},
 		{"lost", agent{off: true, st: fine}, "skipped, away: not connected"},
 		{"booting", agent{off: true, st: func(st *agentStatus) { st.rebooting = at - 1000 }}, "skipped, away: not connected: rebooting"},
 		{"busy", agent{st: fine, busy: "find-updates-7"}, "refused, busy: busy with find-updates #7 now"},
-		{"untold", agent{st: fine, cfg: nil}, "may, config unknown: config unknown to the server: it is too long"},
+		{"untold", agent{st: fine, cfg: nil}, "may, config unknown: config unknown to the Upkeep server: it is too long"},
 		{"jobless", agent{st: fine, cfg: job(func(j *JobInfo) { j.Name = "backup" })}, "refused, no job: no job patch in the config"},
 		{"blocked", agent{st: func(st *agentStatus) { st.blocked = []BlockInfo{{Run: "patch-10"}, {Run: "reboot-2"}} }}, "refused, blocked: blocked by patch #10"},
 		{"blocked-no-lease", agent{cfg: noLease, st: func(st *agentStatus) { st.blocked = []BlockInfo{{Run: "patch-10"}} }}, "runs"},
 		{"by-hand", agent{st: func(st *agentStatus) { st.lease = &LeaseInfo{Run: "lease-3", Held: true} }}, "refused, by hand: root has the lease, to work on the machine by hand"},
 		{"root-only", agent{st: fine, cfg: job(func(j *JobInfo) { j.Remote = false })}, "refused, root only: only root on the machine may start it, by the config (remote: false)"},
-		{"window", agent{st: fine, cfg: job(func(j *JobInfo) { j.RemoteWindow = "02:00-05:00" })}, "refused, window: remote_limit in the config lets the server start it only in 02:00-05:00, by the machine's clock"},
+		{"window", agent{st: fine, cfg: job(func(j *JobInfo) { j.RemoteWindow = "02:00-05:00" })}, "refused, window: remote_limit in the config lets the Upkeep server start it only in 02:00-05:00, by the machine's clock"},
 		{"window-open", agent{st: fine, cfg: job(func(j *JobInfo) { j.RemoteWindow = "08:00-08:30" })}, "runs"},
 		{"window-elsewhere", agent{st: fine, cfg: func(c *AgentConfig) { c.TimeZone, c.Jobs[0].RemoteWindow = "Asia/Tokyo", "08:00-08:30" }},
-			"refused, window: remote_limit in the config lets the server start it only in 08:00-08:30, by the machine's clock in Asia/Tokyo"},
+			"refused, window: remote_limit in the config lets the Upkeep server start it only in 08:00-08:30, by the machine's clock in Asia/Tokyo"},
 		{"too-soon", agent{cfg: interval, st: func(st *agentStatus) {
 			st.again = []again{{"find-updates", "", at + 5}, {"patch", "patch-14", at + 3_600_000}}
 		}},
 			"refused, too soon: too soon after patch #14 (remote_limit.min_interval in the config: 20h), from +1h0m0s"},
 		{"soon-enough", agent{cfg: interval, st: func(st *agentStatus) { st.again = []again{{"patch", "patch-14", at}} }}, "runs"},
-		{"many", agent{st: func(st *agentStatus) { st.again = []again{{"patch", "", at + 60_000}} }}, "refused, many starts: the server has started as many runs in the last hour as an agent takes, from +1m0s"},
+		{"many", agent{st: func(st *agentStatus) { st.again = []again{{"patch", "", at + 60_000}} }}, "refused, many starts: the Upkeep server has started as many runs in the last hour as an agent takes, from +1m0s"},
 		{"outside", agent{st: fine, cfg: in("web", "web1", "web2")}, "no lease, outside: no lease: left out by the other members of group web"},
 		{"web1", agent{st: fine, cfg: in("web", "web1", "web2")}, "runs"},
 		{"web2", agent{st: fine, cfg: in("web", "web1", "web2")}, "runs"},
@@ -125,19 +125,19 @@ func TestNow(t *testing.T) {
 		{"two1", agent{st: fine, cfg: func(c *AgentConfig) {
 			in("two", "two1", "two2")(c)
 			c.Jobs[0].RemoteWindow = "02:00-05:00"
-		}}, "refused, window: remote_limit in the config lets the server start it only in 02:00-05:00, by the machine's clock"},
+		}}, "refused, window: remote_limit in the config lets the Upkeep server start it only in 02:00-05:00, by the machine's clock"},
 		{"two2", agent{off: true, st: fine, cfg: func(c *AgentConfig) {
 			in("two", "two1", "two2")(c)
 			c.Jobs[0].RemoteWindow = "02:00-05:00"
 		}}, "skipped, away: not connected"},
 		{"unusable", agent{st: func(st *agentStatus) {
 			st.refused, st.blocked = "a status with a mistake", []BlockInfo{{Run: "patch-3"}}
-		}}, "may, state unknown: may be blocked, which the server does not know"},
-		{"old", agent{}, "may, state unknown: may be blocked, which the server does not know"},
+		}}, "may, state unknown: may be blocked, which the Upkeep server does not know"},
+		{"old", agent{}, "may, state unknown: may be blocked, which the Upkeep server does not know"},
 		{"old-no-lease", agent{cfg: noLease}, "runs"},
 		{"zoneless", agent{st: fine, cfg: func(c *AgentConfig) { c.TimeZone, c.Jobs[0].RemoteWindow = "", "02:00-05:00" }},
-			"may, zone unknown: may refuse it: remote_limit lets the server start it only in 02:00-05:00, and the server does not know the machine's clock"},
-		{"since-when", agent{st: fine, cfg: interval}, "may, interval unknown: may be too soon: remote_limit.min_interval is 20h, and the server does not know since when, as an agent older than it does not say that"},
+			"may, zone unknown: may refuse it: remote_limit lets the Upkeep server start it only in 02:00-05:00, and the server does not know the machine's clock"},
+		{"since-when", agent{st: fine, cfg: interval}, "may, interval unknown: may be too soon: remote_limit.min_interval is 20h, and the Upkeep server does not know since when, as an agent older than it does not say that"},
 	}
 	var listed, targets []string
 	for _, c := range cases {

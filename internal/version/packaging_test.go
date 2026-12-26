@@ -265,7 +265,7 @@ func TestPostinstallGivesTheRight(t *testing.T) {
 			if _, err := os.Lstat(right + ".new"); err == nil {
 				t.Errorf("port.conf.new is still there\n%s", out)
 			}
-			if said := strings.Contains(string(out), "The server keeps it by"); said != c.given {
+			if said := strings.Contains(string(out), "The Upkeep server keeps it by"); said != c.given {
 				t.Errorf("it says that the server keeps the right: %v\n%s", said, out)
 			}
 			if _, err := os.Stat(mark); (err == nil) != c.asksAgain {

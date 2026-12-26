@@ -91,6 +91,17 @@ func Table(t testing.TB, id string) (rows [][]string) {
 	return rows
 }
 
+var listed = regexp.MustCompile(`(?s)<li>(.*?)</li>`)
+
+// List is what the lists of a section say, one point after the other, as a reader sees it.
+func List(t testing.TB, id string) (points []string) {
+	t.Helper()
+	for _, m := range listed.FindAllStringSubmatch(Section(t, id), -1) {
+		points = append(points, strings.Join(strings.Fields(Shown(m[1])), " "))
+	}
+	return points
+}
+
 var drawn = regexp.MustCompile(`<rect class="(l|x)[^"]*" x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"` +
 	`|<path class="m( d)?" d="M(\d+) (\d+)H(\d+)"/>` +
 	`|<circle class="h" cx="(\d+)" cy="(\d+)"` +

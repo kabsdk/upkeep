@@ -63,7 +63,7 @@ func TestKeyAndAdd(t *testing.T) {
 	for _, args := range [][]string{nil, {"upkeep02", hash}, {"--server", "upkeep02"}, {"--server", "--new", hash}, {"--server=upkeep02", hash}, {hash, "--server", "upkeep02"},
 		{"--server", "upkeep02", hash, "more"}, {"--agent", "web03", hash}, {"--server", "upkeep02 " + hash + " agent web03", hash}, {"--server", "upkeep02", hash + "\nagent web03 " + hash}} {
 		if code, out, errs := do("", append([]string{"register"}, args...)...); code != 2 || out != "" ||
-			errs != "upkeep-agent: register takes --server NAME HASH. On the server, sudo upkeep-server key prints the whole command\n" {
+			errs != "upkeep-agent: register takes --server NAME HASH. On the Upkeep server's machine, sudo upkeep-server key prints the whole command\n" {
 			t.Errorf("register %q: %d, %s", args, code, errs)
 		}
 	}

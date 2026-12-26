@@ -24,7 +24,7 @@ this sound" is no evidence. `docs/decisions.md` tells you what was intended. You
   server's. Each has a user of its own, gets its port from systemd, and can read one file.
 - One **server** (`upkeep-server`) has the list of machines, runs the schedules, and keeps the output in SQLite. It asks an
   agent to start a job **by name**. It cannot send a command, an argument, a file or a variable.
-- People use a **web page** (OIDC, with a second factor before a change), **`upkeepctl`**, or the **HTTP API** with a token.
+- People use the **web interface** (OIDC, with a second factor before a change), **`upkeepctl`**, or the **HTTP API** with a token.
   Root on the server's machine needs none of them: there `upkeepctl` asks over a local socket, as an admin.
 - **Each machine has one key,** and a file, `/etc/upkeep/machines`, with whose keys count for it: the server's has every agent's, and an agent's has the server's and
   those of its group. Whoever deploys carries the lines from machine to machine. There is no CA, and the server never tells one member another's key.
@@ -45,7 +45,7 @@ each one could do at most, if the design holds. Compare it with the code: is eac
 |---|---|---|
 | Somebody on the network | Can reach both ports of the server, and read, change, delay and drop traffic | Keep things from working |
 | A compromised server | The server's user or root on it, its key, its database and all connections | Start the jobs that each agent's config allows, when and as often as it allows. Abort runs before their first step with the lease. Withhold or reorder messages. Read all output and every agent's config. **Never** run anything else, give two members the lease, or end a lease |
-| A compromised agent | Root on that machine, and its key | Lie about that machine. Keep its group from getting the lease. **Never** touch another agent, another agent's runs, the page of whoever looks at it, or the server's availability |
+| A compromised agent | Root on that machine, and its key | Lie about that machine. Keep its group from getting the lease. **Never** touch another agent, another agent's runs, the web interface of whoever looks at it, or the server's availability |
 | A compromised `upkeep-connect` | That user, on one machine, and signatures of root's process for a client's handshake, for as long as they are in there | What a compromised server can do to that one agent, and use that agent's connection. **Never** say yes to a lease, nor connect once they are out and the agent has connected again |
 | A compromised `upkeep-metrics`, or the server's | That user, on one machine | Say something else than the metrics to Prometheus, so that no alert comes. Read what whoever reaches the port can read. Write a few lines to the journal, and have the kernel write some 50 KB when they use up the service's memory. That ends it, so they have to break in again, 5 seconds later at the earliest |
 | Whoever reaches the metrics' port: a user of the machine, or who the firewall lets in | One machine's metrics | Read them, as there is no sign-in: names, versions, times and states. With very many connections, keep Prometheus from them |
@@ -79,7 +79,7 @@ neither the agent nor the server. What does its unit leave it?
 Start at `internal/scrape/` and `dist/systemd/upkeep-metrics.service`.
 
 **4. A compromised agent can only speak for itself.** The server keeps each agent's runs, facts and names apart from the others',
-the page shows them as text and never as markup, the audit log says who really did it, and no agent can use so much of the server
+the web interface shows them as text and never as markup, the audit log says who really did it, and no agent can use so much of the server
 that the others go without: many connections, very large or endless runs, a machine that says over and over that it was rebuilt.
 Start at `internal/server/server.go`, `runs.go`, `aside.go`, `facts.go`, `find.go`, `sqlstore.go` and `page/page.js`.
 
@@ -87,14 +87,14 @@ Start at `internal/server/server.go`, `runs.go`, `aside.go`, `facts.go`, `find.g
 Start at `internal/server/connection.go`, `internal/server/list.go` and `internal/machines/`.
 
 **5. Nobody changes anything without the right role.** Every endpoint checks it. The server checks the second factor, not the
-page. A request that another site makes in somebody's browser does nothing. An API token is accepted only where it should be.
+web interface. A request that another site makes in somebody's browser does nothing. An API token is accepted only where it should be.
 Start at `internal/server/api.go`, `api_schedules.go`, `page.go` and `signin.go`.
 
-**6. The sign-in to the page is sound.** Go through the usual list for a web application with OIDC: `state`, `nonce`, issuer, audience,
+**6. The sign-in to the web interface is sound.** Go through the usual list for a web application with OIDC: `state`, `nonce`, issuer, audience,
 `acr`/`amr`, two clients of one provider, where a redirect may lead, a new session at each sign-in, and what sign-out ends.
 Start at `internal/server/signin.go` and `config.go`.
 
-**7. The sign-in to `upkeepctl` is sound.** It takes a code from the page. Who can get one, what it is good for, and when what it
+**7. The sign-in to `upkeepctl` is sound.** It takes a code from the web interface. Who can get one, what it is good for, and when what it
 gave ends. The code has 60 random bits, works once and for two minutes, and nothing limits how often somebody tries: is that enough?
 What `upkeepctl` keeps goes to no other server. Start at `internal/server/cli.go` and `cmd/upkeepctl/signin.go`.
 
@@ -106,7 +106,7 @@ Start at `internal/agentconfig/files.go`, `internal/agent/socket.go`, `internal/
 `upkeepctl` believes no other program there: `internal/local/`, `internal/server/root.go` and `cmd/upkeepctl/root.go`.
 
 **9. Secrets stay where they belong.** No key, token, code, cookie or password reaches a log, an argument, an error text, a
-metric, the API, the page or a file that others can read.
+metric, the API, the web interface or a file that others can read.
 
 **10. Everything that somebody did is recorded,** with who and why, on the server and on the machine, and under the right name.
 

@@ -191,7 +191,7 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 			case slices.ContainsFunc(job.Steps, func(o JobStep) bool { return o.Name == st.GetName() }):
 				return nil, fmt.Errorf("job %s: step %s twice", job.Name, st.GetName())
 			case r != "" && r != string(agentconfig.RebootIfRequested) && r != string(agentconfig.RebootAlways):
-				return nil, fmt.Errorf("job %s: step %s reboots in a way that this server does not know", job.Name, st.GetName())
+				return nil, fmt.Errorf("job %s: step %s reboots in a way that this Upkeep server does not know", job.Name, st.GetName())
 			}
 			job.Steps = append(job.Steps, JobStep{Name: st.GetName(), Lease: st.GetLease(), Reboot: st.GetReboot()})
 		}
@@ -241,14 +241,14 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	case pc == nil:
 		why = fmt.Sprintf("its version, %s, does not say what its config is", short(hello.GetVersion()))
 	case pc.GetTooMany():
-		why = fmt.Sprintf("it has more than %d jobs or members, or %d steps, and does not tell the server of them", maxJobs, maxSteps)
+		why = fmt.Sprintf("it has more than %d jobs or members, or %d steps, and does not tell the Upkeep server of them", maxJobs, maxSteps)
 	case c.Group != "" && !slices.Contains(c.Members, name):
 		err = fmt.Errorf("it says that it is in group %s, and is not among its members", c.Group)
 	}
 	if err != nil {
 		why = "what it said of its config cannot be used: " + err.Error()
 		if s.agentSays(name, aboutStream) {
-			s.log.Warn(fmt.Sprintf("%s's Hello says something of its config that the server cannot use, so its schedules go without it: %v",
+			s.log.Warn(fmt.Sprintf("%s's Hello says something of its config that the Upkeep server cannot use, so its schedules go without it: %v",
 				name, err), "agent", name)
 		}
 		c = nil
@@ -267,7 +267,7 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	s.mu.Unlock()
 	s.keepVersion(name, pc)
 	if err := s.store.SaveConfig(name, c); err != nil && s.agentSays(name, aboutStream) {
-		s.log.Warn(fmt.Sprintf("cannot keep %s's config on the disk; the server knows it until it stops", name), "agent", name,
+		s.log.Warn(fmt.Sprintf("cannot keep %s's config on the disk; the Upkeep server knows it until it stops", name), "agent", name,
 			"error", err)
 	}
 }
@@ -281,5 +281,5 @@ func (s *Server) configOf(name string) (*AgentConfig, string) {
 
 // noConfig is what the server says when it has nothing of an agent's config, and why, if it knows.
 func noConfig(name, why string) string {
-	return fmt.Sprintf("the server has nothing of %s's config: %s", name, cmp.Or(why, "it has not connected since the server started keeping that"))
+	return fmt.Sprintf("the Upkeep server has nothing of %s's config: %s", name, cmp.Or(why, "it has not connected since the server started keeping that"))
 }

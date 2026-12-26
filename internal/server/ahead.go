@@ -60,7 +60,7 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 	held, who := k.s.heldOf(agent).word()
 	switch {
 	case !k.listed(agent):
-		return is(turnSkipped, "unlisted", "not in the server's list of machines")
+		return is(turnSkipped, "unlisted", "not in the Upkeep server's list of machines")
 	case held != "":
 		return is(turnSkipped, held, "%s by %s", held, who.By)
 	case !k.s.connected(agent) && k.s.downSince(agent) > 0:
@@ -75,7 +75,7 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 	case len(runs) == 1 && runs[0].Result == "":
 		return is(turnRefused, "busy", "busy with %s now", titleOf(runs[0].Run))
 	case c == nil:
-		return is(turnMay, "config unknown", "config unknown to the server%s", k.why(agent))
+		return is(turnMay, "config unknown", "config unknown to the Upkeep server%s", k.why(agent))
 	case j == nil:
 		return is(turnRefused, "no job", "no job %s in the config", job)
 	case j.Lease && st != nil && len(st.blocked) > 0:
@@ -97,7 +97,7 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 			if c.TimeZone != k.s.zone {
 				there = " in " + c.TimeZone
 			}
-			return is(turnRefused, "window", "remote_limit in the config lets the server start it only in %s, by the machine's clock%s", rw, there)
+			return is(turnRefused, "window", "remote_limit in the config lets the Upkeep server start it only in %s, by the machine's clock%s", rw, there)
 		}
 	}
 	every, said := agentconfig.Duration{Duration: time.Duration(j.RemoteMinInterval)}, false
@@ -111,7 +111,7 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 			case a.from <= k.now.UnixMilli():
 				t.From = 0
 			case a.run == "":
-				return is(turnRefused, "many starts", "the server has started as many runs in the last hour as an agent takes")
+				return is(turnRefused, "many starts", "the Upkeep server has started as many runs in the last hour as an agent takes")
 			default:
 				return is(turnRefused, "too soon", "too soon after %s (remote_limit.min_interval in the config: %s)", titleOf(a.run), every)
 			}
@@ -124,11 +124,11 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 	}
 	switch {
 	case j.Lease && st == nil:
-		return is(turnMay, "state unknown", "may be blocked, which the server does not know")
+		return is(turnMay, "state unknown", "may be blocked, which the Upkeep server does not know")
 	case j.RemoteWindow != "" && zone == nil:
-		return is(turnMay, "zone unknown", "may refuse it: remote_limit lets the server start it only in %s, and the server does not know the machine's clock", j.RemoteWindow)
+		return is(turnMay, "zone unknown", "may refuse it: remote_limit lets the Upkeep server start it only in %s, and the server does not know the machine's clock", j.RemoteWindow)
 	case every.Duration > 0 && !said:
-		return is(turnMay, "interval unknown", "may be too soon: remote_limit.min_interval is %s, and the server does not know since when, as an agent older than it does not say that", every)
+		return is(turnMay, "interval unknown", "may be too soon: remote_limit.min_interval is %s, and the Upkeep server does not know since when, as an agent older than it does not say that", every)
 	}
 	return t, nil
 }
@@ -329,7 +329,7 @@ func (s *Server) apiComing(w http.ResponseWriter, r *http.Request, _ caller) {
 	can := func(err error) bool {
 		switch {
 		case ctx.Err() != nil:
-			fail(w, http.StatusServiceUnavailable, "with so many schedules and agents it takes the server too long")
+			fail(w, http.StatusServiceUnavailable, "with so many schedules and agents it takes the Upkeep server too long")
 		case err != nil:
 			fail(w, http.StatusInternalServerError, "the runs cannot be read: "+err.Error())
 		}

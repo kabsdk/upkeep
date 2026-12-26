@@ -94,7 +94,7 @@ func TestRefusedPeopleInTheLog(t *testing.T) {
 	if n := strings.Count(l, "refused a sign-in: "); n != refusals {
 		t.Errorf("%d lines of sign-ins that did not work", n)
 	}
-	if !strings.Contains(l, "kabs signed in to the page") {
+	if !strings.Contains(l, "kabs signed in to the web interface") {
 		t.Error("nothing says that kabs signed in")
 	}
 }

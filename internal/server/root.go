@@ -24,15 +24,15 @@ const Socket = "/run/upkeep-server-root/server.sock"
 const LoginHeader = "Upkeep-Login"
 
 const (
-	rootsSocket = "root's socket"  // what the log calls it
-	onServer    = " on the server" // after how an agent names its own root, so that nobody takes the one for the other
+	rootsSocket = "root's socket"            // what the log calls it
+	onServer    = " on the server's machine" // after how an agent names its own root, so that nobody takes the one for the other
 )
 
 // ListenRoot makes the socket. The server's lock says that no other server uses an old one.
 func ListenRoot(path string) (*net.UnixListener, error) {
 	l, err := local.Listen(path, 0o600, -1)
 	if errors.Is(err, fs.ErrNotExist) { // the server's own unit makes it: this is another, such as a copy of an older one
-		return nil, fmt.Errorf("there is no directory %s, which the server's unit makes with RuntimeDirectory=upkeep-server upkeep-server-root. "+
+		return nil, fmt.Errorf("there is no directory %s, which the Upkeep server's unit makes with RuntimeDirectory=upkeep-server upkeep-server-root. "+
 			"This says which unit it runs with: systemctl cat upkeep-server", filepath.Dir(path))
 	}
 	return l, err

@@ -354,7 +354,7 @@ func TestSecondFactor(t *testing.T) {
 	}
 	refused("only a password", `amr is "pwd", without mfa`, kabs(map[string]any{"aud": "upkeep-changes", "amr": []string{"pwd"}}), s)
 	refused("no amr", "without mfa", kabs(map[string]any{"aud": "upkeep-changes"}), s)
-	refused("somebody else", "you signed in to the page as kabs, and with a second factor as eve", map[string]any{"sub": "u-2", "preferred_username": "eve",
+	refused("somebody else", "you signed in to the web interface as kabs, and with a second factor as eve", map[string]any{"sub": "u-2", "preferred_username": "eve",
 		"groups": []string{"ops"}, "aud": "upkeep-changes", "amr": []string{"mfa"}}, s)
 	refused("the first client's token", "ID token is not good", kabs(map[string]any{"amr": []string{"mfa"}}), s)
 	// With a second factor it is the same session with a new cookie, and it ends when it would have.
@@ -363,7 +363,7 @@ func TestSecondFactor(t *testing.T) {
 	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/#/agents/a.example.com" || strong == nil || strong.MaxAge != int((sessionFor-time.Hour).Seconds()) {
 		t.Fatalf("with a second factor: %d %+v %s", resp.StatusCode, strong, body)
 	}
-	pp.expectLog(`msg="kabs signed in to the page, as operator, with a second factor"`)
+	pp.expectLog(`msg="kabs signed in to the web interface, as operator, with a second factor"`)
 	if resp, _ := pp.get("GET", "/api/v1/me", "", s); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("the old cookie still works: %d", resp.StatusCode)
 	}
@@ -378,7 +378,7 @@ func TestSecondFactor(t *testing.T) {
 	}
 	for _, x := range [][2]string{{"https://evil.example.com", "cross-site"}, {"https://evil.example.com", ""}, {page, "same-site"}, {"", "same-origin"},
 		{"null", ""}, {"http://upkeep.example.com", ""}, {"https://upkeep.example.com:8443", ""}} {
-		if code, body := pp.change(x[0], x[1], strong); code != http.StatusForbidden || !strings.Contains(body, "does not come from the page") {
+		if code, body := pp.change(x[0], x[1], strong); code != http.StatusForbidden || !strings.Contains(body, "does not come from the web interface") {
 			t.Errorf("a change from %q, %q: %d %s", x[0], x[1], code, body)
 		}
 	}
@@ -424,7 +424,7 @@ func TestSignIn(t *testing.T) {
 	if s == nil || !s.Secure || !s.HttpOnly || s.SameSite != http.SameSiteLaxMode || s.Path != "/" || s.MaxAge != int(sessionFor.Seconds()) || len(s.Value) < 40 {
 		t.Fatalf("the session's cookie: %+v", s)
 	}
-	pp.expectLog(`msg="kabs signed in to the page, as operator"`)
+	pp.expectLog(`msg="kabs signed in to the web interface, as operator"`)
 	if _, body := pp.get("GET", "/api/v1/me", "", s); !strings.Contains(body, `"name":"kabs"`) || !strings.Contains(body, `"role":"operator"`) ||
 		!strings.Contains(body, `"via":"sign-in"`) || !strings.Contains(body, `"changes":false`) {
 		t.Errorf("me: %s", body)
@@ -468,7 +468,7 @@ func TestSignIn(t *testing.T) {
 	if resp, _ := pp.get("POST", "/sign-out", "", s); resp.StatusCode != http.StatusSeeOther || cookie(resp, sessionCookie) == nil || cookie(resp, sessionCookie).MaxAge >= 0 {
 		t.Errorf("sign out: %d", resp.StatusCode)
 	}
-	pp.expectLog(`msg="kabs signed out of the page"`)
+	pp.expectLog(`msg="kabs signed out of the web interface"`)
 	if resp, _ := pp.get("GET", "/api/v1/me", "", s); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("after signing out: %d", resp.StatusCode)
 	}
@@ -499,7 +499,7 @@ func TestSignInRefused(t *testing.T) {
 		change func(q url.Values, c *http.Cookie)
 		says   string
 	}{
-		{"another state", good, func(q url.Values, _ *http.Cookie) { q.Set("state", "x") }, "is not the one that this browser started; open the page at https://upkeep.example.com"},
+		{"another state", good, func(q url.Values, _ *http.Cookie) { q.Set("state", "x") }, "is not the one that this browser started; open the web interface at https://upkeep.example.com"},
 		{"a cookie it did not make", good, func(_ url.Values, c *http.Cookie) { c.Value = "x" }, "is not the one that this browser started"},
 		{"a cookie with another place to go back to", good, func(_ url.Values, c *http.Cookie) {
 			i := strings.LastIndexByte(c.Value, '.')

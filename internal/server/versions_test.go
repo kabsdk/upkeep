@@ -79,7 +79,7 @@ func TestConfigOfARun(t *testing.T) {
 			long := strings.Repeat("#", link.MaxConfigFile+1)
 			unsaid := ConfigVersion{Why: whyUnsaid}
 			begins("old-1", nil, "succeeded", "") // the agent has not connected since
-			is("old-1", unsaid, ConfigVersion{Why: "the server has nothing of " + a + "'s config: it has not connected since the server started keeping that"}, nil)
+			is("old-1", unsaid, ConfigVersion{Why: "the Upkeep server has nothing of " + a + "'s config: it has not connected since the server started keeping that"}, nil)
 			has(one)
 			begins("patch-1", sumOf(one), "succeeded", "")
 			is("patch-1", ver(one), same(one), nil)
@@ -100,7 +100,7 @@ func TestConfigOfARun(t *testing.T) {
 			begins("patch-8", sumOf(long), "failed", "")
 			begins("patch-9", nil, "failed", "")
 			noText := but(long, "the file is longer than 64 KiB, so the agent did not send it")
-			gone := but(never, "the server does not have this version of the file: it never got it, or did not keep it")
+			gone := but(never, "the Upkeep server does not have this version of the file: it never got it, or did not keep it")
 			is("patch-5", ver(two), noText, nil)
 			is("patch-6", ver(one), noText, passed("patch-1", same(one)))
 			is("patch-7", gone, noText, nil)
@@ -158,7 +158,7 @@ func TestConfigOfARun(t *testing.T) {
 			is("patch-2", ver(two), unsaid, passed("patch-1", ver(one)))
 			says(&upkeepv1.AgentConfig{TooMany: true, FileSha256: sumOf(two)})
 			heard = 0
-			is("patch-2", ver(two), ConfigVersion{Why: "the server has nothing of " + a + "'s config: it has more than 256 jobs or members, or 1024 steps, and does not tell the server of them"},
+			is("patch-2", ver(two), ConfigVersion{Why: "the Upkeep server has nothing of " + a + "'s config: it has more than 256 jobs or members, or 1024 steps, and does not tell the Upkeep server of them"},
 				passed("patch-1", ver(one)))
 
 			if _, err := st.Born(a, "patch-1", 77, 77, true, true); err != nil { // another run takes its name

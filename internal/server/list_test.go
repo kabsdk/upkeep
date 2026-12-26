@@ -54,12 +54,12 @@ func TestListChanges(t *testing.T) {
 	expectEnd(t, b, nil, codes.Unauthenticated, "b.example.com: the list of machines has another key for it")
 	short := func(name string) string { return w.key(name).Hash().Short() }
 	want := []string{
-		"b.example.com: root on the server gave the agent another key in the list of machines, " + short("b.example.com") + " in place of " + was,
-		"c.example.com: root on the server took the agent's key, " + gone + ", out of the list of machines",
-		"d.example.com: root on the server gave the agent its key in the list of machines, " + short("d.example.com"),
-		"e.example.com: root on the server took the agent out of the list of machines",
-		"f.example.com: root on the server put the agent in the list of machines, with the key " + short("f.example.com"),
-		"g.example.com: root on the server put the agent in the list of machines, without a key",
+		"b.example.com: root on the server's machine gave the agent another key in the list of machines, " + short("b.example.com") + " in place of " + was,
+		"c.example.com: root on the server's machine took the agent's key, " + gone + ", out of the list of machines",
+		"d.example.com: root on the server's machine gave the agent its key in the list of machines, " + short("d.example.com"),
+		"e.example.com: root on the server's machine took the agent out of the list of machines",
+		"f.example.com: root on the server's machine put the agent in the list of machines, with the key " + short("f.example.com"),
+		"g.example.com: root on the server's machine put the agent in the list of machines, without a key",
 	}
 	if got := w.inFeed(); !slices.Equal(got, want) {
 		t.Errorf("the feed has\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -113,7 +113,7 @@ func TestListStays(t *testing.T) {
 					t.Fatalf("got %v", err)
 				}
 			}
-			if n := strings.Count(w.logs.String(), `level=ERROR msg="the list of machines cannot be used, so the server goes on with the one it had: `); n != 1 {
+			if n := strings.Count(w.logs.String(), `level=ERROR msg="the list of machines cannot be used, so the Upkeep server goes on with the one it had: `); n != 1 {
 				t.Errorf("the log says it %d times:\n%s", n, w.logs)
 			}
 			if why := w.srv.listProblem(); !strings.Contains(why, c.says) {
@@ -145,7 +145,7 @@ func TestLastAgentOut(t *testing.T) {
 	if err := w.looks(); err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(w.srv.listProblem(), says) {
 		t.Errorf("got %v, and the page says %q", err, w.srv.listProblem())
 	}
-	w.expectLog("so the server goes on with the one it had: " + w.path(says))
+	w.expectLog("so the Upkeep server goes on with the one it had: " + w.path(says))
 	if w.session("a.example.com") == nil {
 		t.Error("it is out")
 	}
@@ -419,7 +419,7 @@ func TestListOnThePage(t *testing.T) {
 	if status, body := pp.get("POST", ListPath, "op-token-of-at-least-32-characters"); status.StatusCode != 404 && status.StatusCode != 405 {
 		t.Errorf("the people port has %s: %d %s", ListPath, status.StatusCode, body)
 	}
-	if got := pp.srv.away("b.example.com"); got != "b.example.com has no key (none) in the server's list of machines, so it cannot connect" {
+	if got := pp.srv.away("b.example.com"); got != "b.example.com has no key (none) in the Upkeep server's list of machines, so it cannot connect" {
 		t.Errorf("whoever asks something of it is told %q", got)
 	}
 }
@@ -531,7 +531,7 @@ func TestRefusedWithoutAList(t *testing.T) {
 		err = s.Send(hello("a.example.com"))
 	}
 	ended(t, s, err)
-	w.expectLog("it says that it is a.example.com, and the server cannot use its list of machines, so it knows nobody: " + w.path("machines") + " does not exist")
+	w.expectLog("it says that it is a.example.com, and the Upkeep server cannot use its list of machines, so it knows nobody: " + w.path("machines") + " does not exist")
 }
 
 // An agent that knows another key as the server's does not say who it is. The server says all the same that somebody did not take its key.
@@ -545,8 +545,8 @@ func TestServersKeyRefused(t *testing.T) {
 		conn.Close()
 		t.Fatal("it took the server's key")
 	}
-	const why = "it does not take this server's key. If it is an agent, its list of machines needs the line that sudo upkeep-server key prints"
-	w.expectLog(" refused the server\" from=127.0.0.1:")
+	const why = "it does not take this Upkeep server's key. If it is an agent, its list of machines needs the line that sudo upkeep-server key prints"
+	w.expectLog(" refused the Upkeep server\" from=127.0.0.1:")
 	w.expectLog(why)
 	refused := func() (got AgentsAnswer) {
 		t.Helper()
@@ -582,7 +582,7 @@ func TestEachWhoRefusesTheServerInTheLog(t *testing.T) {
 	const why = "it does not take this server's key"
 	lines := func() (all []string) {
 		for l := range strings.Lines(w.logs.String()) {
-			if strings.Contains(l, " refused the server") || strings.Contains(l, "the server was refused ") {
+			if strings.Contains(l, " refused the Upkeep server") || strings.Contains(l, "the Upkeep server was refused ") {
 				all = append(all, l)
 			}
 		}
@@ -596,7 +596,7 @@ func TestEachWhoRefusesTheServerInTheLog(t *testing.T) {
 		w.srv.report()
 		w.wait(30 * time.Second)
 	}
-	if all := lines(); len(all) != 3 || !strings.Contains(all[2], `msg="somebody at 192.0.2.2:4000 refused the server" from=192.0.2.2:4000 error="`+why+`" times=1`) {
+	if all := lines(); len(all) != 3 || !strings.Contains(all[2], `msg="somebody at 192.0.2.2:4000 refused the Upkeep server" from=192.0.2.2:4000 error="`+why+`" times=1`) {
 		t.Errorf("in ten minutes: %q", all)
 	}
 	if n := strings.Count(w.logs.String(), "it says that it is stranger.example.com"); n != 20 {
@@ -614,7 +614,7 @@ func TestEachWhoRefusesTheServerInTheLog(t *testing.T) {
 	}
 	w.wait(time.Hour)
 	w.srv.report()
-	if all := lines(); len(all) != 6 || !strings.Contains(all[4], `msg="the server was refused 19 more times, the last from 192.0.2.`) || !strings.HasSuffix(all[5], " times=19\n") {
+	if all := lines(); len(all) != 6 || !strings.Contains(all[4], `msg="the Upkeep server was refused 19 more times, the last from 192.0.2.`) || !strings.HasSuffix(all[5], " times=19\n") {
 		t.Errorf("an hour later: %q", all)
 	}
 	// Nobody fills the log, or the memory, from many addresses.
@@ -625,7 +625,7 @@ func TestEachWhoRefusesTheServerInTheLog(t *testing.T) {
 		w.srv.turnAway("", fmt.Sprintf("198.51.100.%d:4000", i), why)
 		w.wait(10 * time.Second)
 	}
-	if !strings.Contains(lines()[len(lines())-1], `msg="somebody at 198.51.100.20:4000 refused the server"`) {
+	if !strings.Contains(lines()[len(lines())-1], `msg="somebody at 198.51.100.20:4000 refused the Upkeep server"`) {
 		t.Errorf("the last line: %s", lines()[len(lines())-1])
 	}
 	if n := len(lines()) - before; n != strangersKept+1 || len(w.srv.nameless) != strangersKept+1 {
@@ -783,7 +783,7 @@ func TestEachRefusedAgentInTheLog(t *testing.T) {
 		}
 		w.wait(time.Second)
 	}
-	if got := len(turns()) - n; got > 1 || strings.Count(w.logs.String(), "somebody at 192.0.2.7:5 refused the server") > 2 {
+	if got := len(turns()) - n; got > 1 || strings.Count(w.logs.String(), "somebody at 192.0.2.7:5 refused the Upkeep server") > 2 {
 		t.Errorf("an agent that comes and goes is in the log %d times more", got)
 	}
 	if !strings.Contains(w.logs.String(), "and a reason that is new") {

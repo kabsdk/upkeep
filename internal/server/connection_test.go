@@ -330,7 +330,7 @@ func TestOlderAgentsHandshake(t *testing.T) {
 		t.Fatalf("one that can check it: %s", w.logs)
 	}
 	ask(tls.ECDSAWithP256AndSHA256, tls.PSSWithSHA256)
-	w.expectLog("it cannot check a key such as the server's, as no agent of version 0.1 can")
+	w.expectLog("it cannot check a key such as the Upkeep server's, as no agent of version 0.1 can")
 }
 
 // The list may change while a handshake goes on: it counts as it is at the end.

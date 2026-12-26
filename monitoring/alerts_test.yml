@@ -36,8 +36,8 @@ tests:
               summary: No agent is connected to the Upkeep server b
               description: >-
                 Every agent of b has been cut off from it for 10 minutes. No job that needs a group's lease starts
-                meanwhile, as members ask each other through the server. On the server: systemctl status
-                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says
+                meanwhile, as members ask each other through the server. On the server's machine: systemctl status
+                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on another machine says
                 what that one sees.
 
   # web01 loses its connection every 2 minutes, and web02 lost it 3 times before the test began.
@@ -57,8 +57,8 @@ tests:
               summary: web01 lost its connection to the Upkeep server 15 times in an hour
               description: >-
                 The Upkeep server lets the newer connection of an agent's name count, so two machines with the same name
-                and key, such as a copy of this one, take turns. On the server, journalctl -u upkeep-server
-                says where each connection comes from. If every agent of the server alerts, the server keeps restarting:
+                and key, such as a copy of this one, take turns. On the server's machine, journalctl -u
+                upkeep-server says where each connection comes from. If every agent of the server alerts, the server keeps restarting:
                 systemctl status upkeep-server. Or the network between them is unsteady.
 
   # The agent on web01 stops at 10 minutes, and its machine stays up. The server on patch01 does so too.
@@ -123,8 +123,8 @@ tests:
               description: >-
                 Nothing of Upkeep's has answered it for 20 minutes. Prometheus's page of targets says why. If the
                 connection is refused, the machine is up, and the port is not open there: systemctl status
-                upkeep-metrics.socket, or upkeep-server-metrics.socket on the server's machine. If it times out, the
-                machine is off, a firewall does not let Prometheus through, or what answers there cannot start: systemctl
+                upkeep-metrics.socket, or upkeep-server-metrics.socket on the Upkeep server's machine. If it times out,
+                the machine is off, a firewall does not let Prometheus through, or what answers there cannot start: systemctl
                 status upkeep-metrics.service, or upkeep-server-metrics.service. If it is another error, or none, another
                 program answers on the port.
       - {eval_time: 54m, alertname: UpkeepAgentStopped, exp_alerts: []}
@@ -151,8 +151,8 @@ tests:
               description: >-
                 Nothing of Upkeep's has answered it for 20 minutes. Prometheus's page of targets says why. If the
                 connection is refused, the machine is up, and the port is not open there: systemctl status
-                upkeep-metrics.socket, or upkeep-server-metrics.socket on the server's machine. If it times out, the
-                machine is off, a firewall does not let Prometheus through, or what answers there cannot start: systemctl
+                upkeep-metrics.socket, or upkeep-server-metrics.socket on the Upkeep server's machine. If it times out,
+                the machine is off, a firewall does not let Prometheus through, or what answers there cannot start: systemctl
                 status upkeep-metrics.service, or upkeep-server-metrics.service. If it is another error, or none, another
                 program answers on the port.
 
@@ -310,8 +310,8 @@ tests:
               summary: No agent is connected to the Upkeep server a
               description: >-
                 Every agent of a has been cut off from it for 10 minutes. No job that needs a group's lease starts
-                meanwhile, as members ask each other through the server. On the server: systemctl status
-                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says
+                meanwhile, as members ask each other through the server. On the server's machine: systemctl status
+                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on another machine says
                 what that one sees.
 
   # The server cannot use its list for 3 minutes, and later for good. Another job's metric with that name counts for nothing.
@@ -331,9 +331,10 @@ tests:
             exp_annotations:
               summary: The Upkeep server on patch01 cannot use its list of machines
               description: >-
-                /etc/upkeep/machines is missing, cannot be read, or has no line that counts. The server goes on with the
-                list that it had, so a line that was changed or taken out since does not count. If it has been restarted
-                since, it knows no agent and refuses them all. Its log, its page and upkeepctl agents say what is wrong.
+                /etc/upkeep/machines is missing, cannot be read, or has no line that counts. The Upkeep server goes on
+                with the list that it had, so a line that was changed or taken out since does not count. If it has been restarted
+                since, it knows no agent and refuses them all. Its log, the web interface
+                and upkeepctl agents say what is wrong.
 
   # A step with a limit of 10 minutes began at the start.
   - interval: 1m
@@ -634,8 +635,8 @@ tests:
                 anyway. upkeepctl schedules says in which run, and why. If that agent is blocked, repair the machine and run
                 there: sudo upkeep-agent resume. Else repair what failed, then run the job:
                 upkeepctl run lb02 patch --reason TEXT. Or, if the next agent may go on anyway: upkeepctl schedule
-                resume lb-nightly --anyway --reason TEXT. If the server has stopped or cannot be reached, this is what it
-                said last. If its machine is gone for good, take it out of Prometheus's targets: an hour later this ends.
+                resume lb-nightly --anyway --reason TEXT. If the Upkeep server has stopped or cannot be reached, this is
+                what it said last. If its machine is gone for good, take it out of Prometheus's targets: an hour later this ends.
       - {eval_time: 4m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
       - {eval_time: 30m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
 
@@ -718,8 +719,8 @@ tests:
             exp_annotations:
               summary: The certificate of the people port on patch01 expires in 23h 51m 0s
               description: &certificate >-
-                It is the one that browsers see, people.tls in the server's config. Renew it as it was set up: the
-                server reads it again within a minute of a change, without a restart. If this stays, the server's log
+                It is the one that browsers see, people.tls in the Upkeep server's config. Renew it as it was set
+                up: the server reads it again within a minute of a change, without a restart. If this stays, the server's log
                 says why it did not take the new one.
       - {eval_time: 40m, alertname: UpkeepCertificateExpires, exp_alerts: []}
 

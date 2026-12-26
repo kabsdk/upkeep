@@ -95,7 +95,7 @@ func (w known) members(g string) ([]string, string) {
 		case c == nil && !w.listed(m):
 			return nil, fmt.Sprintf("group %s has %s, which is not in the Upkeep server's list of machines", g, m)
 		case c == nil:
-			return nil, fmt.Sprintf("group %s has %s, and the server has nothing of its config%s", g, m, w.why(m))
+			return nil, fmt.Sprintf("group %s has %s, and the Upkeep server has nothing of its config%s", g, m, w.why(m))
 		case c.Group != g:
 			return nil, fmt.Sprintf("%s says that %s is in group %s, and %s says that it is in %s", first, m, g, m,
 				pick(c.Group == "", "no group", "group "+c.Group))
@@ -220,7 +220,7 @@ func (w known) check(in []Schedule) ([]Schedule, []string) {
 		problems = append(problems, where+": "+fmt.Sprintf(format, a...))
 	}
 	if len(in) > maxSchedules {
-		return nil, []string{fmt.Sprintf("%d schedules, and the server keeps at most %d", len(in), maxSchedules)}
+		return nil, []string{fmt.Sprintf("%d schedules, and the Upkeep server keeps at most %d", len(in), maxSchedules)}
 	}
 	out := make([]Schedule, 0, len(in))
 	names := map[string]bool{}
@@ -553,7 +553,7 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 			case !w.listed(a):
 				continue // the run says so; check refuses it as a target
 			case c == nil && w.said[a] != "":
-				say("the server has nothing of %s's config: %s", a, w.said[a])
+				say("the Upkeep server has nothing of %s's config: %s", a, w.said[a])
 				continue
 			case c == nil:
 				silent = append(silent, a)
@@ -574,19 +574,19 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 						there = " in " + c.TimeZone
 					}
 					say("%s may refuse %s at %s: its remote_limit opens at %s by the machine's clock%s, as the schedule starts, "+
-						"and a clock a moment behind the server's is not there yet; start it a minute or more later", a, sc.Job,
+						"and a clock a moment behind the Upkeep server's is not there yet; start it a minute or more later", a, sc.Job,
 						sc.when(), j.RemoteWindow[:5], there)
 				}
 			}
 			// The next start of an exact time may come a moment sooner after the last one than the time between them.
 			mi, gap, span := time.Duration(j.RemoteMinInterval), sc.gap(), sc.span(start, until)
 			if mi > 0 && (mi > gap-span || span == 0 && mi >= gap) {
-				say("%s lets the server start %s no sooner than %s after its last run began, and the schedule starts it every "+
+				say("%s lets the Upkeep server start %s no sooner than %s after its last run began, and the schedule starts it every "+
 					"%s%s, so it will refuse some of them", a, sc.Job, mi, gap, sc.within())
 			}
 		}
 		if len(silent) > 0 {
-			say("%s %s said what jobs %s yet, as %s connected to this server", strings.Join(silent, ", "),
+			say("%s %s said what jobs %s yet, as %s connected to this Upkeep server", strings.Join(silent, ", "),
 				pick(len(silent) == 1, "has not", "have not"), pick(len(silent) == 1, "it has", "they have"),
 				pick(len(silent) == 1, "it has not", "they have not"))
 		}
@@ -688,7 +688,7 @@ func outsideWindow(rw, tz string, at *time.Location, start, until time.Time, loc
 	if at != loc {
 		there = fmt.Sprintf(", %s in %s", start.In(at).Format("15:04"), tz)
 	}
-	return fmt.Sprintf("its remote_limit lets the server start it only in %s, by the machine's clock%s", rw, there)
+	return fmt.Sprintf("its remote_limit lets the Upkeep server start it only in %s, by the machine's clock%s", rw, there)
 }
 
 // opensAt says whether an agent's remote window, in its time zone tz, which is at, opens in the very minute that a turn

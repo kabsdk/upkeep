@@ -893,8 +893,8 @@ test("a run's page says what changed in the config, or why it cannot, and never 
   assert.match(says({ ...one, now: two }, ""), /^What has changed since this run began/); // it goes on
   assert.match(says({ ...one, now: { why: "it does not say it" } }), /What has changed since this run beganNot known: it does not say it\./);
   assert.match(says({ ...one, now: v("3", undefined, "it is too long") }), /It is another file\. What changed cannot be shown: it is too long\./);
-  const gone = says({ ...v("1", undefined, "the server does not have it"), now: v("1", undefined, "too"), passed: { run: "patch-7", ...two } });
-  assert.match(gone, /that passed before this oneIt is another file\. What changed cannot be shown: the server does not have it\.What has changed since this run beganNothing: the agent still goes by the same config\.The config that this run began withIt cannot be shown: the server does not have it\. Its SHA-256 is 1\.$/);
+  const gone = says({ ...v("1", undefined, "the Upkeep server does not have it"), now: v("1", undefined, "too"), passed: { run: "patch-7", ...two } });
+  assert.match(gone, /that passed before this oneIt is another file\. What changed cannot be shown: the Upkeep server does not have it\.What has changed since this run beganNothing: the agent still goes by the same config\.The config that this run began withIt cannot be shown: the Upkeep server does not have it\. Its SHA-256 is 1\.$/);
   assert.match(says({ ...one, now: v("4", "a: 1\nb: 2") }), /Only a line break at its end, or characters that are shown here as \?\./);
   assert.match(says({ ...one, now: two, passed: { run: "patch-7", ...v("1") } }), /that passed before this oneNothing: it began with the same config\./);
   // Beside the tab it says so only if both are known.
