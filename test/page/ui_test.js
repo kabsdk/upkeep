@@ -65,7 +65,7 @@ const amiss = () => {
 
 // open gives a new browser's page, on an address of the demo. done fails if anything went wrong meanwhile. The time of day is
 // one at which it is tomorrow already in Tokyo.
-async function open(hash, { width = 1280, zone, clock = "UTC", days = 0 } = {}) {
+async function open(hash, { width = 1280, zone, clock = "UTC", days = 0, pace = 10 } = {}) {
   const c = await browser.newContext({ timezoneId: clock, viewport: { width, height: 900 }, locale: "en-GB" }), pg = await c.newPage(), wrong = [];
   pg.setDefaultTimeout(10_000);
   pg.on("console", (m) => ["error", "warning"].includes(m.type()) && wrong.push(m.text()));
@@ -82,6 +82,7 @@ async function open(hash, { width = 1280, zone, clock = "UTC", days = 0 } = {}) 
   await pg.clock.pauseAt(Date.UTC(2026, 11, 23 + days, 20));
   await pg.addInitScript(watch, answers);
   await pg.goto(at + (zone ? "?zone=" + zone : "") + hash);
+  if (pace) await pg.evaluate((n) => demo.pace(n), pace); // the tests wait for whole patches
   await shown(pg);
   if (wrong.length) throw new Error(wrong.join("\n"));
   assert.equal(await pg.evaluate("D.zone"), zone || "UTC");
@@ -210,7 +211,7 @@ test("what keeps an agent from its work leads to its connection, and a reboot to
     for (let i = 0; i < 90 && !(await a.count()); i++) await pg.clock.runFor(2000); // 20 s of the demo's
     return click(pg, a);
   };
-  await pg.evaluate(`demo.be("admin"), demo.press(demo.controls["Things going wrong"].network), quarantine = send("POST", "/agents/ci01${M}/quarantine", { reason: "it is sold" })`);
+  await pg.evaluate(`demo.be("admin"), demo.press(demo.controls["Something breaks"].network), quarantine = send("POST", "/agents/ci01${M}/quarantine", { reason: "it is sold" })`);
   assert.equal(await status("ci01", "Quarantined"), "#/agents/ci01" + M + "?tab=connection");
   assert.match(await status("app01", "Down"), /app01.*\/runs\/patch-12$/);
   assert.equal(await status("game01", "Lost"), "#/agents/game01" + M + "?tab=connection");
@@ -241,7 +242,7 @@ test("the end of a quarantine shows the key that it lets in, and the one from be
   assert.match(await pg.evaluate(`api("/activity").then((x) => x.entries.find((e) => /ended/.test(e.text)).text)`), /^ended the agent's quarantine: it keeps its key, sha256/);
 
   // Another key, as after the machine was rebuilt, and none.
-  const at = "#/agents/ldap02" + M + "?tab=connection", list = () => pg.evaluate(`demo.press(demo.controls["What people do outside the web interface"].key)`);
+  const at = "#/agents/ldap02" + M + "?tab=connection", list = () => pg.evaluate(`demo.press(demo.controls["Somebody acts"].key)`);
   await pg.evaluate(`send("POST", "/agents/ldap02${M}/quarantine", { reason: "a break-in" })`);
   await list();
   await go(pg, at);
@@ -346,8 +347,7 @@ test("a line of a schedule's run leads to the agent's run", async () => {
 
 test("a schedule that is blocked leads to the run that failed", async () => {
   const pg = await open("#/schedules");
-  await pg.click("text=Break something");
-  await pg.click('dialog[open] button:has-text("Break chat01")');
+  await pg.click('#break button:has-text("Break chat01")');
   await pg.clock.runFor(300_000);
   await go(pg, "#/schedules");
   assert.equal(await click(pg, "tr:has(b:text-is('apps')) td[data-l=Next] a:has-text('Blocked')"), "#/agents/chat01" + M + "/runs/patch-12");
@@ -2399,8 +2399,7 @@ test("a run's page keeps the address of the view that is open", async () => {
 });
 test("who resumes a blocked schedule that is paused too reads by whom, until when and why", async () => {
   const pg = await open("#/schedules/apps");
-  await pg.click("text=Break something");
-  await pg.click('dialog[open] button:has-text("Break chat01")');
+  await pg.click('#break button:has-text("Break chat01")');
   await pg.clock.runFor(300_000);
   await pg.evaluate(() => send("POST", "/schedules/apps/pause", { reason: "ann is away", until: "2026-12-30 09:00" }));
   await go(pg, "#/schedules/apps");
@@ -2433,8 +2432,7 @@ test("a reboot step that rebooted nothing says so on its run's page, as a schedu
 test("a run that a person asked for and that a later failure stopped leaves its note beside the block", async () => {
   const pg = await open("#/schedules/apps");
   await pg.evaluate(() => send("POST", "/schedules/apps/run", { reason: "a try", at: "2026-12-23 02:55" }).then(() => look(cur)));
-  await pg.click("text=Break something");
-  await pg.click('dialog[open] button:has-text("Break chat01")');
+  await pg.click('#break button:has-text("Break chat01")');
   await pg.clock.runFor(300_000);
   await go(pg, "#/schedules/apps");
   assert.match((await pg.locator("#x-ban .note.warn", { hasText: "It does not run" }).innerText()).replace(/\s+/g, " "), /^It does not run today 02:55, as it was blocked after visitor asked for that: a try Undo$/);
@@ -2699,7 +2697,6 @@ test("Copy has what is shown, with what is folded, and Download has everything",
 });
 test("a run that goes on with another begins at its step, says which steps were left out, and is not aborted", async () => {
   const pg = await open(back + "/runs/patch-10"), steps = () => pg.locator("#x-steps button").evaluateAll((L) => L.slice(1).map((b) => b.innerText.trim().split(/\s*\n\s*/)));
-  await pg.click("text=Break something");
   await pg.click("text=/Fix backup01/");
   await pg.waitForURL(/runs\/patch-11$/);
   await pg.locator("#o-log", { hasText: "to go on with patch #10" }).waitFor();
@@ -2770,8 +2767,7 @@ test("what is blocked says so, and is found by the words of 0.1.0 too", async ()
   await pg.click("#th-ended button");
   assert.match(await pg.innerText("#x-menu"), new RegExp(`Failed find-updates\\s*1\\b[^]*Failed patch\\s*0\\b[^]*Succeeded patch\\s*${passed - 1}\\b[^]*until it ends well`));
   assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#x-menu label")].filter((l) => { const [x, n] = [l.children[1], l.lastChild].map((e) => e.getBoundingClientRect()); return x.right > n.left || [l, l.children[1]].some((e) => e.scrollWidth > e.clientWidth); }).map((l) => l.innerText)), []);
-  await pg.click("text=Break something"); // the run that blocked backup01 is too old for Activity
-  await pg.click('dialog[open] button:has-text("Break chat01")');
+  await pg.click('#break button:has-text("Break chat01")');
   await pg.clock.runFor(300_000);
   for (const word of ["failed", "blocked"]) {
     await go(pg, `#/activity?kind=run&q=${word}+chat01+patch`);
@@ -2792,7 +2788,6 @@ test("the list of agents says when each machine was last changed", async () => {
   assert.equal(all.filter((x) => !/^Succeeded patch, /.test(x)).join(), "Blocked patch, 7 days ago"); // backup01's
   const ended = await pg.evaluate(() => [...document.querySelectorAll("#x-b td[data-l=Change] .tk")].map((x) => +x.dataset.ago));
   assert.deepEqual(ended, [...ended].sort((a, b) => a - b), "the oldest first");
-  await pg.click("text=Break something");
   await pg.click("text=/Fix backup01/");
   await go(pg, "#/agents?sort=-ended");
   const repaired = pg.locator("#x-b tr", { hasText: "backup01" });
@@ -2968,30 +2963,164 @@ test("a run's output that still scrolls when its page has been left does nothing
 
 test("another role, and a change of somebody else's, leave what was typed into the editor", async () => {
   const pg = await open("#/schedules/storage/edit"), press = async (name) => {
-    await pg.click("text=Break something");
-    await pg.click(`dialog[open] button:has-text("${name}")`);
+    await pg.click(`:is(#demo, #break) button:has-text("${name}")`);
     await pg.clock.runFor(2000);
     assert.deepEqual([await pg.inputValue("#e-many"), await pg.evaluate("location.hash"), await pg.evaluate("edValue().at_once")], ["2", "#/schedules/storage/edit", 2], name);
   };
   await pg.fill("#e-many", "2");
-  await press("a viewer");
+  await press("viewer");
   assert.equal(await pg.innerText("#who-name"), "visitor (viewer)");
-  await press("an operator");
+  await press("operator");
   await press("Let alice move");
   assert.match(await pg.innerText("main"), /Somebody changed this schedule while you were editing/);
   await pg.done();
 });
 
-test("what the last control does stays in view", async () => {
-  const pg = await open("#/agents");
-  assert.match(await pg.innerText("#rail"), /This is a demo of Upkeep, with made-up machines\. It is 02:00 there/);
-  await pg.click("text=Break something");
-  await pg.click('dialog[open] button:has-text("Break chat01")');
+test("the demo runs in real time, and its bar has the time, the speed and every control", async () => {
+  const pg = await open("#/agents", { pace: 0 }), time = () => pg.innerText("#demo time"), bar = pg.getByRole("region", { name: "The demo's controls" }), panel = pg.getByRole("region", { name: "Break something" });
+  const from = Date.parse("2026-12-23T" + (await time()).slice(0, 8) + "Z");
+  assert.match(await time(), /^02:00:0\d UTC$/);
+  await pg.clock.runFor(60_000);
+  const passed = Date.parse("2026-12-23T" + (await time()).slice(0, 8) + "Z") - from;
+  assert.ok(Math.abs(passed - 60_000) <= 1000, `a minute takes ${passed / 1000} of the demo's seconds`);
+  assert.equal(await bar.getByRole("button", { name: "1×", exact: true }).getAttribute("aria-pressed"), "true");
+  await bar.getByRole("button", { name: "10×" }).click();
+  const at10 = await time();
+  await pg.clock.runFor(6_000);
+  assert.ok(at10 < "02:01:10" && (await time()) >= "02:01:55" && (await time()) < "02:02:15", `${at10}, ${await time()}`);
+  await bar.getByRole("button", { name: "60×" }).click();
+  const at60 = await time();
+  await pg.clock.runFor(10_000);
+  assert.ok((await time()) >= "02:10:30" && at60 < "02:02:20", `${at60}, ${await time()}`);
+  assert.equal(await panel.getByRole("button").count(), await pg.evaluate("Object.values(demo.controls).flatMap(Object.keys).length"));
+  await pg.done();
+});
+
+test("a control says what it does, and leads to the page that shows it", async () => {
+  const pg = await open("#/agents"), says = () => pg.innerText("#break [role=status]");
+  await pg.click('#break button:has-text("Break chat01")');
   await pg.clock.runFor(10_000);
   assert.equal(await pg.evaluate("location.hash"), "#/schedules/apps/runs/12");
-  assert.match(await pg.innerText("#rail [role=status]"), /^In schedule apps #12 chat01's patch fails and blocks it/);
-  assert.match(await pg.innerText("#rail"), /It is 02:01 there, and a minute takes 6 seconds/);
+  assert.match(await says(), /^Break chat01's packages: In schedule apps #12 chat01's patch fails and blocks it, [^.]*\.$/);
+  await pg.click('#break button:has-text("Repair chat01")');
+  await pg.evaluate("demo.pace(1)");
+  await pg.click('#break button:has-text("Start a resilver")');
+  assert.match(await says(), /^Start a resilver on storage01: .* so a patch is deferred\. To see it, run patch on storage01\.$/);
+  await pg.click('#break button:has-text("Fix backup01")');
+  assert.match(await says(), /^Fix backup01 .* takes every job again\.$/); // at once, as only its post-check is left
+  await pg.click('#break button:has-text("Let ldap02")');
+  assert.match(await says(), /^Let ldap02's next boot hang: ldap02 does not come back .* In real time that takes minutes\. Choose 60× above to see it in seconds\.$/);
+  // One that cannot be used now says why, and changes nothing.
+  await pg.evaluate(`demo.press(demo.controls["Somebody acts"].updates)`);
+  const out = pg.locator('#break button:has-text("Publish new updates")'), hash = await pg.evaluate("location.hash");
+  await pg.clock.runFor(1000);
+  assert.equal(await out.getAttribute("aria-disabled"), "true");
+  await out.click({ force: true });
+  assert.equal(await says(), "Publish new updates, with a kernel: not now. They are out.");
+  assert.equal(await pg.evaluate("location.hash"), hash);
+  // A run that a control has made is gone after Start again, so it leads to Agents.
+  await Promise.all([pg.waitForEvent("load"), pg.click('#demo button:has-text("Start again")')]);
+  await pg.locator("#demo").waitFor();
+  assert.equal(await pg.evaluate("location.hash"), "#/agents");
   await pg.done();
+});
+
+test("a double click on a control counts once, and another role says what it may do where that can be seen", async () => {
+  const pg = await open("#/agents"), broken = () => pg.evaluate(`!!demo.agents.get("chat01${M}").trouble.packages`), toast = () => pg.locator("#toast.on"), says = pg.locator("#break [role=status]");
+  await pg.locator("#break button", { hasText: "chat01" }).first().dblclick();
+  assert.ok(await broken(), "broken, and repaired at once");
+  await pg.click('#demo button:has-text("viewer")');
+  await says.getByText("A viewer can only look.").waitFor();
+  assert.equal(await toast().count(), 0);
+  // The page itself follows at once: its clock stands still here.
+  await go(pg, "#/agents/ldap01" + M);
+  const run = pg.getByRole("button", { name: "Run…" }).first(), why = () => run.getAttribute("title");
+  assert.match(await why(), /^Viewers cannot change anything/);
+  await pg.click('#demo button:has-text("operator")');
+  await pg.waitForFunction(() => !/^Viewers/.test(document.querySelector("[data-act=run]").title), null, { timeout: 2000 });
+  await go(pg, "#/agents"); // a long page
+  await pg.evaluate(() => scrollTo({ top: 600, behavior: "instant" }));
+  await pg.click('#demo button:has-text("operator")');
+  await toast().getByText("An operator can do").waitFor();
+  await pg.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  await pg.getByRole("button", { name: /^Break something/ }).click();
+  assert.ok(!(await says.isVisible()));
+  await pg.click('#demo button:has-text("admin")');
+  await toast().getByText("An admin can do everything.").waitFor();
+  // While the server reboots, nobody gets another role, and the visitor hears why.
+  await pg.evaluate((M) => send("POST", `/agents/upkeep01${M}/jobs/reboot/run`, { reason: "a try" }), M);
+  let gone = false;
+  for (let i = 0; i < 60 && !gone; i++) { await pg.clock.runFor(1000); gone = await pg.evaluate(() => !demo.be("admin")); }
+  assert.ok(gone, "the server did not go down");
+  await pg.click('#demo button:has-text("viewer")');
+  await toast().getByText("The Upkeep server is rebooting.").waitFor();
+  assert.equal(await pg.locator('#demo button:has-text("admin")').getAttribute("aria-pressed"), "true");
+  pg.wrong.splice(0); // the page says that the server is away
+  await pg.context().close();
+});
+
+test("with the demo's controls open, a run's newest output and the foot of the sidebar are in the window, and a focus is never under the bar", async () => {
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    const pg = await open("#/agents/app01" + M + "/runs/patch-12", { width }); // which goes on
+    await pg.setViewportSize({ width, height });
+    const ends = () => pg.evaluate(() => ["#o-log", ".rail .foot"].map((x) => Math.round(document.querySelector(x).getBoundingClientRect().bottom)));
+    await pg.waitForFunction(() => document.querySelector("#o-log").getBoundingClientRect().bottom <= innerHeight, null, { timeout: 3000 }).catch(() => {});
+    assert.ok((await ends()).every((y) => y <= height), `${width} x ${height}: ${await ends()}`);
+    await pg.getByRole("button", { name: /^Break something/ }).click();
+    await pg.waitForFunction(() => { const y = document.querySelector("#o-log").getBoundingClientRect().bottom; return y <= innerHeight && y > innerHeight - 60; });
+    await go(pg, "#/agents");
+    const [was, is] = await pg.evaluate(() => { // a link that lies under the bar, as the keyboard reaches it on the way up
+      const a = [...document.querySelectorAll("#x-b a")].find((e) => e.getBoundingClientRect().top + scrollY > 250), y = () => a.getBoundingClientRect().top;
+      scrollTo({ top: y() + scrollY - 20, behavior: "instant" });
+      const was = y();
+      a.focus();
+      return [was, y()];
+    });
+    assert.ok(was < 52 && is >= 52, `a focus from ${was} to ${is}`);
+    await pg.done();
+  }
+});
+
+test("the demo's bar stays in view, its controls fold away and stay so, and neither covers the page", async () => {
+  for (const width of [1920, 1280, 1000, 390]) {
+    const pg = await open("#/agents", { width }), opens = pg.getByRole("button", { name: /^Break something/ }), panel = pg.locator("#break");
+    const boxes = () => pg.evaluate(() => ["#demo", "#break", ".rail", "main h1"].map((x) => document.querySelector(x).getBoundingClientRect()).map(({ top, bottom }) => [top, bottom]));
+    if (width === 390) await opens.click(); // on a phone they are folded at first
+    const [bar, controls, rail, h1] = await boxes();
+    assert.ok(bar[0] === 0 && controls[0] >= bar[1] - 1 && rail[0] >= controls[1] - 1 && h1[0] >= controls[1], `${width}: ${JSON.stringify(await boxes())}`);
+    assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("#demo *, #break *")].filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || r.left < 0 || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline"; }).map((e) => e.textContent)), [], `${width}: cut off`);
+    assert.ok(await pg.evaluate(() => [...document.querySelectorAll("#demo, #break > div")].every((e) => e.scrollHeight <= e.clientHeight + 1)), `${width}: one lies over another`);
+    if (width >= 1180) {
+      await pg.evaluate(() => scrollTo(0, 600));
+      await pg.waitForFunction(() => document.querySelector("#demo").getBoundingClientRect().top === 0 && document.querySelector(".rail").getBoundingClientRect().top === document.querySelector("#demo").getBoundingClientRect().bottom);
+      await opens.click(); // they are out of sight up there, so this shows them
+      await pg.waitForFunction(() => scrollY === 0);
+      assert.ok(await panel.isVisible());
+    }
+    for (const colorScheme of ["light", "dark"]) {
+      await pg.emulateMedia({ colorScheme });
+      await opens.focus();
+      await pg.keyboard.press("Tab"); // Start again has the focus
+      assert.deepEqual(await pg.evaluate(() => {
+        const rgb = (c) => c.match(/[\d.]+/g).map(Number), lum = (c) => rgb(c).slice(0, 3).map((x) => (x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4).reduce((n, x, i) => n + x * [0.2126, 0.7152, 0.0722][i], 0);
+        const on = (e) => { const c = getComputedStyle(e).backgroundColor; return rgb(c)[3] === 0 ? on(e.parentElement) : c; }, ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+        const pale = [...document.querySelectorAll("#demo *, #break *")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && !e.closest("[aria-disabled=true]")).filter((e) => ratio(getComputedStyle(e).color, on(e)) < 4.5).map((e) => e.textContent);
+        const f = document.activeElement, s = getComputedStyle(f);
+        return [...pale, s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2 && ratio(s.outlineColor, on(f.parentElement)) >= 3 ? "" : `${f.textContent}: the focus does not show`].filter(Boolean);
+      }), [], `${width}, ${colorScheme}`);
+    }
+    assert.deepEqual(await panel.getByRole("button").evaluateAll((L) => L.filter((b) => !b.title).map((b) => b.textContent)), [], "says nothing before the press");
+    await opens.click();
+    assert.ok(!(await panel.isVisible()));
+    assert.equal(await opens.getAttribute("aria-expanded"), "false");
+    await pg.reload();
+    await pg.locator("#demo").waitFor();
+    assert.ok(!(await panel.isVisible()), "folded again after a reload");
+    await opens.focus();
+    await pg.keyboard.press("Enter");
+    assert.ok(await panel.isVisible());
+    await pg.done();
+  }
 });
 
 // ---------- the same for everybody, and always ----------

@@ -89,6 +89,7 @@ wrong. Only if that is clearly better than a playbook does the rest follow.
 | 53 | One name for each part | The Upkeep server, its machine, the web interface and a page have one name each, in the guide, the web interface, the programs and the documents, and a test finds the others (decision 86). The guide says what an exact time does, and why a check after the lease comes too late |
 | 54 | The guide in several pages | Nine pages, one for each kind of reader, and all of them on one page to search and print. It is a seventh shorter, *Getting started* goes on to two web servers that are patched every night, and every old address leads to where its text is now (decision 87) |
 | 55 | Pinned actions, fewer runs | GitHub's actions are named by their commits. The tests run there for a pull request that is ready for review, and no longer for drafts (decision 60). The documents name only made-up machines |
+| 56 | The demo's own bar | The demo runs in real time. What belongs to the demo alone, its speed, the role and twelve ways to break something, is in a bar above each page, and says what it did (decision 64) |
 
 ## Found on 21 December 2026
 
