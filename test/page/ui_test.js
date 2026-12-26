@@ -3173,12 +3173,17 @@ test("each page of the guide fits, an old address leads to the page that has the
     await pg.waitForURL(site + now);
     if (!old.includes("nothing")) await pg.waitForFunction(() => { const y = document.getElementById(location.hash.slice(1))?.getBoundingClientRect().y; return y >= -1 && y < innerHeight; });
   }
+  await pg.evaluate(() => { location.hash = "config"; }); // an address typed on a page that is open
+  await pg.waitForURL(site + "reference.html#config");
   await pg.goto(site + "all.html#recover");
   await pg.waitForFunction(() => Math.abs(document.getElementById("recover")?.getBoundingClientRect().y) < 90);
   const want = [...GUIDE.matchAll(/<h[123][^>]*>([^]*?)<\/h[123]>/g)].length;
   assert.equal(await pg.locator("main h1, main h2, main h3").count(), want);
   assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("main a[href^='#']")].filter((a) => !document.getElementById(a.hash.slice(1))).map((a) => a.outerHTML)), []);
   assert.deepEqual(errors, []);
+  await pg.route("**/access.html", (r) => r.fulfill({ status: 404, contentType: "text/html", body: "<main><h1>Not found</h1></main>" }));
+  await pg.goto(site + "all.html");
+  await pg.getByText("The pages could not be read: access.html: 404. Each of them is in the list of contents.").waitFor();
   await c.close();
 });
 
@@ -3192,6 +3197,7 @@ test("the guide's contents stand beside the text, or fold into a bar at the top 
     await pg.setViewportSize({ width, height: 900 });
     assert.ok(!(await list.isVisible()), "it is folded");
     await pg.evaluate(() => scrollTo(0, 5000));
+    await pg.waitForFunction(() => document.querySelector(".toc").getBoundingClientRect().y === 0);
     await bar.focus();
     await pg.keyboard.press("Enter");
     await section.scrollIntoViewIfNeeded();
