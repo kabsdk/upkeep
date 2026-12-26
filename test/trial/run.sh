@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # The container trial: the Upkeep server and three agents of one group, each a container with systemd, installed from the
 # packages as the guide installs them. The server's machine is an agent too, a single. Each member serves a page, which the
-# group's job takes down: its step stop stops the service, and its closing check asks it again. The trial kills members,
+# group's job takes down: its step stop stops the service, and its last step, check, asks it again. The trial kills members,
 # shuts them down, restores them from older copies of their disks, cuts them off from the server and from each other,
 # and kills their agents and the server. After each of those it reads the witness: a file outside every machine, where
 # the job's scripts write when a member goes down and when it is up again, and each machine when it boots and when it
 # shuts down in order. test/trial/witness.awk has its rules, the first two of which matter most:
-#   - no member goes down while another is down, from its step stop until its closing check passed;
+#   - no member goes down while another is down, from its step stop until its step check passed;
 #   - no machine shuts down by itself unless it is down: the agent reboots only with the lease.
 # The parts:
 #   0. All four are installed from the packages, with a key each and the lists of machines. Each agent is connected.
@@ -20,7 +20,7 @@
 #   - restore a second member before the group has been quiet since the first was restored;
 #   - restore a copy before it is older than boot_timeout, as it may be of the moment that the agent rebooted it;
 #   - boot a machine without a boot ID of its own, or change members.
-# A member that is blocked is unblocked at once, as the person who looks would: its service started, and upkeep-agent unblock.
+# A member that is blocked is resumed at once, as the person who looks would: the function resume.
 # The peer check asks a second service that the job never stops, so that it does not hold back a member that the lease
 # lets go by mistake.
 # Usage: test/trial/run.sh (make trial). A failure keeps the witness and each machine's journal in the folder that it
@@ -83,7 +83,7 @@ fail() {
 	failed=$work/failed
 	mkdir -p "$failed"
 	cp "$witness" "$failed/witness"
-	cp "$work"/*.log "$failed/" 2>/dev/null || true
+	cp "$work"/*.log "$work/witness/resumes" "$failed/" 2>/dev/null || true
 	echo "--- The witness, its last 40 lines:" >&2
 	tail -n 40 "$witness" >&2
 	for m in "${machines[@]}"; do
@@ -187,12 +187,19 @@ plain() { on "$1" rm -f /run/trial/hold /run/trial/pause /run/trial/reboot; } # 
 start_run() { # start_run MEMBER: its job, in the background; what upkeep-agent run says is in /tmp/run.out there
 	docker exec -d "$net-$1" sh -c 'rm -f /tmp/run.code; upkeep-agent run patch >/tmp/run.out 2>&1; echo $? >/tmp/run.code'
 }
-unblock() { # unblock MEMBER: what the person who looks at it does
-	local out
-	act "$1" unblock
-	on "$1" systemctl start trial-web.service
-	out=$(on "$1" upkeep-agent unblock 2>&1) || { echo "$out"; return 1; }
-}
+# What the person who looks at a blocked member does. Its job goes on from the step where it stopped. If nobody knows which,
+# the person has all of it run again. And if not every other member says yes, as when each of two says that it had the lease,
+# the person repairs this one by hand, and has only the last step run.
+resumes='
+	out=$(upkeep-agent resume 2>&1) && exit 0
+	case $out in *"resume --from-step STEP"*) out=$(upkeep-agent resume --from-step stop 2>&1) && exit 0 ;; esac
+	case $out in *"resume --from-step check"*)
+		systemctl start trial-web.service
+		out=$(upkeep-agent resume --from-step check 2>&1) && exit 0 ;;
+	esac
+	echo "$(hostname -s) $(date +%T): $out" | tee -a /witness/resumes
+	exit 1'
+resume() { act "$1" resume; on "$1" sh -c "$resumes"; }
 
 # What the trial reads.
 mark() { wc -l <"$witness"; }
@@ -217,7 +224,7 @@ until_says() { # until_says MACHINE SECONDS PATTERN WHAT: wait until upkeep-agen
 	fail "$what: upkeep-agent status on $m says:
 $out"
 }
-ended() { # ended MEMBER MARK WHAT: its closing check has passed since the mark, and then its run ended well
+ended() { # ended MEMBER MARK WHAT: its last step has passed since the mark, and then its run ended well
 	until_ok "$3: $1 is not up again" 180 went "$2" "$1 up"
 	until_says "$1" 60 '^Running:  nothing' "$3: a run is still going on on $1"
 	until_says "$1" 5 '^patch  *#[0-9]*  .*  succeeded' "$3: $1's last run did not end well"
@@ -337,10 +344,11 @@ power_on web01
 until_says web01 60 '^Blocked:  since ' "1: web01 is not blocked after the boot"
 refused web02 "web01.test.example has it since" "1, while web01 is blocked"
 witness_ok "1"
-unblock web01 || fail "1: web01's unblock failed"
+resume web01 || fail "1: web01's job does not go on"
+went "$m" "web01 up" || fail "1: web01's job went on, but not to its end"
 runs_well web02 120 "1"
 witness_ok "1"
-ok "1: a member killed in its step stop is blocked after the boot, and nobody goes down until it is unblocked"
+ok "1: a member killed in its step stop is blocked after the boot, and nobody goes down until its job has gone on to its end"
 
 m=$(mark)
 on web01 mkdir -p /run/trial
@@ -377,7 +385,7 @@ until_says web02 90 'web01.test.example has it since' "3: web02 does not say tha
 witness_ok "3"
 let_go web01
 ended web01 "$m" "3"
-unblock web02 || fail "3: web02's unblock failed"
+resume web02 || fail "3: web02's job does not go on"
 runs_well web03 120 "3"
 witness_ok "3"
 ok "3: a member restored from a copy of when it had the lease, while another has it, is blocked and says who has it"
@@ -393,7 +401,7 @@ until_says web03 90 '^Server:   connected since ' "4: web03 does not connect aft
 refused web01 "web03.test.example has it since|lease that web03.test.example got" "4, while web03 has forgotten its lease"
 until_says web03 90 '^Blocked:  since ' "4: web03 does not hear that it had the lease"
 witness_ok "4"
-unblock web03 || fail "4: web03's unblock failed"
+resume web03 || fail "4: web03's job does not go on"
 runs_well web01 120 "4"
 witness_ok "4"
 ok "4: a member restored from a copy of before it asked, while it has the lease, hears of it, and nobody goes down meanwhile"
@@ -472,7 +480,7 @@ runs_well web02 120 "10"
 witness_ok "10"
 ok "10: upkeep-connect stops, starts and restarts with the agent, so an upgraded agent never talks to an older one"
 
-# 2. At random. Each tick draws its numbers, heals what is due, unblocks a blocked member, may start runs, and may do one
+# 2. At random. Each tick draws its numbers, heals what is due, resumes a blocked member, may start runs, and may do one
 # thing to a machine. Every few minutes the trial lets the group get quiet, so that another member may be restored.
 declare -A back=() rejoin=() count=()
 restored="" calm=1 copies=0 tick=0 r=()
@@ -498,9 +506,10 @@ heal() {
 			fi
 		done
 		if running "$m" && out=$(on "$m" upkeep-agent status 2>&1) && grep -q '^Blocked:  since ' <<<"$out" && grep -q '^Running:  nothing' <<<"$out"; then
-			say "part 2, tick $tick: unblock $m"
-			count[unblock]=$((${count[unblock]:-0} + 1))
-			unblock "$m" || say "part 2, tick $tick: $m's unblock failed"
+			say "part 2, tick $tick: resume $m"
+			count[resume]=$((${count[resume]:-0} + 1))
+			act "$m" resume
+			docker exec -d "$net-$m" sh -c "$resumes" # not waited for: the job may reboot the machine
 		fi
 	done
 	witness_ok "2, tick $tick, healing"

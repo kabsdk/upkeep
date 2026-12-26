@@ -99,7 +99,7 @@ func TestCheckConfigOK(t *testing.T) {
 		"  group   web: web01.infra.example.com, web02.infra.example.com; hash ",
 		"  jobs    find-updates  list; never with the lease; the Upkeep server may start it at any time, at most 10 times an hour\n",
 		"          local-only    list; never with the lease; only root can start it\n",
-		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); then: report; point of no return: patch; " +
+		"          patch         pre-check; with the lease: patch, reboot (if requested), post-check (until well for 1m); then: report; " +
 			"the Upkeep server may start it 22:00-06:00 at most every 16h\n",
 	} {
 		if !strings.Contains(out.String(), want) {
@@ -311,10 +311,10 @@ func commands() (names []string) {
 // The usage has every command, and each that it has is one.
 func TestCommands(t *testing.T) {
 	names := commands()
-	if want := []string{"status", "run", "watch", "abort", "unblock", "lease", "register", "add", "key", "check-config", "daemon", "version"}; !slices.Equal(names, want) {
+	if want := []string{"status", "run", "watch", "abort", "resume", "lease", "register", "add", "key", "check-config", "daemon", "version"}; !slices.Equal(names, want) {
 		t.Errorf("the usage has %q, want %q", names, want)
 	}
-	for _, args := range []string{"status", "run patch", "watch", "abort", "unblock", "lease", "lease take", "register --server upkeep01 none", "add", "key",
+	for _, args := range []string{"status", "run patch", "watch", "abort", "resume", "resume --from-step patch", "lease", "lease take", "register --server upkeep01 none", "add", "key",
 		"check-config /none.yaml", "check-config -", "daemon now", "help", "frobnicate"} {
 		var out, errs bytes.Buffer
 		run(strings.Fields(args), strings.NewReader("version: 2\n"), &out, &errs)

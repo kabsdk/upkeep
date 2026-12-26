@@ -115,7 +115,6 @@ type Server struct {
 	configs    map[string]*AgentConfig // what each agent last said of its config
 	statuses   map[string]*agentStatus // what each agent last said of its state, since the server started
 	said       map[string]string       // why the server has nothing of an agent's config, when it knows
-	marks      map[string]bool         // whether the agent marks the runs of upkeep-agent unblock (decision 44)
 	refused    journal.Few             // connections on the agents' port
 	hourly     journal.Few             // and those that turned has
 	nameless   map[string]*turned      // whoever refused the server, and so gave no name, as name.turned
@@ -309,7 +308,7 @@ func New(cfg *Config, m setup.Machine, now func() time.Time, log *slog.Logger) (
 func newServer(cfg *Config, m setup.Machine, l files, cert, other tls.Certificate, now func() time.Time, log *slog.Logger) *Server {
 	s := &Server{cfg: cfg, machine: m, log: log, now: now, every: 30 * time.Second, settle: time.Second, hello: helloWithin,
 		store: NewMemoryStore(), loc: time.Local, zone: zone.Name(), configs: map[string]*AgentConfig{}, said: map[string]string{},
-		marks: map[string]bool{}, metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]went{}, noted: map[string]noted{}, asides: map[string]noted{},
+		metricsPoke: make(chan struct{}, 1), started: now(), gone: map[string]went{}, noted: map[string]noted{}, asides: map[string]noted{},
 		came: map[string]time.Time{}, boots: map[string]string{}, finding: make(chan struct{}, finders), trying: make(chan struct{}, finders), ahead: make(chan struct{}, finders), peopleMost: peoplePlaces,
 		sessions: map[string]*session{}, conns: map[string]*agentConn{}, statuses: map[string]*agentStatus{}, unnoted: map[string]bool{}, names: map[string]*name{}, lost: map[string]unanswered{}, asked: map[string]asked{},
 		people: l.people, cert: cert, other: other}
@@ -336,7 +335,6 @@ func newServer(cfg *Config, m setup.Machine, l files, cert, other tls.Certificat
 	s.sched = newScheduler(s, s.store, log, now, s.loc)
 	s.sched.zone = s.zone
 	s.sched.changed = s.metricsChanged
-	s.sched.says = func(agent string) bool { return s.agentSays(agent, aboutMessages) }
 	return s
 }
 

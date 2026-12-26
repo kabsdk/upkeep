@@ -317,8 +317,8 @@ func forUpkeep(cmd string, pos []string) string {
 	switch {
 	case cmd == "status":
 		return "upkeepctl agents has the status of each machine. " + there + cmd
-	case cmd == "unblock":
-		return "the Upkeep server cannot do this. " + there + cmd
+	case cmd == "resume":
+		return "the Upkeep server cannot resume a job that blocked its agent. " + there + cmd + ". For a schedule that is paused: upkeepctl schedule resume NAME --reason TEXT. For one that is blocked, with --anyway too"
 	case cmd == "lease":
 		return "the Upkeep server cannot do this. " + there + strings.Join(append([]string{cmd}, pos...), " ")
 	case cmd == "register":

@@ -690,7 +690,7 @@ func config(c *link.AgentConfig) *upkeepv1.AgentConfig {
 		job := &upkeepv1.JobInfo{Name: j.Name, Remote: j.Remote, Lease: j.Lease, Reboot: j.Reboot, RemoteWindow: j.RemoteWindow,
 			RemoteMinIntervalMs: j.RemoteMinInterval.Milliseconds()}
 		for _, st := range j.Steps {
-			job.Steps = append(job.Steps, &upkeepv1.JobStep{Name: st.Name, Lease: st.Lease, Reboot: st.Reboot, NoReturn: st.NoReturn})
+			job.Steps = append(job.Steps, &upkeepv1.JobStep{Name: st.Name, Lease: st.Lease, Reboot: st.Reboot})
 		}
 		out.Jobs = append(out.Jobs, job)
 	}

@@ -255,14 +255,14 @@ func TestBlockWhenRunsCantBeRead(t *testing.T) {
 		w.s.mu.Lock()
 		w.s.state("night").Blocked = &Block{At: 5, Run: 1, Failed: []Failure{{Agent: "a.example.com", Run: "backup-2", Why: "backup-2 failed"}}}
 		w.s.mu.Unlock()
-		w.s.succeeded("a.example.com", "backup", "backup-1", true) // an older run: it clears nothing
+		w.s.succeeded("a.example.com", "backup", "backup-1") // an older run: it clears nothing
 		if w.status("night").Blocked == nil {
 			t.Fatal("an older run ended the block")
 		}
 		if _, err := db.db.Exec(`ALTER TABLE runs RENAME TO runs_gone`); err != nil { // stands for a table that cannot be read
 			t.Fatal(err)
 		}
-		w.s.succeeded("a.example.com", "backup", "backup-1", true)
+		w.s.succeeded("a.example.com", "backup", "backup-1")
 		if w.status("night").Blocked == nil {
 			t.Error("the same run ended the block once the runs could not be read")
 		}

@@ -637,11 +637,15 @@ type fakePower struct {
 	says, noTarget  error
 	asked           string
 	prepares, stops bool  // logind, and systemd, has begun a shutdown
-	silent          error // why logind does not say so
+	silent          error // why logind does not say so; for one that is not there the bus never answers, and the time is up
 }
 
 func (p *fakePower) inhibited() (string, error) {
-	if p.noLogin || p.broken {
+	if p.noLogin {
+		p.silent = errNoAnswer
+		return "", p.silent
+	}
+	if p.broken {
 		return "", dbus.Error{Name: busError + "ServiceUnknown"}
 	}
 	what := "idle"
@@ -666,13 +670,16 @@ func (p *fakePower) reboot() error {
 }
 
 func (p *fakePower) preparing() (bool, error) {
-	if p.noLogin || p.broken {
+	if p.noLogin {
+		p.silent = errNoAnswer
+	}
+	if p.broken {
 		return false, dbus.Error{Name: busError + "ServiceUnknown"}
 	}
 	return p.prepares, p.silent
 }
 
-func (p *fakePower) stopping() (bool, error) { return p.stops, nil }
+func (p *fakePower) stopping() (bool, error) { return p.stops, p.silent }
 
 func (p *fakePower) target() error { p.asked += "systemd "; return p.noTarget }
 
@@ -691,7 +698,7 @@ func TestGoingDown(t *testing.T) {
 		"no logind, and it stays up":     {fakePower{noLogin: true}, false, true},
 		"no logind, and it is shut down": {fakePower{noLogin: true, stops: true}, true, true},
 	} {
-		if down, err := goingDown(&c.p); down != c.down || (err == nil) != c.known {
+		if down, err := goingDown(&c.p); down != c.down || (err == nil) != c.known || err != nil && !strings.HasSuffix(err.Error(), ". To restart it: sudo systemctl restart systemd-logind. If it cannot run on this machine: sudo systemctl mask --now systemd-logind") {
 			t.Errorf("%s: %v, %v", name, down, err)
 		}
 	}

@@ -601,9 +601,8 @@ func (x *JobInfo) GetSteps() []*JobStep {
 type JobStep struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Lease         bool                   `protobuf:"varint,2,opt,name=lease,proto3" json:"lease,omitempty"`                       // lease: true
-	Reboot        string                 `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"`                      // if_requested or always, for one that reboots the machine; else empty
-	NoReturn      bool                   `protobuf:"varint,4,opt,name=no_return,json=noReturn,proto3" json:"no_return,omitempty"` // the job's point of no return: once it has started a command, the agent aborts the run no more
+	Lease         bool                   `protobuf:"varint,2,opt,name=lease,proto3" json:"lease,omitempty"`  // lease: true
+	Reboot        string                 `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"` // if_requested or always, for one that reboots the machine; else empty
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -657,13 +656,6 @@ func (x *JobStep) GetReboot() string {
 		return x.Reboot
 	}
 	return ""
-}
-
-func (x *JobStep) GetNoReturn() bool {
-	if x != nil {
-		return x.NoReturn
-	}
-	return false
 }
 
 // Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
@@ -1069,20 +1061,20 @@ func (*RunMsg_Event) isRunMsg_Msg() {}
 
 func (*RunMsg_Line) isRunMsg_Msg() {}
 
-// An event of a run, as the agent's job log says it. result is set only on the run's last one. unblocks is set on each
-// event of a run of upkeep-agent unblock: the run that blocked the agent, such as patch-14. Its success does not say that the job
-// did its work, so it does not clear a blocked schedule (decision 23).
+// An event of a run, as the agent's job log says it. result is set only on the run's last one.
 type RunEvent struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Step     string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
-	Text     string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	Bad      bool                   `protobuf:"varint,3,opt,name=bad,proto3" json:"bad,omitempty"`
-	Result   string                 `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
-	By       string                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`
-	Unblocks string                 `protobuf:"bytes,6,opt,name=unblocks,proto3" json:"unblocks,omitempty"`
-	Facts    []*Fact                `protobuf:"bytes,7,rep,name=facts,proto3" json:"facts,omitempty"` // that the step has just reported; an older server ignores them
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Step   string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
+	Text   string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	Bad    bool                   `protobuf:"varint,3,opt,name=bad,proto3" json:"bad,omitempty"`
+	Result string                 `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
+	By     string                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`
+	// On each event of a run of 0.1.0 that only unblocked the agent: the run that had blocked it, such as patch-14. Its success does not say
+	// that the job did its work, so it does not clear a blocked schedule (decision 23).
+	Unblocks string  `protobuf:"bytes,6,opt,name=unblocks,proto3" json:"unblocks,omitempty"`
+	Facts    []*Fact `protobuf:"bytes,7,rep,name=facts,proto3" json:"facts,omitempty"` // that the step has just reported; an older server ignores them
 	// "taken" when the run has got the group's lease, and "over" when the machine does not have it any more, which may be in
-	// another run: the one that unblocked the agent, or that gave the lease back. For the page only: the lease itself is
+	// another run: the one that resumed it, or that gave the lease back. For the page only: the lease itself is
 	// between the members.
 	Lease string `protobuf:"bytes,8,opt,name=lease,proto3" json:"lease,omitempty"`
 	// With result, whether the run may have changed the machine. One with the result reboot pending may have had nothing to do, and one
@@ -1411,7 +1403,7 @@ func (x *Welcome) GetTakesStatus() bool {
 // server shows it, and decides nothing by it: only the agent's config and its runs do.
 type AgentStatus struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
-	Blocked          []*Blocked             `protobuf:"bytes,1,rep,name=blocked,proto3" json:"blocked,omitempty"`                                              // the runs that blocked the agent, the one that upkeep-agent unblock takes first
+	Blocked          []*Blocked             `protobuf:"bytes,1,rep,name=blocked,proto3" json:"blocked,omitempty"`                                              // the runs that blocked the agent, the one that upkeep-agent resume takes first
 	MoreBlocked      uint32                 `protobuf:"varint,2,opt,name=more_blocked,json=moreBlocked,proto3" json:"more_blocked,omitempty"`                  // how many more blocked it than it tells
 	Reboot           *PendingReboot         `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"`                                                // the reboot that the machine still needs, if it does
 	Lease            *LeaseState            `protobuf:"bytes,4,opt,name=lease,proto3" json:"lease,omitempty"`                                                  // the lease that this machine has in its group, or asks for
@@ -1505,13 +1497,13 @@ func (x *AgentStatus) GetNoLease() string {
 	return ""
 }
 
-// A run that blocked the agent: its closing check did not pass, and a person has to look.
+// A run that blocked the agent: it stopped at a step with the lease, and a person has to look.
 type Blocked struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
 	Why           string                 `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
 	SinceMs       int64                  `protobuf:"varint,3,opt,name=since_ms,json=sinceMs,proto3" json:"since_ms,omitempty"`
-	Step          string                 `protobuf:"bytes,4,opt,name=step,proto3" json:"step,omitempty"` // that failed, or empty if none did; an older agent does not say it
+	Step          string                 `protobuf:"bytes,4,opt,name=step,proto3" json:"step,omitempty"` // where it stopped, or empty if nobody knows
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1885,12 +1877,11 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x06reboot\x18\x04 \x01(\bR\x06reboot\x12#\n" +
 	"\rremote_window\x18\x05 \x01(\tR\fremoteWindow\x123\n" +
 	"\x16remote_min_interval_ms\x18\x06 \x01(\x03R\x13remoteMinIntervalMs\x12(\n" +
-	"\x05steps\x18\a \x03(\v2\x12.upkeep.v1.JobStepR\x05steps\"h\n" +
+	"\x05steps\x18\a \x03(\v2\x12.upkeep.v1.JobStepR\x05steps\"\\\n" +
 	"\aJobStep\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05lease\x18\x02 \x01(\bR\x05lease\x12\x16\n" +
-	"\x06reboot\x18\x03 \x01(\tR\x06reboot\x12\x1b\n" +
-	"\tno_return\x18\x04 \x01(\bR\bnoReturn\"\x84\x01\n" +
+	"\x06reboot\x18\x03 \x01(\tR\x06rebootJ\x04\b\x04\x10\x05R\tno_return\"\x84\x01\n" +
 	"\n" +
 	"JobRequest\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x10\n" +

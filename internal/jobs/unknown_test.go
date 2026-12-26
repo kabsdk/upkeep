@@ -88,12 +88,12 @@ func TestShutdownTakesLong(t *testing.T) {
 				n := newGroup(t, 2)
 				defer n.down()
 				one, two := n.all[0], n.all[1]
-				// The group's closing check has to pass for a minute by default, and the window for reboots ends at 00:01.
+				// The group's last step with the lease has to pass for a minute by default, and the window for reboots ends at 00:01.
 				for _, m := range n.all {
 					m.down()
 					for _, j := range m.cfg.Jobs {
-						if i := j.ClosingCheck(); i >= 0 {
-							j.Steps[i].Retry.Stable.Duration = tc.stable
+						if _, end := j.LeaseSteps(); end > 0 && j.Steps[end-1].Retry != nil {
+							j.Steps[end-1].Retry.Stable.Duration = tc.stable
 						}
 					}
 					if m == one && !tc.changeConfig {
@@ -286,8 +286,8 @@ func TestRebootTimeIsntStartedAnew(t *testing.T) {
 	})
 }
 
-// The shared checks are those of the config that the agent has when they run, also if it restarts during the closing check.
-func TestNewSharedCheckDuringClosing(t *testing.T) {
+// The shared checks are those of the config that the agent has when they run, also if it restarts while they run.
+func TestNewSharedCheckMeanwhile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()
@@ -296,7 +296,7 @@ func TestNewSharedCheckDuringClosing(t *testing.T) {
 		time.Sleep(7500 * time.Millisecond)
 		synctest.Wait()
 		if steps := a.cmds.steps(); !strings.HasSuffix(steps, "uncordon post-check") {
-			t.Fatalf("expected a running local closing command, saw %s", steps)
+			t.Fatalf("expected the job's own check to run, saw %s", steps)
 		}
 		a.down()
 		a.cfg.Group.SharedCheck = append(a.cfg.Group.SharedCheck, agentconfig.Command{"/added-check"})
@@ -319,7 +319,7 @@ func TestNewSharedCheckDuringClosing(t *testing.T) {
 			}
 		})
 		if r.Result != Blocked || !a.Member().View().Held || !slices.Contains(commands, "/added-check") {
-			t.Errorf("closing commands %v, job %s, lease held %t; want /added-check to block release", commands, r.Result, a.Member().View().Held)
+			t.Errorf("checks %v, job %s, lease held %t; want /added-check to block release", commands, r.Result, a.Member().View().Held)
 		}
 		// Confirm that both peers agree on the new checks before the next job.
 		b.down()
@@ -333,8 +333,8 @@ func TestNewSharedCheckDuringClosing(t *testing.T) {
 	})
 }
 
-// A single is put in a group during its closing check: the group's shared check has to pass too before the lease is over.
-func TestJoinsDuringClosing(t *testing.T) {
+// A single is put in a group during its last step with the lease: the group's shared check has to pass too before the lease is over.
+func TestJoinsDuringTheLastStep(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()
@@ -485,7 +485,7 @@ func TestFolderUnreadableAfterTheChecks(t *testing.T) {
 }
 
 // The same when the first command of that check had not been started: the step begins as any other.
-func TestNewSharedCheckBeforeClosing(t *testing.T) {
+func TestNewSharedCheckBeforeTheStep(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()
@@ -494,7 +494,7 @@ func TestNewSharedCheckBeforeClosing(t *testing.T) {
 		id := one.start("k3s")
 		time.Sleep(20 * time.Second)
 		one.down()
-		if r := one.read(id); !r.Running || r.Step != r.Plan.Closing {
+		if r := one.read(id); !r.Running || r.Step != r.Plan.LeaseTo-1 {
 			t.Fatalf("it is at %+v", r)
 		}
 		one.cfg.Group.SharedCheck = append(one.cfg.Group.SharedCheck, agentconfig.Command{"/added-check"})
@@ -503,7 +503,7 @@ func TestNewSharedCheckBeforeClosing(t *testing.T) {
 		one.Wait()
 		r := one.read(id)
 		added := slices.ContainsFunc(one.cmds.all, func(c *fakeCommand) bool { return c.Argv[0] == "/added-check" })
-		if last := r.Steps[r.Plan.Closing]; r.Result != Succeeded || last.Started.IsZero() || last.Tries != 1 || !added {
+		if last := r.Steps[r.Plan.LeaseTo-1]; r.Result != Succeeded || last.Started.IsZero() || last.Tries != 1 || !added {
 			t.Errorf("%s: %+v: %s, with the added check: %v", r.Result, last, one.cmds.steps(), added)
 		}
 	})

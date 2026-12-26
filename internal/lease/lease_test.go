@@ -292,7 +292,7 @@ func TestNoted(t *testing.T) {
 	}
 }
 
-// A machine that is rebuilt while it asks hears of each of its leases once, and not after every unblock.
+// A machine that is rebuilt while it asks hears of each of its leases once, and not after every resume.
 func TestForgottenOnce(t *testing.T) {
 	n := newNet(t, "ldap01", "ldap02", "ldap03")
 	n.drop = func(m Message) bool { return m.To == "ldap03" }
@@ -492,6 +492,24 @@ func TestAgain(t *testing.T) {
 	n.refused("ldap01", "ldap02 has it since") // until somebody has looked at ldap02
 	n.done("ldap02")
 	n.got("ldap01")
+}
+
+// What the others said before does not count once the machine asks them anew.
+func TestAnew(t *testing.T) {
+	n := newNet(t, "ldap01", "ldap02")
+	m := n.machines["ldap02"]
+	if o := m.Anew(); len(o.Send) > 0 || m.State.Mine != nil {
+		t.Errorf("without a lease: %+v, %+v", o, m.State)
+	}
+	n.got("ldap02")
+	was := m.State.Mine.ID
+	o := m.Anew()
+	if m.State.Held || m.State.Mine.ID == was || len(o.Send) == 0 {
+		t.Errorf("%+v, %+v", o, m.State)
+	}
+	if n.pass(o.Send); !m.State.Held {
+		t.Errorf("after the others have said yes: %+v", m.State)
+	}
 }
 
 // The lease from before the boot is not over because the machine asks for it again: if it loses its files then, a member

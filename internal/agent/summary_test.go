@@ -30,7 +30,7 @@ func TestSummary(t *testing.T) {
 	want := []link.JobInfo{
 		{Name: "backup", Remote: true, Steps: []link.StepInfo{{Name: "run"}}},
 		{Name: "patch", Remote: true, Lease: true, Reboot: true, RemoteWindow: "01:00-05:00", RemoteMinInterval: 16 * time.Hour,
-			Steps: []link.StepInfo{{Name: "pre"}, {Name: "patch", Lease: true, NoReturn: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}},
+			Steps: []link.StepInfo{{Name: "pre"}, {Name: "patch", Lease: true}, {Name: "reboot", Lease: true, Reboot: "if_requested"}}},
 		{Name: "restore", Steps: []link.StepInfo{{Name: "run"}}},
 	}
 	if s.Group != "lb" || len(s.Members) != 2 || s.BootTimeout != 10*time.Minute || s.RebootWindow != "02:00-05:00" || s.TimeZone != "Europe/Copenhagen" ||

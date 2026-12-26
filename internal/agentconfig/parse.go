@@ -274,6 +274,10 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 			if k.Value == "tls" && t == reflect.TypeFor[Config]() {
 				msg = "; there are no certificates any more: take it out. sudo upkeep-agent key makes this machine's key, and says what comes next"
 			}
+			if k.Value == "undo" && t == stepType {
+				msg = "; no step is reverted any more: take it out. A run that stops at a step with the lease leaves the agent blocked, and once somebody has repaired " +
+					"the machine, sudo upkeep-agent resume goes on with it. What can say \"not now\", such as a download, belongs in a step before the lease"
+			}
 			w.add(path, at, k, "unknown key "+text.Key(k.Value)+msg)
 			continue
 		}

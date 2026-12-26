@@ -1547,7 +1547,7 @@ test("agents are found by a fact, with its run and its age, once the facts are t
   await pg.evaluate("answer.pop()(true)");
   await pg.waitForFunction("FACTS.why");
   assert.equal(await none(), "No agent matches. The facts cannot be read: it is busy.");
-  const asked = async () => { for (let i = 0; i < 10 && !(await pg.evaluate("answer.length")); i++) await pg.clock.runFor(10_000); return pg.evaluate("answer.length"); };
+  const asked = async () => { for (let i = 0; i < 100 && !(await pg.evaluate("answer.length")); i++) await pg.clock.runFor(1000); return pg.evaluate("answer.length"); };
   assert.equal(await asked(), 1); // again, by itself
   await pg.evaluate("answer.pop()()");
   await pg.waitForFunction("FACTS.of && document.querySelector('.ff')");
@@ -1591,10 +1591,10 @@ test("agents are found by a fact, with its run and its age, once the facts are t
   }
   await go(pg, "#/agents?job=reboot&q=updates.pending>9"); // with a job chosen, only its own facts count
   const [one, ...more] = await rows();
-  assert.match(one, /^home01\.infra\.example\.com updates\.pending=11 \(reboot #\d+, [^()]+\)$/);
+  assert.match(one, /^home01\.infra\.example\.com updates\.pending=13 \(reboot #\d+, [^()]+\)$/);
   assert.deepEqual(more, []);
-  await go(pg, "#/agents?job=reboot&q=updates.pending>11");
-  assert.equal(await none(), "No agent with the job reboot matches. No updates.pending is more than 11.");
+  await go(pg, "#/agents?job=reboot&q=updates.pending>13");
+  assert.equal(await none(), "No agent with the job reboot matches. No updates.pending is more than 13.");
   await pg.done();
 });
 test("one fact of a job goes back run by run, with a column for each step that reported it", async () => {
@@ -1618,10 +1618,10 @@ test("one fact of a job goes back run by run, with a column for each step that r
   assert.match(await pg.innerText("#x-fs"), /^All facts\s+updates\.security_for/);
   await go(pg, media + "/jobs/patch?view=facts&key=updates.pending");
   assert.deepEqual((await pg.locator(".fct th").allInnerTexts()).slice(2), ["pre-check", "patch", "post-check"]);
-  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 13 0 0$/);
-  await pg.evaluate(() => [...demo.agents.values()].find((a) => a.name.startsWith("media01")).runs.find((r) => r.run === "patch-11").facts.unshift({ step: "pre-check", key: "summary", value: "13 to install" }));
+  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 9 0 0$/);
+  await pg.evaluate(() => [...demo.agents.values()].find((a) => a.name.startsWith("media01")).runs.find((r) => r.run === "patch-11").facts.unshift({ step: "pre-check", key: "summary", value: "9 to install" }));
   await go(pg, media + "/runs/patch-11"); // what came last is its summary
-  assert.match(await pg.innerText("main"), /“13 packages installed”/);
+  assert.match(await pg.innerText("main"), /“9 packages installed”/);
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=no.such");
   assert.equal(await pg.innerText(".fct"), "No run of find-updates has reported no.such.");
   await pg.done();
@@ -2518,7 +2518,7 @@ test("a hit in old output leads to the run, with the same words found in it", as
 test("a check that failed 117 times fits on two screens, and unfolded has every try", async () => {
   const pg = await open(back + "/runs/patch-10"), log = pg.locator("#o-log"), fold = log.locator("p button"), now = () => log.evaluate((e) => {
     const L = [...e.querySelectorAll("div")].filter((d) => d.offsetHeight), n = (d) => +/# try (\d+)/.exec(d.textContent)?.[1] || 1;
-    return { screens: Math.ceil(e.scrollHeight / innerHeight), tries: [...new Set(L.filter((d) => /borg-repo-ok .*# try|command 0?6, .*next try/.test(d.textContent)).map(n))] };
+    return { screens: Math.ceil(e.scrollHeight / innerHeight), tries: [...new Set(L.filter((d) => /borg-repo-ok .*# try|command 0?7, .*next try/.test(d.textContent)).map(n))] };
   });
   await step("post-check")(pg); // the one that failed, at which the run opens
   assert.equal(await log.locator("p").innerText(), "115 more tries with the same output and the same end. Show them");
@@ -2681,7 +2681,7 @@ test("Copy has what is shown, with what is folded, and Download has everything",
   const [said, one] = await copy(".obar [data-act=copy]"), tries = one.match(/borg-repo-ok .*# try \d+$/gm);
   assert.equal(said, "Copied the output of post-check");
   assert.equal(tries.length, 116); // the first does not say that it is one
-  assert.match(one, /^Wed 16 Dec 2026 02:02:06 {2}\$ {2}\/usr/);
+  assert.match(one, /^Wed 16 Dec 2026 02:02:37 {2}\$ {2}\/usr/);
   assert.doesNotMatch(one, /pre-check|more tries/);
   await pg.click('#x-steps [data-v=""]');
   const [says, all] = await copy(".obar [data-act=copy]");
@@ -2692,15 +2692,62 @@ test("Copy has what is shown, with what is folded, and Download has everything",
   assert.equal(fs.readFileSync(await file.path(), "utf8"), all);
   for (const [hash, where] of [[back + "/runs/patch-10", ".note"], [back, ".note"], ["#/schedules/apps/runs/11", ".why"]]) {
     await go(pg, hash);
-    assert.deepEqual(await copy(where + " [data-act=copy]"), ["Copied sudo upkeep-agent unblock", "sudo upkeep-agent unblock"]);
+    assert.deepEqual(await copy(where + " [data-act=copy]"), ["Copied sudo upkeep-agent resume", "sudo upkeep-agent resume"]);
   }
+  await pg.done();
+});
+test("a run that goes on with another begins at its step, says which steps were left out, and is not aborted", async () => {
+  const pg = await open(back + "/runs/patch-10"), steps = () => pg.locator("#x-steps button").evaluateAll((L) => L.slice(1).map((b) => b.innerText.trim().split(/\s*\n\s*/)));
+  await pg.click("text=Break something");
+  await pg.click("text=/Fix backup01/");
+  await pg.waitForURL(/runs\/patch-11$/);
+  await pg.locator("#o-log", { hasText: "to go on with patch #10" }).waitFor();
+  assert.deepEqual((await steps()).map(([name]) => name), ["request", "post-check"]);
+  const abort = pg.locator("#x-acts [data-act=abort]");
+  assert.deepEqual([await abort.isDisabled(), await abort.getAttribute("title")], [true, "The change has started, so stopping now could leave the machine half done"]);
+  // Also while it still asks the others of its group, before its first step.
+  assert.ok(await pg.evaluate(() => { const all = RV.parts; RV.parts = all.filter((p) => p.kind !== "step"); runDraw(); const off = $("x-acts").querySelector("[data-act=abort]").disabled; RV.parts = all; runDraw(); return off; }));
+  await pg.click('#x-steps [data-v=""]');
+  assert.match(await pg.innerText("#o-log"), /started, to go on with patch #10 from step post-check, where it had stopped, asked for by alice as root/);
+
+  // Each of the two leads to the other, and only the one that blocks the agent says what to do.
+  const says = async (run) => { await go(pg, back + "/runs/" + run); return pg.innerText("#x-res"); };
+  assert.match(await says("patch-10"), /It still blocks the agent\. Look at the machine, repair what is wrong[\s\S]*sudo upkeep-agent resume/);
+  const blocks = (run) => pg.evaluate((run) => { agentOf(cur.agent).blocked = run && [{ run, step: "post-check", why: "step post-check: exit code 1" }]; runDraw(); return $("x-res").innerText; }, run);
+  assert.match(await blocks("patch-11"), /exit code 2\.\s[^]*patch #11 went on with it, and blocks the agent now\.$/);
+  assert.match(await blocks("patch-10"), /It still blocks the agent\./);
+  assert.match(await blocks(null), /exit code 2\.\s[^]*It does not block the agent any more\.$/);
+  assert.doesNotMatch(await blocks(null), /Look at the machine|upkeep-agent resume/);
+  assert.match(await pg.evaluate(() => { const at = RV.end.at; RV.end.at = Date.now(); runDraw(); const said = $("x-res").innerText; RV.end.at = at; return said; }), /and then: sudo upkeep-agent resume/); // the agent has not said yet that it is blocked
+  await go(pg, back + "/runs/patch-11");
+  await pg.click("#x-m >> text=patch #10");
+  await pg.waitForURL(/runs\/patch-10$/);
+  await go(pg, back + "/runs/patch-11");
+
+  // As when root names a later step than the one that failed.
+  await pg.evaluate(() => {
+    const all = fetch;
+    fetch = async (path, o) => { const r = await all(path, o); return path.includes("/messages") ? new Response((await r.text()).replace(/ from step \S+, where it had stopped, asked for by (bob as root)/, " from step uncordon, asked for by $1. It had stopped at step drain. bob left out drain, patch, reboot"), { headers: r.headers }) : r; };
+  });
+  await go(pg, "#/agents/k3s02" + M);
+  await go(pg, "#/agents/k3s02" + M + "/runs/patch-" + (await pg.evaluate((n) => fetch(`/api/v1/agents/${n}/runs?job=patch&each=50`, {}).then((r) => r.json()).then(({ runs }) => runs.find((r) => r.by === "bob as root").run.split("-")[1]), "k3s02" + M)));
+  await pg.locator("#x-steps button", { hasText: "left out" }).first().waitFor();
+  assert.deepEqual((await steps()).filter((s) => s.at(-1) === "left out").map(([name]) => name), ["drain", "patch", "reboot"]);
+  await pg.done();
+});
+test("the command that ends a block stands by itself", async () => {
+  const pg = await open(back), shown = (code) => pg.evaluate((c) => { const p = h("p", {}, eval(c)); return [[...p.querySelectorAll("code")].map((x) => x.innerText), p.textContent.replaceAll("Copy", "").replace(/ +/g, " ")]; }, code);
+  for (const cmd of ["sudo upkeep-agent resume", "sudo upkeep-agent resume --from-step post-check"])
+    assert.deepEqual((await shown(`withRun("Repair it, and then: ${cmd}, which goes on")`))[0], [cmd]);
+  assert.deepEqual(await shown(`toResumeH("patch")`), [["sudo upkeep-agent resume"], "Look at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step patch again, and every step after it."]);
+  assert.deepEqual(await shown(`toResumeH("")`), [["sudo upkeep-agent resume --from-step STEP"], "Look at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume --from-step STEP Name the step to go on from."]);
   await pg.done();
 });
 test("a run says when it began and ended, to the second, and so does each step", async () => {
   const pg = await open(back + "/runs/patch-10"), titles = () => pg.locator("#x-steps button").evaluateAll((L) => L.map((b) => b.title));
-  assert.match(await pg.innerText("#x-m"), /Wed 16 Dec 02:01:40 – 03:01:43/);
-  assert.match(await pg.getAttribute("#x-m small[title]", "title"), /^Wed 16 Dec 2026 02:01:40 – Wed 16 Dec 2026 03:01:43$/);
-  assert.equal((await titles()).at(-1), "Wed 16 Dec 02:02:06 – 03:01:43");
+  assert.match(await pg.innerText("#x-m"), /Wed 16 Dec 02:02:04 – 03:02:19/);
+  assert.match(await pg.getAttribute("#x-m small[title]", "title"), /^Wed 16 Dec 2026 02:02:04 – Wed 16 Dec 2026 03:02:19$/);
+  assert.equal((await titles()).at(-1), "Wed 16 Dec 02:02:37 – 03:02:19");
   await go(pg, wrk + "/runs/" + (await pg.evaluate((n) => agentOf(n).running.run, "wrk01" + M)));
   assert.match(await pg.innerText("#x-m"), /today \d\d:\d\d:\d\d(?! –)/);
   assert.match((await titles()).findLast(Boolean), /^since today \d\d:\d\d:\d\d$/);
@@ -2749,7 +2796,7 @@ test("the list of agents says when each machine was last changed", async () => {
   await go(pg, "#/agents?sort=-ended");
   const repaired = pg.locator("#x-b tr", { hasText: "backup01" });
   for (let i = 0; i < 60 && !/unblocked since/.test(await repaired.innerText()); i++) await pg.clock.runFor(2000);
-  assert.match((await repaired.locator("td[data-l=Change]").innerText()).replace(/\s+/g, " "), /^Blocked patch, 7 days ago, unblocked since/); // that run changed it, and not the unblock
+  assert.match((await repaired.locator("td[data-l=Change]").innerText()).replace(/\s+/g, " "), /^Blocked patch, 7 days ago, unblocked since/); // that run changed it, and what root resumed only checked it
   // On one line; and in a narrower column, an age is not cut in two.
   const lines = (sel) => pg.evaluate((sel) => Math.max(...[...document.querySelectorAll("#x-b td[data-l=Change] " + sel)].map((x) => new Set([...x.getClientRects()].map((r) => Math.round(r.top))).size)), sel);
   const high = await pg.locator("#x-b td[data-l=Change] a").evaluateAll((L) => Math.max(...L.filter((a) => /^\s*Succeeded patch, \d+ days ago\s*$/.test(a.innerText)).map((a) => { const r = document.createRange(); r.selectNodeContents(a); return r.getBoundingClientRect().height; })));
@@ -2984,12 +3031,12 @@ test("each link of the guide into the demo leads to what it is about", async () 
   const guide = fs.readFileSync(path.join(site, "index.html"), "utf8"), links = [...new Set([...guide.matchAll(/href="demo\/(#\/[^"]+)"/g)].map((m) => m[1].replaceAll("&amp;", "&")))];
   const app = "#/agents/app01" + M, shows = { // what the text at the link says is there
     [app + "/runs/patch-11"]: ["main", /patch #11[\s\S]*dnf-patch/],
-    ["#/agents/media01" + M + "/runs/patch-11?view=facts"]: ["main table", /^pre-check\s[\s\S]*updates\.pending\s+13\s[\s\S]*patch\s[\s\S]*updates\.pending\s+0\s/],
+    ["#/agents/media01" + M + "/runs/patch-11?view=facts"]: ["main table", /^pre-check\s[\s\S]*updates\.pending\s+9\s[\s\S]*patch\s[\s\S]*updates\.pending\s+0\s/],
     [back + "/runs/patch-10?view=config"]: ["#x-cf", /What changed since patch #9, the last run that passed before this one[\s\S]*What has changed since this run began[\s\S]*The config that this run began with/],
     "#/agents": ["#x-b", /app01[\s\S]*wrk05/],
     "#/agents?f=needs": ["#x-b", /(^|\n)backup01\S*\s+single\s+Blocked[\s\S]*Reboot pending/],
     "#/agents?job=patch&sort=-success": ["main", /Last success ↓[\s\S]*?backup01/],
-    [back]: ["main", /Look at the machine, do what is left[\s\S]*Job and steps\s+Last run\s+Reported\s+Earlier runs\s+Next[\s\S]*Run…/],
+    [back]: ["main", /Look at the machine, repair what is wrong[\s\S]*Job and steps\s+Last run\s+Reported\s+Earlier runs\s+Next[\s\S]*Run…/],
     [back + "?tab=activity"]: ["main", /People[\s\S]*find-updates #91 by schedule/],
     [back + "?tab=connection"]: ["main", /version [\s\S]*Back after a reboot/],
     [back + "?tab=config"]: ["main", /agent_name: backup01/],
@@ -3122,7 +3169,7 @@ test("the guide's pictures can be read at any width, in light and dark, and by a
   for (const [width, colorScheme] of [[1280, "light"], [1280, "dark"], [1110, "light"], [390, "light"], [390, "dark"]]) {
     const c = await browser.newContext({ viewport: { width, height: 900 }, colorScheme }), pg = await c.newPage();
     await pg.goto(new URL("..", at).href);
-    for (const [name, says] of [["The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["app01 and app02 patch one after the other", /app02 serves the website all that time[^]*while app01 serves the website/], ["app01 fails its post-check, and app02 is not touched", /keeps the lease while you repair it[^]*app02 serves the website all the time/], ["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its closing check", /blocked[^]*sudo upkeep-agent unblock/]]) {
+    for (const [name, says] of [["The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["app01 and app02 patch one after the other", /app02 serves the website all that time[^]*while app01 serves the website/], ["app01 fails its post-check, and app02 is not touched", /keeps the lease while you repair it[^]*app02 serves the website all the time/], ["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its post-check", /blocked[^]*sudo upkeep-agent resume/]]) {
       const svg = pg.getByRole("img", { name, exact: true });
       assert.match(await svg.locator("desc").textContent(), says);
       if (name === "The parts of Upkeep") assert.match((await svg.locator("text").allTextContents()).join(" "), /each agent opens a connection, and keeps it open/);

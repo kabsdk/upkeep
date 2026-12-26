@@ -187,7 +187,7 @@
    "bad": true
   },
   {
-   "text": "blocked after 9m39s: step post-check, try 19 in 9m38s: command 20, /first a: exit code 1. Look at the machine, do what is left, and then: sudo upkeep-agent unblock",
+   "text": "blocked after 9m39s: step post-check, try 19 in 9m38s: command 20, /first a: exit code 1. Look at the machine, repair what is wrong, and then: sudo upkeep-agent resume, which runs step post-check again and every step after it",
    "bad": true,
    "result": "blocked"
   }

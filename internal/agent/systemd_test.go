@@ -31,7 +31,7 @@ jobs:
   patch:
     steps:
       - {name: pre-check, run: [/usr/libexec/upkeep-test/do, look]}
-      - {name: drain, lease: true, undo: uncordon, run: [/usr/libexec/upkeep-test/do, drain]}
+      - {name: drain, lease: true, run: [/usr/libexec/upkeep-test/do, drain]}
       - {name: patch, lease: true, run: [/usr/libexec/upkeep-test/do, patch]}
       - {name: uncordon, lease: true, run: [/usr/libexec/upkeep-test/do, uncordon], retry: {every: 1s, for: 1m}}
       - {name: post-check, lease: true, run: [/usr/libexec/upkeep-test/do, healthy], retry: {every: 1s, for: 3s}}
@@ -222,7 +222,7 @@ func TestSystemdService(t *testing.T) {
 		t.Errorf("the job log says %q", log)
 	}
 	says(t, "abort", 1, "upkeep-agent: refused: no job is running")
-	says(t, "unblock", 1, "upkeep-agent: refused: it is not blocked")
+	says(t, "resume", 1, "upkeep-agent: refused: the agent is not blocked, so there is nothing to go on with")
 
 	// The socket is root's alone, and the kernel says who asks.
 	if out := must(t, "stat", "-c", "%U %a", "/run/upkeep", "/run/upkeep/agent.sock"); out != "root 711\nroot 600\n" {
@@ -405,7 +405,7 @@ func TestSystemdCtrlC(t *testing.T) {
 	w := watch(t, "run", "patch")
 	held()
 	says(t, "run patch", 1, "refused: it is running patch #1, and runs one job at a time")
-	says(t, "abort", 1, "refused: patch #1 is past its point of no return, step patch")
+	says(t, "abort", 1, "refused: patch #1 has begun its first step with the lease, drain: the machine may be half changed")
 	before := must(t, "systemctl", "show", "-p", "Before", "upkeep-patch-1-03.service")
 	if !strings.Contains(before, service) {
 		t.Errorf("when the machine shuts down, the agent does not stop before its command: %s", before)
@@ -413,7 +413,7 @@ func TestSystemdCtrlC(t *testing.T) {
 	if err := w.cmd.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
 	}
-	w.ends(130, "upkeep-agent: stopped watching; patch #1 goes on\nTo see it again: sudo upkeep-agent watch\nTo stop it:      sudo upkeep-agent abort\n")
+	w.ends(130, "upkeep-agent: stopped watching; patch #1 goes on\nTo see it again: sudo upkeep-agent watch\nTo stop it, until a step with the lease has begun: sudo upkeep-agent abort\n")
 	goOn()
 	until(t, "patch #1 has succeeded", func() bool {
 		b, _ := os.ReadFile(agentconfig.RunsDir + "/patch-1/run.json")
@@ -443,17 +443,12 @@ func TestSystemdGivenUp(t *testing.T) {
 func TestSystemdAbort(t *testing.T) {
 	needs(t, "agent")
 	setUp(t)
-	held, goOn := holds(t, "drain")
+	held, _ := holds(t, "look")
 	w := watch(t, "run", "patch")
 	held()
-	a := watch(t, "abort")
-	until(t, "the agent has taken in the abort", func() bool {
-		return strings.Contains(jobLog(t, "-n", "20"), "root; step drain finishes its try first")
-	})
-	goOn()
-	a.ends(0, "\npatch #1 aborted after ")
+	says(t, "abort", 0, "\npatch #1 aborted after ")
 	w.ends(1, "\npatch #1 aborted after ")
-	if ran() != "look drain uncordon healthy" {
+	if ran() != "look" {
 		t.Errorf("ran %q", ran())
 	}
 }
@@ -473,7 +468,7 @@ func TestSystemdRestart(t *testing.T) {
 		w.ends(2, "upkeep-agent: the agent has stopped answering, as when it restarts; patch #")
 		until(t, "the agent answers again", func() bool {
 			out, _ := sh(t, "/usr/bin/upkeep-agent", "abort")
-			return strings.Contains(out, "point of no return")
+			return strings.Contains(out, "has begun its first step with the lease")
 		})
 		says(t, "status", 0, "Running:  patch #", "\n          step patch since ")
 		w = watch(t, "watch")
@@ -552,33 +547,34 @@ func TestSystemdLoop(t *testing.T) {
 
 func TestSystemdBlocked(t *testing.T) {
 	needs(t, "agent")
-	since := time.Now().Format("2006-01-02 15:04:05.000000")
 	setUp(t)
 	write(t, play+"patch", "exit 3", 0o600)
-	write(t, play+"healthy", "exit 1", 0o600)
-	says(t, "run patch", 1, "step patch failed after ", "exit code 3", "\npatch #1 blocked after ")
-	says(t, "run patch", 1, "refused: it is blocked since ", "then run upkeep-agent unblock on it, as root")
-	says(t, "unblock", 1, "patch #2 started, to unblock the agent, which patch #1 blocked", "the next try is in 1s",
-		"\npatch #2 the agent stays blocked: step post-check, try ")
+	says(t, "run patch", 1, "step patch failed after ", "exit code 3", "\npatch #1 blocked after ", "sudo upkeep-agent resume, which runs step patch again and every step after it")
+	says(t, "run patch", 1, "refused: it is blocked since ", "then run upkeep-agent resume on it, as root")
+	says(t, "resume", 1, "patch #2 started, to go on with patch #1 from step patch, where it had stopped, asked for by ", "\npatch #2 blocked after ")
 	must(t, "systemctl", "restart", service) // which does not forget it
-	says(t, "status", 0, "Running:  nothing\nBlocked:  since ", ", by patch #1: step patch: command 03, /usr/libexec/upkeep-test/do patch: exit code 3\n")
-	// The check hangs. Whoever sees that stops it, and the agent stays blocked.
-	write(t, play+"healthy", "touch "+play+"held; sleep 1000", 0o600)
-	os.Remove(play + "held")
-	w := watch(t, "unblock")
-	until(t, "the check runs", func() bool { _, err := os.Stat(play + "held"); return err == nil })
-	says(t, "status", 0, "Running:  patch #3, to unblock the agent, which patch #1 blocked, since ", "\nBlocked:  since ")
-	says(t, "abort", 0, "\npatch #3 the agent stays blocked: aborted by ")
-	w.ends(1, "\npatch #3 the agent stays blocked: aborted by ")
-	os.Remove(play + "healthy")
-	says(t, "unblock", 0, "\npatch #4 the closing check passed, so the agent takes every job again\n")
+	says(t, "status", 0, "Running:  nothing\nBlocked:  since ", ", by patch #2: step patch: command 01, /usr/libexec/upkeep-test/do patch: exit code 3\n")
+	says(t, "resume --from-step pacth", 1, `job patch, which blocked it, has no step "pacth" with the lease. Its steps with the lease are drain, patch, uncordon, post-check`)
+
+	// It is under way: it cannot be aborted, and the agent is still blocked. The agent restarts, and goes on with it.
 	os.Remove(play + "patch")
-	says(t, "run patch", 0, "\npatch #5 succeeded after ")
-	// Whoever searches for patches that succeeded does not find the one that only unblocked.
-	for result, want := range map[string]string{"succeeded": "patch-5: ", "unblocked": "patch-4: "} {
-		if log := jobLog(t, "UPKEEP_JOB=patch", "UPKEEP_RESULT="+result, "--since", since); !strings.HasPrefix(log, want) || strings.Count(log, "\n") != 1 {
-			t.Errorf("%s: %q", result, log)
-		}
+	held, goOn := holds(t, "uncordon")
+	w := watch(t, "resume")
+	held()
+	says(t, "status", 0, "Running:  patch #3, which goes on with patch #2, since ", "\nBlocked:  since ")
+	says(t, "abort", 1, "refused: patch #3 goes on with patch #2, which had blocked the agent")
+	must(t, "systemctl", "restart", service)
+	w.ends(2, "the agent has stopped answering")
+	until(t, "the agent answers again", func() bool { _, code := sh(t, "/usr/bin/upkeep-agent", "status"); return code == 0 })
+	w = watch(t, "watch")
+	goOn()
+	w.ends(0, "\npatch #3 succeeded after ")
+	if ran() != "look drain patch patch patch uncordon healthy" {
+		t.Errorf("ran %q", ran())
+	}
+	says(t, "status", 0, "Running:  nothing\nBlocked:  no\n")
+	if log := jobLog(t, "UPKEEP_RUN=patch-3", "UPKEEP_RESUMES=patch-2"); !strings.Contains(log, " succeeded after ") {
+		t.Errorf("the job log says %q", log)
 	}
 }
 

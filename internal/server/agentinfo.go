@@ -58,9 +58,6 @@ type JobStep struct {
 	Name   string `json:"name"`
 	Lease  bool   `json:"lease,omitempty"`
 	Reboot string `json:"reboot,omitempty"` // if_requested or always, for one that reboots
-	// The job's point of no return, once which has started a command the agent refuses an abort; no step of an agent that
-	// is older than that.
-	NoReturn bool `json:"no_return,omitempty"`
 }
 
 // Duration is a time.Duration that JSON writes as Go writes it, such as 15m0s.
@@ -196,7 +193,7 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 			case r != "" && r != string(agentconfig.RebootIfRequested) && r != string(agentconfig.RebootAlways):
 				return nil, fmt.Errorf("job %s: step %s reboots in a way that this server does not know", job.Name, st.GetName())
 			}
-			job.Steps = append(job.Steps, JobStep{Name: st.GetName(), Lease: st.GetLease(), Reboot: st.GetReboot(), NoReturn: st.GetNoReturn()})
+			job.Steps = append(job.Steps, JobStep{Name: st.GetName(), Lease: st.GetLease(), Reboot: st.GetReboot()})
 		}
 		out.Jobs = append(out.Jobs, job)
 	}
@@ -234,8 +231,7 @@ func printable(s string, n int) bool {
 // heard keeps what an agent's Hello said of its config. One that it cannot read is dropped with a warning, and the stream
 // goes on: the lease runs through it, and the schedules can do without.
 //
-// It also keeps why the server has nothing of an agent's config, when it has nothing, and whether the agent marks the runs of
-// upkeep-agent unblock, which only an agent that says something of its config does.
+// It also keeps why the server has nothing of an agent's config, when it has nothing.
 func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	pc := hello.GetConfig()
 	c, err := agentConfig(pc, hello.GetVersion(), s.now())
@@ -268,7 +264,6 @@ func (s *Server) heard(name string, hello *upkeepv1.Hello) {
 	} else {
 		s.said[name] = why
 	}
-	s.marks[name] = pc != nil
 	s.mu.Unlock()
 	s.keepVersion(name, pc)
 	if err := s.store.SaveConfig(name, c); err != nil && s.agentSays(name, aboutStream) {

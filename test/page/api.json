@@ -275,7 +275,6 @@
       {
        "lease?": "bool",
        "name": "string",
-       "no_return?": "bool",
        "reboot?": "string"
       }
      ]

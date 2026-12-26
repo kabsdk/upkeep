@@ -187,13 +187,13 @@ func TestGuideNights(t *testing.T) {
 						cell := row[i+1]
 						switch {
 						case cell == "" || strings.HasPrefix(cell, "You repair"):
-						case strings.HasPrefix(cell, "You run patch there: Succeeded"):
-							w.s.succeeded(agent, "patch", "patch-99", true)
+						case cell == "Succeeded" && w.status("app-nightly").Blocked != nil: // by upkeep-agent resume
+							w.s.succeeded(agent, "patch", "patch-99")
 						case strings.HasPrefix(cell, "patch starts"):
 							turns[agent] = turnRunning
-						case strings.HasPrefix(cell, "Succeeded"), strings.HasPrefix(cell, "Blocked"):
-							turns[agent] = strings.ToLower(regexp.MustCompile(`^\w+`).FindString(cell))
-							f.end(t, agent, "patch-"+strconv.Itoa(f.n[agent]), turns[agent])
+						case cell == "Succeeded", cell == "patch has nothing to do", strings.HasPrefix(cell, "Blocked: "):
+							turns[agent] = strings.ToLower(regexp.MustCompile(`^[^:]+`).FindString(strings.TrimPrefix(cell, "patch has ")))
+							f.end(t, agent, "patch-"+strconv.Itoa(f.began(agent)), turns[agent])
 						case cell == "Waits for its turn", cell == "Waits for "+says[2]+" minutes":
 							turns[agent] = turnWaiting
 						case cell == "Skipped":

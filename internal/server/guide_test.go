@@ -13,7 +13,7 @@ import (
 func TestGuideFailedNight(t *testing.T) {
 	var want, got []string
 	for _, l := range guidetest.Picture(t, "failed-night") {
-		if l = strings.TrimPrefix(l, "* "); strings.Contains(l, "Upkeep server") || strings.HasPrefix(l, "app02") {
+		if l = strings.TrimPrefix(l, "* "); strings.Contains(l, "Upkeep server") || strings.HasPrefix(l, "app02:") {
 			want = append(want, l)
 		}
 	}
@@ -36,20 +36,20 @@ func TestGuideFailedNight(t *testing.T) {
 		blocked(true, "the schedule is blocked, and skips app02")
 		time.Sleep(24 * time.Hour)
 		synctest.Wait()
-		if n := w.status("app").Runs; n != 1 || len(f.running()) > 0 || f.n["b.example.com"] > 0 {
+		if n := w.status("app").Runs; n != 1 || len(f.running()) > 0 || f.began("b.example.com") > 0 {
 			t.Errorf("a blocked schedule started: %d runs", n)
 		}
 		got = append(got, "app02: stays up, and serves")
-		blocked(true, "the schedule is still blocked: you start patch on app01")
-		got = append(got, "Upkeep server > app01: start patch", "app01 > Upkeep server: patch succeeded") // by hand, and not by the schedule
-		w.s.succeeded("a.example.com", "patch", "patch-2", true)
-		blocked(false, "the block is over: the next night is a normal one")
-		if len(f.running()) > 0 {
+		w.s.succeeded("a.example.com", "patch", "patch-2") // by upkeep-agent resume
+		got = append(got, "app01 > Upkeep server: patch succeeded")
+		blocked(false, "the schedule is free: the next night is a normal one")
+		time.Sleep(21 * time.Hour)
+		if synctest.Wait(); len(f.running()) > 0 || f.began("b.example.com") > 0 {
 			t.Error("the schedule starts something before the next night")
 		}
-		time.Sleep(24 * time.Hour)
+		time.Sleep(3 * time.Hour)
 		w.expect("app", 2, "a running, b waiting")
-		f.end(t, "a.example.com", "patch-2", "nothing to do") // the fleet did not count the one by hand
+		f.end(t, "a.example.com", "patch-2", "nothing to do") // the fleet did not count the resumed one
 		w.expect("app", 2, "a nothing to do, b running")
 	})
 	guidetest.Same(t, got, want)

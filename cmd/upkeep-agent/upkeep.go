@@ -26,8 +26,10 @@ const usage = `Usage, as root:
   upkeep-agent run JOB    start a job, and show its output until it ends; Ctrl+C only stops watching
       --ignore-reboot-limit   this run may reboot the machine whatever reboot_limit in the config says
   upkeep-agent watch      show the output of the job that is running, until it ends
-  upkeep-agent abort      stop the job that is running, and put back what it did
-  upkeep-agent unblock    run the closing check of the job that blocked the agent; if it passes, the agent takes every job again
+  upkeep-agent abort      stop the job that is running; refused once a step with the lease has begun
+  upkeep-agent resume     go on with the job that blocked the agent: run the step that failed again, and then every step after it
+      --from-step STEP        begin at this step in its place, and leave out those before it
+      --ignore-reboot-limit   as for run
   upkeep-agent lease      show whether this machine has its group's lease, and which other member may have it
   upkeep-agent lease take      take it to work on the machine by hand, so that no other member goes down for a job meanwhile
   upkeep-agent lease release   give it back, once the group's shared checks pass
@@ -52,6 +54,7 @@ input or config, or if the agent could not be asked or has stopped answering, as
 
 const (
 	ignoreLimit  = "--ignore-reboot-limit"
+	fromStep     = "--from-step"
 	leaseCommand = "lease"
 )
 
@@ -61,13 +64,17 @@ func askAgent(args []string, stdout, stderr io.Writer) int {
 	var req agent.Request
 	show := func(to io.Writer, s agent.Status) { showStatus(to, s, scrape.Agent.Say(context.Background())) }
 	asked := strings.Join(args, " ")
-	if i := slices.Index(args, ignoreLimit); len(args) == 3 && args[0] == agent.DoRun && i > 0 {
+	if i := slices.Index(args, ignoreLimit); i > 0 && (args[0] == agent.DoRun && len(args) == 3 || args[0] == agent.DoResume) {
 		args, req.IgnoreLimit = slices.Delete(slices.Clone(args), i, i+1), true
 	}
 	switch {
 	case len(args) == 2 && args[0] == agent.DoRun && !strings.HasPrefix(args[1], "-"):
 		req.Do, req.Job = agent.DoRun, args[1]
-	case len(args) == 1 && slices.Contains([]string{agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus}, args[0]):
+	case len(args) == 1 && args[0] == agent.DoResume:
+		req.Do = agent.DoResume
+	case len(args) == 3 && args[0] == agent.DoResume && args[1] == fromStep && !strings.HasPrefix(args[2], "-"):
+		req.Do, req.Step = agent.DoResume, args[2]
+	case len(args) == 1 && slices.Contains([]string{agent.DoWatch, agent.DoAbort, agent.DoStatus}, args[0]):
 		req = agent.Request{Do: args[0]}
 	case len(args) == 1 && args[0] == leaseCommand:
 		req.Do, show = agent.DoStatus, showLease
@@ -76,11 +83,15 @@ func askAgent(args []string, stdout, stderr io.Writer) int {
 	case len(args) == 3 && args[0] == leaseCommand && args[1] == agent.DoForget && !strings.HasPrefix(args[2], "-"):
 		req.Do, req.Member, show = agent.DoForget, args[2], showLease
 	default:
-		if hint := forUpkeepctl(args); hint != "" {
+		hint := forUpkeepctl(args)
+		if args[0] == agent.DoResume {
+			hint = "resume goes on with the job that blocked the agent, and takes no name: sudo upkeep-agent resume. To say at which step it begins: sudo upkeep-agent resume --from-step STEP"
+		}
+		if hint != "" {
 			fmt.Fprintf(stderr, "upkeep-agent: %s\n", hint)
 			return 2
 		}
-		if !slices.Contains([]string{agent.DoRun, agent.DoWatch, agent.DoAbort, agent.DoUnblock, agent.DoStatus, leaseCommand}, args[0]) {
+		if !slices.Contains([]string{agent.DoRun, agent.DoWatch, agent.DoAbort, agent.DoResume, agent.DoStatus, leaseCommand}, args[0]) {
 			fmt.Fprintf(stderr, "upkeep-agent: there is no command %q\n", args[0])
 		}
 		fmt.Fprint(stderr, usage)
@@ -161,8 +172,8 @@ func ask(ctx context.Context, socket string, req agent.Request, show func(io.Wri
 		switch req.Do {
 		case agent.DoRun:
 			starts = "If " + req.Job + " has not started yet, it will not start any more. To see whether it has: sudo upkeep-agent status\n"
-		case agent.DoUnblock:
-			starts = "If the unblock has not started yet, it will not start any more. To see whether it has: sudo upkeep-agent status\n"
+		case agent.DoResume:
+			starts = "If the resumed job has not started yet, it will not start any more. To see whether it has: sudo upkeep-agent status\n"
 		case agent.DoTake, agent.DoRelease:
 			starts = "If that has not started yet, it will not start any more. To see whether the machine has the lease: sudo upkeep-agent lease\n"
 		case agent.DoAbort:
@@ -177,8 +188,8 @@ func ask(ctx context.Context, socket string, req agent.Request, show func(io.Wri
 		return 130
 	case ctx.Err() != nil:
 		goesOn += "\nTo see it again: sudo upkeep-agent watch"
-		if req.Do != agent.DoAbort {
-			goesOn += "\nTo stop it:      sudo upkeep-agent abort"
+		if req.Do != agent.DoAbort && req.Do != agent.DoResume { // a resumed one cannot be aborted
+			goesOn += "\nTo stop it, until a step with the lease has begun: sudo upkeep-agent abort"
 		}
 		fmt.Fprintf(stderr, "\nupkeep-agent: stopped watching; %s\n", goesOn)
 		return 130
@@ -241,7 +252,7 @@ func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 		switch {
 		case len(blocked) > 0:
 			lines = append(lines, "the agent is blocked too, by "+blocked[0].Run.Title()+". The machine keeps the lease until you have run both, in this order: "+
-				"sudo upkeep-agent unblock, and then sudo upkeep-agent lease release")
+				"sudo upkeep-agent resume, and then sudo upkeep-agent lease release")
 		case !l.Held && l.Again:
 			lines = append(lines, "do not go on before this says that the machine has it. Or give it up: sudo upkeep-agent lease release")
 		case !l.Held || l.Checks == jobs.ChecksRun:
@@ -306,8 +317,8 @@ func showStatus(to io.Writer, s agent.Status, metrics string) {
 		fmt.Fprintln(to, "Running:  nothing")
 	} else {
 		fmt.Fprint(to, "Running:  ", r.Run.Title())
-		if r.Unblocks != nil {
-			fmt.Fprintf(to, ", to unblock the agent, which %s blocked,", r.Unblocks.Title())
+		if r.Resumes != nil {
+			fmt.Fprintf(to, ", which goes on with %s,", r.Resumes.Title())
 		}
 		if r.By != "" { // else the run cannot be read
 			fmt.Fprintf(to, " since %s, asked for by %s", at(r.Since), text.Line(r.By))
@@ -341,8 +352,12 @@ func showStatus(to io.Writer, s agent.Status, metrics string) {
 		}
 		fmt.Fprintf(to, "%ssince %s, by %s: %s\n", label, at(b.Since), b.Run.Title(), text.Line(b.Why))
 	}
-	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Unblocks == nil) {
-		fmt.Fprintln(to, "          "+jobs.ThenUnblock)
+	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Resumes == nil) {
+		then := jobs.ThenResume(s.Blocked[0].Step)
+		if len(s.Blocked) > 1 {
+			then += ". This goes on with " + s.Blocked[0].Run.Title() + ", and each of the others has to be resumed after it"
+		}
+		fmt.Fprintln(to, "          "+then)
 	}
 	if c := s.Server; c != nil && c.Up {
 		fmt.Fprintf(to, "Server:   connected since %s\n", at(c.Since))
@@ -407,9 +422,6 @@ func showStatus(to io.Writer, s agent.Status, metrics string) {
 			if s != "" {
 				result = append(result, s)
 			}
-		}
-		if l.Unblocked != nil {
-			result[0] += ", unblocked since by " + l.Unblocked.Title()
 		}
 		if l.Rebooted {
 			result[0] += ", rebooted since"

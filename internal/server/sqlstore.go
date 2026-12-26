@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS runs (
 	started  INTEGER NOT NULL,           -- Unix milliseconds of its first message
 	ended    INTEGER NOT NULL DEFAULT 0,
 	result   TEXT NOT NULL DEFAULT '',
-	unblocks INTEGER, -- once it has ended, whether it was only to unblock the agent; an older server leaves it and the next out
+	unblocks INTEGER, -- once it has ended, whether it only unblocked an agent of version 0.1.0; an older server leaves it and the next out
 	changed  INTEGER, -- and whether it may have changed the machine: see hasChanged
 	config   TEXT,    -- the hash of the agent's config when it began, or NULL if the agent did not say it
 	schedule TEXT,    -- the schedule's run that it was a turn of, once that has ended

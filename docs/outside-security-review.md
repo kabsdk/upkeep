@@ -30,7 +30,7 @@ this sound" is no evidence. `docs/decisions.md` tells you what was intended. You
   those of its group. Whoever deploys carries the lines from machine to machine. There is no CA, and the server never tells one member another's key.
 - **Groups and the lease.** Machines that must not be down together form a group. Before a step that takes a machine down, its
   agent needs a signed yes from every other member: the *lease*. The server passes these messages on and cannot make
-  one. A member keeps the lease until its own closing check has passed. If the check fails, the agent is *blocked*, and only
+  one. A member keeps the lease until its own last step with it has passed. If a step with the lease fails, the agent is *blocked*, and only
   root on that machine ends that.
 - **The agent's config is the authority** on what runs and whether it is safe. Whatever deploys the machine writes it.
 
@@ -44,7 +44,7 @@ each one could do at most, if the design holds. Compare it with the code: is eac
 | Who | What they have | What they could do at most |
 |---|---|---|
 | Somebody on the network | Can reach both ports of the server, and read, change, delay and drop traffic | Keep things from working |
-| A compromised server | The server's user or root on it, its key, its database and all connections | Start the jobs that each agent's config allows, when and as often as it allows. Abort runs before their point of no return. Withhold or reorder messages. Read all output and every agent's config. **Never** run anything else, give two members the lease, or end a lease |
+| A compromised server | The server's user or root on it, its key, its database and all connections | Start the jobs that each agent's config allows, when and as often as it allows. Abort runs before their first step with the lease. Withhold or reorder messages. Read all output and every agent's config. **Never** run anything else, give two members the lease, or end a lease |
 | A compromised agent | Root on that machine, and its key | Lie about that machine. Keep its group from getting the lease. **Never** touch another agent, another agent's runs, the page of whoever looks at it, or the server's availability |
 | A compromised `upkeep-connect` | That user, on one machine, and signatures of root's process for a client's handshake, for as long as they are in there | What a compromised server can do to that one agent, and use that agent's connection. **Never** say yes to a lease, nor connect once they are out and the agent has connected again |
 | A compromised `upkeep-metrics`, or the server's | That user, on one machine | Say something else than the metrics to Prometheus, so that no alert comes. Read what whoever reaches the port can read. Write a few lines to the journal, and have the kernel write some 50 KB when they use up the service's memory. That ends it, so they have to break in again, 5 seconds later at the earliest |

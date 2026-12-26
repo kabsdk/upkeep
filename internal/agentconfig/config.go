@@ -100,15 +100,10 @@ func (j *Job) LeaseSteps() (from, to int) {
 	return from, to
 }
 
-// NoReturn is the index of the job's point of no return, the first step with the lease and without an undo, or -1. Once
-// it has started, nobody can abort the job.
-func (j *Job) NoReturn() int {
-	for i, s := range j.Steps {
-		if s != nil && s.NeedsLease() && s.Undo == "" {
-			return i
-		}
-	}
-	return -1
+// EndsWithCheck says whether the last step with the lease looks at the machine and does not change it, as far as the config shows that.
+func (j *Job) EndsWithCheck() bool {
+	from, to := j.LeaseSteps()
+	return to-from > 1 && j.Steps[to-1].Retry != nil
 }
 
 // Step is one step of a job: commands to run, or the reboot.
@@ -117,51 +112,12 @@ type Step struct {
 	Lease   *bool    `yaml:"lease"`   // true: only with the group's lease; nil is false, and Check asks where that looks forgotten
 	Run     Run      `yaml:"run"`     // one command, or a list of them
 	Reboot  Reboot   `yaml:"reboot"`  // instead of run; the agent reboots by itself
-	Undo    string   `yaml:"undo"`    // the later step that also runs when the run ends early after this one started
 	Timeout Duration `yaml:"timeout"` // for one try of the step, all its commands together
 	Retry   *Retry   `yaml:"retry"`   // nil means a failure is final
 }
 
 // NeedsLease says whether the step runs only with the group's lease.
 func (s *Step) NeedsLease() bool { return s.Lease != nil && *s.Lease }
-
-// ClosingCheck is the index of the step that decides whether the lease may be given back, or -1 when the job has none:
-// the last step with the lease. It may run again, when a run ends early and for upkeep-agent unblock, so it must have a
-// retry, which says that it can. It is never a reboot, the point of no return or a step that puts things back.
-func (j *Job) ClosingCheck() int {
-	_, to := j.LeaseSteps()
-	if to == 0 {
-		return -1
-	}
-	if j.WhyNotClosing(j.Steps[to-1].Name) != "" {
-		return -1
-	}
-	return to - 1
-}
-
-// WhyNotClosing says what keeps the step of this name from being the closing check, or nothing if it is.
-func (j *Job) WhyNotClosing(name string) string {
-	_, to := j.LeaseSteps()
-	i := slices.IndexFunc(j.Steps, func(s *Step) bool { return s.Name == name })
-	undoes := slices.IndexFunc(j.Steps, func(s *Step) bool { return s.Undo == name })
-	switch {
-	case i < 0:
-		return "the job has no step " + name
-	case !j.Steps[i].NeedsLease():
-		return "step " + name + " has no lease: true"
-	case i != to-1:
-		return "step " + j.Steps[to-1].Name + " has the lease after step " + name
-	case j.Steps[i].Reboot != "":
-		return "step " + name + " is a reboot"
-	case undoes >= 0:
-		return "step " + name + " is the undo of step " + j.Steps[undoes].Name
-	case j.Steps[i].Retry == nil:
-		return "step " + name + " has no retry"
-	case i == j.NoReturn():
-		return "step " + name + " is the point of no return, as no step before it has lease: true without an undo"
-	}
-	return ""
-}
 
 // Reboot says when a reboot step reboots the machine.
 type Reboot string
@@ -337,7 +293,7 @@ const (
 	defaultStepTimeout  = time.Hour
 	defaultRetryEvery   = 30 * time.Second
 	defaultRetryFor     = time.Hour
-	defaultStable       = time.Minute // of the closing check in a group; no other step has one
+	defaultStable       = time.Minute // of the check that is the last step with the lease, in a group; no other step has one
 	defaultMinUptime    = 2 * time.Hour
 	defaultBootTimeout  = 15 * time.Minute
 	defaultKeep         = 30 * 24 * time.Hour
@@ -367,8 +323,8 @@ func (c *Config) applyDefaults() {
 			}
 		}
 		if c.Group != nil && !slices.Contains(j.Steps, nil) {
-			if i := j.ClosingCheck(); i >= 0 {
-				j.Steps[i].Retry.Stable.orDefault(defaultStable)
+			if _, to := j.LeaseSteps(); j.EndsWithCheck() {
+				j.Steps[to-1].Retry.Stable.orDefault(defaultStable)
 			}
 		}
 	}

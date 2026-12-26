@@ -66,8 +66,8 @@ run and the time they came from.
 
 When a step with the lease fails, the agent is **blocked**. It keeps the
 lease, alerts, and takes no more jobs that need it until root on the machine
-runs `upkeep-agent unblock`. That runs the job's closing check again, and releases
-the lease if it passes.
+has the job go on with `upkeep-agent resume`, and it has got past its last step with the
+lease ([decision 85](#85-a-blocked-run-is-resumed-and-nothing-is-reverted)).
 
 - **Why:** a real rollback is not available on these machines. `dnf history
   undo` fails once the mirrors drop old versions, scriptlets and data
@@ -282,7 +282,7 @@ the owner: Upkeep does not know Ansible at all, and its collection is gone.
   in the UI: see what is going on, run a job now, abort, pause, quarantine,
   read output, change a schedule. The UI is a client of the API, so each of
   these is also in `upkeepctl`.
-- **Root on the machine** keeps what only root may do: `upkeep-agent unblock`,
+- **Root on the machine** keeps what only root may do: `upkeep-agent resume`,
   taking the lease by hand and ignoring the reboot limit (decisions 4, 30, 33).
 - **Why:**
   - What Upkeep may run, and on which machines, is decided in files that root
@@ -392,11 +392,9 @@ jobs:
         run: [/usr/local/libexec/pg-ready]
       - name: failover
         lease: true
-        undo: failback
         run: [/usr/local/libexec/pg-failover]
       - name: post-failover-check
         lease: true
-        undo: none
         run: [/usr/local/libexec/pg-cluster-ok]
       - name: patch
         lease: true
@@ -438,30 +436,22 @@ jobs:
   but the owner has to learn Upkeep's words to describe their own work.
 
 **What the phases gave for free** needed rules of its own. The owner confirmed
-them on 15 December 2026. The full text is in
+them on 15 December 2026, and changed 1 to 4 on 26 December 2026
+([decision 85](#85-a-blocked-run-is-resumed-and-nothing-is-reverted)). The full text is in
 [architecture.md](architecture.md), "Jobs and steps".
 
 1. **What a failure means.** In a step with the lease: Blocked, and the lease
-   stays held. In one without it: Failed, what was done is put back, and the
-   agent takes other jobs. The owner added on 16 December 2026: the same goes
-   for a step up to the point of no return whose first command certainly never
-   started. It has changed nothing, so nobody has to log in because a script
-   was missing. The closing check still decides.
-2. **What puts things back.** `undo: failback` names a later step that also
-   runs when the run ends early: by exit 11 or 12, by an abort, because a step
-   without the lease failed, or because the run was held up (decision 28).
-   `undo: none` says that there is nothing to put back, as after a check.
-3. **The point of no return** is the first step with the lease and without an
-   `undo`. Once its first command has started, a run cannot be aborted. Once that
-   has passed, exit 11 means go on and 12 is a failure.
-4. **The closing check** is the last step with the lease, with `retry`, which
-   also says that it may run again. Once a step with the lease has started a
-   command, the lease never ends without this check: not at the end, not when a
-   run ends early, and not by `upkeep-agent unblock`, which runs the same step. The
-   owner added on 16 December 2026: if the config
-   has lost the check that the job had when it blocked the agent, the unblock is
-   refused. Only if the job had none when it blocked the agent is it unblocked
-   unchecked.
+   stays held. In one without it: Failed, and the agent takes other jobs. The owner added on
+   16 December 2026: the same goes for the first step with the lease if its first command
+   certainly never started. It has changed nothing, so nobody has to log in because a script
+   was missing.
+2. **Nothing is reverted.** Until 26 December 2026 `undo: failback` named a later step that also
+   ran when the run ended early.
+3. **How a run ends early.** Until the first step with the lease has begun, a script can end it
+   with exit 11 or 12, and a person can abort it. From then on 11 means go on, 12 is a failure,
+   and an abort is refused.
+4. **The last step with the lease** decides whether the next member may go. The lease ends once it
+   has passed, and in no other way that a job can take.
 5. **What is tried again.** Only a step with `retry`.
 6. **A reboot that is not allowed now** is skipped alone. The steps after it
    run, and the result says "reboot pending" (decision 29).
@@ -511,11 +501,13 @@ Decided by the owner, 15 December 2026.
   Or a person presses Resume anyway, with a reason. Taking the agent out of
   the schedule, or turning the switch off, clears it too. Starts that were
   missed are not made up.
-- **What does not,** changed by the owner on 16 December 2026: `upkeep-agent unblock`,
-  which cleared it at first. And, decided by the owner on 17 December 2026, a run
+- **A resumed run counts,** as the owner decided on 26 December 2026
+  ([decision 85](#85-a-blocked-run-is-resumed-and-nothing-is-reverted)). `upkeep unblock`, which it replaced, did
+  not: it only looked at the machine.
+- **What does not,** decided by the owner on 17 December 2026: a run
   with nothing to do or with a reboot pending. They say that the machine is
   healthy, not that the update is good. Somebody who holds a bad package back on
-  ldap01 and unblocks it would otherwise send that package to ldap02. Upkeep cannot
+  ldap01 would otherwise send that package to ldap02 with the next run. Upkeep cannot
   know what was updated (decision 1), so a person says it with Resume.
 - **What Succeeded proves:** that the job did its work there, and that the machine
   passed its checks afterwards. Not that it installed the same update. So whoever
@@ -574,7 +566,7 @@ the owner's checks say.
 Since decision 21 a job can be anything: a certificate, a deployment, a
 backup. That is fine, but it does not make Upkeep a general automation engine.
 What it adds to a script is a lease that survives the reboot and the failure,
-and a closing check before the next member may go.
+and a check before the next member may go.
 
 **The test for a new feature:** does it make it safer to take a machine out of
 service and put it back? If not, it belongs in a script or in another tool.
@@ -611,9 +603,8 @@ Decided by the owner, 16 December 2026. The command was called `upkeep` until 26
 - **`upkeep-agent run <job>`** starts a job through the local socket and shows its
   output until it ends. Ctrl+C only stops watching, and so does a dropped SSH
   connection: the job carries on, and `upkeep-agent run` says so and how to abort it.
-- **`upkeep-agent abort`** stops the run that is going on, and what was done is put
-  back, with the same rules as Abort in the UI. It is refused after the point
-  of no return.
+- **`upkeep-agent abort`** stops the run that is going on, with the same rules as Abort in the
+  UI. It is refused once the first step with the lease has begun.
 - **Why:** a command lives in its own unit (decision 17), so a lost terminal
   never stopped one. Ctrl+C that does would make two ways to leave behave
   differently, and people press it out of habit.
@@ -621,10 +612,10 @@ Decided by the owner, 16 December 2026. The command was called `upkeep` until 26
   another terminal. **`upkeep-agent status`** says what is running, whether the agent is
   blocked and why, and how each job ended last. Until the UI is there, nothing
   else shows that in one place.
-- **`upkeep-agent unblock`** runs the closing check as a run of its own. If `patch #15`
-  blocked the agent, `patch #16` is the unblock: only that check, marked as such,
-  and not counted as a patch. `patch #15` stays Blocked in the history.
-- **Rejected:** Ctrl+C aborts the job. The unblock as a part of `patch #15`: a run
+- **`upkeep-agent resume`** goes on with a job that blocked the agent, in a run of its own
+  ([decision 85](#85-a-blocked-run-is-resumed-and-nothing-is-reverted)). If `patch #15`
+  blocked the agent, `patch #16` goes on with it, and says so. `patch #15` stays Blocked in the history.
+- **Rejected:** Ctrl+C aborts the job. Going on inside `patch #15`: a run
   that had ended would change afterwards.
 
 ### 27. The agent's files and its socket are always in the same place
@@ -653,23 +644,21 @@ Decided by the owner, 16 December 2026.
 
 Decided by the owner, 16 December 2026.
 
-- **More than 15 minutes** of standing still before the point of no return, in
-  all, ends the run as Deferred. What was done is put back, and the next run
+- **More than 15 minutes** of standing still before the first step with the lease has begun, in
+  all, ends the run as Deferred, and the next run
   starts with fresh checks. Standing still means that the agent was away or that
   the disk was full. The time that commands take does not count, nor the wait
   between two tries.
 - **Why:** a run that passes its checks at 02:00, and then waits until 10:00 for
   room on the disk, would patch and reboot the machine in working hours.
 - **A missed retry.** A step that failed, and has no time left for another try
-  only because the run stood still, ends the run in the same way. Without this,
-  an agent that was away for 10 minutes during a drain would be blocked, and
-  after 20 minutes it would not.
-- **A job without a point of no return,** such as one that moves a VM away and
-  back, can be put back at any step. So if one of its steps with the lease misses
-  its next try, that ends the run as Deferred too. Without the lease, as in a
-  backup, there is nothing to put back, and the step has failed.
-- **Past that point the run goes on,** however late it is: the machine is half
-  changed, and finishing is the way back.
+  only because the run stood still, ends the run in the same way: a short while of
+  standing still would otherwise end worse than a long one.
+- **From that step on the run goes on,** however late it is: the machine may be half
+  changed, and finishing is the way back. For the same reason the time that it stood still
+  does not count for a `retry` any more.
+- **A run of a job without the lease goes on too,** unless it has started nothing yet.
+  Nobody expects that one any more.
 - **No setting,** until somebody needs another time.
 - **Rejected:** patch as soon as it is possible again.
 
@@ -699,11 +688,11 @@ Decided by the owner, 16 December 2026.
 Decided by the owner, 17 December 2026.
 
 - **A machine that comes back after its `boot_timeout`** goes on with the run. The
-  steps after the reboot run, the closing check decides whether the machine is
+  steps after the reboot run and say whether the machine is
   healthy, and the run has a warning that says how long it was away. Until it is
   back it counts as down: alerts fire, and the schedule stops (decision 23).
-- **Why:** this said Blocked at first. Then a person would have to unblock a
-  machine that has just passed its closing check, only because a firmware update
+- **Why:** this said Blocked at first. Then a person would have to repair a
+  machine that is well, only because a firmware update
   took 20 minutes. And the agent can only measure it by the machine's clock, which
   may be wrong right after a boot.
 - **What is blocked:** a machine that is still up `boot_timeout` after the agent
@@ -723,7 +712,7 @@ it is fixed is the proposal of increment 4b, and the owner confirms it by mergin
 
 It replaces decision 9. An agent that wants the lease writes that down and asks every
 other member. A member says yes only if it neither has the lease nor wants it, and first
-writes down whom it says yes to. After its closing check, the agent writes down that its
+writes down whom it says yes to. After its last step with the lease, the agent writes down that its
 lease is over. Until a member has heard that a lease it has noted is over, it says yes to
 nobody, and keeps asking the machine whose lease it is. How it works in full is in
 [architecture.md](architecture.md#groups-and-leases).
@@ -819,7 +808,7 @@ that is over.
 - **Meanwhile** every job on that machine that needs the lease is refused, and says who took
   it and when. So are those on the other members.
 - **Only root on that machine** can do either. The Upkeep server cannot ask for it.
-- **If a job blocked the agent too,** the release is refused until `upkeep-agent unblock` has passed.
+- **If a job blocked the agent too,** the release is refused until that job has been resumed and has passed.
   Otherwise it would let the next member go while this machine is half changed.
 
 ### 34. Groups come first, and have to prove themselves on one pair
@@ -873,20 +862,19 @@ Upkeep server that does not fit. Root on the machine is not bound by it.
   - Refusing the server until root has run the job, when a run's files are gone. A clean-up
     that was cut off locked the job for good.
 
-### 36. The closing check has to stay well, and a group without checks gets a warning
+### 36. The last step with the lease has to stay well, and a group without checks gets a warning
 
-`retry` has `stable`: how long a step has to go on passing. The closing check in a group has
-1 minute unless the config says otherwise.
+`retry` has `stable`: how long a step has to go on passing. The last step with the lease in a group has
+1 minute unless the config says otherwise, if it has a `retry` and is not the job's only one with the lease.
 
-- **Why:** the closing check is all that the next member goes by. One pass right after a
+- **Why:** that step is all that the next member goes by. One pass right after a
   restart says that the service came up, not that it stays up. A service that crashes every
   20 seconds passed, and the next member went down.
 - **Counted, not timed.** With a try every 30 seconds, 1 minute is three passes in a row. The
   clock may jump right after a boot, and a count cannot.
 - **A failure starts the count again,** and `for` still says when to give up.
 - **What it costs:** at least one more try per member and run, so a minute, or `every` if that
-  is longer. `upkeep-agent unblock` waits for it as well. A single has no next member, so there it
-  is off.
+  is longer. A single has no next member, so there it is off.
 - **`check-config` warns** about a group without a `peer_check`, and about a peer check without
   `{peer}`. Without one, the lease keeps two members from being down for a job at once, but
   nobody looks whether the other one serves. `peer_check: []` says that there is none on
@@ -896,23 +884,19 @@ Upkeep server that does not fit. Root on the machine is not bound by it.
 - **Rejected:** a number of passes as the setting. People know for how long something has to be
   well, and the number follows from `every`.
 
-### 37. In a group, a job with the lease needs a closing check
+### 37. In a group, a reboot is not the last step with the lease
 
-`check-config` refuses a group's job that has a step with `lease: true` and no closing check:
-its last step with the lease has no `retry`, or is a reboot, the change itself or an undo
-step. It warned before. On a single it still warns.
+`check-config` refuses a group's job whose last step with the lease is a reboot. Until 26 December 2026 it
+also refused one without a `retry`, one that was the change itself, and one that reverted something
+([decision 85](#85-a-blocked-run-is-resumed-and-nothing-is-reverted)). It warns now where that step does not look like a check.
 
-- **Why:** the lease is over after that step, and the next member may go. Without a check,
-  that only says that a command ended, and not that the machine is well again. That is the one
-  thing a group is for.
-- **The shared checks need it too.** They run with the closing check and are tried again with
-  it: right after a machine is back, the service as clients see it may need a moment. Without
-  that step they would have no timeout and no second try, and a machine would be Blocked over
-  a service that was well a minute later.
-- **`upkeep-agent unblock` needs it:** a job without one is unblocked with nothing checked, and in a
-  group the next member could go right after that.
-- **What it costs:** a job such as a plain restart of a service needs one more step in a group,
-  with a check that the peers use already.
+- **Why:** the lease is over after that step, and the next member may go. After a reboot nothing has
+  looked at the machine. That is the one thing a group is for.
+- **Why it is no more than that:** Upkeep cannot tell what a script does. It took the last step for a check
+  because it had a `retry`, which says nothing of the kind.
+- **The shared checks run with that step** and are tried again with
+  it: right after a machine is back, the service as clients see it may need a moment. A reboot has
+  neither a timeout for them nor a second try.
 - **Rejected:** running the shared checks on their own after the last step. The agent would
   have to make up how often and how long to try.
 
@@ -1074,7 +1058,7 @@ said here of where the file is, who may read it and how it is removed does not h
   because the spec says that the metrics show it. Nothing else: no reasons, commands,
   output or people, as the file is 0644 for node_exporter.
 - **A success** is a run that succeeded or had nothing to do. Reboot pending is not one, as
-  the job is not done until the machine has booted. Nor is a run that only unblocked the
+  the job is not done until the machine has booted. Nor is a run of 0.1.0 that only unblocked the
   agent. `jobs.json` in the state directory keeps when each job last succeeded, as the runs
   that say so may have been deleted, and when the agent first had the job, so that one that
   never succeeds alerts too. If it is lost or damaged, the agent takes the dates from the
@@ -1309,10 +1293,8 @@ what the spec left open.
   clock, which it says, and the warnings compare the two.
 - **What the agent's job log says:** asked for by `schedule NAME`, or `schedule NAME,
   run now by WHO`, for `schedule NAME #N` (decision 67), with the person's reason after it.
-- **An unblock run is marked as one on the wire,** so that its success does not clear a
-  block: decision 23 says that `upkeep-agent unblock` does not, and only the agent knows which
-  run was one. An older agent does not mark them, so no success of one clears a block,
-  and the journal says so: a person resumes the schedule anyway, or updates the agent.
+- **A run of `upkeep unblock` was marked as one on the wire,** so that its success did not clear a
+  block. That command is gone (decision 85), and the server still knows the mark of an agent of 0.1.0.
 - **What else clears a block,** besides decision 23: changing the schedule's job, since
   the block was for the old one. A failure blocks only a schedule of the run's job.
   Removing a schedule drops its pause and its block, and one added under another name
@@ -1584,8 +1566,8 @@ waits, its part in the group's lease, and that it asked for a reboot. The server
 - **Rejected:**
   - Keeping the state in the database: it is the agent's, and it says it again whenever it
     connects. Kept, it could only go stale.
-  - The server working out the state from the runs it has: a blocked run that was unblocked
-    from the machine, or a lease from before the server had the runs, would be wrong, and
+  - The server working out the state from the runs it has: a blocked run that somebody went on with
+    on the machine, or a lease from before the server had the runs, would be wrong, and
     the agent knows.
   - The whole list of runs that block it: 16 tell the operator what to look at, and the
     number says how many more there are; `sudo upkeep-agent status` on the machine has them all.
@@ -1759,7 +1741,7 @@ looks. Left are the buttons, which wait for the second factor (decision 46), and
     reads. The page then shows what the agent says of its jobs, as it does for an older agent.
   - What the group's members check on each other comes as a list beside it, for the group's page.
 - **The agent says when a run gets the group's lease and when the lease is over,** each as an event of the run that
-  is marked as such. A run had shown taking the lease and never releasing it. An unblock says it too, as it is
+  is marked as such. A run had shown taking the lease and never releasing it. A resumed run says it too, as it is
   what ends the lease of the run that blocked. The lease's log on the group's page, the part of a run's bar with the lease,
   and when a member last had the lease are all made from these two times. It is what happened on each machine as that machine said
   it, and nobody decides by it.
@@ -1846,8 +1828,8 @@ deletes schedules. The API decides on each, as it does for `upkeepctl`.
 - **Stopping a schedule's run, and waiting no more for it, are two requests** (`stop` and `stop-waiting`). They were one, sent
   twice (decision 44). Then two people who both press Stop, or one who got no answer and presses it again, would make a
   machine that is patching count as lost, which blocks the schedule. Now a second `stop` is refused, and says who stopped it.
-- **The agent tells which step is a job's point of no return,** so that the page does not offer an abort that the
-  agent refuses. An older agent does not say, and then the button is there, and the agent still decides. When it refuses,
+- **The page does not offer an abort that the agent refuses:** the agent tells which steps need the lease, and the run
+  whether one has begun. The agent still decides. When it refuses,
   the run's output says so, as whoever asked hears nothing else of it.
 - **A reason is one line of text.** The API refuses one with a line break, a control character or one that turns the
   direction of the text, and says which. Others read reasons beside each other, in the log, on the page and in a terminal, and none
@@ -2031,19 +2013,18 @@ Decided by Claude, 21 December 2026, as the owner asked. It answers open questio
   - A personal API token made in the UI. It would outlive the person's groups at the provider, and the server's tokens are in a
     file, as everything that lets somebody in.
 
-### 55. A run without a closing check does not give back a group's lease
+### 55. A run whose lease would end with a reboot does not give back a group's lease
 
-Decided by Claude, 21 December 2026. An independent reviewer, an OpenAI model, found it with a test.
+Decided by Claude, 21 December 2026. An independent reviewer, an OpenAI model, found it with a test. Changed on 26 December 2026 with decision 37.
 
-- **What was wrong.** A job of a group needs a closing check, and `check-config` refuses one without. A single's job does not. If a
+- **What was wrong.** A job of a group may not have a reboot as its last step with the lease, and `check-config` refuses one. A single's job may. If a
   machine was put in a group while such a job ran, the run went on with its steps as they were when it began, got the lease of the group,
   and gave it back after its last step with it. The next member could go down while nobody knew whether this one was well.
-- **Before its first command with the lease, the run is Deferred.** It has changed nothing with the lease, and what its earlier steps did
-  is put back. The next run has the job as it is now.
+- **Before its first command with the lease, the run is Deferred.** The next run has the job as it is now.
 - **With the lease it goes on, and is Blocked at its last step with it.** Stopping it sooner would leave the machine half changed.
-  `upkeep-agent unblock` runs the closing check that the job has by now. If it has none, as no step of it needs the lease any more, the
-  unblock is refused in a group: until now that ended the lease unchecked too.
-- **Rejected:** taking the closing check from the new config into the run. Its other steps may have changed too, and a run does what
+  `upkeep-agent resume` goes on with the job that the config has by now. If no step of it needs the lease any more, that is
+  refused: until then that had ended the lease unchecked too.
+- **Rejected:** taking the last step from the new config into the run. Its other steps may have changed too, and a run does what
   was there when it began.
 - The same reviewer found that what the lease relies on lacked something: the clock of a machine that is restored. Nothing else says how
   old its files are, so it is on the list now.
@@ -2368,18 +2349,17 @@ two days. No list said that it stopped there.
 24 December 2026, the owner. It had each agent's last run (decision 46), which was *find-updates, 20h ago* on 25 of the demo's 26 agents, as that runs every night. When a machine was last patched
 was not there.
 
-- **Upkeep cannot know what a script did, so the last change is the last run that may have changed the machine.** Whoever writes the job says which can, by `lease: true`, `undo` and the exit codes 11
-  and 12. A script that finds nothing to do and exits 0 counts as a change, and one that changes the machine in a step without the lease does not.
+- **Upkeep cannot know what a script did, so the last change is the last run that may have changed the machine.** Whoever writes the job says which can, by `lease: true` and exit code 11. A script that finds nothing to do and exits 0 counts as a change, and one that changes the machine in a step without the lease does not.
 - **Only a job that needs the lease counts,** also on a machine that is in no group. A reboot is a change too.
-- **The agent says with a run's end whether it may have changed the machine:** it got past its point of no return, and there ran more than the closing check and what puts something back, or it could not put something back. A result cannot say it.
+- **The agent says with a run's end whether it may have changed the machine:** a step with the lease has begun and did not say that there was nothing to do. The last one of several does not count, as it only looks at the machine. A result cannot say it.
   A patch that had nothing to do ends as *reboot pending* as long as an earlier reboot waits, which would be a change each night, and one that patched and then failed at a step after the lease has *failed*.
   - An older agent does not say it, so there the server goes by the result, and by the words for a patch that had nothing to do.
   - A script that exits 10 as long as a reboot is needed, as the `dnf-patch` in the guide does, changed the machine each time, as far as the agent can tell.
 - **A run that had nothing to change stands below the last change,** or a machine that is up to date would look like one that nobody patches.
 - **A run that failed, was blocked or was deferred comes first,** of any job, as before: a check that failed is news too, until it passes. The last change stands below it, and the list's order goes by that, or a machine
-  whose search for updates fails each night would look like the one that was changed last. An aborted run is not there: it has put back what it did.
-- **An unblock is not a change:** it is a run of the job that blocked the agent, and only looks whether the machine is well. The run before it is one, and stays there as *Blocked, unblocked since*, with its own time.
-  The server keeps which runs were unblocks, and finds it for older ones in what they said first.
+  whose search for updates fails each night would look like the one that was changed last. An aborted run is not there: it never began a step with the lease.
+- **A resumed run is a change if it did more than the last step.** The run that blocked the agent is one too, and stays there as *Blocked, unblocked since*, with its own time, until another run changes the machine.
+  A run of 0.1.0 that only unblocked the agent is none. The server keeps which those were, and finds it for older ones in what they said first.
 - **Never, unknown and none are three words.** No run of the jobs in its config counts as a change; the server does not know its jobs, or cannot read its runs; and no step of them has `lease: true`.
 - **The server keeps a job's last change for longer than a year,** as it does the job's last run, or the page would say *never*.
 
@@ -2392,7 +2372,7 @@ was not there.
 - **"Success" is the word of `UpkeepNoSuccess`:** a run that succeeded or had nothing to do. "Passed" is three results elsewhere, with *reboot pending*, and nobody has checked the machine after that one.
   - A run's result stays *reboot pending* also once the machine has booted. So the last success keeps its time, with *reboot pending* below it while the agent waits for that, and *rebooted since* beside the last run after it.
   - The server says which of the two, as `last_reboot`, or neither. An agent names only the run that asked for a reboot first, which may be another job's; and of one that it has not heard since it started, the server does not know.
-- **An unblock is neither a job's last run nor its success,** as in decision 69.
+- **A run of 0.1.0 that only unblocked the agent is neither a job's last run nor its success,** as in decision 69.
 - **Who does not have the job and whose config the server does not know are two answers.** One that has never connected may have it.
 - **The answer says which job it is for:** an older server ignores the question and gives all agents, and `upkeepctl` would show the last run of any job as this one's.
 - **The server keeps a job's last success for longer than a year,** or the oldest of all would read *never*.
@@ -2415,7 +2395,7 @@ was not there.
 24 December 2026, the owner. *Run now* asked for a reason and did not say on which agents the job would run; and that two schedules share a night showed only in the morning.
 
 - **The server says it, and nothing is decided by it.** Each agent decides at its turn (decision 44), so the page and `upkeepctl` say "as it is now". The page had rules of its own for that before, which knew less.
-- **Where the server does not know enough, it says `may`, and why.** Only the agent knows its runs since the last unblock, or how many starts it has taken in an hour. So it says for each job from when on it takes the job again, and why no run may have the lease now, if that is so. One of 0.1.0 says neither: then an interval is `may`, and `runs` leaves out the starts of the hour and that reason.
+- **Where the server does not know enough, it says `may`, and why.** Only the agent knows all of its runs, or how many starts it has taken in an hour. So it says for each job from when on it takes the job again, and why no run may have the lease now, if that is so. One of 0.1.0 says neither: then an interval is `may`, and `runs` leaves out the starts of the hour and that reason.
 - **`no lease` is not "nothing happens there".** The run starts and does the steps before the lease, and the rest too if the lease comes within a minute. So the page and `upkeepctl` have it apart from the agents that do not start.
 - **Two schedules overlap only where they share an agent, or a group whose lease both jobs need.** Others may run side by side. By how long the earlier one usually takes, which nobody knows of a job that never ran. A run that goes on now counts too, with the agents that still have their turn before them.
 - **A window is too short when the last agent would start after it closes,** as the editor warns. A run may well end after it.
@@ -2473,7 +2453,7 @@ was not there.
 - **An agent's word counts for itself.** The server keeps the versions by agent and hash, so no agent can put a text under a hash that another one says. It takes a text only if that hash is the text's own, a run's hash only as long as the run goes on, and never compares a run with one that it first heard of more than an hour after it: an agent that somebody broke into cannot change what its older runs show.
 - **Kept as long as a run that began with it,** and for a year without one, as messages of a run may come late. At most 200 of an agent, or one that says another config each time it connects could fill the disk; those that no run began with go first. It takes 20 new ones a day, and says in Activity if there were more, or if one that a run has was dropped: so whoever broke into a machine needs ten days to push out the config of an older run, and is seen on the first.
 - **The agent keeps the hash with the run's messages** and not in `run.json`, which an agent of 0.1.0 would not read any more, so that one can go back to it.
-- **Compared with the last run that passed,** only for one that ended and did not pass: that is where the question comes up. An unblock is no such run.
+- **Compared with the last run that passed,** only for one that ended and did not pass: that is where the question comes up. A run of 0.1.0 that only unblocked the agent is no such run.
 - **The page compares the texts,** and the server only keeps them. Whether two are the same, the hashes say, also when a text is missing.
 - **Rejected:**
   - The hashes of the scripts that a run executed: the agent does not know which files a command reads.
@@ -2659,3 +2639,27 @@ Decided by the owner, 26 December 2026, who saw a mockup of it first.
 - **Rejected:**
   - Keeping the groups beside the steps. Two orders for one thing, and the one that needs a rule would stay.
   - The value of the first step beside that of the last. It was in the mockup, and the owner took it out.
+
+### 85. A blocked run is resumed, and nothing is reverted
+
+Decided by the owner, 26 December 2026, after three reviews of the design.
+
+`upkeep unblock` only ran the job's last check again. So whoever had repaired the machine had to do by hand what was left of the job, and nothing said so. The owner asked for a command that goes on with the job. And `undo` ran a later step to revert an earlier one: at best, the owner said, that is an attempt to repair something that is broken.
+
+- **`sudo upkeep-agent resume` runs the step that failed again, and then every step after it.** With `--from-step` root says from which step with the lease to go on, and the run names the steps that were left out, and by whom. Naming the reboot step asks for the reboot, and is refused while the reboot limit says no. `unblock` is gone.
+- **Upkeep reverts nothing, in no run,** and `undo` is gone. Upkeep does not know what a script did, so it cannot know what reverts it. A script that was written to do so is the least likely to work after something that nobody expected.
+- **One rule in place of "point of no return" and "closing check".** Once the first step with the lease has begun, a run gets to its end or leaves the agent blocked. Before that, a failure, exit 11, exit 12 or an abort ends it. A resumed run has begun from its start. The last step with the lease is a step like any other, and nothing in the config marks it.
+- **What can say "not now" belongs in a step before the lease,** such as the download of a patch. From the first step with the lease on it would block the agent.
+- **Where the agent does not know the step, root has to name it:** on a machine that was restored, also if another member had to remind it of its lease, and when the config has lost the step. The step in a restored file is that of an older moment.
+- **In a group a resumed run asks every other member for the lease again, and runs the peer checks,** before its first step and before a reboot. Only the last step with the lease alone needs neither, if it looks like a check: otherwise two machines that both had the lease in their files after a power failure could never go on. Root names that step for the one that is well.
+- **A resumed run that succeeds counts as a success of the job.** So it ends the block of the schedule, which goes on at its next time. If the next member fails too, the schedule is blocked again. Whoever wants it to wait pauses it. Decision 23 said that an unblock does not count, as that only looked at the machine.
+- **It never starts a job on another machine.** The next member may have a window that is over, and `upkeepctl run` starts it for whoever wants that.
+- **Only root on the machine can resume,** as with `unblock`: a person has to have looked at it.
+- **An agent that finds an unfinished run of 0.1.0 at a step that reverted something, or at its last check, is blocked,** without a step to go on from. `run.json` has the form of 0.1.0 still ([decision 76](#76-a-run-says-which-config-it-began-with-by-the-files-hash)), and the server still knows the mark of a run that only unblocked an agent of 0.1.0, and does not count it.
+- **A config with `undo` is refused,** and `check-config` says what to do. An agent that restarts with one does not start, keeps what it wrote down of its lease and its block, and nobody else gets the lease meanwhile.
+- **Rejected:**
+  - `resume` beside `unblock`. Two commands for one moment, and the wrong one leaves a machine half patched and in service.
+  - Going back to a state from before the run, with one step or with several. It is almost never one step, and it is not safe when something is broken.
+  - A mark in the config for the steps that only check. Upkeep cannot tell whether it is true, and the steps' order says enough.
+  - A choice with `resume` that keeps the schedule blocked. `upkeepctl schedule pause` does that, and says who and why.
+  - Going on by itself once the checks pass again. Nobody would have looked at the machine.

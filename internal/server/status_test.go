@@ -163,7 +163,7 @@ func TestAgentStatus(t *testing.T) {
 	web := []string{"a.example.com", "b.example.com"}
 
 	a := open("a.example.com", helloWith("a.example.com", "web", web))
-	says(a, "a.example.com", &upkeepv1.AgentStatus{Blocked: []*upkeepv1.Blocked{{Run: "patch-14", Step: "post-check", Why: "the closing check failed", SinceMs: now}},
+	says(a, "a.example.com", &upkeepv1.AgentStatus{Blocked: []*upkeepv1.Blocked{{Run: "patch-14", Step: "post-check", Why: "exit code 1", SinceMs: now}},
 		Lease: &upkeepv1.LeaseState{Run: "patch-14", Held: true, SinceMs: now - 1}})
 	bHello := helloWith("b.example.com", "web", web)
 	bHello.GetHello().Config.RebootWindow = "02:00-05:00"
@@ -178,7 +178,7 @@ func TestAgentStatus(t *testing.T) {
 	dSaid := pp.clock().UnixMilli()
 
 	got := agents()
-	if x := got["a"]; x.Status != "blocked" || len(x.Blocked) != 1 || x.Blocked[0] != (BlockInfo{"patch-14", "post-check", "the closing check failed", now}) ||
+	if x := got["a"]; x.Status != "blocked" || len(x.Blocked) != 1 || x.Blocked[0] != (BlockInfo{"patch-14", "post-check", "exit code 1", now}) ||
 		x.Lease == nil || !x.Lease.Held || x.ConnectedSince != now {
 		t.Errorf("a: %+v", x)
 	}
@@ -202,7 +202,7 @@ func TestAgentStatus(t *testing.T) {
 	if x := agents()["b"]; x.Status != "running" || x.Reboot == nil {
 		t.Errorf("b: %+v", x)
 	}
-	// One that is blocked says so first, also while a run goes on, such as its unblock.
+	// One that is blocked says so first, also while a run goes on, such as the one that root resumed.
 	if _, err := pp.srv.store.Add("a.example.com", "patch-15", 1, []*upkeepv1.RunMsg{{AtUnixMs: now,
 		Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "started"}}}}, ""); err != nil {
 		t.Fatal(err)

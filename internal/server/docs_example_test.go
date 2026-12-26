@@ -73,7 +73,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		coming-up commands concepts config contract copied deferred early ends-a-block example example-check example-job example-patch example-plan example-run
 		exit-codes facts failed-night failures find-by-fact first-agent first-agent-config first-ca first-need first-next first-packages first-run
 		first-script first-server first-server-config first-token first-upkeepctl fit freezes from-0-1-0 getting-started gone-for-good good-night
-		group-changes group-config groups how install introduction jobs journal keep-journal kept keys last-change lease-rules leaves machine
+		group-changes group-config groups hold-back how install introduction jobs journal keep-journal kept keys last-change lease-rules leaves machine
 		machine-broken-into machine-exit-codes machine-keys machines meanwhile metrics metrics-missing move-server need new-schedule no-lease no-success normal-night not-connected older one-at-a-time
 		one-key-twice other-system packages page page-agents page-others page-runs parts patching pause-until pem port-443 reboot-trouble reboots
 		rebuilt recover reference refused remote-limit removing rename replace-ca restore restored results retire retry revoke roles
@@ -128,7 +128,7 @@ func TestGuideHasOneExample(t *testing.T) {
 		}
 	}
 	for _, m := range regexp.MustCompile(`/usr/libexec/upkeep/(?:jobs|checks)/([a-z0-9-]+)`).FindAllStringSubmatch(text, -1) {
-		if !slices.Contains([]string{"dnf-patch", "web-answers", "facts"}, m[1]) && !strings.HasPrefix(m[1], "lb-") {
+		if !slices.Contains([]string{"dnf-download", "dnf-patch", "web-answers", "facts"}, m[1]) && !strings.HasPrefix(m[1], "lb-") {
 			t.Errorf("website/index.html has another script, %s", m[1])
 		}
 	}

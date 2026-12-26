@@ -372,16 +372,12 @@ func checkWindow(r *Report, field, w string) {
 	}
 }
 
-// UndoNone is the undo of a step that leaves nothing to put back, such as a check.
-const UndoNone = "none"
-
 func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
 	if len(j.Steps) == 0 {
 		r.problem(field, "no steps; a job is a list of steps, each with a name and run or reboot")
 		return
 	}
-	names := map[string]int{} // each name's first step
-	clash := false
+	names := map[string]bool{}
 	fields := make([]string, len(j.Steps))
 	for i, s := range j.Steps {
 		fields[i] = fmt.Sprintf("%s.steps[%d]", field, i)
@@ -390,16 +386,15 @@ func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
 			r.problem(fields[i], "empty; a step has a name and run or reboot")
 		case s.Name == "":
 			r.problem(fields[i]+".name", "missing; the output, the UI and the log show the step by its name")
-		case !stepName.MatchString(s.Name) || s.Name == UndoNone:
+		case !stepName.MatchString(s.Name):
 			r.problem(fields[i]+".name", "%q is not a valid step name: a lower-case letter, then up to 31 lower-case "+
-				"letters, digits and hyphens, and not none", s.Name)
+				"letters, digits and hyphens", s.Name)
 		default:
-			if _, ok := names[s.Name]; ok {
+			if names[s.Name] {
 				r.problem(fields[i]+".name", "%s is the name of an earlier step too; each step has its own", s.Name)
-				clash = true
 				continue
 			}
-			names[s.Name] = i
+			names[s.Name] = true
 			fields[i] = fmt.Sprintf("%s.steps[%s]", field, s.Name)
 		}
 	}
@@ -411,9 +406,6 @@ func checkJob(c *Config, f Files, r *Report, field string, j *Job) {
 	}
 	checkLease(c, r, fields, j)
 	checkReboot(r, fields, j)
-	if !clash { // an undo could mean either step
-		checkUndo(r, fields, j, names)
-	}
 }
 
 // checkStep checks what a step says by itself.
@@ -458,7 +450,8 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 
 // checkLease refuses a step without the mark between two that have it: the agent takes the lease once, and holds it
 // until the last step that needs it has passed. It warns where the mark looks forgotten: only the owner knows whether
-// it is, and lease: false says that it is not.
+// it is, and lease: false says that it is not. Upkeep cannot tell what a step does, so it only warns if the last one with the lease does not
+// look like a check.
 func checkLease(c *Config, r *Report, fields []string, j *Job) {
 	from, to := j.LeaseSteps()
 	for i := from; i < to; i++ {
@@ -467,42 +460,31 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 				"lease from the first to the last of them")
 		}
 	}
-	asked := map[string]bool{} // the undo steps that the question about their step covers
-	if c.Group != nil {
-		for i, s := range j.Steps {
-			if s.Undo == "" || s.Undo == UndoNone || s.Lease != nil {
-				continue
-			}
-			asked[s.Undo] = true
-			r.warn(fields[i], "has something to put back and runs without the lease. If it takes this machine out of "+
-				"service, give it and %s lease: true, or two members can be out at once; if it does not, lease: false", s.Undo)
-		}
-	}
 	if to == 0 {
 		return
 	}
 	after := false
 	for i := to; i < len(j.Steps); i++ {
-		if s := j.Steps[i]; s.Lease == nil && s.Reboot == "" && !asked[s.Name] {
+		if s := j.Steps[i]; s.Lease == nil && s.Reboot == "" {
 			after = true
 			r.warn(fields[i], "runs after the lease is given back, when the next member may already go. If it checks this "+
 				"machine or puts it back in service, give it lease: true; if it does not, lease: false")
 		}
 	}
-	if j.ClosingCheck() >= 0 || after && c.Group == nil {
-		return
+	last := j.Steps[to-1]
+	switch {
+	case after && c.Group == nil:
+	case last.Reboot != "":
+		const msg = "nothing checks this machine after the reboot. Let the last step with the lease be a check, with retry"
+		if c.Group != nil {
+			r.problem(fields[to-1], msg+": the next member may go down after it")
+			return
+		}
+		r.warn(fields[to-1], msg)
+	case !j.EndsWithCheck():
+		r.warn(fields[to-1], "is the last step with the lease. After it the agent takes it that the machine is well, and in a group the next member may go down. If it is a "+
+			"check, give it retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it")
 	}
-	msg := "nothing checks this machine before the lease is given back and the next member may go; let the last step " +
-		"with the lease be a check, with retry"
-	if last := j.Steps[to-1]; last.Reboot == "" && last.Retry == nil && to-1 != j.NoReturn() {
-		msg = "is the last step with the lease, and decides whether the next member may go. If it is a check, give it " +
-			"retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it"
-	}
-	if c.Group != nil { // the agent runs the shared checks with that check
-		r.problem(fields[to-1], "%s. A job of a group needs such a check", msg)
-		return
-	}
-	r.warn(fields[to-1], "%s", msg)
 }
 
 func checkReboot(r *Report, fields []string, j *Job) {
@@ -535,43 +517,6 @@ func checkReboot(r *Report, fields []string, j *Job) {
 				r.warn(fields[i+1], "runs right after a reboot, when services may still be starting, and has one try; "+
 					"give it retry, such as {every: 30s, for: 15m}, and a timeout, such as 2m")
 			}
-		}
-	}
-}
-
-// checkUndo checks what puts things back when a run ends early.
-func checkUndo(r *Report, fields []string, j *Job, names map[string]int) {
-	final := j.NoReturn()
-	for i, s := range j.Steps {
-		if s.Undo == "" || (s.Undo == UndoNone && s.Reboot == "") {
-			continue
-		}
-		field := fields[i] + ".undo"
-		if s.Reboot != "" {
-			r.problem(field, "a reboot cannot be undone")
-			continue
-		}
-		k, ok := names[s.Undo]
-		switch {
-		case !ok:
-			r.problem(field, "this job has no step called %s%s", s.Undo, strings.Replace(
-				suggest(s.Undo, slices.Sorted(maps.Keys(names))), "the keys here are", "its steps are", 1))
-		case k <= i:
-			r.problem(field, "%s has to be a later step; it runs in its own place too when the run does not end early",
-				s.Undo)
-		case j.Steps[k].Reboot != "":
-			r.problem(field, "%s is a reboot; what puts things back is a step with run", s.Undo)
-		case s.NeedsLease() && !j.Steps[k].NeedsLease() && slices.ContainsFunc(j.Steps[k:], func(s *Step) bool { return s.NeedsLease() }):
-			// checkLease told that the undo step needs the mark
-		case s.NeedsLease() && !j.Steps[k].NeedsLease():
-			r.problem(field, "%s needs lease: true, as this step has; the lease is held until things are put back", s.Undo)
-		case !s.NeedsLease() && j.Steps[k].NeedsLease():
-			r.problem(field, "%s has lease: true and this step does not; the run could end early before it has the "+
-				"lease", s.Undo)
-		case s.NeedsLease() && final >= 0 && final < i:
-			r.problem(field, "has no effect: step %s is the point of no return, because it has the lease and no undo. If %s "+
-				"leaves nothing to put back, give it undo: none",
-				j.Steps[final].Name, j.Steps[final].Name)
 		}
 	}
 }

@@ -69,7 +69,9 @@ func TestMadeUpLeaseCanBeCleared(t *testing.T) {
 				}
 				three.down()
 				time.Sleep(10 * time.Second)
-				end := one.Unblock
+				end := func(by string, there func() bool) (runner.RunID, error) {
+					return one.Resume(by, "post-check", false, there)
+				}
 				if job == lease.JobByHand {
 					end = one.Release
 				}

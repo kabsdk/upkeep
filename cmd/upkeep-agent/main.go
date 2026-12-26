@@ -252,9 +252,6 @@ func describe(j *agentconfig.Job) string {
 			parts = append(parts, "then: "+list(names[to:]))
 		}
 	}
-	if i := j.NoReturn(); i >= 0 {
-		parts = append(parts, "point of no return: "+j.Steps[i].Name)
-	}
 	if !j.RemoteAllowed() {
 		return strings.Join(append(parts, "only root can start it"), "; ")
 	}

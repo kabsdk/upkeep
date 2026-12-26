@@ -33,14 +33,16 @@ func (b *bus) goingDown(ctx context.Context) (bool, error) {
 // goingDown asks logind, which waits for "delay" locks first, such as a kubelet's. That can take minutes, and until then
 // systemd knows nothing of it. After that, or without a logind, systemd knows. Only when both say no does the machine stay up.
 func goingDown(p power) (bool, error) {
-	down, err := p.preparing()
+	has, err := p.hasLogin()
 	if err != nil {
-		if has, err2 := p.hasLogin(); has || err2 != nil {
-			return false, fmt.Errorf("systemd-logind: %w", errors.Join(err, err2))
-		}
+		return false, err
 	}
-	if down {
-		return true, nil
+	if has {
+		if down, err := p.preparing(); err != nil {
+			return false, fmt.Errorf("systemd-logind did not answer: %w. To restart it: sudo systemctl restart systemd-logind. If it cannot run on this machine: sudo systemctl mask --now systemd-logind", err)
+		} else if down {
+			return true, nil
+		}
 	}
 	return p.stopping()
 }
@@ -50,7 +52,8 @@ type power interface {
 	// inhibited says what the "block" locks of all users keep the machine from doing, such as "shutdown:sleep".
 	inhibited() (string, error)
 	inhibitors() ([]inhibitor, error)
-	// hasLogin says whether the machine has a logind, also if that does not run now.
+	// hasLogin says whether the machine has a logind, also if that does not run now. It comes first: a dbus-broker that has
+	// lost its journal never answers a question to a missing one.
 	hasLogin() (bool, error)
 	// preparing says whether logind is about to have the machine shut down, and stopping whether systemd does so.
 	preparing() (bool, error)
@@ -69,18 +72,19 @@ type inhibitor struct {
 // reboot asks logind, as systemctl reboot does: it gives programs that want to know of a shutdown, such as a kubelet, a
 // moment first. Without logind it asks systemd itself.
 func reboot(p power) error {
+	has, err := p.hasLogin()
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: %v", errNotSent, err) // not the question that counts
+	case !has:
+		return refused(p.target())
+	}
 	_, why, err := held(p)
 	switch {
 	case why != "":
 		return errors.New(why)
-	case errors.Is(sorted(err), errNoAnswer):
-		return fmt.Errorf("%w: systemd-logind: %v", errNotSent, err) // not the question that counts
-	case err != nil:
-		// A logind that has failed, as in the middle of an update of systemd, cannot say that rpm holds a lock.
-		if has, err2 := p.hasLogin(); has || err2 != nil {
-			return fmt.Errorf("%w: systemd-logind: %v", errNotSent, errors.Join(err, err2))
-		}
-		return refused(p.target())
+	case err != nil: // a logind that has failed, as in the middle of an update of systemd, cannot say that rpm holds a lock
+		return fmt.Errorf("%w: systemd-logind: %v", errNotSent, err)
 	}
 	err = p.reboot()
 	switch {
@@ -161,9 +165,9 @@ func (b busPower) hasLogin() (bool, error) {
 	if err := manager(b.conn).CallWithContext(b.ctx, managerAPI+"LoadUnit", 0, "systemd-logind.service").Store(&path); err != nil {
 		return false, err
 	}
-	var state string
-	err := get(b.ctx, b.conn, path, "LoadState", &state)
-	return state != "masked" && state != "not-found", err
+	var load, active string
+	err := errors.Join(get(b.ctx, b.conn, path, "LoadState", &load), get(b.ctx, b.conn, path, "ActiveState", &active))
+	return load != "masked" && load != "not-found" || active == "active", err
 }
 
 func (b busPower) preparing() (down bool, err error) {

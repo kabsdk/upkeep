@@ -161,11 +161,7 @@ func (h *hub) Event(v jobs.Event) {
 		m.Kind = Ended
 	}
 	if v.Result == jobs.Failed || v.Result == jobs.Blocked {
-		from := v.Run
-		if v.StillBlocks != nil {
-			from = *v.StillBlocks
-		}
-		m.Folder = filepath.Join(agentconfig.RunsDir, from.String())
+		m.Folder = filepath.Join(agentconfig.RunsDir, v.Run.String())
 	}
 	h.send(m)
 	if h.changed != nil {

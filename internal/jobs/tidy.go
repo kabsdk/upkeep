@@ -74,7 +74,7 @@ func (e *Engine) aside(id runner.RunID) bool {
 }
 
 // old are the runs in whose folders nothing has changed for as long as the config says, which is since they ended. Of
-// each job the last run that did more than unblock the agent stays, with all that came after it: Status shows those, and
+// each job the last run stays, with all that came after it: Status shows those, and
 // the highest number must not be given out again if agent.json is lost. So do the runs that blocked the agent, the one that
 // is going on, and each job's last run that counts for remote_limit.min_interval: the clock may be wrong now, and right
 // again when the server asks for the job.

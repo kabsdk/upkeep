@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -30,7 +31,7 @@ func (r *Run) rebootWanted() *PendingReboot {
 	if i < 0 {
 		return nil
 	}
-	return &PendingReboot{Run: r.ID, Step: r.RebootBy, Since: r.Steps[i].Ended, BootID: r.BootID}
+	return &PendingReboot{Run: r.ID, Step: r.RebootBy, Since: cmp.Or(r.Steps[i].Ended, r.Started), BootID: r.BootID}
 }
 
 // needsReboot notes the reboot that a run asked for, or that was pending when it began. Of two, the one that was asked for
@@ -96,7 +97,7 @@ func (r *Run) notRebooted(why string, now time.Time) {
 	r.stepPassed(now)
 }
 
-// booted goes on after the reboot that the agent asked for. If the machine was away for long, the closing check says
+// booted goes on after the reboot that the agent asked for. If the machine was away for long, the steps after this one say
 // whether it is well all the same (decision 30).
 func (r *Run) booted(bootID string, limit time.Duration, now time.Time) {
 	if r.Held && r.group.others {
@@ -212,7 +213,7 @@ func (e *Engine) reboot(ctx context.Context, r *Run) bool {
 				e.waits(waits)
 				continue
 			}
-			r.begun = false // it stays up: as resume does when it can tell at once
+			r.begun = false // it stays up: as takeUp does when it can tell at once
 			if r.rebootAgain(time.Now()); r.Running && r.AbortedBy != "" {
 				r.giveUp(time.Now())
 			}
@@ -240,7 +241,7 @@ func (e *Engine) tellReboot(r *Run) {
 //
 // Whatever it waits for may take hours, such as room on the disk. So it looks at everything again after that.
 func (e *Engine) mayReboot(ctx context.Context, r *Run) bool {
-	for passed := !r.leased(); ; passed = true { // if nothing has run since, those of the guard are as good
+	for passed := r.beforeFirst(); ; passed = true { // if nothing has run since, those of the guard are as good
 		now := time.Now()
 		switch {
 		case !r.Running: // aborted

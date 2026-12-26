@@ -263,8 +263,8 @@ func TestBlockedBeforeTheLimit(t *testing.T) {
 	})
 }
 
-// The closing check of a job that blocked the agent is not a run of the job.
-func TestUnblockDoesNotCount(t *testing.T) {
+// A run that goes on with a blocked one is a run of the job like any other: min_interval counts from it.
+func TestResumeCounts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cfg = testConfig(t, limited)
@@ -274,8 +274,11 @@ func TestUnblockDoesNotCount(t *testing.T) {
 		m.start("limited")
 		m.Wait()
 		time.Sleep(20 * time.Hour)
-		m.unblock()
+		m.goOn("")
 		m.Wait()
+		_, err := m.StartRemote("limited", "the schedule nightly", here)
+		refuses(t, err, "min_interval")
+		time.Sleep(20 * time.Hour)
 		if _, err := m.StartRemote("limited", "the schedule nightly", here); err != nil {
 			t.Error(err)
 		}

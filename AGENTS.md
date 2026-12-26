@@ -69,7 +69,7 @@ Read the spec, and the decisions it points to, before changing anything.
 - **Fail closed.** An unknown key, a value that does not parse, a group whose members disagree, an agent that is not in
   the list: refuse, and say exactly what and where.
 - **A machine has the lease only with a yes from every other member** (decision 31), and writes down what it says or
-  wants before it sends it. Only that machine ends its lease: after its closing check, the last step with the lease,
+  wants before it sends it. Only that machine ends its lease: after its last step with the lease
   has passed; before any step with the lease has started; or when root on it says so. No other machine, the server or a
   timer can.
 - **Facts never change what the agent does.** Only exit codes do.
