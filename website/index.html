@@ -629,25 +629,25 @@ EOF</code></pre>
     <p>An agent doesn't reboot a machine that was booted less than two hours ago, so that a broken job can't reboot it again and again. The run then ends as <i>reboot pending</i>: the updates are in, and the next run does the reboot. If you have just set up <code>app01</code>, wait until it has been up for two hours, or see <a href="#reboots">Reboots</a>.</p>
 <pre><code>upkeep01$ sudo upkeepctl run app01.infra.example.com patch --reason "the first patch"
 app01.infra.example.com started patch-1
-16:39:24 == started, asked for by the Upkeep server, for ann as root on the server
-16:39:24 == step pre-check: command 01, /usr/libexec/upkeep/checks/web-answers http://localhost/
-16:39:24   http://localhost/ answers with 200
-16:39:24 == step pre-check passed in 0s
-16:39:24 == step patch: command 02, /usr/libexec/upkeep/jobs/dnf-patch
+07:35:11 == started, asked for by the Upkeep server, for ann as root on the server
+07:35:11 == step pre-check: command 01, /usr/libexec/upkeep/checks/web-answers http://localhost/
+07:35:11   http://localhost/ answers with 200
+07:35:11 == step pre-check passed in 0s
+07:35:11 == step patch: command 02, /usr/libexec/upkeep/jobs/dnf-patch
 …
-16:40:38   Reboot is required to fully utilize these updates.
-16:40:38   More information: https://access.redhat.com/solutions/27943
-16:40:38 == step patch passed in 1m14s
-16:40:38 == step reboot: the agent asks systemd to reboot the machine, because step patch asked for it. The run goes on after the boot
-16:40:49 == the agent is back after a reboot
-16:40:49 == step reboot: the machine was back after 10s
-16:40:49 == step post-check: command 03, /usr/libexec/upkeep/checks/web-answers http://localhost/
-16:40:49   curl: (7) Failed to connect to localhost port 80 after 2 ms: Could not connect to server
-16:40:49 == step post-check: command 03, /usr/libexec/upkeep/checks/web-answers http://localhost/: exit code 1; the next try is in 30s
-16:41:19 == step post-check, try 2: command 04, /usr/libexec/upkeep/checks/web-answers http://localhost/
-16:41:19   http://localhost/ answers with 200
-16:41:19 == step post-check passed in 30s
-16:41:19 == succeeded after 1m55s</code></pre>
+07:36:11   Reboot is required to fully utilize these updates.
+07:36:11   More information: https://access.redhat.com/solutions/27943
+07:36:11 == step patch passed in 1m1s
+07:36:11 == step reboot: the agent asks systemd to reboot the machine, because step patch asked for it. The run goes on after the boot
+07:36:20 == the agent is back after a reboot
+07:36:20 == step reboot: the machine was back after 8s
+07:36:20 == step post-check: command 03, /usr/libexec/upkeep/checks/web-answers http://localhost/
+07:36:20   curl: (7) Failed to connect to localhost port 80 after 0 ms: Could not connect to server
+07:36:20 == step post-check: command 03, /usr/libexec/upkeep/checks/web-answers http://localhost/: exit code 1; the next try is in 30s
+07:36:50 == step post-check, try 2: command 04, /usr/libexec/upkeep/checks/web-answers http://localhost/
+07:36:50   http://localhost/ answers with 200
+07:36:50 == step post-check passed in 30s
+07:36:50 == succeeded after 1m39s</code></pre>
     <p>Right after the boot the web server didn't answer yet. So the post-check failed at first, and passed at the second try.</p>
     <p>On the web page, a run has its steps at the left, and the output of each beside them: <a href="demo/#/agents/app01.infra.example.com/runs/patch-11">see one in the demo</a>.</p>
     <p>If it goes otherwise for you:</p>

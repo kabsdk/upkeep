@@ -158,7 +158,7 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **The guide's chapter *Groups and leases* begins with two pictures,** a normal night and one that fails. Then come a whole config with checks that work, the way from a failure back to normal with
   what each command prints, and work on a member by hand. The rules have sections of their own, and the page's notes on members that disagree lead to them.
 - **The guide explains Upkeep before it sets anything up.** *How it works* has the parts, a job, a group with its lease, a failure and a schedule, with pictures. Then *Getting started* goes from two machines to a server, an
-  agent and a first job that prints one line, each command with what it prints. Patching a web server is an example with a chapter of its own, which builds its two scripts and the job a piece at a time.
+  agent and a first job that prints a greeting, each command with what it prints. Patching a web server is an example with a chapter of its own, which builds its two scripts and the job a piece at a time.
 - **The guide's chapter *Keys* begins with what to do when:** a new machine, one that is sold, rebuilt, renamed, stolen or broken into, and the server moved or lost. It has the commands for many machines at
   once, and what a program has to know that writes these files.
 - **`upkeep-agent check-config` says `known by 2 keys` behind the server** if the list has two lines for it, as with a spare key, or if somebody put one there. `upkeepctl agents` says so when the server's list has no agent, instead of nothing.
