@@ -235,10 +235,25 @@ func TestGuideBreakIns(t *testing.T) {
 	list := machine["upkeep01"].read(machine["upkeep01"].List)
 	machine["upkeep01"] = newMachine(t, keys.Server, "version: 1\nname: "+server+"\n")
 	replaced := run("upkeep01", "key")
-	machine["upkeep01"].write(machine["upkeep01"].List, list, 0o644)
-	play("server-broken-into", replaced, 2) // key once more, and register on app01
+	spare := "server " + server + " " + hashOf(four).String() + "\n"
+	machine["upkeep01"].write(machine["upkeep01"].List, "server "+server+" "+old+"\n"+spare+"agent "+server+" "+hashOf(three).String()+"\n"+list, 0o644)
+	play("server-broken-into", replaced, 4) // key once more, register on app01, and two lines of the server's list
+	if got, want := machinesIn(machine["upkeep01"]), "server "+server+" "+replaced+"\nagent "+server+" none\n"; !strings.HasPrefix(got, want) || strings.Contains(got, old) || strings.Count(got, server) != 2 {
+		t.Errorf("after the break-in on the server, it has the list %q", got)
+	}
 	if list := machinesIn(machine["app01"]); strings.Contains(list, old) || strings.Count(list, "server "+server+" "+replaced+"\n") != 1 {
 		t.Errorf("after the break-in on the server, app01 has the list %q", list)
+	}
+	// With a spare key, whose line app01 has beside the stolen one's.
+	m := machine["app01"]
+	m.write(m.List, "server "+server+" "+old+"\n"+machinesIn(m), 0o644)
+	both := m.read(m.List)
+	for section, commands := range map[string]int{"server-broken-into": 4, "spare-key": 1} {
+		m.write(m.List, both, 0o644)
+		play(section, replaced, commands)
+		if list := machinesIn(m); strings.Contains(list, old) || strings.Count(list, "server "+server+" "+replaced+"\n") != 1 {
+			t.Errorf("after %s, app01 has the list %q", section, list)
+		}
 	}
 
 	// For all agents at once, with an ssh that only says what it is asked for.

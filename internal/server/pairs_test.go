@@ -760,6 +760,52 @@ func TestQuarantineOfWhoLeft(t *testing.T) {
 	}
 }
 
+// The server's machine was broken into and rebuilt, and has an agent: the copy of the list gets none for it before the server starts. The
+// quarantine works then with a copy of the database, whose server knows the stolen key, and without one. After its end, a list with the old
+// line lets the stolen key in only if the server doesn't know it.
+func TestQuarantineOfWhoHasNone(t *testing.T) {
+	for _, copied := range []bool{true, false} {
+		w := newWorld(t, "a.example.com", "b.example.com")
+		w.store = NewMemoryStore()
+		w.again()
+		old := w.key("a.example.com")
+		if !copied {
+			w.store = NewMemoryStore()
+		}
+		w.lists("agent a.example.com none", "b.example.com")
+		w.again()
+		w.start()
+		if code, body := w.quarantines("a.example.com"); code != 200 {
+			t.Fatalf("%t: %d %s", copied, code, body)
+		}
+		delete(w.keys, "a.example.com")
+		w.lists("a.example.com", "b.example.com")
+		w.looks()
+		if code, body := w.ends("a.example.com", `{"reason":"rebuilt"}`); code != 200 || !strings.Contains(body, w.key("a.example.com").Hash().String()) {
+			t.Errorf("%t: the end: %d %s", copied, code, body)
+		}
+		w.connect("a.example.com")
+		s, err := w.dial(old)
+		if err == nil {
+			err = s.Send(hello("a.example.com"))
+		}
+		expectEnd(t, s, err, codes.Unavailable, "certificate") // it is a stranger's now
+		w.lists(old.Line(), "b.example.com")
+		w.looks()
+		if s, err = w.dial(old); err == nil {
+			err = s.Send(hello("a.example.com"))
+		}
+		if copied {
+			expectEnd(t, s, err, codes.PermissionDenied, "")
+		} else if err == nil {
+			_, err = s.Recv()
+		}
+		if !copied && err != nil {
+			t.Errorf("the server refuses a key that it can't know: %v", err)
+		}
+	}
+}
+
 // What changed in the list while the server was off is in the log and the feed at its start. A database from before the server noted the keys
 // says nothing of when each came, so there is one line.
 func TestListChangedWhileOff(t *testing.T) {

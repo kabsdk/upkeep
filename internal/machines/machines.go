@@ -185,16 +185,19 @@ func about(line string) (keys.Kind, string) {
 	return kind, ""
 }
 
-// and is some numbers of lines, and how many more there are.
-func and(lines []int) string {
+// and names some of them, and says how many more there are.
+func and[T any](of []T) string {
 	var all []string
-	for _, n := range lines[:min(len(lines), Most)] {
-		all = append(all, fmt.Sprint(n))
+	for _, o := range of[:min(len(of), Most)] {
+		all = append(all, fmt.Sprint(o))
 	}
-	if more := len(lines) - len(all); more > 0 {
+	if more := len(of) - len(all); more > 0 {
 		return fmt.Sprintf("%s and %d more", strings.Join(all, ", "), more)
 	}
 	last := len(all) - 1
+	if last == 0 {
+		return all[0]
+	}
 	return strings.Join(all[:last], ", ") + " and " + all[last]
 }
 

@@ -461,6 +461,10 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 			s += m.elsewhere(n, c)
 		}
 		fmt.Fprintln(stdout, s)
+		if len(c.Also) > 0 {
+			fmt.Fprintf(stdout, "Whoever has %s is believed as %s too, as with a spare key. If that may be somebody else, this leaves only the line above:\n  %s\n",
+				strings.Join(c.Also, " or "), c.Name, adding(m.Kind, true, c.String()))
+		}
 	}
 	if len(others) > 1 {
 		fmt.Fprintf(stdout, "The list has the lines of %s too. They aren't in this machine's group, so here those change nothing.\n", some(others))
@@ -478,7 +482,9 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 	case broken: // which isn't what this was about
 	case m.Kind == keys.Agent && (changed || made || n.name == "" || m.wrong(n)):
 		among := func(kind keys.Kind, name string) bool {
-			return !told && slices.ContainsFunc(done, func(c machines.Change) bool { return !c.Same && c.Key != nil && c.Kind == kind && c.Name == name })
+			return !told && slices.ContainsFunc(done, func(c machines.Change) bool {
+				return !c.Same && !c.Alone && c.Key != nil && c.Kind == kind && c.Name == name
+			})
 		}
 		if made && !told {
 			among = nil
@@ -524,11 +530,20 @@ func became(c machines.Change) string {
 	case c.Same:
 		return who + " is there already."
 	case c.Key == nil:
-		return who + " is here without a key: nobody with its name is believed."
-	case c.Was != nil && c.Was.Key != nil:
-		return fmt.Sprintf("%s has its new key, in place of %s.", who, c.Was.Key.Short())
+		who += " is here without a key: nobody with its name is believed."
+	case c.Alone && c.Kind == keys.Agent: // none of its lines counted
+		who += " has only this line now, so it counts again."
+	case c.Alone:
+		who += " has only this line now."
+	case len(c.Was) > 0:
+		return fmt.Sprintf("%s has its new key, in place of %s.", who, some(c.Was))
+	default:
+		return who + " is added."
 	}
-	return who + " is added."
+	if len(c.Was) > 0 {
+		who += fmt.Sprintf(" Taken out: %s.", some(c.Was))
+	}
+	return who
 }
 
 // elsewhere says that a line is for others. All machines may get the same lines, so that isn't wrong. But whoever is on the wrong machine
@@ -563,6 +578,9 @@ func (m Machine) next(n named, k *keys.Key, old string, changed bool, among func
 			fmt.Fprintln(w, "Keep a copy of the key's file where your passwords are: without it, every agent needs a new line.")
 		}
 		fmt.Fprintf(w, "Each agent needs this line. On its machine:\n  %s\n", adding(keys.Agent, replaces, k.Line()))
+		if !changed { // it may be a spare one that somebody put there
+			fmt.Fprintln(w, "If somebody else may have another key of this server, write register --new: without that, an agent that has the other key's line goes on believing it.")
+		}
 	} else {
 		servers, members := []string{n.server}, n.members
 		for _, o := range list.Servers {

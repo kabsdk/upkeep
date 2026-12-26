@@ -2,6 +2,7 @@ package machines
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -22,10 +23,14 @@ func TestAdd(t *testing.T) {
 	const remark = "# ours\n\n"
 	s1, s2, other := line("server", upkeep01, "s1"), line("server", upkeep01, "s2"), line("server", upkeep02, "s2")
 	a1, a2, a1new, a1none := line("agent", app01, "a1"), line("agent", app02, "a2"), line("agent", app01, "a3"), line("agent", app01, none)
+	rest := line("server", upkeep02, "a3") + "\n# ours\n" + line("agent", upkeep01, "a1") + "\n" // another server, and the agent on the server's machine
 	own := []Own{{Kind: keys.Agent, Name: app03, Key: hash("own")}}
 	server := []Own{{Kind: keys.Server, Name: upkeep01, Key: hash("s1")}}
 	short := func(key string) string { return hash(key).Short() }
 	const rightOne = ". On that machine, sudo upkeep-agent key prints the right one"
+	const isNone = " is here without a key (none), line 1: it isn't set up yet, or somebody put it out"
+	why := func(l string) string { _, err := ParseLine(l); return err.Error() }
+	notKey, remarkHere := why("server "+upkeep01+" x"), why("agent "+app01+" none # out")
 	const eachOwn = " would have the same key here, and each machine has one of its own. On each of them, sudo upkeep-agent key prints the right one: give all their lines to a single add --new"
 	a3 := line("agent", app03, "a3")
 	for name, c := range map[string]struct {
@@ -49,15 +54,26 @@ func TestAdd(t *testing.T) {
 		"another key":                                {file: a1 + "\n", add: []string{a1new}, want: app01 + " has the key " + short("a1") + " here, and the new line has " + short("a3") + rightOne, asks: true},
 		"another key, and another line":              {file: a1 + "\n", add: []string{a2, a1new}, want: app01 + " has the key " + short("a1") + " here, and the new line has " + short("a3") + rightOne, asks: true},
 		"another key, meant":                         {file: remark + a1 + "\n" + a2 + "\n", add: []string{a1new}, replace: true, want: remark + a1new + "\n" + a2 + "\n"},
-		"in place of none":                           {file: a1none + "\n", add: []string{a1}, want: app01 + " is here without a key (none): it isn't set up yet, or somebody put it out", asks: true},
+		"in place of none":                           {file: a1none + "\n", add: []string{a1}, want: app01 + isNone, asks: true},
 		"in place of none, meant":                    {file: a1none + "\n", add: []string{a1}, replace: true, want: a1 + "\n"},
 		"out":                                        {file: a1 + "\n", add: []string{a1none}, want: app01 + " has the key " + short("a1") + " here, and with none it would be out", asks: true},
 		"out, meant":                                 {file: a1 + "\n", add: []string{a1none}, replace: true, want: a1none + "\n"},
 		"in place of one that can't be read":         {file: "\nagent " + app01 + " sha256//x\n", add: []string{a1}, want: app01 + " has a line here that can't be read, line 2: the key's hash has 9 characters, and not 52: its end is missing", asks: true},
 		"the same, meant":                            {file: "\nagent " + app01 + " sha256//x\n", add: []string{a1}, replace: true, want: "\n" + a1 + "\n"},
-		"to two lines of one agent":                  {file: a1 + "\n" + a1new + "\n", add: []string{a1}, replace: true, want: app01 + " has 2 lines here, lines 1 and 2: put that right in an editor first"},
+		"to two lines of one agent":                  {file: a1 + "\n" + a1new + "\n", add: []string{a1}, want: app01 + " has 2 lines here, lines 1 and 2, so none of them counts" + rightOne, asks: true},
+		"to two lines of one agent, meant":           {file: a1 + "\n" + a2 + "\n" + a1new + "\n", add: []string{a1new}, replace: true, want: a2 + "\n" + a1new + "\n"},
+		"another key than two lines of one agent":    {file: a1new + "\n" + a1 + "\n", add: []string{a1none}, want: app01 + " has 2 lines here, lines 1 and 2, so none of them counts", asks: true},
+		"to an agent that a second line put out":     {file: a1none + "\n" + a1 + "\n", add: []string{a1}, want: app01 + " has 2 lines here, lines 1 and 2, so none of them counts\n" + app01 + isNone, asks: true},
 		"to two lines of one server":                 {file: s1 + "\n" + s2 + "\n", add: []string{s2}, want: s1 + "\n" + s2 + "\n"},
-		"a third key of a server":                    {file: s1 + "\n" + s2 + "\n", add: []string{line("server", upkeep01, "a1")}, replace: true, want: upkeep01 + " has 2 lines here, lines 1 and 2: put that right in an editor first"},
+		"to two lines of one server, meant":          {file: s1 + "\n" + a1 + "\n" + s2 + "\n", add: []string{s2}, replace: true, want: a1 + "\n" + s2 + "\n"},
+		"to the same line of one server, twice":      {file: s1 + "\n" + s1 + "\n", add: []string{s1}, replace: true, want: s1 + "\n"},
+		"to one of many, meant, between others":      {file: "# the usual one\n" + s1 + "\nserver " + upkeep01 + " x\n# the spare one\n" + s2 + "\n" + rest + line("server", upkeep01, "a2") + "\n", add: []string{s2}, replace: true, want: "# the usual one\n# the spare one\n" + s2 + "\n" + rest},
+		"a third key, meant, between others":         {file: s1 + "\n" + rest + s2 + "\n", add: []string{line("server", upkeep01, "a2")}, replace: true, want: line("server", upkeep01, "a2") + "\n" + rest},
+		"to one line of one server, meant":           {file: s1 + "\n", add: []string{s1}, replace: true, want: s1 + "\n"},
+		"a third key of a server":                    {file: s1 + "\n" + s2 + "\n", add: []string{line("server", upkeep01, "a1")}, want: upkeep01 + " has the keys " + short("s1") + " and " + short("s2") + " here, and the new line has " + short("a1") + ". On that machine, sudo upkeep-server key prints the right one", asks: true},
+		"a third key of a server, meant":             {file: s1 + "\n" + s2 + "\n", add: []string{line("server", upkeep01, "a1")}, replace: true, want: line("server", upkeep01, "a1") + "\n"},
+		"beside a server's line that can't be read":  {file: s1 + "\nserver " + upkeep01 + " x\n", add: []string{s2}, want: upkeep01 + " has a line here that can't be read, line 2: " + notKey + "\n" + upkeep01 + " has the key " + short("s1") + " here, and the new line has " + short("s2") + ". On that machine, sudo upkeep-server key prints the right one", asks: true},
+		"to a server's line and one without a key":   {file: s1 + "\nserver " + upkeep01 + " x\n", add: []string{s1}, replace: true, want: s1 + "\n"},
 		"the server's new key":                       {file: s1 + "\n", add: []string{s2}, want: upkeep01 + " has the key " + short("s1") + " here, and the new line has " + short("s2") + ". On that machine, sudo upkeep-server key prints the right one", asks: true},
 		"the server's new key, meant":                {file: s1 + "\n", add: []string{s2}, replace: true, want: s2 + "\n"},
 		"a second server":                            {file: s1 + "\n", add: []string{other, a1}, want: upkeep02 + " would be a second Upkeep server beside " + upkeep01 + ", and each may start every job that this machine allows", asks: true},
@@ -65,7 +81,7 @@ func TestAdd(t *testing.T) {
 		"two servers at once":                        {file: "", add: []string{s1, other}, want: upkeep02 + " would be a second Upkeep server beside " + upkeep01 + ", and each may start every job that this machine allows", asks: true},
 		"two servers at once, meant":                 {file: "", add: []string{s1, other}, replace: true, want: header + s1 + "\n" + other + "\n"},
 		"to one without its first word":              {file: app01 + " none\n", add: []string{a1}, want: app01 + " has a line here that can't be read, line 1: a line begins with agent or server, and this one with " + app01, asks: true},
-		"to a good line and one that can't be read":  {file: a1 + "\nagent " + app01 + " none # out\n", add: []string{a1}, replace: true, want: app01 + " has 2 lines here, lines 1 and 2: put that right in an editor first"},
+		"to a good line and one that can't be read":  {file: a1 + "\nagent " + app01 + " none # out\n", add: []string{a1}, want: app01 + " has 2 lines here, lines 1 and 2, so none of them counts\n" + app01 + " has a line here that can't be read, line 2: " + remarkHere, asks: true},
 		"a remark with the name":                     {file: "# agent " + app01 + " was here\n", add: []string{a1}, want: "# agent " + app01 + " was here\n" + a1 + "\n"},
 		"two keys of one":                            {file: "", add: []string{a1, a1new}, replace: true, want: app01 + " is given twice, with two keys"},
 		"this machine's own line":                    {file: "", add: []string{line("agent", app03, "own")}, own: own, want: header + line("agent", app03, "own") + "\n"},
@@ -74,7 +90,7 @@ func TestAdd(t *testing.T) {
 		"this machine's good line, and none":         {file: line("agent", app03, "own") + "\n", add: []string{line("agent", app03, none)}, own: own, want: app03 + " has the key " + short("own") + " here, and with none it would be out", asks: true},
 		"this machine's old line, and its new one":   {file: line("agent", app03, "a1") + "\n", add: []string{line("agent", app03, "own")}, own: own, want: app03 + " has the key " + short("a1") + " here, and the new line has " + short("own") + rightOne, asks: true},
 		"this machine, once its key is known":        {file: line("agent", app03, none) + "\n", add: []string{line("agent", app03, "own")}, own: own, want: line("agent", app03, "own") + "\n"},
-		"the same, where the server goes by it too":  {file: line("agent", app03, none) + "\n", add: []string{line("agent", app03, "own")}, own: own, both: true, want: app03 + " is here without a key (none): it isn't set up yet, or somebody put it out", asks: true},
+		"the same, where the server goes by it too":  {file: line("agent", app03, none) + "\n", add: []string{line("agent", app03, "own")}, own: own, both: true, want: app03 + isNone, asks: true},
 		"in place of its name in capitals":           {file: "agent " + strings.ToUpper(app01) + ". none\n", add: []string{a1}, want: app01 + " has a line here that can't be read, line 1: " + keys.NameProblem(strings.ToUpper(app01)+"."), asks: true},
 		"this machine's key, another name":           {file: "", add: []string{line("agent", app01, "own")}, own: own, replace: true, want: "the line of agent " + app01 + " has this machine's own key, which is agent " + app03},
 		"this machine's key as a server":             {file: "", add: []string{line("server", app03, "own")}, own: own, replace: true, want: "the line of server " + app03 + " has this machine's own key, which is agent " + app03},
@@ -117,8 +133,29 @@ func TestAdd(t *testing.T) {
 	}
 	// What it says of each.
 	_, done, err := Add([]byte(a1+"\n"+a2), []Machine{machine(t, a1new), machine(t, a2), machine(t, s1)}, Here{}, true)
-	if err != nil || len(done) != 3 || done[0].Was == nil || !done[0].Was.same(machine(t, a1)) || !done[1].Same || done[1].Was != nil || done[2].Same || done[2].Was != nil {
+	if err != nil || len(done) != 3 || !slices.Equal(done[0].Was, []string{short("a1")}) || done[0].Alone || !done[1].Same || done[1].Was != nil || done[2].Same || done[2].Was != nil {
 		t.Errorf("%v, %+v", err, done)
+	}
+	for _, c := range []struct {
+		file, add string
+		replace   bool
+		want      Change
+	}{
+		{s1 + "\n" + s2, s2, false, Change{Same: true, Also: []string{short("s1")}}},
+		{s1 + "\n" + s1 + "\n" + s2, s2, true, Change{Alone: true, Was: []string{short("s1")}}},
+		{a1 + "\n" + a1none, a1, true, Change{Alone: true, Was: []string{noKey}}},
+		{"server " + upkeep01 + " x\nserver " + upkeep01 + " y", s1, true, Change{Was: []string{badLine}}},
+		{a1 + "\nagent " + app01 + " none # out", a1new, true, Change{Was: []string{short("a1"), badLine}}},
+	} {
+		c.want.Machine = machine(t, c.add)
+		if _, done, err := Add([]byte(c.file), []Machine{c.want.Machine}, Here{}, c.replace); err != nil || !reflect.DeepEqual(done, []Change{c.want}) {
+			t.Errorf("%v, %+v, want %+v", err, done, c.want)
+		}
+	}
+	// Another file was taken for the list.
+	_, _, err = Add([]byte(strings.Repeat("server "+upkeep01+" x\n", 1000)), []Machine{machine(t, s1)}, Here{}, false)
+	if no := (*RefusedError)(nil); !errors.As(err, &no) || len(no.Why) != Most+1 || no.Why[Most] != "and 990 more such lines of "+upkeep01 {
+		t.Errorf("%v", err)
 	}
 	// Everything that is wrong is said at once, and --new alone doesn't help then.
 	_, _, err = Add([]byte(a1), []Machine{machine(t, a1new), machine(t, line("agent", app03, "a1"))}, Here{Own: own}, false)
