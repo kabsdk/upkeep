@@ -157,8 +157,8 @@ of the unit. If you need one of your own, change its path right after the upgrad
   tried again, and what still runs when a run ends early.
 - **The guide's chapter *Groups and leases* begins with two pictures,** a normal night and one that fails. Then come a whole config with checks that work, the way from a failure back to normal with
   what each command prints, and work on a member by hand. The rules have sections of their own, and the page's notes on members that disagree lead to them.
-- **The guide has a chapter *Getting started*:** from two machines to a server, and an agent that patches its machine, one command after the other, each with what it prints and a check
-  that it worked.
+- **The guide explains Upkeep before it sets anything up.** *How it works* has the parts, a job, a group with its lease, a failure and a schedule, with pictures. Then *Getting started* goes from two machines to a server, an
+  agent and a first job that prints one line, each command with what it prints. Patching a web server is an example with a chapter of its own, which builds its two scripts and the job a piece at a time.
 - **The guide's chapter *Keys* begins with what to do when:** a new machine, one that is sold, rebuilt, renamed, stolen or broken into, and the server moved or lost. It has the commands for many machines at
   once, and what a program has to know that writes these files.
 - **`upkeep-agent check-config` says `known by 2 keys` behind the server** if the list has two lines for it, as with a spare key, or if somebody put one there. `upkeepctl agents` says so when the server's list has no agent, instead of nothing.
@@ -168,11 +168,10 @@ of the unit. If you need one of your own, change its path right after the upgrad
   when the token's file is there already. `upkeep-server check-config` warns of a token that has expired.
 - **The guide has one example,** `dnf-patch` with a check of a web server, on `app01` and `app02`, and `docs/agent.yaml` has the same.
 - **The guide shows the parts of Upkeep as a picture,** where it had a drawing made of text.
-- **The guide begins with its introduction.**
 - **The server has no right to open a port below 1024 any more,** and people reach it on 9443 (decision 78). `check-config` says when `server.yaml` has a port that the service may not open.
 - **The guide says each thing once,** such as when to restart what, what each role may do and how to put a machine out, and leads there from the other places. A warning is repeated where missing
   it could do harm. Long paragraphs are lists or tables now.
-- **The guide has a new order:** what Upkeep is, writing jobs, groups, using it, running it, security, what to do when something fails, and a reference. Every link to a
+- **The guide has a new order:** what Upkeep is and how it works, a first try, an example, writing jobs, groups, using it, running it, security, what to do when something fails, and a reference. Every link to a
   part of it still leads there. New are what to do when somebody has broken into the Upkeep server, step by step, and a table of the commands and their exit codes.
 - **The packages of a release are on GitHub,** and the guide says where.
 - **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.

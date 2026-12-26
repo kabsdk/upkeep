@@ -3089,7 +3089,7 @@ test("the guide begins with its introduction, the warning in view, and its name 
     assert.match(await early.innerText(), /^Upkeep is early\. Nobody outside the project has reviewed its security yet/);
     const { y, height } = await early.boundingBox();
     assert.ok(y + height <= 800, `the warning ends at ${y + height}, ${width} wide`);
-    assert.match(await pg.innerText("#what"), /on 8443 for the agents[^]*Upkeep runs on Linux with systemd[^]*The demo shows/);
+    assert.match(await pg.innerText("#what"), /runs maintenance on Linux machines with systemd[^]*only one of them is down at a time/);
     await c.close();
   }
 });
@@ -3098,7 +3098,7 @@ test("the guide's pictures can be read at any width, in light and dark, and by a
   for (const [width, colorScheme] of [[1280, "light"], [1280, "dark"], [1110, "light"], [390, "light"], [390, "dark"]]) {
     const c = await browser.newContext({ viewport: { width, height: 900 }, colorScheme }), pg = await c.newPage();
     await pg.goto(new URL("..", at).href);
-    for (const [name, says] of [["The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its closing check", /blocked[^]*sudo upkeep-agent unblock/]]) {
+    for (const [name, says] of [["The parts of Upkeep", /server has the schedules[^]*Every agent opens a connection to the Upkeep server[^]*agent runs the scripts/], ["app01 and app02 patch one after the other", /app02 serves the website all that time[^]*while app01 serves the website/], ["app01 fails its post-check, and app02 isn't touched", /keeps the lease while you repair it[^]*app02 serves the website all the time/], ["A normal night, in the order in which it happens", /asks app02 for the lease[^]*lease is over/], ["A night on which app01 fails its closing check", /blocked[^]*sudo upkeep-agent unblock/]]) {
       const svg = pg.getByRole("img", { name, exact: true });
       assert.match(await svg.locator("desc").textContent(), says);
       if (name === "The parts of Upkeep") assert.match((await svg.locator("text").allTextContents()).join(" "), /each agent opens a connection, and keeps it open/);

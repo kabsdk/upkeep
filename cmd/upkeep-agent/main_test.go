@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -161,24 +162,35 @@ func TestCheckConfigHash(t *testing.T) {
 	}
 }
 
-// Getting started shows what check-config says of the config that it has the reader write.
+// The guide shows what check-config says of the configs that it has the reader write, in Getting started and in the example.
 func TestGuideCheckConfig(t *testing.T) {
+	guideCheckConfig(t, "sudo upkeep-agent check-config && sudo systemctl enable --now upkeep-agent", "first-agent-config", "first-agent")
+	guideCheckConfig(t, "sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent", "example-check", "example-patch", "example-job")
+}
+
+func guideCheckConfig(t *testing.T, command string, sections ...string) {
+	t.Helper()
 	dir, files := machine(t)
-	written, printed, _ := guidetest.Console(t, "first-agent-config", "first-agent")
-	const etc, scripts = "/etc/upkeep/agent.yaml", "/usr/libexec/upkeep"
-	for path := range written {
-		if name, ok := strings.CutPrefix(path, scripts); ok { // without its text, whose bash belongs to another user than the test's
-			if err := os.WriteFile(dir+name, []byte("x\n"), 0o755); err != nil {
+	written, printed, _ := guidetest.Console(t, sections...)
+	const etc, echo = "/etc/upkeep/agent.yaml", "/usr/bin/echo"
+	// The programs belong to the test's user here, and have no text, whose bash wouldn't.
+	here := strings.NewReplacer("/usr/libexec/upkeep", dir, echo, dir+"/jobs/echo")
+	for _, path := range append(slices.Collect(maps.Keys(written)), echo) {
+		if file := here.Replace(path); file != path {
+			if err := os.WriteFile(file, []byte("x\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	path := writeConfig(t, dir, strings.ReplaceAll(written[etc].Text, scripts, dir))
+	if written[etc].Mode != "0640" {
+		t.Errorf("%s has mode %s", etc, written[etc].Mode)
+	}
+	path := writeConfig(t, dir, here.Replace(written[etc].Text))
 	var out, errs bytes.Buffer
 	if code := checkConfig(path, files, noLeases, &out, &errs); code != 0 || errs.Len() > 0 {
 		t.Fatalf("exit %d\n%s%s", code, &out, &errs)
 	}
-	shown := printed["sudo upkeep-agent check-config && sudo systemctl enable --now upkeep-agent"]
+	shown := printed[command]
 	if want, _, ok := strings.Cut(shown, "  metrics off; "); !ok || strings.ReplaceAll(out.String(), path, etc) != want {
 		t.Errorf("it says\n%s\nand the guide has\n%s", &out, shown)
 	}

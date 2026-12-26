@@ -318,7 +318,7 @@ func (s *Server) firstList(held map[string]Held, had map[string][]Pair, knows bo
 	s.mu.Unlock()
 	switch {
 	case st.no && !knows:
-		s.log.Info(fmt.Sprintf("there is no %s yet, so %s. On an agent's machine, sudo upkeep-agent key prints its line", s.machine.List, nobody))
+		s.log.Info(fmt.Sprintf("there is no %s yet, so %s. An agent's machine prints the command that adds it here when it registers, and later with sudo upkeep-agent key", s.machine.List, nobody))
 	case st.why != "":
 		s.log.Error(fmt.Sprintf("the list of machines can't be used, so %s: %s", nobody, st.why), "file", s.machine.List)
 	}

@@ -120,8 +120,9 @@ Read the spec, and the decisions it points to, before changing anything.
 
 - **It is one static page,** `website/index.html`, without a generator (decision 60). Its `id`s are addresses that others link to: never remove or rename one.
 - **What it shows is real.** A complete config passes `check-config`. An output is what a program printed in a run, and never the demo's. Names, addresses and people in it are always changed, a key or token is never shown, and nothing else is changed. When a change makes one wrong, the same change puts it right.
-- **It has one example:** the job `patch` with `dnf-patch` and the check `web-answers`, on `app01`, and in a group with `app02`, under `infra.example.com`. No second distribution's commands, and none for a firewall:
+- **It has one example:** the job `patch` with `dnf-patch` and the check `web-answers`, on `app01`, and in a group with `app02`, under `infra.example.com`. Only *Getting started* has another job, `hello`, of one step that needs no script. No second distribution's commands, and none for a firewall:
   it names the ports, and who has to reach them.
+- **It explains before it asks.** A word of Upkeep's is explained before it is used, and a reader knows what a command is for before typing it. Patching is an example, and never what Upkeep is.
 - **Short sentences and paragraphs, with the subject named.** "It", "one" and "the other" only where they can mean one thing. Say a thing once, and link to it. Repeat a warning only where missing it could cause downtime, data loss or an unsafe step.
 
 ## Before you propose something

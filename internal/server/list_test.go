@@ -224,7 +224,7 @@ func TestNoListAtTheStart(t *testing.T) {
 			if knows {
 				w.expectLog(`level=ERROR msg="the list of machines can't be used, so no agent can connect: `)
 			} else {
-				w.expectLog("so no agent can connect. On an agent's machine, sudo upkeep-agent key prints its line")
+				w.expectLog("so no agent can connect. An agent's machine prints the command that adds it here when it registers, and later with sudo upkeep-agent key")
 			}
 			w.looks()
 			w.looks()
