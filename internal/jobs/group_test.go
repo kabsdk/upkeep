@@ -104,7 +104,7 @@ func newGroup(t *testing.T, size int, more ...string) *network {
 	}
 	for _, name := range names {
 		m := &member{machine: newMachine(t), name: name}
-		c, err := agentconfig.Parse([]byte("version: 1\nagent_name: " + name + "\nupkeep_server: {name: patch01.example.com}" +
+		c, err := agentconfig.Parse([]byte("version: 1\nagent_name: " + name + "\nupkeep_server: {name: upkeep01.example.com}" +
 			fmt.Sprintf(groupConfig, strings.Join(names, ", ")) + "jobs:" + testJobs + strings.Join(more, "")))
 		if err != nil {
 			t.Fatal(err)

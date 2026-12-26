@@ -275,7 +275,7 @@ func TestSecondFactorBehindProxy(t *testing.T) {
 	at := "/sign-in?second=1&to=/agents"
 	for range 2 {
 		req, _ := http.NewRequest("GET", pp.base+at, nil)
-		req.Host = "patch01.internal"
+		req.Host = "upkeep01.internal"
 		req.AddCookie(cookie(resp, sessionCookie))
 		r, err := pp.c.Do(req)
 		if err != nil {

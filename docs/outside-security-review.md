@@ -146,5 +146,4 @@ commit (`git rev-parse HEAD`).
 6. **Your opinion:** is the lease worth its complexity with a server that may be compromised, or is there a simpler design? What would
    you take out? If one more week could be spent before others use Upkeep, on what?
 
-Give it to the owner directly, not in an issue or a pull request, as [SECURITY.md](../SECURITY.md) says. The repository is private: do not
-upload it, or parts of it, to a service that the owner has not agreed to.
+Give it to the owner directly, not in an issue or a pull request, as [SECURITY.md](../SECURITY.md) says.

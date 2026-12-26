@@ -61,18 +61,18 @@ tests:
                 upkeep-server says where each connection comes from. If every agent of the server alerts, the server keeps restarting:
                 systemctl status upkeep-server. Or the network between them is unsteady.
 
-  # The agent on web01 stops at 10 minutes, and its machine stays up. The server on patch01 does so too.
+  # The agent on web01 stops at 10 minutes, and its machine stays up. The server on upkeep01 does so too.
   - interval: 1m
     input_series:
       - series: upkeep_agent_up{job="upkeep-agent", instance="web01"}
         values: 1x9 0x60
       - series: upkeep_agent_up{job="upkeep-agent", instance="web02"}
         values: 1x70
-      - series: upkeep_server_up{job="upkeep-server", instance="patch01"}
+      - series: upkeep_server_up{job="upkeep-server", instance="upkeep01"}
         values: 1x9 0x60
       - series: up{job="upkeep-agent", instance="web01"}
         values: 1x70
-      - series: up{job="upkeep-server", instance="patch01"}
+      - series: up{job="upkeep-server", instance="upkeep01"}
         values: 1x70
     alert_rule_test:
       - {eval_time: 14m, alertname: UpkeepAgentStopped, exp_alerts: []}
@@ -90,13 +90,13 @@ tests:
       - eval_time: 16m
         alertname: UpkeepServerStopped
         exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: upkeep01}
             exp_annotations:
-              summary: The Upkeep server on patch01 does not write its metrics
+              summary: The Upkeep server on upkeep01 does not write its metrics
               description: >-
                 It writes them every 30 seconds, and has not for more than 5 minutes. It has stopped, or cannot write the
                 file. Until it writes them again there are no others of it, such as which schedules are blocked. On
-                patch01: systemctl status upkeep-server, and journalctl -u upkeep-server -u upkeep-server-metrics, which
+                upkeep01: systemctl status upkeep-server, and journalctl -u upkeep-server -u upkeep-server-metrics, which
                 also says so when the file is too large. If it was stopped for good, such as moved to another machine:
                 sudo systemctl disable --now upkeep-server-metrics.socket, and take it out of Prometheus's targets.
       - {eval_time: 60m, alertname: UpkeepNotScraped, exp_alerts: []}
@@ -170,21 +170,21 @@ tests:
         values: 1x4800
       - series: upkeep_connected{job="other", instance="web05", server="e"}
         values: 1x4800
-      - series: upkeep_server_info{job="upkeep-server", instance="patch01", server="a", version="1"}
+      - series: upkeep_server_info{job="upkeep-server", instance="upkeep01", server="a", version="1"}
         values: 1x4800
-      - series: up{job="upkeep-server", instance="patch01"}
+      - series: up{job="upkeep-server", instance="upkeep01"}
         values: 1x4800
-      - series: upkeep_server_info{job="upkeep-server", instance="patch03", server="c", version="1"}
+      - series: upkeep_server_info{job="upkeep-server", instance="upkeep03", server="c", version="1"}
         values: 1x6 stale
-      - series: up{job="upkeep-server", instance="patch03"}
+      - series: up{job="upkeep-server", instance="upkeep03"}
         values: 1x6 0x4793
-      - series: upkeep_server_info{job="upkeep-server", instance="patch04", server="d", version="1"}
+      - series: upkeep_server_info{job="upkeep-server", instance="upkeep04", server="d", version="1"}
         values: 1x6 stale
-      - series: up{job="upkeep-server", instance="patch04"}
+      - series: up{job="upkeep-server", instance="upkeep04"}
         values: 1x6 stale
-      - series: upkeep_server_info{job="other", instance="patch05", server="e", version="1"}
+      - series: upkeep_server_info{job="other", instance="upkeep05", server="e", version="1"}
         values: 1x4800
-      - series: up{job="other", instance="patch05"}
+      - series: up{job="other", instance="upkeep05"}
         values: 1x4800
     alert_rule_test:
       - {eval_time: 10m, alertname: UpkeepServerMetricsMissing, exp_alerts: []}
@@ -240,15 +240,15 @@ tests:
   # stops, web04's machine goes off, and web05 is taken out of the targets.
   - interval: 5m
     input_series:
-      - series: upkeep_server_agent_info{job="upkeep-server", instance="patch01", server="a", agent="web01"}
+      - series: upkeep_server_agent_info{job="upkeep-server", instance="upkeep01", server="a", agent="web01"}
         values: 1x400
-      - series: upkeep_server_agent_info{job="upkeep-server", instance="patch01", server="a", agent="web02"}
+      - series: upkeep_server_agent_info{job="upkeep-server", instance="upkeep01", server="a", agent="web02"}
         values: 1x400
-      - series: upkeep_server_agent_info{job="upkeep-server", instance="patch01", server="a", agent="web03"}
+      - series: upkeep_server_agent_info{job="upkeep-server", instance="upkeep01", server="a", agent="web03"}
         values: 1x400
-      - series: upkeep_server_agent_info{job="upkeep-server", instance="patch01", server="a", agent="web04"}
+      - series: upkeep_server_agent_info{job="upkeep-server", instance="upkeep01", server="a", agent="web04"}
         values: 1x400
-      - series: upkeep_server_agent_info{job="upkeep-server", instance="patch01", server="a", agent="web05"}
+      - series: upkeep_server_agent_info{job="upkeep-server", instance="upkeep01", server="a", agent="web05"}
         values: 1x400
       - series: upkeep_agent_info{job="upkeep-agent", instance="web01", server="a", agent="web01"}
         values: 1x400
@@ -317,9 +317,9 @@ tests:
   # The server cannot use its list for 3 minutes, and later for good. Another job's metric with that name counts for nothing.
   - interval: 1m
     input_series:
-      - series: upkeep_server_list_usable{job="upkeep-server", instance="patch01", server="a"}
+      - series: upkeep_server_list_usable{job="upkeep-server", instance="upkeep01", server="a"}
         values: 0x3 1x5 0x20
-      - series: upkeep_server_list_usable{job="other", instance="patch02", server="b"}
+      - series: upkeep_server_list_usable{job="other", instance="upkeep02", server="b"}
         values: 0x30
     alert_rule_test:
       - {eval_time: 8m, alertname: UpkeepServerListUnusable, exp_alerts: []}
@@ -327,9 +327,9 @@ tests:
       - eval_time: 16m
         alertname: UpkeepServerListUnusable
         exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: upkeep01, server: a}
             exp_annotations:
-              summary: The Upkeep server on patch01 cannot use its list of machines
+              summary: The Upkeep server on upkeep01 cannot use its list of machines
               description: >-
                 /etc/upkeep/machines is missing, cannot be read, or has no line that counts. The Upkeep server goes on
                 with the list that it had, so a line that was changed or taken out since does not count. If it has been restarted
@@ -614,20 +614,20 @@ tests:
   # Schedule lb-nightly is blocked from 1 minute to 3, when a success on lb02 ends it. The server is down from 10 minutes on.
   - interval: 1m
     input_series:
-      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="upkeep01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
         values: 0 60 60 0x6 stale
-      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb01"}
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="upkeep01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb01"}
         values: 0x9 stale
-      - series: upkeep_server_info{job="upkeep-server", instance="patch01", server="a"}
+      - series: upkeep_server_info{job="upkeep-server", instance="upkeep01", server="a"}
         values: 1x9 stale
-      - series: up{job="upkeep-server", instance="patch01"}
+      - series: up{job="upkeep-server", instance="upkeep01"}
         values: 1x9 0x60
     alert_rule_test:
       - {eval_time: 0m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
       - eval_time: 1m
         alertname: UpkeepScheduleBlocked
         exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: upkeep01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
             exp_annotations:
               summary: "Schedule lb-nightly is blocked: patch failed on lb02"
               description: &scheduleblocked >-
@@ -643,11 +643,11 @@ tests:
   # The same schedule is taken away while it is blocked, and the server is down from 30 minutes on.
   - interval: 1m
     input_series:
-      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="upkeep01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
         values: 60x9 stale
-      - series: upkeep_server_info{job="upkeep-server", instance="patch01", server="a"}
+      - series: upkeep_server_info{job="upkeep-server", instance="upkeep01", server="a"}
         values: 1x30 stale
-      - series: up{job="upkeep-server", instance="patch01"}
+      - series: up{job="upkeep-server", instance="upkeep01"}
         values: 1x30 0x30
     alert_rule_test:
       - {eval_time: 11m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
@@ -657,19 +657,19 @@ tests:
   # The same schedule is blocked when the server goes down.
   - interval: 1m
     input_series:
-      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="upkeep01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
         values: 60x9 stale
-      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb01"}
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="upkeep01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb01"}
         values: 0x9 stale
-      - series: upkeep_server_info{job="upkeep-server", instance="patch01", server="a"}
+      - series: upkeep_server_info{job="upkeep-server", instance="upkeep01", server="a"}
         values: 1x9 stale
-      - series: up{job="upkeep-server", instance="patch01"}
+      - series: up{job="upkeep-server", instance="upkeep01"}
         values: 1x9 0x60
     alert_rule_test:
       - eval_time: 30m
         alertname: UpkeepScheduleBlocked
         exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: upkeep01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
             exp_annotations:
               summary: "Schedule lb-nightly is blocked: patch failed on lb02"
               description: *scheduleblocked
@@ -677,47 +677,47 @@ tests:
   # The server moves to another machine while the schedule is blocked, and there it is repaired.
   - interval: 1m
     input_series:
-      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="upkeep01", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
         values: 60x9 stale
-      - series: upkeep_server_info{job="upkeep-server", instance="patch01", server="a"}
+      - series: upkeep_server_info{job="upkeep-server", instance="upkeep01", server="a"}
         values: 1x9 stale
-      - series: up{job="upkeep-server", instance="patch01"}
+      - series: up{job="upkeep-server", instance="upkeep01"}
         values: 1x9 0x60
-      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="patch02", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
+      - series: upkeep_schedule_blocked_since_timestamp_seconds{job="upkeep-server", instance="upkeep02", server="a", schedule="lb-nightly", upkeep_job="patch", agent="lb02"}
         values: _x20 60x9 0x40
-      - series: upkeep_server_info{job="upkeep-server", instance="patch02", server="a"}
+      - series: upkeep_server_info{job="upkeep-server", instance="upkeep02", server="a"}
         values: _x20 1x50
-      - series: up{job="upkeep-server", instance="patch02"}
+      - series: up{job="upkeep-server", instance="upkeep02"}
         values: _x20 1x50
     alert_rule_test:
       - eval_time: 15m
         alertname: UpkeepScheduleBlocked
         exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: upkeep01, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
             exp_annotations:
               summary: "Schedule lb-nightly is blocked: patch failed on lb02"
               description: *scheduleblocked
       - eval_time: 25m
         alertname: UpkeepScheduleBlocked
         exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch02, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: upkeep02, server: a, schedule: lb-nightly, upkeep_job: patch, agent: lb02}
             exp_annotations:
               summary: "Schedule lb-nightly is blocked: patch failed on lb02"
               description: *scheduleblocked
       - {eval_time: 35m, alertname: UpkeepScheduleBlocked, exp_alerts: []}
 
-  # patch01 is off for 5 minutes while the people port's certificate is about to expire: that does not end the alert.
+  # upkeep01 is off for 5 minutes while the people port's certificate is about to expire: that does not end the alert.
   - interval: 1m
     input_series:
-      - series: upkeep_server_people_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="patch01", server="a"}
+      - series: upkeep_server_people_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="upkeep01", server="a"}
         values: 86400x9 stale _x4 86400x5 2592000000x40
     alert_rule_test:
       - eval_time: 13m
         alertname: UpkeepCertificateExpires
         exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: upkeep01, server: a}
             exp_annotations:
-              summary: The certificate of the people port on patch01 expires in 23h 51m 0s
+              summary: The certificate of the people port on upkeep01 expires in 23h 51m 0s
               description: &certificate >-
                 It is the one that browsers see, people.tls in the Upkeep server's config. Renew it as it was set
                 up: the server reads it again within a minute of a change, without a restart. If this stays, the server's log
@@ -862,14 +862,14 @@ tests:
   # The people port's certificate expires 15 days after the start, which is in time until 14 days are left.
   - interval: 1d
     input_series:
-      - series: upkeep_server_people_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="patch01", server="a"}
+      - series: upkeep_server_people_certificate_expiry_timestamp_seconds{job="upkeep-server", instance="upkeep01", server="a"}
         values: 1296000x5
     alert_rule_test:
       - {eval_time: 1d, alertname: UpkeepCertificateExpires, exp_alerts: []}
       - eval_time: 2d
         alertname: UpkeepCertificateExpires
         exp_alerts:
-          - exp_labels: {severity: warning, job: upkeep-server, instance: patch01, server: a}
+          - exp_labels: {severity: warning, job: upkeep-server, instance: upkeep01, server: a}
             exp_annotations:
-              summary: The certificate of the people port on patch01 expires in 13d 0h 0m 0s
+              summary: The certificate of the people port on upkeep01 expires in 13d 0h 0m 0s
               description: *certificate

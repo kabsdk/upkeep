@@ -258,7 +258,7 @@ func (in *signIn) twoFactors(claims map[string]any) (bool, string) {
 	return slices.Contains(amr, "mfa"), fmt.Sprintf("the ID token's amr is %q, without mfa", short(strings.Join(amr, " ")))
 }
 
-// pageRoute is where on the page a sign-in goes back to: a route of the page, such as /agents/web01.example.com, with a list's choices. No part
+// pageRoute is where on the page a sign-in goes back to: a route of the page, such as /agents/app01.example.com, with a list's choices. No part
 // starts with a dot, so none is . or .., which the redirect would clean away, and none is empty, as in //host.
 var pageRoute = regexp.MustCompile(`^(/[A-Za-z0-9_~@:-][A-Za-z0-9._~@:-]*)*/?(\?[A-Za-z0-9._~!*'()@:%=&,+/-]*)?$`)
 

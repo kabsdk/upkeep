@@ -1149,9 +1149,9 @@ the lease is over, or root forgets it, it runs no job that needs the lease, also
 single, and says no to every member that asks. `upkeep-agent status`, `upkeep-agent lease`, the run's
 reason and the journal say why and what to run.
 
-- **Why:** in the trial on the first pair, lbext01 went on as a single as soon as the
-  group was taken out of both configs, and rebooted at once while lbext02 had the lease.
-  Had lbext02 been down in the middle of its patch, both would have been. An agent cannot
+- **Why:** in the trial on the first pair, lb01 went on as a single as soon as the
+  group was taken out of both configs, and rebooted at once while lb02 had the lease.
+  Had lb02 been down in the middle of its patch, both would have been. An agent cannot
   tell a member that is gone for good from one that is down in the middle of a run, so a
   person who knows says so.
 - **Not a warning:** a warning goes by in a deployment's output, and then the machine acts
@@ -2141,9 +2141,13 @@ Decided by the owner, 22 December 2026: on GitHub Pages, as Holdfast's is.
   a font would learn who reads the page. A test looks at that, and at every link in the guide.
 - **`.github/workflows/pages.yml` publishes it when `main` gets a change of it.** `main` gets `dev` at a release only, so the site is about
   the version that people have.
-- **The tests run on GitHub too,** for each pull request, by `.github/workflows/ci.yml`: `make check`, the tests of the page, and those against systemd on all but
-  AlmaLinux 10. The owner decided it on 24 December 2026; during the work on the page and the guide they were switched off. The others are run by hand, as
-  [CONTRIBUTING.md](../CONTRIBUTING.md) says.
+- **The tests run on GitHub too,** by `.github/workflows/ci.yml`: `make check`, the tests of the page, and those against systemd on all but
+  AlmaLinux 10. The others are run by hand, as [CONTRIBUTING.md](../CONTRIBUTING.md) says.
+- **They run for a pull request that is ready for review, and when `main` gets something.** The owner, 26 December 2026, wants no hundred failed runs. A draft
+  starts none, and on a pull request a newer commit stops the run of the one before. A merge into `dev` starts none again, so a branch has all of `dev` when its tests run.
+- **Each action is named by its commit** (the owner, the same day). A version such as `v5` can be moved to other code, which would then run here, and `pages.yml` may write
+  the site. The price: GitHub does not warn of a flaw in an action that is named so, and a newer version is taken by
+  hand, before a release.
 - **With the free plan the repository has to be public.**
 - **Rejected:** the site alone on a branch or in a repository of its own, put there by hand at each release. It is one more step to
   forget, and the site's links to the source would lead nowhere for others.

@@ -90,7 +90,7 @@ const steady = `  steady:
 
 func testConfig(t testing.TB, more ...string) *agentconfig.Config {
 	t.Helper()
-	c, err := agentconfig.Parse([]byte("version: 1\nagent_name: app01.example.com\nupkeep_server: {name: patch01.example.com}\njobs:" + testJobs + strings.Join(more, "")))
+	c, err := agentconfig.Parse([]byte("version: 1\nagent_name: app01.example.com\nupkeep_server: {name: upkeep01.example.com}\njobs:" + testJobs + strings.Join(more, "")))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -467,7 +467,7 @@ func changes(old, new []Schedule) []string {
 	return what
 }
 
-// describe is a schedule in a few words: patch on group:lbint, every day at 02:01.
+// describe is a schedule in a few words: patch on group:ldap, every day at 02:01.
 func describe(sc Schedule) string {
 	when := "at " + sc.At
 	if sc.Window != "" {
