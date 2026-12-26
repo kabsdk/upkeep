@@ -273,7 +273,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
     <ol>
       <li>Before a step that can take the machine down, the agent asks every other member for the lease, and needs a yes from each. A member says no while it has the lease itself, or has said yes to a third member. A member that doesn't answer may be down, so then there is no lease either.</li>
       <li>While the machine has the lease, it patches, reboots and checks itself.</li>
-      <li>Once its post-check has passed, it gives the lease back. Now another member can have it. A lease never runs out by itself.</li>
+      <li>Once its post-check has passed, it gives the lease back, and another member can have it. This last step with the lease is called the <b>closing check</b>. A lease never runs out by itself.</li>
     </ol>
     <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="A group that patches, as a picture">
@@ -297,7 +297,6 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 </svg>
 </div>
     <p>In the job, you mark each step that needs the lease with <code>lease: true</code>. Here that is <code>patch</code> and <code>reboot</code>, and also <code>post-check</code>: until that has passed, nobody knows whether the machine works. The <code>pre-check</code> comes before any change, so it can do without.</p>
-    <p>The last step with the lease is called the <b>closing check</b>. Once it has passed, the lease is over.</p>
     <p>The members talk to each other through the Upkeep server. So while the server is down, nobody gets the lease. The server can't say yes in place of a member: each message is signed by the machine that sends it.</p>
     <p>If another member has the lease, or a member doesn't answer, the job can't go on. Its run then ends as <b>deferred</b>. That isn't a failure: nothing was changed yet, and the job can run another time.</p>
     <p>The lease says that no other member is down for a job. It doesn't say that the others work. For that you give the group checks of its own, and <code>app01</code> then asks <code>app02</code> for the page before it goes down. They are under <a href="#group-config">The config of a group</a>.</p>
@@ -365,7 +364,7 @@ footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top
 <section class="chapter" id="getting-started">
   <div class="eyebrow">3</div>
   <h2>Getting started</h2>
-  <p>In this chapter you set up an Upkeep server and one agent, and run a first job. The job only prints a line. It is there to see that all parts work together.</p>
+  <p>In this chapter you set up an Upkeep server and one agent, and run a first job. The job only prints a greeting. It is there to see that all parts work together.</p>
   <p>Do the steps in their order. After most of them you can check that it worked. If you see something else than here, stop and read what was printed: it says what is wrong.</p>
 
   <div class="sub" id="first-need">
@@ -425,7 +424,7 @@ Created symlink '/etc/systemd/system/multi-user.target.wants/upkeep-server.servi
 
   <div class="sub" id="first-agent-config">
     <h3>4. Write the agent's config</h3>
-    <p>The config of <code>app01</code> has its name, the name of the server, and the jobs. This one has a single job, <code>hello</code>, with a single step. It prints a line, with a program that every Linux has:</p>
+    <p>The config of <code>app01</code> has its name, the name of the server, and the jobs. This one has a single job, <code>hello</code>, with a single step. It prints a greeting, with a program that every Linux has:</p>
 <pre><code>app01$ sudo install -m 0640 /dev/stdin /etc/upkeep/agent.yaml &lt;&lt;'EOF'
 version: 1
 agent_name: app01.infra.example.com
@@ -543,7 +542,7 @@ EOF</code></pre>
     <p>The last line decides the script's exit code: 0 if the code is 200, and 1 if not. Try it:</p>
 <pre><code>app01$ /usr/libexec/upkeep/checks/web-answers http://localhost/
 http://localhost/ answers with 200</code></pre>
-    <p>If it answers with 301, the website sends you to another address: give the script that one, here and in the job.</p>
+    <p>If it answers with 301, the website sends you to another address. <code>curl --head http://localhost/</code> shows it, in the row <code>Location</code>. Then give the script an address that this machine itself answers with 200, here and in the job.</p>
     <p>For a website of your own, choose a page that needs what the website needs, such as its database. The address has to lead to this machine itself, or another one could answer for it.
       Everybody who can see the job on the server sees the address too, so put no password in it.</p>
   </div>
@@ -655,7 +654,7 @@ app01.infra.example.com started patch-1
     <ul>
       <li><b>No update needs a reboot.</b> Then the step <code>reboot</code> says <code>not needed</code>, and the run goes on.</li>
       <li><b>The updates can't be fetched.</b> Then the run ends as deferred, and nothing was changed. Repair what <code>dnf</code> says, and run the job again.</li>
-      <li><b>The step <code>patch</code> fails.</b> Then <code>app01</code> is blocked, and may be half updated. Finish the update by hand with <code>sudo dnf upgrade</code>, and reboot if it needs that. Only then run <code>sudo upkeep-agent unblock</code> on <code>app01</code>.</li>
+      <li><b>The step <code>patch</code> fails.</b> Then <code>app01</code> is blocked, and may be half updated. Finish the update by hand with <code>sudo dnf upgrade</code>. <code>dnf needs-restarting --reboothint</code> says whether the machine needs a reboot after it. Only then run <code>sudo upkeep-agent unblock</code> on <code>app01</code>.</li>
       <li><b>The post-check fails for ten minutes.</b> Then <code>app01</code> is blocked too. Repair the web server, and unblock <code>app01</code>.</li>
     </ul>
     <p>If the server's machine is the one that you patch, keep <a href="#first-next">its journal on disk</a> before the run, or the reboot empties it. The reboot also ends <code>upkeepctl</code>. The run goes on all the same, and <code>upkeepctl watch</code> shows it afterwards.</p>
