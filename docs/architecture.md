@@ -563,7 +563,8 @@ sudo upkeep-agent resume --from-step post-check   # begins at the step that the 
   0.1.0, and when the config has no such step with the lease any more. Naming
   the reboot step asks for the reboot, as the step that would have asked for it is left out. It is
   refused while `reboot_limit` says no: without the reboot the run would end the block of a machine
-  that still needs one.
+  that still needs one. If it says no only once the others have answered, the run goes on without the
+  reboot, as every run does, and ends as "reboot pending".
 - **In a group it asks every other member for the lease again,** as [after a boot](#after-a-boot),
   and runs nothing until all have said yes. Then it runs the peer checks, and again before a
   reboot. If one member does not answer within a minute, says no or is not well, the agent stays

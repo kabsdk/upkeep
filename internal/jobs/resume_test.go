@@ -227,8 +227,8 @@ func TestResumeByTheConfig(t *testing.T) {
 			for _, s := range c.Jobs["patch"].Steps {
 				s.Lease = nil
 			}
-		}, "patch #1 blocked it, and in the config that the agent runs with no step of job patch has the lease any more. Give the job a last step that checks the machine, with lease: true, " + then +
-			" --from-step with its name. Take the step out again afterwards", "", ""},
+		}, "patch #1 blocked it, and in the config that the agent runs with no step of job patch has the lease any more. Give the step that changes the machine lease: true, " +
+			"and put a check after it, with lease: true and retry, " + then + " --from-step with the name of the check", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

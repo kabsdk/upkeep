@@ -288,12 +288,19 @@ func TestGroupResumeOldStepWithoutAgentFile(t *testing.T) {
 // The last step with the lease goes without the others because it only looks. A job's only step with the lease changes the machine.
 func TestGroupResumeOnlyStep(t *testing.T) {
 	pair(t, "unchecked", "patch", func(t *testing.T, n *network, one, two *member) {
-		const alone = ". If this machine is well already, give job unchecked a last step that checks it, with lease: true and retry, in /etc/upkeep/agent.yaml. " +
+		const alone = ". If this machine is well already, give job unchecked a last step that checks it, with lease: true and retry, after another step with the lease, in /etc/upkeep/agent.yaml. " +
 			"That one can run without them: sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep-agent resume --from-step with its name"
 		one.repaired()
 		two.down()
-		for _, from := range []string{"", "patch"} {
-			one.stops(from, "patch", "not every other member has said yes to the lease: app02.example.com did not answer", alone)
+		for i := range 2 {
+			if i == 1 { // which makes no check of a job's only step
+				one.down()
+				one.cfg.Jobs["unchecked"].Steps[0].Retry = one.cfg.Jobs["k3s"].Steps[5].Retry
+				one.up()
+			}
+			for _, from := range []string{"", "patch"} {
+				one.stops(from, "patch", "not every other member has said yes to the lease: app02.example.com did not answer", alone)
+			}
 		}
 		n.set(func(n *network) { n.cut = one.name })
 		_, err := one.Resume("root", "patch", false, here)

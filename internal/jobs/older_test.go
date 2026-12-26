@@ -108,6 +108,7 @@ func TestLeftBy010(t *testing.T) {
 	}{
 		"putting back":                {func(map[string]any) {}, nil, true, "k3s-3", why + back},
 		"putting back, no agent.json": {func(map[string]any) {}, nil, false, "k3s-3", gone + back},
+		"putting back a failure":      {func(r map[string]any) { delete(r, "aborted_by") }, nil, true, "k3s-3", why + back},
 		"at the closing check":        {func(r map[string]any) { r["phase"], r["step"] = "closing check", 5 }, nil, true, "k3s-3", why + check},
 		"aborting":                    {aborted, nil, true, "k3s-3", why + abort},
 		"aborting, no agent.json":     {aborted, nil, false, "k3s-3", gone + abort},

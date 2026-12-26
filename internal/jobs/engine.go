@@ -494,8 +494,8 @@ func (e *Engine) resume(by, from string, ignoreLimit, down bool, unsure error, t
 	}
 	first, end := j.LeaseSteps()
 	if end == 0 {
-		return none, refused("%s blocked it, and in the config that the agent runs with no step of job %s has the lease any more. Give the job a last step that checks the machine, "+
-			"with lease: true, "+again+" --from-step with its name. Take the step out again afterwards", b.Run.Title(), job, agentconfig.DefaultPath)
+		return none, refused("%s blocked it, and in the config that the agent runs with no step of job %s has the lease any more. Give the step that changes the machine lease: true, "+
+			"and put a check after it, with lease: true and retry, "+again+" --from-step with the name of the check", b.Run.Title(), job, agentconfig.DefaultPath)
 	}
 	var names []string
 	for _, s := range j.Steps[first:end] {

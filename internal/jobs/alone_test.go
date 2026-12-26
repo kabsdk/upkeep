@@ -399,7 +399,7 @@ func TestResumeNeedsAStepWithTheLease(t *testing.T) {
 		one.Wait()
 		one.ended(id, Blocked, "nothing checked the machine: "+noCheck, "pre-check pre-check patch")
 		_, err := one.Resume("root", "", false, here)
-		refuses(t, err, "patch #1 blocked it, and in the config that the agent runs with no step of job patch has the lease any more. Give the job a last step that checks the machine, with lease: true")
+		refuses(t, err, "patch #1 blocked it, and in the config that the agent runs with no step of job patch has the lease any more. Give the step that changes the machine lease: true, and put a check after it")
 		one.has("for patch #1")
 		one.down()
 		grouped.Jobs["patch"] = job

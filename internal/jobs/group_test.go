@@ -644,7 +644,7 @@ func TestGroupFilesDeleted(t *testing.T) {
 		name  string
 		after time.Duration // the start of the run
 		files []string
-		why   string // of the block, or nothing if the run goes on
+		why   string // of the block, or nothing if the run is still there
 	}{
 		{"lease.json, during the run", 4500 * time.Millisecond, []string{"lease.json"}, ""},
 		{"all but lease.json, during the run", 4500 * time.Millisecond, []string{"agent.json", "runs"}, "the machine has the lease for it, and there is no such run"},
@@ -657,7 +657,7 @@ func TestGroupFilesDeleted(t *testing.T) {
 				defer n.down()
 				one, two := n.all[0], n.all[1]
 				one.cmds.exits["post-check"] = []int{1, 1}
-				one.start("k3s")
+				lost := one.start("k3s")
 				time.Sleep(c.after)
 				one.down()
 				for _, f := range c.files {
@@ -676,6 +676,11 @@ func TestGroupFilesDeleted(t *testing.T) {
 				two.Wait()
 				two.ended(id, Deferred, "step drain needs the lease, and app01.example.com has it since ", "pre-check")
 				one.Wait()
+				if c.why == "" { // it knows of its lease from the other one only, and does not go by that
+					if r := one.read(lost); r.Result != Blocked || !strings.Contains(r.reason(), "another member says that it had the lease") {
+						t.Errorf("%s: %s", r.Result, r.reason())
+					}
+				}
 				// A run that was lost never got to the failures of its post-check, which are not the next one's.
 				one.cmds.set(func(f *fakeCommands) { clear(f.exits) })
 				one.resumes("post-check")

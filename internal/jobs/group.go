@@ -542,7 +542,7 @@ func (e *Engine) alone(job string) string {
 		last := j.Steps[end-1].Name
 		return well + " and step " + last + " only looks at it, that step can run without them: sudo upkeep-agent resume --from-step " + last
 	}
-	return well + ", give job " + job + " a last step that checks it, with lease: true and retry, in " + agentconfig.DefaultPath + ". That one can run without them: sudo upkeep-agent " +
+	return well + ", give job " + job + " a last step that checks it, with lease: true and retry, after another step with the lease, in " + agentconfig.DefaultPath + ". That one can run without them: sudo upkeep-agent " +
 		"check-config && sudo systemctl restart upkeep-agent && sudo upkeep-agent resume --from-step with its name"
 }
 
