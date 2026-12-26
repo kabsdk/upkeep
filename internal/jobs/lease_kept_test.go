@@ -12,7 +12,7 @@ import (
 )
 
 // A pair becomes a group of three while one of the two has the lease, and the new member has none. That stays as it is:
-// the new one can't get the lease before it is over.
+// the new one cannot get the lease before it is over.
 func TestThirdJoinsWhileOneHasTheLease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 3)
@@ -48,7 +48,7 @@ func TestThirdJoinsWhileOneHasTheLease(t *testing.T) {
 }
 
 // A machine was restored to the moment of its reboot, and hears that it had the lease for a later run too. The run that it
-// was in doesn't go on, though the machine gets the lease again.
+// was in does not go on, though the machine gets the lease again.
 func TestRestoredRunWithALaterLease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -70,7 +70,7 @@ func TestRestoredRunWithALaterLease(t *testing.T) {
 }
 
 // The clock is behind what it was before the reboot, so nobody knows how old the files are: the machine may have been
-// restored, and mustn't go on without the others.
+// restored, and must not go on without the others.
 func TestClockBehindAfterTheBoot(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
@@ -104,8 +104,8 @@ func TestBlockedWithoutLeaseFile(t *testing.T) {
 	})
 }
 
-// lease.json says that the machine has the lease for a run that ended as Blocked, and agent.json doesn't say so. The agent is
-// blocked then, and doesn't give the lease back.
+// lease.json says that the machine has the lease for a run that ended as Blocked, and agent.json does not say so. The agent is
+// blocked then, and does not give the lease back.
 func TestLeaseOfABlockedRunNobodyRemembers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -121,7 +121,7 @@ func TestLeaseOfABlockedRunNobodyRemembers(t *testing.T) {
 		one.up()
 		one.has("for patch #1")
 		if one.block() == nil {
-			t.Error("the agent isn't blocked")
+			t.Error("the agent is not blocked")
 		}
 	})
 }

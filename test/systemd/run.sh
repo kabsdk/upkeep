@@ -35,7 +35,7 @@ booted() {
 		case "$(docker exec "$name" systemctl is-system-running 2>/dev/null || true)" in running | degraded) return ;; esac
 		sleep 1
 	done
-	fail "systemd didn't boot in the container"
+	fail "systemd did not boot in the container"
 }
 booted
 docker exec "$name" systemctl --version | head -1
@@ -66,7 +66,7 @@ part() { # part NAME PATTERN [PROGRAM]: run one part, which must run something a
 }
 part 1 '^TestSystemd'
 part jobs '^TestSystemd' jobs.test
-left=$(docker exec "$name" systemctl list-units --all --plain --no-legend 'upkeep-*') || fail "can't list the units"
+left=$(docker exec "$name" systemctl list-units --all --plain --no-legend 'upkeep-*') || fail "cannot list the units"
 [ -z "$left" ] || fail "commands left units behind: $left"
 part before-restart '^TestBeforeRestart$'
 docker kill "$name" >/dev/null
@@ -86,7 +86,7 @@ docker start "$name" >/dev/null
 booted
 part agent-after-shutdown '^TestServiceAfterShutdown$' agent.test
 part agent-before-reboot '^TestServiceBeforeReboot$' agent.test
-timeout 90 docker wait "$name" >/dev/null || fail "the agent didn't reboot the machine"
+timeout 90 docker wait "$name" >/dev/null || fail "the agent did not reboot the machine"
 docker start "$name" >/dev/null
 booted
 part agent-after-reboot '^TestServiceAfterReboot$' agent.test

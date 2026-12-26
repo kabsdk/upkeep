@@ -82,7 +82,7 @@ func (pp *people) strong(group string) *http.Cookie {
 }
 
 // Every endpoint checks who asks and their role before anything else; and for a change by a session, that it comes from the
-// page and that there was a second factor. An endpoint that isn't in the table fails the test, so a new one is thought of.
+// page and that there was a second factor. An endpoint that is not in the table fails the test, so a new one is thought of.
 func TestEveryEndpointsRole(t *testing.T) {
 	route := regexp.MustCompile(`mux\.HandleFunc\("([A-Z]+ /api/[^"]+)"`)
 	found := map[string]bool{}
@@ -101,7 +101,7 @@ func TestEveryEndpointsRole(t *testing.T) {
 		for _, m := range route.FindAllStringSubmatch(string(src), -1) {
 			found[m[1]] = true
 			if endpoints[m[1]] == "" {
-				t.Errorf("%s isn't in the table", m[1])
+				t.Errorf("%s is not in the table", m[1])
 			}
 		}
 	}
@@ -137,8 +137,8 @@ func TestEveryEndpointsRole(t *testing.T) {
 		}
 		if needs != "viewer" || path == "/api/v1/sign-in/code" {
 			expect("before the second factor", 403, `"second_factor":true`, fromThePage, weak)
-			expect("from another site", 403, "doesn't come from the page", map[string]string{"Origin": "https://other.example.net", "Sec-Fetch-Site": "cross-site"}, strong)
-			expect("without an origin", 403, "doesn't come from the page", nil, strong)
+			expect("from another site", 403, "does not come from the page", map[string]string{"Origin": "https://other.example.net", "Sec-Fetch-Site": "cross-site"}, strong)
+			expect("without an origin", 403, "does not come from the page", nil, strong)
 		}
 	}
 }

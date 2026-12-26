@@ -25,7 +25,7 @@ type PutOut struct {
 	Of    string    `json:"of,omitempty"`   // the name that it was put out with, if Agent is another one that the list has it for
 }
 
-// AsAnothers is what out, all entries of one key, says of an agent that isn't the one that it was put out with, or nil.
+// AsAnothers is what out, all entries of one key, says of an agent that is not the one that it was put out with, or nil.
 func AsAnothers(agent string, out []PutOut) *PutOut {
 	var last *PutOut
 	for _, o := range out {
@@ -36,7 +36,7 @@ func AsAnothers(agent string, out []PutOut) *PutOut {
 	return last
 }
 
-// Refuses is why the server refuses an agent with that key, whose entries out are, or nil. Its own quarantine isn't in it.
+// Refuses is why the server refuses an agent with that key, whose entries out are, or nil. Its own quarantine is not in it.
 func Refuses(agent string, out []PutOut) *PutOut {
 	for _, o := range out {
 		if o.Agent == agent && !o.Goes {

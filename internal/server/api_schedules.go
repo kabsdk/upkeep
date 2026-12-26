@@ -31,7 +31,7 @@ import (
 //	GET  /api/v1/schedules/{name}/runs/{n}           one of them, and beside it the agents' runs, with their steps
 //	POST /api/v1/schedules/{name}/run                start a run now: {"reason": "..."}, or once at a time that at names, by the
 //	                                                 server's clock: {"reason": "...", "at": "2026-12-30 23:00"}
-//	POST /api/v1/schedules/{name}/run/undo           don't start that one: {"reason": "...", "start": ...}
+//	POST /api/v1/schedules/{name}/run/undo           do not start that one: {"reason": "...", "start": ...}
 //	POST /api/v1/schedules/{name}/skip               skip its next start, which start names, in Unix milliseconds
 //	POST /api/v1/schedules/{name}/skip/undo          make that one after all
 //	POST /api/v1/schedules/{name}/runs/{n}/stop      stop a run: the agents that run finish, and no other starts
@@ -82,7 +82,7 @@ func (s *Server) apiSchedules(w http.ResponseWriter, _ *http.Request, _ caller) 
 	for i := range status {
 		r, err := s.store.LastSchedRun(status[i].Name)
 		if err != nil {
-			fail(w, http.StatusInternalServerError, "the schedules' runs can't be read: "+err.Error())
+			fail(w, http.StatusInternalServerError, "the schedules' runs cannot be read: "+err.Error())
 			return
 		}
 		if r != nil {
@@ -131,7 +131,7 @@ func oneByOne[T any](data []byte, what string, most int) ([]T, error) {
 	if t, err := d.Token(); err != nil || t == nil {
 		return nil, err
 	} else if t != json.Delim('[') {
-		return nil, fmt.Errorf("the %s aren't a list", what)
+		return nil, fmt.Errorf("the %s are not a list", what)
 	}
 	all := []T{}
 	for d.More() {
@@ -155,7 +155,7 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 		Reason    string       `json:"reason"`
 	}
 	if err := oneObject(r.Body, apiDocument, &body); err != nil {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"revision\": N, \"schedules\": [...], \"freezes\": [...], \"reason\": \"...\"} of at most %d bytes: %v",
+		fail(w, http.StatusBadRequest, fmt.Sprintf("the body is not {\"revision\": N, \"schedules\": [...], \"freezes\": [...], \"reason\": \"...\"} of at most %d bytes: %v",
 			apiDocument, err))
 		return
 	}
@@ -182,7 +182,7 @@ func (s *Server) apiPutSchedules(w http.ResponseWriter, r *http.Request, who cal
 	case err != nil:
 		fail(w, http.StatusInternalServerError, err.Error())
 	case len(problems) > 0:
-		reply(w, http.StatusBadRequest, map[string]any{"error": "the schedules weren't changed: " + strings.Join(problems, "; "),
+		reply(w, http.StatusBadRequest, map[string]any{"error": "the schedules were not changed: " + strings.Join(problems, "; "),
 			"problems": problems})
 	default:
 		if what == nil {
@@ -205,7 +205,7 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 		err = errors.New("it has no schedules, all of them: [] for none")
 	}
 	if err != nil {
-		fail(w, http.StatusBadRequest, fmt.Sprintf("the body isn't {\"schedules\": [...], \"freezes\": [...], \"name\": \"...\"} of at most %d bytes: %v", apiDocument, err))
+		fail(w, http.StatusBadRequest, fmt.Sprintf("the body is not {\"schedules\": [...], \"freezes\": [...], \"name\": \"...\"} of at most %d bytes: %v", apiDocument, err))
 		return
 	}
 	select { // it can take a while with many schedules, and anybody who can look may ask
@@ -221,7 +221,7 @@ func (s *Server) apiCheckSchedules(w http.ResponseWriter, r *http.Request, _ cal
 	if t.Schedule != nil {
 		var last int64
 		if t.Usually, t.AtMost, last, err = s.newPast(r.Context()).takes(*t.Schedule); err != nil {
-			fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
+			fail(w, http.StatusInternalServerError, "the runs cannot be read: "+err.Error())
 			return
 		}
 		if open := t.Schedule.open().Milliseconds(); open > 0 && last >= open {
@@ -325,7 +325,7 @@ func (s *Server) apiChanges(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	all, err := s.store.Changes(r.Context(), after, changesLimit+1)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the changes can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the changes cannot be read: "+err.Error())
 		return
 	}
 	more := ""
@@ -339,7 +339,7 @@ func (s *Server) apiChanges(w http.ResponseWriter, r *http.Request, _ caller) {
 func (s *Server) apiSchedRuns(w http.ResponseWriter, r *http.Request, _ caller) {
 	name := r.PathValue("name")
 	if !scheduleName.MatchString(name) {
-		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't a schedule's name", short(name)))
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s is not a schedule's name", short(name)))
 		return
 	}
 	var before int64
@@ -352,7 +352,7 @@ func (s *Server) apiSchedRuns(w http.ResponseWriter, r *http.Request, _ caller) 
 	}
 	runs, err := s.store.SchedRuns(name, before, schedRuns+1)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the runs can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the runs cannot be read: "+err.Error())
 		return
 	}
 	s.sched.mu.Lock() // a run that goes on, as it is now
@@ -408,11 +408,11 @@ func (s *Server) apiSchedRun(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	switch {
 	case err != nil:
-		fail(w, http.StatusInternalServerError, "the run can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the run cannot be read: "+err.Error())
 	case run == nil:
 		why := fmt.Sprintf("there is no schedule %s #%d", name, n)
 		if newest, _ := s.store.SchedRuns(name, 0, 1); len(newest) > 0 && n < newest[0].N {
-			why = fmt.Sprintf("schedule %s #%d isn't kept any more: the server has the last %d of each schedule. Its agents' runs are still on their own pages", name, n, keptRuns)
+			why = fmt.Sprintf("schedule %s #%d is not kept any more: the server has the last %d of each schedule. Its agents' runs are still on their own pages", name, n, keptRuns)
 		}
 		fail(w, http.StatusNotFound, why)
 	default:

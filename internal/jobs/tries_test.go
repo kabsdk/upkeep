@@ -64,7 +64,7 @@ func TestTriesJSON(t *testing.T) {
 	if got, err := os.ReadFile(file); err != nil {
 		t.Error(err)
 	} else if !bytes.Equal(got, want.Bytes()) {
-		t.Error("test/page/tries.json isn't what the agent says. Run: go test ./internal/jobs -run TestTriesJSON -update, and make page-test, " +
+		t.Error("test/page/tries.json is not what the agent says. Run: go test ./internal/jobs -run TestTriesJSON -update, and make page-test, " +
 			"which says whether the page still finds the tries in it")
 	}
 }

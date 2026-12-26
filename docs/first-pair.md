@@ -1,7 +1,7 @@
 # The first pair
 
 [Decision 34](decisions.md) says that groups have to prove themselves on one real pair
-before anything else is built. A playbook goes through the same trial, and if Upkeep isn't
+before anything else is built. A playbook goes through the same trial, and if Upkeep is not
 clearly better there, only the agent is kept. This is what was done on 18 December 2026 in
 the lab, and what came of it. **The owner decides** whether Upkeep goes on; the last
 section is my reading of it.
@@ -20,7 +20,7 @@ The playbook went through the cases twice. First as written for decision 34, in 
 Then, after the reviews of this record, as a careful person would write it after that
 first try, in 55 lines: ssh ends a dead connection as the lab's autopatch does, the lease
 names its holder, and a machine must still be well a minute after its first good check.
-The table is for the second; the restores weren't repeated with it.
+The table is for the second; the restores were not repeated with it.
 
 | Case | Upkeep | The playbook, as rewritten |
 | --- | --- | --- |
@@ -64,10 +64,10 @@ Three things had to be found first:
 - **lbext's peer check could never pass** as first written (`tcp {peer}:443`): HAProxy on
   these machines listens on the VIPs only. It reads the other member's HAProxy metrics
   now, on a port opened to the pair. Found before any run, by the check itself.
-- **pve04 makes no nightly backup** of lbext, and one from before today wouldn't have the
+- **pve04 makes no nightly backup** of lbext, and one from before today would not have the
   agent. A vzdump of each member, made at 15:51 after the first runs, while no member had
   the lease, stood in for last night's.
-- **patch01 can't reach lbext's VIPs.** The probe ran from the workstation, which can.
+- **patch01 cannot reach lbext's VIPs.** The probe ran from the workstation, which can.
 
 Stand-ins:
 
@@ -88,7 +88,7 @@ Stand-ins:
 The playbook went through the cases right after Upkeep, on the same pair, with the
 `reboot` job's steps: lbext01 first, then lbext02, its lease directory on lbext01. Its
 second version went through cases 2, 4 and 5 again in the evening. The restores of 1a and
-1b weren't repeated: the first one stalled the lab's storage (see
+1b were not repeated: the first one stalled the lab's storage (see
 [What the operator was told](#what-the-operator-was-told)), and the second version changes
 nothing in them.
 
@@ -100,7 +100,7 @@ nothing in them.
 lease, it was switched off and restored from the vzdump (15:58), which knows nothing of
 that run. lbext02 heard of its lease from lbext01 1m44s after it was back, and was
 Blocked: "since 2026-12-18 15:00:26, by reboot #2: the machine had the lease for it, or
-may have had it, and doesn't know how that ended: it was rebuilt, restored from a backup,
+may have had it, and does not know how that ended: it was rebuilt, restored from a backup,
 or went down while it asked for the lease". Root's take of the lease on lbext01 was
 refused: "lbext02.infra.example.com has it since 2026-12-18 14:57:50, for reboot #2,
 asked for by root". A person ran `upkeep-agent unblock`, which ran the closing check and ended
@@ -142,10 +142,10 @@ restore's doing, not either tool's.
 **Upkeep.** The server was stopped as lbext02 rebooted with the lease, and started
 2m24s later. lbext02 got no answer for a minute after its boot, and went on, as it had been
 back within `boot_timeout`: "step reboot: warning: nobody knows whether the machine still
-has the lease: this machine isn't connected to the Upkeep server: the Upkeep server at
+has the lease: this machine is not connected to the Upkeep server: the Upkeep server at
 patch01.infra.example.com:8443: dial tcp 192.0.2.50:8443: i/o timeout". The run ended
 "reboot #4 succeeded after 2m28s, with a warning at step reboot". Root's take on lbext01
-was refused twice meanwhile: "this machine isn't connected to the Upkeep server: …". With
+was refused twice meanwhile: "this machine is not connected to the Upkeep server: …". With
 the server back, the agents reconnected within 30 s, and lbext01 could take the lease.
 Nobody had to step in.
 
@@ -162,7 +162,7 @@ hand.
 
 **Upkeep.** Four changes, in this order, each by the play on both members:
 
-- **A third member added** (lbext03, which doesn't exist), while root had the lease by hand
+- **A third member added** (lbext03, which does not exist), while root had the lease by hand
   on lbext02: lbext01 was refused while lbext02 had it, and lbext02's release worked.
 - **The group block taken out of both,** while lbext02 had the lease again: lbext02 says
   "This machine is in no group any more, and root has the lease since 2026-12-18 15:19:48,
@@ -174,7 +174,7 @@ hand.
   have been. This is U6: open question 6 of the pull request, decided since as
   decision 43.
 - **lbext03 in `members` again, nobody with the lease:** root's take on lbext01 was
-  refused after a minute: "lbext03.infra.example.com didn't answer. Nobody gets the lease
+  refused after a minute: "lbext03.infra.example.com did not answer. Nobody gets the lease
   until every member answers: see whether each is up and its agent runs, and take one that
   is gone for good out of the group's members".
 
@@ -185,8 +185,8 @@ lease of a member that never comes back is the same act: take it out of `members
 **The playbook.** Not run, as there is nothing to see: the play reads the inventory when it
 starts, so a change during a run counts from the next run. Its lease directory is on the
 group's first host. If the first member changes between runs, the lease moves to another
-machine, and one left behind on the old one isn't seen. A member taken out of the group
-isn't checked any more, as in Upkeep's last case, but without even a note.
+machine, and one left behind on the old one is not seen. A member taken out of the group
+is not checked any more, as in Upkeep's last case, but without even a note.
 
 ### 4. A check passes once, then fails
 
@@ -201,10 +201,10 @@ minute, and the lease was over.
 
 **The playbook, first version.** lbext01's check after its reboot passed on its first try
 (17:36:10). Then the same rule, on lbext01, made its own check fail ("HAProxy's metrics
-don't answer"). The playbook gave the lease back, and rebooted lbext02 before the play
+do not answer"). The playbook gave the lease back, and rebooted lbext02 before the play
 ended 21 s later. Its check that the other member is well asked lbext01's metrics from
-lbext02, which the rule doesn't touch, and passed. So lbext02 went down while lbext01, by
-its own check, wasn't well. HAProxy served on, so nobody saw a failed request.
+lbext02, which the rule does not touch, and passed. So lbext02 went down while lbext01, by
+its own check, was not well. HAProxy served on, so nobody saw a failed request.
 
 **The playbook, second version.** The same (the first pass at 18:51:27), but "The machine
 is still well" failed a minute later, and the play stopped (18:52:36) with the lease kept,
@@ -215,23 +215,23 @@ lease.
 
 Both catch only a fault that shows within that minute. A fault that comes two minutes after
 the reboot passes Upkeep's closing check too, and its peer check, run from the other
-member, wouldn't see this one either.
+member, would not see this one either.
 
 ### 5. The lease holder switched off
 
 **Upkeep.** lbext02 was switched off (17:13:32) in its closing check with the lease, and
 left off for 4.5 minutes. Root's take on lbext01 was refused, and lbext01's own reboot job
 was deferred after a minute: "step reboot needs the lease, and lbext02.infra.example.com
-didn't answer. Nobody gets the lease until every member answers: see whether each is up
+did not answer. Nobody gets the lease until every member answers: see whether each is up
 and its agent runs, and take one that is gone for good out of the group's members".
 `upkeep-agent lease` on lbext01 said meanwhile: "another member may have it:
 lbext02.infra.example.com, since 2026-12-18 16:13:11, for reboot #7, asked for by root.
-This machine said yes to that, and hasn't heard that it is over". Switched on at 17:18:10,
+This machine said yes to that, and has not heard that it is over". Switched on at 17:18:10,
 lbext02 was Blocked 8 s later, before ssh answered: "since 2026-12-18 16:18:18, by reboot
 #7: step post-check: the machine rebooted, and not because the agent rebooted it". A
 person ran `upkeep-agent unblock`, which passed the closing check and ended the lease.
 
-- Found: U8. The refusal didn't say that lbext02 had the lease, which lbext01 knew, and
+- Found: U8. The refusal did not say that lbext02 had the lease, which lbext01 knew, and
   its advice was to take a silent member out of the group, which is what U6 shows to be
   unsafe while that member is down mid-run. Both are changed; that was shown with unit
   tests, not again in the lab.
@@ -280,13 +280,13 @@ is in the numbers above all the same.
 **A side effect on the lab:** the first restore (lbext02, 15:58) wrote 11.3 GB through
 pve04's page cache, and its flush stalled every Ceph OSD for up to 7.6 s, which raised
 `CephHealthWarning` from 16:14 to 17:27. It was fixed in the lab (f6e4cf4: pve04 writes
-back sooner). For that reason the restores weren't repeated, neither case 1a with the
+back sooner). For that reason the restores were not repeated, neither case 1a with the
 build that fixes U3 and U4, whose unit tests run the same sequence, nor 1a and 1b with the
 playbook's second version.
 
 ## Autopatch
 
-The lab's Jenkins autopatch, which lbint has left for Upkeep, wasn't put through the cases.
+The lab's Jenkins autopatch, which lbint has left for Upkeep, was not put through the cases.
 Its design, in the lab's `docs/autopatch.md`, has some of what made the difference here:
 each server enforces the order itself, so `patch` and `reboot` refuse while the group's
 other server is down; a run that stops halfway leaves the server blocked until a person has
@@ -307,7 +307,7 @@ block, and in case 4, is unverified, as is all of this paragraph.
 | U5 | A reboot 9m47s after the last boot was refused by `min_uptime: 10m`, as configured | Right, not a fault |
 | U6 | A member taken out of its group while it had noted another's lease went on as a single at once | Fixed: refused until that lease is over or root forgets it (decision 43) |
 | U7 | `UpkeepNoSuccess` fires 14 days after a job's last success, also for jobs only run by hand | As its own comment says; the lab's copy holds only the patch of the machines with a timer, until the server has schedules |
-| U8 | A refusal named the member that didn't answer, but not that it had the lease, which the machine knew; and it advised taking that member out of the group | Fixed (aa0f826, 7c7a175) |
+| U8 | A refusal named the member that did not answer, but not that it had the lease, which the machine knew; and it advised taking that member out of the group | Fixed (aa0f826, 7c7a175) |
 
 The reviews of this record found more, in the lab and in Upkeep, and the pull request
 answers each. Every agent and the server run the build with all of it (a769c0d), put there
@@ -359,7 +359,7 @@ What is left between Upkeep and the second playbook:
   The playbook's faults here were a line or two each, which whoever runs it can see and
   change. Upkeep's (U3, U4, U8) were in its own code.
 
-What this trial didn't try: real patches on lbext (none were waiting), more than two
+What this trial did not try: real patches on lbext (none were waiting), more than two
 members, autopatch, and nights. lbint's first nights are the start of that.
 
 I think groups can be done safely and well, and that the restore and the lost holder are

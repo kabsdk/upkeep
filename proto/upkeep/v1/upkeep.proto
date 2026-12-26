@@ -61,7 +61,7 @@ message AgentConfig {
   repeated string peer_check = 8;
   repeated string shared_check = 9;
   string reboot_window = 10; // reboot_limit.window, as remote_window below, or empty for any time; to show, too
-  // SHA-256 of the file as the agent read it, also of one that it doesn't send: a run names its config by it. An older agent doesn't say it.
+  // SHA-256 of the file as the agent read it, also of one that it does not send: a run names its config by it. An older agent does not say it.
   bytes file_sha256 = 11;
   // The keys by which it knows the members, in their order, each as sha256//HASH, or none. To show which two members differ in.
   repeated string member_keys = 12;
@@ -88,7 +88,7 @@ message JobStep {
 
 // Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
 // the same answer. boot_id is the boot the server knows the agent to be in: a request from before a reboot is refused.
-// requested_by and reason are what the server says, and the agent can't check them.
+// requested_by and reason are what the server says, and the agent cannot check them.
 message JobRequest {
   uint64 seq = 1;
   string job = 2;
@@ -126,10 +126,10 @@ message RunMsgs {
   repeated RunMsg msgs = 3;
   // When the run began: at_unix_ms of its first message, which these may be long after. The server may have another run of that
   // name, from before the machine was rebuilt, and by this never adds one's messages to the other's (decision 52). An older agent
-  // doesn't say it, and then only a first message does.
+  // does not say it, and then only a first message does.
   int64 began_ms = 4;
   // The config that the run began with: file_sha256 as the Hello of that time had it. These messages may come long after that, when the
-  // agent has another. Empty from an older agent, and if the agent doesn't know it.
+  // agent has another. Empty from an older agent, and if the agent does not know it.
   bytes config_sha256 = 5;
 }
 
@@ -143,8 +143,8 @@ message RunMsg {
 }
 
 // An event of a run, as the agent's job log says it. result is set only on the run's last one. unblocks is set on each
-// event of a run of upkeep-agent unblock: the run that blocked the agent, such as patch-14. Its success doesn't say that the job
-// did its work, so it doesn't clear a blocked schedule (decision 23).
+// event of a run of upkeep-agent unblock: the run that blocked the agent, such as patch-14. Its success does not say that the job
+// did its work, so it does not clear a blocked schedule (decision 23).
 message RunEvent {
   string step = 1;
   string text = 2;
@@ -153,12 +153,12 @@ message RunEvent {
   string by = 5;
   string unblocks = 6;
   repeated Fact facts = 7; // that the step has just reported; an older server ignores them
-  // "taken" when the run has got the group's lease, and "over" when the machine doesn't have it any more, which may be in
+  // "taken" when the run has got the group's lease, and "over" when the machine does not have it any more, which may be in
   // another run: the one that unblocked the agent, or that gave the lease back. For the page only: the lease itself is
   // between the members.
   string lease = 8;
   // With result, whether the run may have changed the machine. One with the result reboot pending may have had nothing to do, and one
-  // that failed after the lease may have. An older agent doesn't say it, nor one that can't tell.
+  // that failed after the lease may have. An older agent does not say it, nor one that cannot tell.
   optional bool changed = 9;
 }
 
@@ -176,7 +176,7 @@ message OutputLine {
   string text = 2;
 }
 
-// The server has stored a run's messages up to this number, so the agent needn't send them again.
+// The server has stored a run's messages up to this number, so the agent need not send them again.
 message Ack {
   string run = 1;
   uint64 upto = 2;
@@ -185,7 +185,7 @@ message Ack {
 }
 
 // The server takes the agent. takes_status says that it takes an AgentStatus: an older server ends the stream at a
-// message of a kind that it doesn't know, so an agent sends none to it.
+// message of a kind that it does not know, so an agent sends none to it.
 message Welcome {
   string version = 1;
   bool takes_status = 2;
@@ -201,30 +201,30 @@ message AgentStatus {
   PendingReboot reboot = 3;            // the reboot that the machine still needs, if it does
   LeaseState lease = 4;                // the lease that this machine has in its group, or asks for
   int64 rebooting_since_ms = 5;        // the agent asked systemd to reboot the machine then, in the run going on
-  // Each job with a remote_limit.min_interval that the server may start, except one of which the agent can't tell when it ran
+  // Each job with a remote_limit.min_interval that the server may start, except one of which the agent cannot tell when it ran
   // last, and each other one that has had its starts of the hour. An older agent sends none.
   repeated StartsAgain again = 7;
   // Why no run may have the lease now, or empty: this machine has no key, or none of another member, or it said yes to the lease of a
-  // machine that has left the group since, and may be down. An older agent doesn't say it.
+  // machine that has left the group since, and may be down. An older agent does not say it.
   string no_lease = 8;
 }
 
-// A run that blocked the agent: its closing check didn't pass, and a person has to look.
+// A run that blocked the agent: its closing check did not pass, and a person has to look.
 message Blocked {
   string run = 1;
   string why = 2;
   int64 since_ms = 3;
-  string step = 4; // that failed, or empty if none did; an older agent doesn't say it
+  string step = 4; // that failed, or empty if none did; an older agent does not say it
 }
 
-// The reboot that a step of a run asked for, and that hasn't happened.
+// The reboot that a step of a run asked for, and that has not happened.
 message PendingReboot {
   string run = 1;
   string step = 2;
   int64 since_ms = 3;
 }
 
-// This machine's lease in its group, for a run: held, or asked for, and then why it doesn't have it yet.
+// This machine's lease in its group, for a run: held, or asked for, and then why it does not have it yet.
 message LeaseState {
   string run = 1;
   bool held = 2;

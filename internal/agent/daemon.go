@@ -36,7 +36,7 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		for _, p := range r.Problems {
 			log.Error(agentconfig.DefaultPath + ": " + p.String())
 		}
-		return fmt.Errorf("%s can't be used. Once it is repaired, the agent starts by itself", agentconfig.DefaultPath)
+		return fmt.Errorf("%s cannot be used. Once it is repaired, the agent starts by itself", agentconfig.DefaultPath)
 	}
 	for _, w := range r.Warnings {
 		log.Warn(agentconfig.DefaultPath + ": " + w.String())
@@ -59,7 +59,7 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	files := []file{{path: agentconfig.DefaultPath, sum: r.Sum}, asRead(machine.AgentKey, id.KeyData)}
 	service, old, err := runner.Service(ctx)
 	if err != nil {
-		log.Warn("can't tell whether systemd has read the agent's service file since it changed", "error", err)
+		log.Warn("cannot tell whether systemd has read the agent's service file since it changed", "error", err)
 	}
 	files = append(files, serviceFiles(serviceDirs, service, old, err != nil)...)
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
@@ -159,7 +159,7 @@ var serviceDirs = []string{"/etc/systemd/system", "/run/systemd/system", "/usr/l
 
 // serviceFiles are the agent's service as systemd read it, from the file used, and the places in dirs before it: one that
 // is there was written since systemd looked, and is used from the next time. old says that used has changed since then.
-// unsure says that systemd couldn't be asked: then it is the first that is there, and the agent may run with an older one.
+// unsure says that systemd could not be asked: then it is the first that is there, and the agent may run with an older one.
 func serviceFiles(dirs []string, used string, old, unsure bool) []file {
 	at, err := os.Stat(used)
 	var files []file
@@ -175,13 +175,13 @@ func serviceFiles(dirs []string, used string, old, unsure bool) []file {
 		}
 		files = append(files, file{path: path, absent: true, service: true})
 	}
-	if used == "" { // systemd didn't start the agent
+	if used == "" { // systemd did not start the agent
 		return nil
 	}
 	f := asRead(used, nil)
 	f.service = true
 	if old {
-		f.sum, f.absent = [sha256.Size]byte{}, false // the agent may run with one that isn't there any more
+		f.sum, f.absent = [sha256.Size]byte{}, false // the agent may run with one that is not there any more
 	}
 	return append(files, f)
 }
@@ -197,11 +197,11 @@ func listChanged(m setup.Machine, cfg *agentconfig.Config, was setup.Identity) b
 type file struct {
 	path    string
 	sum     [sha256.Size]byte
-	absent  bool // or couldn't be read
+	absent  bool // or could not be read
 	service bool // the agent's unit, which systemd has to read again
 }
 
-// asRead is a file as the agent read it when it started, or as it is now if it couldn't be read then.
+// asRead is a file as the agent read it when it started, or as it is now if it could not be read then.
 func asRead(path string, data []byte) file {
 	if data == nil {
 		b, err := os.ReadFile(path)
@@ -235,7 +235,7 @@ func changes(files []file, program os.FileInfo, path string, more func() []strin
 		if len(all) == 0 {
 			return ""
 		}
-		return strings.Join(all, " and ") + " changed, and the agent doesn't use that yet. To use it: " + reload +
+		return strings.Join(all, " and ") + " changed, and the agent does not use that yet. To use it: " + reload +
 			"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
 	}
 }
@@ -252,7 +252,7 @@ func alive(ctx context.Context, getenv func(string) string, look func(), log *sl
 	for {
 		look()
 		if err := notify(getenv, "WATCHDOG=1"); err != nil {
-			log.Warn("can't tell systemd that the agent goes on; it ends the agent if that lasts", "error", err)
+			log.Warn("cannot tell systemd that the agent goes on; it ends the agent if that lasts", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -265,7 +265,7 @@ func alive(ctx context.Context, getenv func(string) string, look func(), log *sl
 // notify tells systemd something about the service, if systemd started it.
 func notify(getenv func(string) string, what string) error {
 	path := getenv("NOTIFY_SOCKET")
-	if path == "" { // systemd didn't start it
+	if path == "" { // systemd did not start it
 		return nil
 	}
 	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: path, Net: "unixgram"})
@@ -317,7 +317,7 @@ func answer(ctx context.Context, e requester, requests chan *link.Request, post 
 			}
 		}
 		// It goes to upkeep-connect even while the stream is down, so that its next Hello says this number, and the
-		// server doesn't ask with it again.
+		// server does not ask with it again.
 		post(link.Msg{Answer: &m})
 	}
 }
@@ -326,7 +326,7 @@ func answer(ctx context.Context, e requester, requests chan *link.Request, post 
 func abort(ctx context.Context, e *jobs.Engine, a *link.Abort, log *slog.Logger) {
 	id, ok := runner.ParseRunID(a.Run)
 	if !ok {
-		log.Warn("the Upkeep server asks to abort a run that can't be: "+plain(a.Run), "run", plain(a.Run), "by", a.By)
+		log.Warn("the Upkeep server asks to abort "+plain(a.Run)+", which is not a run's name", "run", plain(a.Run), "by", a.By)
 		return
 	}
 	log.Info(fmt.Sprintf("the Upkeep server asks to abort %s, for %s", id.Title(), text.Line(a.By)), "run", id.String(), "by", a.By,

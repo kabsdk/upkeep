@@ -58,8 +58,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 // again is how long upkeep-connect waits before it tries the agent's socket again.
 const again = 2 * time.Second
 
-// serve connects the agent until ctx ends. When the agent isn't there, as while it starts, or ends the connection, as
-// when it restarts, upkeep-connect tries again after a moment. It says once why it can't reach the agent, until that
+// serve connects the agent until ctx ends. When the agent is not there, as while it starts, or ends the connection, as
+// when it restarts, upkeep-connect tries again after a moment. It says once why it cannot reach the agent, until that
 // changes.
 func serve(ctx context.Context, socket string, again time.Duration, log *slog.Logger) {
 	said := ""
@@ -81,7 +81,7 @@ func serve(ctx context.Context, socket string, again time.Duration, log *slog.Lo
 			log.Warn("the connection to the agent ended: "+err.Error(), "why", err)
 		case err.Error() != said:
 			said = err.Error()
-			log.Warn(fmt.Sprintf("can't reach the agent: %v; trying again every %s", err, again), "error", err)
+			log.Warn(fmt.Sprintf("cannot reach the agent: %v; trying again every %s", err, again), "error", err)
 		}
 		select {
 		case <-ctx.Done():

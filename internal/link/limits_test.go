@@ -80,7 +80,7 @@ func TestSignLimits(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		if read(c.m, KindSettings) == nil {
-			t.Errorf("%s: taken by the end that doesn't take it", c.name)
+			t.Errorf("%s: taken by the end that does not take it", c.name)
 		}
 	}
 }

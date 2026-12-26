@@ -67,10 +67,10 @@ func TestRead(t *testing.T) {
 		"one name many times": {strings.Split(strings.Repeat(line("agent", app01, "a1")+"\n", 12)+line("agent", app02, "a2"), "\n"),
 			is{counts: []string{"agent " + app02 + " a2"}, bad: []string{"line 1: " + app01 + " has 12 lines, so none of them counts: lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more"}}},
 		"a bad line of a server beside a good one": {[]string{line("server", upkeep01, "s1"), "server " + upkeep01 + " none", "server " + app01 + " x", line("agent", app01, "a1")},
-			is{counts: []string{"server " + upkeep01 + " s1", "agent " + app01 + " a1"}, bad: []string{"line 2: a server without a key can't be: leave its line out", "line 3: a key's hash begins with sha256//"}}},
+			is{counts: []string{"server " + upkeep01 + " s1", "agent " + app01 + " a1"}, bad: []string{"line 2: a server's line needs a key: leave the line out if there is none", "line 3: a key's hash begins with sha256//"}}},
 		"a private key by mistake": {[]string{"-----BEGIN PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "-----END PRIVATE KEY-----"},
 			is{bad: []string{"line 1: a line begins with agent or server", "line 2: a line begins with agent or server", "line 3: a line begins with agent or server"}}},
-		"a name that is no name": {[]string{"agent app01\x1b[2j none"}, is{bad: []string{`line 1: "app01\x1b[2j" isn't a full name; use the full DNS name`}}},
+		"a name that is no name": {[]string{"agent app01\x1b[2j none"}, is{bad: []string{`line 1: "app01\x1b[2j" is not a full name; use the full DNS name`}}},
 		"a key twice": {[]string{line("agent", app01, "a1"), line("agent", app02, "a1")},
 			is{counts: []string{"agent " + app01 + " a1", "agent " + app02 + " a1"}, odd: []string{"line 2: " + app02 + " has the same key as " + app01 + " in line 1. Each machine has one of its own: was one of them copied from the other?"}}},
 		"an agent with the server's key, whose line comes later": {[]string{line("agent", app01, "s1"), line("agent", app02, "a2"), line("server", upkeep01, "s1")},
@@ -82,10 +82,10 @@ func TestRead(t *testing.T) {
 			is{counts: []string{"agent " + app02 + " a2"}, bad: []string{
 				"line 1: a line has 3 parts, which are agent or server, the name, and the key's hash, and this one has 2",
 				"line 1: " + app01 + " has 3 lines, so none of them counts: lines 1, 3 and 4",
-				`line 2: "app01" isn't a full name; use the full DNS name, such as app01.infra.example.com`,
+				`line 2: "app01" is not a full name; use the full DNS name, such as app01.infra.example.com`,
 				"line 3: a line has 3 parts, which are agent or server, the name, and the key's hash, and this one has 5. In the file, a remark goes on a line of its own, with # first",
 				"line 4: a line begins with agent or server",
-				"line 5: a server without a key can't be: leave its line out",
+				"line 5: a server's line needs a key: leave the line out if there is none",
 				"line 6: a line begins with agent or server",
 				"line 7: the key's hash has 40 characters, and not 52: its end is missing"}}},
 		"a line that nobody can read beside a good one of that name": {[]string{"agent " + app01 + " sha256//x", line("agent", app01, "a1")},
@@ -180,7 +180,7 @@ func FuzzRead(f *testing.F) {
 				t.Errorf("%s counts, and has no such line", m)
 			}
 			if m.Key != nil && !l.Has(m.Kind, m.Name, *m.Key) {
-				t.Errorf("%s doesn't count", m)
+				t.Errorf("%s does not count", m)
 			}
 			if again, err := ParseLine(m.String()); err != nil || !again.same(m) {
 				t.Errorf("%s, written and read again: %v, %v", m, again, err)
@@ -190,7 +190,7 @@ func FuzzRead(f *testing.F) {
 			l2 := Read([]byte(file + more))
 			for _, m := range l.Servers {
 				if !l2.Has(m.Kind, m.Name, *m.Key) {
-					t.Errorf("%s doesn't count any more after %q", m, more)
+					t.Errorf("%s does not count any more after %q", m, more)
 				}
 			}
 			for name, m := range l.Agents {

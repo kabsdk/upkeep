@@ -224,7 +224,7 @@ func (a *agent) next() link.Msg {
 	return link.Msg{}
 }
 
-// expectState waits for upkeep-connect to say it is connected, or why it isn't.
+// expectState waits for upkeep-connect to say it is connected, or why it is not.
 func (a *agent) expectState(up bool, why string) {
 	a.t.Helper()
 	m := a.next()
@@ -260,20 +260,20 @@ func TestNotConnected(t *testing.T) {
 		whole   bool // why is all that it says: the log has each reason once, so nothing in it may be another each time
 	}{
 		{name: "another server", change: func(s *link.Settings) { s.Server = "other.example.com" },
-			why: "the Upkeep server at " + w.addr + ": it says that it is upkeep.example.com, with the key " + w.own.Hash().Short() + ", and this machine's list doesn't have that"},
+			why: "the Upkeep server at " + w.addr + ": it says that it is upkeep.example.com, with the key " + w.own.Hash().Short() + ", and this machine's list does not have that"},
 		{name: "another key", change: func(s *link.Settings) { s.ServerKeys[0] = other },
-			why: "the Upkeep server at " + w.addr + ": it says that it is upkeep.example.com, with the key " + w.own.Hash().Short() + ", and this machine's list doesn't have that. " +
+			why: "the Upkeep server at " + w.addr + ": it says that it is upkeep.example.com, with the key " + w.own.Hash().Short() + ", and this machine's list does not have that. " +
 				"On that machine, sudo upkeep-server key prints the right line"},
-		{name: "not in the list", agent: "b.example.com", why: "the Upkeep server at " + w.addr + " closed the connection when it saw this machine's key: its list doesn't have it, or its log says why",
+		{name: "not in the list", agent: "b.example.com", why: "the Upkeep server at " + w.addr + " closed the connection when it saw this machine's key: its list does not have it, or its log says why",
 			refused: true, whole: true},
-		{name: "a keepalive too short", change: func(s *link.Settings) { s.Keepalive = time.Second }, why: "the agent's settings: connection.keepalive, 1s, isn't from 10s to 1h"},
-		{name: "no port", change: func(s *link.Settings) { s.Address = "127.0.0.1" }, why: `the agent's settings: upkeep_server.address, "127.0.0.1", isn't host:port`},
-		{name: "a name that can't be found", change: func(s *link.Settings) { s.Address = "nonexistent.invalid:8443" },
+		{name: "a keepalive too short", change: func(s *link.Settings) { s.Keepalive = time.Second }, why: "the agent's settings: connection.keepalive, 1s, is not from 10s to 1h"},
+		{name: "no port", change: func(s *link.Settings) { s.Address = "127.0.0.1" }, why: `the agent's settings: upkeep_server.address, "127.0.0.1", is not host:port`},
+		{name: "a name that cannot be found", change: func(s *link.Settings) { s.Address = "nonexistent.invalid:8443" },
 			why: "the Upkeep server at nonexistent.invalid:8443: dial tcp: lookup nonexistent.invalid"},
 		{name: "nobody there", change: func(s *link.Settings) { s.Address = "127.0.0.1:1" }, why: "the Upkeep server at 127.0.0.1:1: dial tcp 127.0.0.1:1: connect: connection refused"},
 		{name: "no key", change: func(s *link.Settings) { s.Certificate = nil }, why: "the agent's settings: this machine has no key that can be used"},
 		{name: "no key of the server's", change: func(s *link.Settings) { s.ServerKeys = nil }, why: "the agent's settings: no key of the Upkeep server"},
-		{name: "a certificate that can't be read", change: func(s *link.Settings) { s.Certificate = []byte("x") }, why: "the certificate around this machine's key: x509: "},
+		{name: "a certificate that cannot be read", change: func(s *link.Settings) { s.Certificate = []byte("x") }, why: "the certificate around this machine's key: x509: "},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := w.settings(cmp.Or(c.agent, "a.example.com"))
@@ -325,7 +325,7 @@ func TestAgentEnds(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	a := w.agent(t, nil)
 	a.send(link.Msg{Lease: &link.Lease{To: "b.example.com", Message: sealed.Message{Body: []byte("x")}}})
-	if err := <-a.done; err == nil || err.Error() != "the agent's first message isn't the settings" {
+	if err := <-a.done; err == nil || err.Error() != "the agent's first message is not the settings" {
 		t.Fatal(err)
 	}
 	a.done <- nil // for the cleanup
@@ -359,7 +359,7 @@ func (putsOut) Session(s upkeepv1.Upkeep_SessionServer) error {
 		return err
 	}
 	s.Send(&upkeepv1.ServerMsg{Msg: &upkeepv1.ServerMsg_Welcome{Welcome: &upkeepv1.Welcome{Version: "test"}}})
-	return status.Error(codes.Unauthenticated, "a.example.com: it isn't in the list of machines")
+	return status.Error(codes.Unauthenticated, "a.example.com: it is not in the list of machines")
 }
 
 // An agent that the server puts out while it is connected knows at once that its key is why.
@@ -369,7 +369,7 @@ func TestPutOutLater(t *testing.T) {
 	w.grpcServer(certificate(t, w.own), putsOut{})
 	a := w.agent(t, w.settings("a.example.com"))
 	a.expectState(true, "")
-	if m := a.next(); m.State == nil || m.State.Up || !m.State.Refused || m.State.Why != "the Upkeep server at "+w.addr+": a.example.com: it isn't in the list of machines" {
+	if m := a.next(); m.State == nil || m.State.Up || !m.State.Refused || m.State.Why != "the Upkeep server at "+w.addr+": a.example.com: it is not in the list of machines" {
 		t.Fatalf("got %+v", m.State)
 	}
 }
@@ -386,7 +386,7 @@ func TestServerWords(t *testing.T) {
 	}
 }
 
-// Settings that can't be used are said, and nothing is tried until new ones come.
+// Settings that cannot be used are said, and nothing is tried until new ones come.
 func TestBadSettingsWait(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	good := w.settings("a.example.com")
@@ -397,7 +397,7 @@ func TestBadSettingsWait(t *testing.T) {
 	zero := *good
 	zero.ReconnectMin, zero.ReconnectMax = 0, 0
 	a.send(link.Msg{Settings: &zero})
-	a.expectState(false, "the agent's settings: connection.reconnect_min, 0s, isn't from 1s to 1h")
+	a.expectState(false, "the agent's settings: connection.reconnect_min, 0s, is not from 1s to 1h")
 	select {
 	case m := <-a.got:
 		t.Fatalf("it tried again: %+v", m)
@@ -450,12 +450,12 @@ func TestSaid(t *testing.T) {
 		{status.Error(codes.Unavailable, "error reading from server: read tcp 127.0.0.1:57348->127.0.0.1:35561: read: connection reset by peer"),
 			" closed the connection"},
 		{status.Error(codes.Unavailable, `connection error: desc = "transport: authentication handshake failed: context deadline exceeded"`),
-			" took the connection, and didn't answer in time"},
+			" took the connection, and did not answer in time"},
 		{status.Error(codes.Unavailable, `connection error: desc = "keepalive ping failed to receive ACK within timeout"`),
 			" stopped answering, and the connection is lost"},
-		{status.Error(codes.DeadlineExceeded, "context deadline exceeded"), " didn't answer in time"},
-		{status.Error(codes.PermissionDenied, "a.example.com isn't in the Upkeep server's list of machines"),
-			": a.example.com isn't in the Upkeep server's list of machines"},
+		{status.Error(codes.DeadlineExceeded, "context deadline exceeded"), " did not answer in time"},
+		{status.Error(codes.PermissionDenied, "a.example.com is not in the Upkeep server's list of machines"),
+			": a.example.com is not in the Upkeep server's list of machines"},
 	} {
 		if got := said(s, c.err).Error(); got != "the Upkeep server at patch01.example.com:8443"+c.says {
 			t.Errorf("%v: %q", c.err, got)
@@ -542,7 +542,7 @@ func TestStatusToServer(t *testing.T) {
 	}
 }
 
-// A server that doesn't say that it takes a status gets none, which would end its stream.
+// A server that does not say that it takes a status gets none, which would end its stream.
 func TestStatusNotTaken(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	w.stop()
@@ -558,7 +558,7 @@ func TestStatusNotTaken(t *testing.T) {
 	}
 }
 
-// What the server sends and the agent doesn't take is a few lines a minute in the log, and then a number.
+// What the server sends and the agent does not take is a few lines a minute in the log, and then a number.
 func TestLogOfOddMessages(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	w.stop()
@@ -577,7 +577,7 @@ func TestLogOfOddMessages(t *testing.T) {
 	if n := strings.Count(l, "sent a lease message for another agent, or too long; dropped"); n != oddLines {
 		t.Errorf("100 messages for another agent gave %d lines:\n%s", n, l)
 	}
-	if !strings.Contains(l, "more messages that the agent doesn't take, before the stream ended; dropped") {
+	if !strings.Contains(l, "more messages that the agent does not take, before the stream ended; dropped") {
 		t.Errorf("nothing says how many more there were:\n%s", l)
 	}
 }
@@ -628,7 +628,7 @@ func TestConfigToServer(t *testing.T) {
 		for i := range m.Descriptor().Fields().Len() {
 			f := m.Descriptor().Fields().Get(i)
 			if !m.Has(f) {
-				t.Errorf("%s isn't sent", f.FullName())
+				t.Errorf("%s is not sent", f.FullName())
 			} else if f.IsList() && f.Message() != nil {
 				all(m.Get(f).List().Get(0).Message())
 			}

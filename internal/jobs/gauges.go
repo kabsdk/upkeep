@@ -21,28 +21,28 @@ type Dates struct {
 }
 
 // success says whether a run counts as a success of its job: it succeeded, or had nothing to do. A run that ended as
-// reboot pending isn't one, as the job isn't done until the machine has booted. One that only unblocked the agent
-// isn't either.
+// reboot pending is not one, as the job is not done until the machine has booted. One that only unblocked the agent
+// is not either.
 func (r *Run) success() bool {
 	return r.Unblocks == nil && (r.Result == Succeeded || r.Result == NothingToDo)
 }
 
 // date reads when each job of the config was first known and last succeeded, from jobs.json. That file is only for the
-// metrics, so an older version of the agent, which doesn't know it, leaves it alone. A job that it doesn't name was
+// metrics, so an older version of the agent, which does not know it, leaves it alone. A job that it does not name was
 // first known now. The last success may be in the runs too, also if an older version of the agent ran it, so the agent
-// takes the later of the two. A job that has left the config is forgotten. If jobs.json can't be read or written, the
+// takes the later of the two. A job that has left the config is forgotten. If jobs.json cannot be read or written, the
 // runs count, and the dates of jobs first known now are noted later.
 func (e *Engine) date() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var was map[string]Dates
 	if err := durable.ReadJSON(e.datesFile(), &was); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		e.log.Warn("the agent can't tell when its jobs were first known and last succeeded: " + err.Error() +
+		e.log.Warn("the agent cannot tell when its jobs were first known and last succeeded: " + err.Error() +
 			". It takes their last successes from their runs")
 	}
 	runs, err := e.numbers()
 	if err != nil {
-		e.log.Warn("the agent can't tell when its jobs last succeeded", "error", err)
+		e.log.Warn("the agent cannot tell when its jobs last succeeded", "error", err)
 	}
 	now, dates := time.Now(), map[string]Dates{}
 	for job := range e.cfg.Jobs {
@@ -72,10 +72,10 @@ func (e *Engine) succeeded(r *Run) {
 	}
 }
 
-// saveDates writes jobs.json. If it can't, the dates count until the agent stops, and the runs say the same afterwards.
+// saveDates writes jobs.json. If it cannot, the dates count until the agent stops, and the runs say the same afterwards.
 func (e *Engine) saveDates() {
 	if err := durable.WriteJSON(e.datesFile(), e.dates); err != nil {
-		e.log.Warn("the agent can't note when its jobs were first known and last succeeded", "error", err)
+		e.log.Warn("the agent cannot note when its jobs were first known and last succeeded", "error", err)
 	}
 }
 
@@ -86,7 +86,7 @@ func (e *Engine) lastSuccess(job string, numbers []uint64) time.Time {
 	for _, n := range numbers {
 		r, err := e.load(runner.RunID{Job: job, Number: n})
 		switch {
-		case errors.Is(err, fs.ErrNotExist): // a folder that isn't a run's
+		case errors.Is(err, fs.ErrNotExist): // a folder that is not a run's
 		case err != nil:
 		case r.success():
 			return r.Ended
@@ -103,7 +103,7 @@ type Gauges struct {
 	Step    *StepGauge       // the step that runs now, or nil
 	Group   string           // the group's name, or nothing on a single
 	Lease   *lease.Lease     // the one that this machine has in its group, or nil
-	Noted   []Other          // the leases of other members that this machine has said yes to, and hasn't heard are over
+	Noted   []Other          // the leases of other members that this machine has said yes to, and has not heard are over
 }
 
 // StepGauge is the step that runs now.

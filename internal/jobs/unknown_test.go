@@ -10,9 +10,9 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 )
 
-// What the agent does while it can't tell whether something has begun. An OpenAI model found most of these in its review.
+// What the agent does while it cannot tell whether something has begun. An OpenAI model found most of these in its review.
 
-// Nobody can tell for long whether the machine goes down for the reboot. Once it is known that it doesn't, the agent asks again. If it
+// Nobody can tell for long whether the machine goes down for the reboot. Once it is known that it does not, the agent asks again. If it
 // never is, the agent is blocked after boot_timeout, with the lease.
 func TestNobodyKnowsWhetherItReboots(t *testing.T) {
 	for _, c := range []struct {
@@ -31,7 +31,7 @@ func TestNobodyKnowsWhetherItReboots(t *testing.T) {
 				one.cmds.blind = c.blind
 				one.up()
 				time.Sleep(time.Minute)
-				if s, err := one.Status(); err != nil || !one.Member().View().Held || s.Running == nil || !strings.Contains(s.Running.Stuck, "can't tell yet whether it is on its way down") {
+				if s, err := one.Status(); err != nil || !one.Member().View().Held || s.Running == nil || !strings.Contains(s.Running.Stuck, "cannot tell yet whether it is on its way down") {
 					t.Fatalf("%+v, %v", s, err)
 				}
 				if c.reboots > 1 {
@@ -69,7 +69,7 @@ func TestChecksRunAgainAfterAWait(t *testing.T) {
 	})
 }
 
-// A service holds up the shutdown for minutes, and the agent restarts meanwhile. If it can't tell whether the machine is on its way
+// A service holds up the shutdown for minutes, and the agent restarts meanwhile. If it cannot tell whether the machine is on its way
 // down, it keeps the lease, or the next member would go down too.
 func TestShutdownTakesLong(t *testing.T) {
 	for _, tc := range []struct {
@@ -143,7 +143,7 @@ func TestShutdownTakesLong(t *testing.T) {
 	}
 }
 
-// A command that hasn't been started when the run is aborted isn't started after that.
+// A command that has not been started when the run is aborted is not started after that.
 func TestAbortBeforeItsFolderCanBeRead(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		name := "recover"
@@ -157,7 +157,7 @@ func TestAbortBeforeItsFolderCanBeRead(t *testing.T) {
 				m.up()
 				id := m.start("backup")
 				time.Sleep(time.Second)
-				if m.cmds.steps() != "" || !strings.Contains(m.told(), "folder can't be read") {
+				if m.cmds.steps() != "" || !strings.Contains(m.told(), "folder cannot be read") {
 					t.Fatal("did not stop before the command")
 				}
 				if err := m.Abort(t.Context(), id, "root"); err != nil {
@@ -183,7 +183,7 @@ func TestAbortBeforeItsFolderCanBeRead(t *testing.T) {
 	}
 }
 
-// The agent was away for an hour, right before the patch. That its folder can't be read at first doesn't say that the patch began.
+// The agent was away for an hour, right before the patch. That its folder cannot be read at first does not say that the patch began.
 func TestLateStart(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -264,7 +264,7 @@ func TestChecksPeerOnRestart(t *testing.T) {
 	}
 }
 
-// An agent that restarts while the machine goes down doesn't give it the whole boot_timeout again.
+// An agent that restarts while the machine goes down does not give it the whole boot_timeout again.
 func TestRebootTimeIsntStartedAnew(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -367,7 +367,7 @@ func TestJoinsDuringClosing(t *testing.T) {
 	})
 }
 
-// The first command with the lease was never started, and its peer is down since. The checks run again, also if the folder can't be
+// The first command with the lease was never started, and its peer is down since. The checks run again, also if the folder cannot be
 // read at first.
 func TestRestartBeforeTheFirstLeaseCommand(t *testing.T) {
 	for _, tc := range []struct {
@@ -452,7 +452,7 @@ func TestJoinsBeforeTheFirstLeaseCommand(t *testing.T) {
 	}
 }
 
-// The peer goes down while the run's folder can't be read, after the checks have passed.
+// The peer goes down while the run's folder cannot be read, after the checks have passed.
 func TestFolderUnreadableAfterTheChecks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -484,7 +484,7 @@ func TestFolderUnreadableAfterTheChecks(t *testing.T) {
 	})
 }
 
-// The same when the first command of that check hadn't been started: the step begins as any other.
+// The same when the first command of that check had not been started: the step begins as any other.
 func TestNewSharedCheckBeforeClosing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)

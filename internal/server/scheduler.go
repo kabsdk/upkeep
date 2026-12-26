@@ -27,18 +27,18 @@ type schedState struct {
 	Paused  *Pause  `json:"paused,omitempty"`
 	EndSaid bool    `json:"end_said,omitempty"` // whether the log and the feed have its end
 	Blocked *Block  `json:"blocked,omitempty"`
-	Missed  *Missed `json:"missed,omitempty"`  // the last start that it didn't make
+	Missed  *Missed `json:"missed,omitempty"`  // the last start that it did not make
 	Skipped *Skip   `json:"skipped,omitempty"` // the start that a person had it skip, also one that has passed, for the same reason
 	Once    *Chosen `json:"once,omitempty"`
 	// The number of its last run; the next has the one after it, also after a rename back.
 	Runs      int64 `json:"runs"`
 	LastStart int64 `json:"last_start,omitempty"`
-	Served    int64 `json:"served,omitempty"` // the start that its last run by itself was for: it isn't made again when the clock goes back
-	// A start before that isn't made any more: its days, time or window were set then, or it was dealt with.
+	Served    int64 `json:"served,omitempty"` // the start that its last run by itself was for: it is not made again when the clock goes back
+	// A start before that is not made any more: its days, time or window were set then, or it was dealt with.
 	Since int64 `json:"since,omitempty"`
 }
 
-// Missed is a start that a schedule didn't make, and why.
+// Missed is a start that a schedule did not make, and why.
 type Missed struct {
 	Start int64  `json:"start"` // Unix milliseconds of the start
 	Why   string `json:"why"`
@@ -59,7 +59,7 @@ type Pause struct {
 }
 
 // covers says whether a start at t is one that the pause is for. It goes by the start and not by the clock: a start from before the
-// end isn't made up after it, also when the server was down then.
+// end is not made up after it, also when the server was down then.
 func (p *Pause) covers(t time.Time) bool {
 	return p != nil && (p.Until == 0 || t.UnixMilli() < p.Until)
 }
@@ -69,7 +69,7 @@ func (p *Pause) over(now time.Time) bool {
 	return p != nil && p.Until != 0 && p.Until <= now.UnixMilli()
 }
 
-// at is the pause if it isn't over by the clock, and else nil.
+// at is the pause if it is not over by the clock, and else nil.
 func (p *Pause) at(now time.Time) *Pause {
 	if p.over(now) {
 		return nil
@@ -82,7 +82,7 @@ func (p *Pause) outlasts(o *Pause) bool {
 	return p != nil && (o == nil || o.Until != 0 && (p.Until == 0 || p.Until > o.Until))
 }
 
-// Planned is what a person said of one start: that the schedule skips it, or that it makes it, though it isn't one of its own.
+// Planned is what a person said of one start: that the schedule skips it, or that it makes it, though it is not one of its own.
 type Planned struct {
 	Action
 	Start int64 `json:"start"` // Unix milliseconds
@@ -94,7 +94,7 @@ type Skip struct {
 	Clock string `json:"clock"` // the same by the server's clock, as the schedule goes by that also when the server's zone changes
 }
 
-// Chosen is a run that a person asked for at a time of their own. A pause or a block that was there doesn't stop it, as they could see that.
+// Chosen is a run that a person asked for at a time of their own. A pause or a block that was there does not stop it, as they could see that.
 // What came later does.
 type Chosen struct {
 	Planned
@@ -132,7 +132,7 @@ type SchedRun struct {
 	From     int64    `json:"from,omitempty"`  // the start that it is for, such as when its window opens
 	Until    int64    `json:"until,omitempty"` // no agent starts after this, when its window closes
 	Settings Schedule `json:"settings"`
-	Notes    []string `json:"notes,omitempty"` // what it couldn't say of its targets, such as a group that nobody is in
+	Notes    []string `json:"notes,omitempty"` // what it could not say of its targets, such as a group that nobody is in
 	Stopped  *Action  `json:"stopped,omitempty"`
 	Agents   []Turn   `json:"agents"`
 }
@@ -156,11 +156,11 @@ const (
 	turnRunning = "running"
 	turnSkipped = "skipped"
 	turnRefused = "refused" // the agent said no, such as outside its remote_limit, or blocked
-	turnLost    = "lost"    // the server doesn't know what became of it, which counts as a failure
+	turnLost    = "lost"    // the server does not know what became of it, which counts as a failure
 )
 
 // failed says whether a turn that ended counts as a failure (decision 23): failed, blocked, or lost, as an agent that
-// isn't back within its boot_timeout. Deferred, refused and aborted don't.
+// is not back within its boot_timeout. Deferred, refused and aborted do not.
 func failed(state string) bool { return state == "failed" || state == "blocked" || state == turnLost }
 
 // passed says whether a turn did what it was for.
@@ -169,7 +169,7 @@ func passed(state string) bool {
 }
 
 // How late the server may see an exact time and still start the schedule, and how often a turn whose agent is away looks
-// again. A start that it saw later was missed, and isn't made up. A timer doesn't notice that the clock was set, so the
+// again. A start that it saw later was missed, and is not made up. A timer does not notice that the clock was set, so the
 // schedules look at it every clockLook, which is shorter than any window and than lateStart.
 const (
 	lateStart = time.Minute
@@ -181,14 +181,14 @@ const (
 var (
 	errNoSchedule = errors.New("no schedule of that name")
 	errConflict   = errors.New("conflict")
-	errNotStarted = errors.New("the schedules haven't started yet, as the server is starting; try again in a moment")
-	errShut       = errors.New("the schedule's window isn't open") // never leaves the scheduler
+	errNotStarted = errors.New("the schedules have not started yet, as the server is starting; try again in a moment")
+	errShut       = errors.New("the schedule's window is not open") // never leaves the scheduler
 )
 
 // fleet is what the scheduler needs of the server: to ask an agent for a job, and to see what became of the run.
 type fleet interface {
 	// ask asks for the job if may, looked at right before the request goes out, has nothing against it. It says which run it
-	// became, and when that began by the agent's clock, or 0 if the agent doesn't say.
+	// became, and when that began by the agent's clock, or 0 if the agent does not say.
 	ask(ctx context.Context, agent, job, by, reason string, may func() error) (run string, born int64, err error)
 	connected(agent string) bool
 	heldOf(agent string) Held // what a person decided about it, for which the schedules skip it
@@ -219,7 +219,7 @@ type scheduler struct {
 	thawed map[string]bool // which of them are over, and the log and the feed have it
 	states map[string]*schedState
 	next   map[string]time.Time // each schedule's next start
-	unkept map[string]string    // why a start that is due waits: its run couldn't be written down
+	unkept map[string]string    // why a start that is due waits: its run could not be written down
 	unmade map[string]string    // the same of the run that a person asked for
 	going  map[string]*going    // each schedule's run that goes on
 	ends   time.Time            // when the next pause of an agent ends
@@ -254,7 +254,7 @@ func newScheduler(f fleet, st Store, log *slog.Logger, now func() time.Time, loc
 func (s *scheduler) start(ctx context.Context) error {
 	doc, states, runs, err := s.st.LoadSchedules()
 	if err != nil {
-		return fmt.Errorf("can't read the schedules: %w. If the database is broken, put a copy back: sudo upkeep-server restore FILE", err)
+		return fmt.Errorf("cannot read the schedules: %w. If the database is broken, put a copy back: sudo upkeep-server restore FILE", err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -266,11 +266,11 @@ func (s *scheduler) start(ctx context.Context) error {
 	now := s.now()
 	for _, sc := range s.doc.Schedules {
 		s.sameSkip(sc)
-		// The last start before now, if the server didn't make it, and hasn't said so: due() makes it while it is still
+		// The last start before now, if the server did not make it, and has not said so: due() makes it while it is still
 		// open, and says why not once it is closed, as when the server was down.
 		st := s.state(sc.Name)
 		since := st.Since
-		if since > now.Add(24*time.Hour).UnixMilli() { // the clock was ahead when it was written, as one that is right now isn't so far behind
+		if since > now.Add(24*time.Hour).UnixMilli() { // the clock was ahead when it was written, as one that is right now is not so far behind
 			since = 0
 		}
 		last, _ := sc.last(now, s.loc)
@@ -348,10 +348,10 @@ func (s *scheduler) resume(r *SchedRun) {
 		t := &r.Agents[i]
 		switch t.State {
 		case turnRunning:
-			if t.Born == 0 { // an older server didn't note it. No agent has connected yet, so the run of that name is the turn's
+			if t.Born == 0 { // an older server did not note it. No agent has connected yet, so the run of that name is the turn's
 				at, err := s.st.BornAt(t.Agent, t.Run)
 				if err != nil {
-					s.log.Warn(fmt.Sprintf("can't read when %s's run %s began", t.Agent, t.Run), "agent", t.Agent, "run", t.Run, "error", err)
+					s.log.Warn(fmt.Sprintf("cannot read when %s's run %s began", t.Agent, t.Run), "agent", t.Agent, "run", t.Run, "error", err)
 				}
 				t.Born = at
 			}
@@ -502,14 +502,14 @@ func (s *scheduler) dueOnce(sc Schedule, now time.Time) {
 		_, err := s.begin(sc, &o.Planned, time.Time{}, time.Time{})
 		if err != nil && s.unmade[sc.Name] == "" {
 			s.unmade[sc.Name] = err.Error()
-			s.log.Error(fmt.Sprintf("schedule %s doesn't start yet: %v", sc.Name, err), "schedule", sc.Name)
+			s.log.Error(fmt.Sprintf("schedule %s does not start yet: %v", sc.Name, err), "schedule", sc.Name)
 		}
 		return
 	}
 	delete(s.unmade, sc.Name)
 	st.Once, st.Missed = nil, &Missed{Start: o.Start, Why: why, By: o.By}
-	s.log.Warn(fmt.Sprintf("schedule %s didn't make the run at %s that %s had asked for: %s", sc.Name, s.when(o.Start), o.By, why), "schedule", sc.Name, "by", o.By)
-	s.note(Entry{At: o.Start, Kind: actAlert, Text: fmt.Sprintf("didn't make the run that %s had asked for: %s", o.By, why), Schedule: sc.Name})
+	s.log.Warn(fmt.Sprintf("schedule %s did not make the run at %s that %s had asked for: %s", sc.Name, s.when(o.Start), o.By, why), "schedule", sc.Name, "by", o.By)
+	s.note(Entry{At: o.Start, Kind: actAlert, Text: fmt.Sprintf("did not make the run that %s had asked for: %s", o.By, why), Schedule: sc.Name})
 	s.saveState(sc.Name)
 }
 
@@ -585,7 +585,7 @@ func (s *scheduler) dueOf(sc Schedule, now time.Time) {
 		if _, err := s.begin(sc, nil, start, until); err != nil {
 			s.unkept[sc.Name], s.next[sc.Name] = err.Error(), start
 			if unkept == "" { // else it has said so
-				s.log.Error(fmt.Sprintf("schedule %s doesn't start yet: %v", sc.Name, err), "schedule", sc.Name)
+				s.log.Error(fmt.Sprintf("schedule %s does not start yet: %v", sc.Name, err), "schedule", sc.Name)
 			}
 		}
 	}
@@ -605,7 +605,7 @@ func (s *scheduler) keptBack(sc Schedule, start time.Time) bool {
 	default:
 		return false
 	}
-	s.log.Info(fmt.Sprintf("schedule %s didn't start at %s: %s", sc.Name, s.when(start.UnixMilli()), why), "schedule", sc.Name)
+	s.log.Info(fmt.Sprintf("schedule %s did not start at %s: %s", sc.Name, s.when(start.UnixMilli()), why), "schedule", sc.Name)
 	st.Since = start.UnixMilli() + 1
 	s.saveState(sc.Name)
 	return true
@@ -626,7 +626,7 @@ func (s *scheduler) will(sc Schedule) (t time.Time, past *Freeze) {
 	return t, cmp.Or(on, past)
 }
 
-// first is the schedule's first start from then on that is in no freeze and isn't skipped, and the freeze that it goes past. Called with s.mu held.
+// first is the schedule's first start from then on that is in no freeze and is not skipped, and the freeze that it goes past. Called with s.mu held.
 func (s *scheduler) first(sc Schedule, from int64) (_ time.Time, past *Freeze) {
 	t, _ := sc.next(time.UnixMilli(from).Add(-time.Second), s.loc)
 	return s.frozen.free(sc, s.state(sc.Name), t, s.loc)
@@ -647,7 +647,7 @@ func (s *scheduler) firstFrom(name string, from int64) (_ time.Time, past, in *F
 	return t, past, s.frozen.freeze(time.UnixMilli(from)), nil
 }
 
-// after is a schedule's first start after t that it hasn't made yet: the clock may have gone back to before one that it has.
+// after is a schedule's first start after t that it has not made yet: the clock may have gone back to before one that it has.
 // Called with s.mu held.
 func (s *scheduler) after(sc Schedule, t time.Time) time.Time {
 	n, _ := sc.next(t, s.loc)
@@ -657,14 +657,14 @@ func (s *scheduler) after(sc Schedule, t time.Time) time.Time {
 	return n
 }
 
-// missed says that a schedule didn't make a start, and keeps it. Called with s.mu held.
+// missed says that a schedule did not make a start, and keeps it. Called with s.mu held.
 func (s *scheduler) missed(sc Schedule, start time.Time, why string) {
-	s.log.Info(fmt.Sprintf("schedule %s didn't start at %s: %s", sc.Name, start.In(s.loc).Format("2006-01-02 15:04"), why),
+	s.log.Info(fmt.Sprintf("schedule %s did not start at %s: %s", sc.Name, start.In(s.loc).Format("2006-01-02 15:04"), why),
 		"schedule", sc.Name)
 	st := s.state(sc.Name)
 	st.Missed, st.Since = &Missed{Start: start.UnixMilli(), Why: why}, start.UnixMilli()+1
 	if st.Blocked == nil { // else somebody has been told
-		s.note(Entry{At: start.UnixMilli(), Kind: actAlert, Text: "didn't start: " + why, Schedule: sc.Name})
+		s.note(Entry{At: start.UnixMilli(), Kind: actAlert, Text: "did not start: " + why, Schedule: sc.Name})
 	}
 	s.saveState(sc.Name)
 }
@@ -688,10 +688,10 @@ func (s *scheduler) draft(name string) *schedState {
 }
 
 // decide writes down what a person changed in a schedule's state, and only then does it count: one that a restarted server
-// wouldn't know isn't said to be done. Called with s.mu held.
+// would not know is not said to be done. Called with s.mu held.
 func (s *scheduler) decide(name string, next schedState) error {
 	if err := s.st.SaveState(name, &next); err != nil {
-		return fmt.Errorf("it can't be written down, so nothing changed: %w", err)
+		return fmt.Errorf("it cannot be written down, so nothing changed: %w", err)
 	}
 	*s.state(name) = next
 	if s.changed != nil {
@@ -705,7 +705,7 @@ func (s *scheduler) saveState(name string) {
 		s.changed()
 	}
 	if err := s.st.SaveState(name, s.state(name)); err != nil {
-		s.log.Warn(fmt.Sprintf("can't keep the state of schedule %s on the disk; the server knows it until it stops", name),
+		s.log.Warn(fmt.Sprintf("cannot keep the state of schedule %s on the disk; the server knows it until it stops", name),
 			"schedule", name, "error", err)
 	}
 }
@@ -714,18 +714,18 @@ func (s *scheduler) saveState(name string) {
 func (s *scheduler) note(e Entry) {
 	e.At = cmp.Or(e.At, s.now().UnixMilli())
 	if err := s.st.SaveEntry(e); err != nil {
-		s.log.Warn("can't keep what happened for the page's activity: "+err.Error(), "schedule", e.Schedule, "what", e.Text)
+		s.log.Warn("cannot keep what happened for the page's activity: "+err.Error(), "schedule", e.Schedule, "what", e.Text)
 	}
 }
 
 func (s *scheduler) saveRun(r *SchedRun) {
 	if err := s.st.SaveRun(r); err != nil {
-		s.log.Warn(fmt.Sprintf("can't keep schedule %s #%d on the disk", r.Schedule, r.N), "schedule", r.Schedule, "error", err)
+		s.log.Warn(fmt.Sprintf("cannot keep schedule %s #%d on the disk", r.Schedule, r.N), "schedule", r.Schedule, "error", err)
 	}
 }
 
 // begin starts a run of a schedule for its start at from, or the one that a person asked for, which is for none. No agent is asked before the run is on the
-// disk: if it can't be written down, nothing starts, and the error says so. Called with s.mu held.
+// disk: if it cannot be written down, nothing starts, and the error says so. Called with s.mu held.
 func (s *scheduler) begin(sc Schedule, asked *Planned, from, until time.Time) (*SchedRun, error) {
 	now := s.now()
 	st := *s.state(sc.Name)
@@ -751,12 +751,12 @@ func (s *scheduler) begin(sc Schedule, asked *Planned, from, until time.Time) (*
 	for _, a := range agents {
 		t := Turn{Agent: a, Group: group[a], State: turnWaiting}
 		if !k.listed(a) {
-			t.State, t.Note = turnSkipped, "it isn't in the Upkeep server's list of machines"
+			t.State, t.Note = turnSkipped, "it is not in the Upkeep server's list of machines"
 		}
 		r.Agents = append(r.Agents, t)
 	}
 	if err := s.st.BeginRun(&st, r); err != nil {
-		return nil, fmt.Errorf("its run can't be written down: %w", err)
+		return nil, fmt.Errorf("its run cannot be written down: %w", err)
 	}
 	*s.state(sc.Name) = st
 	if s.changed != nil {
@@ -829,8 +829,8 @@ func (s *scheduler) drive(g *going) {
 				continue
 			}
 			if !s.f.connected(t.Agent) {
-				t.State, t.Note, t.Ended, changed = turnSkipped, "it isn't connected to the Upkeep server", now.UnixMilli(), true
-				s.log.Info(fmt.Sprintf("schedule %s #%d skipped %s: it isn't connected", sc.Name, r.N, t.Agent),
+				t.State, t.Note, t.Ended, changed = turnSkipped, "it is not connected to the Upkeep server", now.UnixMilli(), true
+				s.log.Info(fmt.Sprintf("schedule %s #%d skipped %s: it is not connected", sc.Name, r.N, t.Agent),
 					"schedule", sc.Name, "run", r.N, "agent", t.Agent)
 				continue
 			}
@@ -904,8 +904,8 @@ func (s *scheduler) shut(r *SchedRun, now time.Time) (why string, over bool) {
 	return why, over
 }
 
-// shut says why no agent of the run may start at now, if its window isn't open, and whether that is for good. Before it opens is
-// where a clock that was set back leaves a run that had begun. A window as far off as that isn't waited for: the clock was wrong before.
+// shut says why no agent of the run may start at now, if its window is not open, and whether that is for good. Before it opens is
+// where a clock that was set back leaves a run that had begun. A window as far off as that is not waited for: the clock was wrong before.
 func (r *SchedRun) shut(now time.Time) (why string, over bool) {
 	from, until := time.UnixMilli(r.From), time.UnixMilli(r.Until)
 	switch {
@@ -979,15 +979,15 @@ func (s *scheduler) ask(g *going, i int, agent string) {
 		g.ended <- turnEnd{i, turnRefused, refused.Why}
 		return
 	case errors.Is(err, ErrNotConnected):
-		g.ended <- turnEnd{i, turnSkipped, "it isn't connected to the Upkeep server"}
+		g.ended <- turnEnd{i, turnSkipped, "it is not connected to the Upkeep server"}
 		return
 	case errors.Is(err, errBusy):
-		g.ended <- turnEnd{i, turnSkipped, "it doesn't take the server's messages fast enough, so it wasn't asked"}
+		g.ended <- turnEnd{i, turnSkipped, "it does not take the server's messages fast enough, so it was not asked"}
 		return
 	case s.ctx.Err() != nil:
 		return
 	case err != nil:
-		g.ended <- turnEnd{i, turnLost, "the server doesn't know whether it started the job: " + err.Error()}
+		g.ended <- turnEnd{i, turnLost, "the server does not know whether it started the job: " + err.Error()}
 		return
 	}
 	s.mu.Lock()
@@ -1002,7 +1002,7 @@ func (s *scheduler) ask(g *going, i int, agent string) {
 }
 
 // watch follows an agent's run until it ends. An agent that is away for longer than its boot_timeout while it runs is
-// lost: it may not be back from its reboot, or it may be cut off, and the server can't tell which (decision 44).
+// lost: it may not be back from its reboot, or it may be cut off, and the server cannot tell which (decision 44).
 func (s *scheduler) watch(g *going, i int, turn Turn) {
 	var away time.Time
 	agent, bt := turn.Agent, 15*time.Minute // the last one that the server knew, also once the agent has left the list
@@ -1011,7 +1011,7 @@ func (s *scheduler) watch(g *going, i int, turn Turn) {
 		woken, done := s.f.wait(agent, run)
 		is, res, err := s.f.follow(turn)
 		if err != nil {
-			s.log.Warn(fmt.Sprintf("can't read %s's run %s for a schedule", agent, run), "agent", agent, "run", run, "error", err)
+			s.log.Warn(fmt.Sprintf("cannot read %s's run %s for a schedule", agent, run), "agent", agent, "run", run, "error", err)
 		} else if is.Run != run { // the machine was rebuilt or restored, and has another run of that name
 			turn = is
 			s.mu.Lock()
@@ -1035,7 +1035,7 @@ func (s *scheduler) watch(g *going, i int, turn Turn) {
 			away = now
 		case now.Sub(away) >= bt:
 			done()
-			g.ended <- turnEnd{i, turnLost, fmt.Sprintf("it hasn't been connected to the Upkeep server since %s, longer than its "+
+			g.ended <- turnEnd{i, turnLost, fmt.Sprintf("it has not been connected to the Upkeep server since %s, longer than its "+
 				"boot_timeout of %s, while it ran %s: it may not be back from its reboot, or it may be cut off. Its run goes on on "+
 				"the machine, and when it succeeds there, the schedule goes on", away.In(s.loc).Format(time.TimeOnly), bt, run)}
 			return
@@ -1162,7 +1162,7 @@ func (s *scheduler) finish(g *going) {
 	case ok == len(r.Agents) && ok > 0 && len(r.Notes) == 0:
 		r.Result = "succeeded"
 	default:
-		r.Result = "incomplete" // also when a target couldn't be expanded, or there was nobody to ask
+		r.Result = "incomplete" // also when a target could not be expanded, or there was nobody to ask
 	}
 	r.Summary = fmt.Sprintf("%d of %d agents passed", ok, len(r.Agents))
 	if len(others) > 0 {
@@ -1179,11 +1179,11 @@ func (s *scheduler) finish(g *going) {
 }
 
 // succeeded clears what a job's success on an agent clears: that agent's part of each block of a schedule of the job. A
-// run of upkeep-agent unblock doesn't, nor one that had nothing to do or left a reboot pending (decision 23).
+// run of upkeep-agent unblock does not, nor one that had nothing to do or left a reboot pending (decision 23).
 //
 // The success of a run that began before the one that failed clears nothing: an agent can hand in an end late.
 //
-// marks says whether the agent marks runs of upkeep-agent unblock. One that doesn't, as an older version, may have sent the
+// marks says whether the agent marks runs of upkeep-agent unblock. One that does not, as an older version, may have sent the
 // success of one: it clears nothing, and the journal says so.
 func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 	s.mu.Lock()
@@ -1197,8 +1197,8 @@ func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 			if s.says != nil && !s.says(agent) {
 				continue
 			}
-			s.log.Warn(fmt.Sprintf("schedule %s stays blocked: %s succeeded on %s, but the agent's version doesn't say whether that was "+
-				"a run of upkeep-agent unblock, which doesn't count; update the agent, or resume the schedule anyway", sc.Name, run, agent),
+			s.log.Warn(fmt.Sprintf("schedule %s stays blocked: %s succeeded on %s, but the agent's version does not say whether that was "+
+				"a run of upkeep-agent unblock, which does not count; update the agent, or resume the schedule anyway", sc.Name, run, agent),
 				"schedule", sc.Name, "agent", agent, "agent_run", run)
 			continue
 		}
@@ -1209,7 +1209,7 @@ func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 			}
 			older, err := s.before(agent, run, f.Run)
 			if err != nil {
-				s.log.Error(fmt.Sprintf("schedule %s stays blocked: %s succeeded on %s, but whether that was after %s failed can't be read",
+				s.log.Error(fmt.Sprintf("schedule %s stays blocked: %s succeeded on %s, but whether that was after %s failed cannot be read",
 					sc.Name, run, agent, f.Run), "schedule", sc.Name, "agent", agent, "agent_run", run, "error", err)
 			}
 			return err == nil && !older
@@ -1227,7 +1227,7 @@ func (s *scheduler) succeeded(agent, job, run string, marks bool) {
 	}
 }
 
-// before says whether an agent's run began before another one of it. Their numbers don't say: a rebuilt machine counts from 1 again.
+// before says whether an agent's run began before another one of it. Their numbers do not say: a rebuilt machine counts from 1 again.
 func (s *scheduler) before(agent, run, other string) (bool, error) {
 	a, hasA, errA := s.st.Run(agent, run)
 	b, hasB, errB := s.st.Run(agent, other)
@@ -1235,7 +1235,7 @@ func (s *scheduler) before(agent, run, other string) (bool, error) {
 }
 
 // put replaces the schedules, if they are still at revision base, and says what changed. With nothing changed, it makes no
-// revision. problems says why it can't.
+// revision. problems says why it cannot.
 func (s *scheduler) put(base int64, in []Schedule, freezes []Freeze, by, reason string) (doc Document, what, problems []string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1294,7 +1294,7 @@ func (s *scheduler) put(base int64, in []Schedule, freezes []Freeze, by, reason 
 		}
 	}
 	if err := s.st.SaveDocument(next, Change{Revision: next.Revision, At: now.UnixMilli(), By: by, Reason: reason, What: what}, states); err != nil {
-		return s.doc, nil, nil, fmt.Errorf("can't keep the schedules on the disk, so nothing changed: %w", err)
+		return s.doc, nil, nil, fmt.Errorf("cannot keep the schedules on the disk, so nothing changed: %w", err)
 	}
 	s.hold(next)
 	for _, g := range s.going { // a freeze may have begun for it
@@ -1331,7 +1331,7 @@ func (s *scheduler) put(base int64, in []Schedule, freezes []Freeze, by, reason 
 }
 
 // changes says what a change to next does, a line each. Of unskips it drops the start that somebody had them skip, as with their
-// new days or times they have none then, and of unplans the run that somebody asked for, as that was for another job. A freeze doesn't drop it,
+// new days or times they have none then, and of unplans the run that somebody asked for, as that was for another job. A freeze does not drop it,
 // as it may go again before then. Called with s.mu held.
 func (s *scheduler) changes(next Document, now time.Time) (what, unskips, unplans []string) {
 	what = append(changes(s.doc.Schedules, next.Schedules), freezeChanges(s.frozen.open(now), next.Freezes)...)
@@ -1341,7 +1341,7 @@ func (s *scheduler) changes(next Document, now time.Time) (what, unskips, unplan
 		if st == nil || st.Once == nil {
 			continue
 		}
-		run, was, is := fmt.Sprintf("doesn't make the run on %s, which %s had asked for", s.when(st.Once.Start), st.Once.By), st.stopsOnce(s.frozen), st.stopsOnce(frozen)
+		run, was, is := fmt.Sprintf("does not make the run on %s, which %s had asked for", s.when(st.Once.Start), st.Once.By), st.stopsOnce(s.frozen), st.stopsOnce(frozen)
 		if i := slices.IndexFunc(next.Schedules, func(n Schedule) bool { return n.Name == sc.Name }); i < 0 {
 			what = append(what, fmt.Sprintf("removed %s: %s", sc.Name, run))
 		} else if next.Schedules[i].Job != sc.Job {
@@ -1399,7 +1399,7 @@ func (w known) left(b *Block, o, sc Schedule) (left []Failure, why string) {
 		}
 	}
 	if len(left) == 0 {
-		return nil, "the agents that failed aren't in it any more"
+		return nil, "the agents that failed are not in it any more"
 	}
 	return left, ""
 }
@@ -1410,7 +1410,7 @@ type Trial struct {
 	Problems []string `json:"problems,omitempty"` // why it would be refused
 	Warnings []string `json:"warnings"`           // of the schedule that was asked for
 	// The schedule that was asked for, with what was left out filled in; when it would next start, in Unix milliseconds;
-	// and why it wouldn't be blocked any more, if it is now.
+	// and why it would not be blocked any more, if it is now.
 	Schedule *Schedule `json:"schedule,omitempty"`
 	Next     []int64   `json:"next,omitempty"`
 	Unblocks string    `json:"unblocks,omitempty"`
@@ -1471,11 +1471,11 @@ func (s *scheduler) try(in []Schedule, freezes []Freeze, name string) Trial {
 		}
 	}
 	if slices.Contains(unskips, name) {
-		t.Warnings = append(t.Warnings, fmt.Sprintf("%s had it skip the start on %s, which it doesn't have any more, so it skips none", state.Skipped.By, s.when(state.Skipped.Start)))
+		t.Warnings = append(t.Warnings, fmt.Sprintf("%s had it skip the start on %s, which it does not have any more, so it skips none", state.Skipped.By, s.when(state.Skipped.Start)))
 	}
 	if o := slices.IndexFunc(was.Schedules, func(o Schedule) bool { return o.Name == name }); o >= 0 && state.Once != nil {
 		if x := state.Once; slices.Contains(unplans, name) {
-			t.Warnings = append(t.Warnings, fmt.Sprintf("%s asked for a run on %s, of the job as it was: that isn't made then", x.By, s.when(x.Start)))
+			t.Warnings = append(t.Warnings, fmt.Sprintf("%s asked for a run on %s, of the job as it was: that is not made then", x.By, s.when(x.Start)))
 		} else if !slices.Equal(was.Schedules[o].Targets, sc.Targets) {
 			t.Warnings = append(t.Warnings, fmt.Sprintf("%s asked for a run on %s: that runs on these agents then too", x.By, s.when(x.Start)))
 		}
@@ -1509,7 +1509,7 @@ func (s *scheduler) schedule(name string) (Schedule, error) {
 	return Schedule{}, errNoSchedule
 }
 
-// pause pauses a schedule, until until if that isn't 0, or resumes it. A run that goes on goes on.
+// pause pauses a schedule, until until if that is not 0, or resumes it. A run that goes on goes on.
 func (s *scheduler) pause(name string, pause bool, until int64, by, reason string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1526,10 +1526,10 @@ func (s *scheduler) pause(name string, pause bool, until int64, by, reason strin
 	case pause && is != nil:
 		return fmt.Errorf("%w: %s; resume it first to change that", errConflict, s.pausedBy(is))
 	case !pause && is == nil && st.Blocked != nil:
-		return fmt.Errorf("%w: it isn't paused; it is blocked by the failure on %s, which resume --anyway ends", errConflict,
+		return fmt.Errorf("%w: it is not paused; it is blocked by the failure on %s, which resume --anyway ends", errConflict,
 			failedOn(st.Blocked))
 	case !pause && is == nil:
-		return fmt.Errorf("%w: it isn't paused", errConflict)
+		return fmt.Errorf("%w: it is not paused", errConflict)
 	case pause:
 		text, said = "paused the schedule"+s.untilT(until), "paused"
 		st.Paused = &Pause{Action: Action{At: s.now().UnixMilli(), By: by, Reason: reason}, Until: until}
@@ -1599,7 +1599,7 @@ func (s *scheduler) skipOr(name string, start int64, undo bool, by, reason strin
 	case start <= now:
 		return fmt.Errorf("%w: %s has passed", errConflict, s.when(start))
 	case undo && (!skips || st.Skipped.Start != start):
-		return fmt.Errorf("%w: it doesn't skip its start on %s", errConflict, s.when(start))
+		return fmt.Errorf("%w: it does not skip its start on %s", errConflict, s.when(start))
 	case undo:
 		text = "undid the skip of the schedule's start on " + s.when(start)
 		st.Skipped = nil
@@ -1674,7 +1674,7 @@ func (s *scheduler) ahead(text string) (int64, error) {
 	like := now.In(s.loc).AddDate(0, 0, 1).Format(form)
 	t, err := time.Parse(form, text)
 	if err != nil || t.Format(form) != text { // such as 8:00, which Parse takes
-		return 0, fmt.Errorf("%s isn't a time such as %s, by the server's clock, %s", short(text), like, s.zone)
+		return 0, fmt.Errorf("%s is not a time such as %s, by the server's clock, %s", short(text), like, s.zone)
 	}
 	var at time.Time
 	for _, near := range []time.Duration{-24 * time.Hour, 24 * time.Hour} { // the clocks may change on that day
@@ -1707,9 +1707,9 @@ func (s *scheduler) resumeAnyway(name, by, reason string) error {
 	st := *s.state(name)
 	switch {
 	case st.Blocked == nil && st.Paused.at(s.now()) != nil:
-		return fmt.Errorf("%w: it isn't blocked; it is paused, which resume without --anyway ends", errConflict)
+		return fmt.Errorf("%w: it is not blocked; it is paused, which resume without --anyway ends", errConflict)
 	case st.Blocked == nil:
-		return fmt.Errorf("%w: it isn't blocked", errConflict)
+		return fmt.Errorf("%w: it is not blocked", errConflict)
 	}
 	agents := failedOn(st.Blocked)
 	st.Blocked = nil
@@ -1791,9 +1791,9 @@ func (s *scheduler) stop(name string, n int64, forget bool, by, reason string) (
 		if _, err := s.schedule(name); err != nil && g == nil {
 			return "", err
 		}
-		return "", fmt.Errorf("%w: schedule %s #%d doesn't go on", errConflict, name, n)
+		return "", fmt.Errorf("%w: schedule %s #%d does not go on", errConflict, name, n)
 	case forget && g.run.Stopped == nil:
-		return "", fmt.Errorf("%w: schedule %s #%d isn't stopped, so more of its agents may still start; stop it first", errConflict, name, n)
+		return "", fmt.Errorf("%w: schedule %s #%d is not stopped, so more of its agents may still start; stop it first", errConflict, name, n)
 	case !forget && g.run.Stopped != nil:
 		return "", fmt.Errorf("%w: %s stopped it already, on %s, and the agents that run finish. To count those as lost now, stop waiting for them",
 			errConflict, g.run.Stopped.By, s.when(g.run.Stopped.At))
@@ -1854,14 +1854,14 @@ type ScheduleStatus struct {
 	Removed bool    `json:"removed,omitempty"` // a schedule that is no longer in the document, whose run goes on
 	Paused  *Pause  `json:"paused,omitempty"`
 	Blocked *Block  `json:"blocked,omitempty"`
-	Missed  *Missed `json:"missed,omitempty"` // the last start that it didn't make
+	Missed  *Missed `json:"missed,omitempty"` // the last start that it did not make
 	Frozen  *Freeze `json:"frozen,omitempty"` // the freeze that there is now, or else the one that holds back what would be its next start
 	// Unix milliseconds of its next start, after the end of a pause that has one, in no freeze, and not one that is skipped.
 	Next int64 `json:"next,omitempty"`
 	// The start that a person had it skip, while that is still to come.
 	Skipped *Planned `json:"skipped,omitempty"`
 	Once    *Planned `json:"once,omitempty"` // the run that a person asked for at a time of their own
-	// Why Once won't be made, as things are now: the schedule was paused, blocked or frozen after that.
+	// Why Once will not be made, as things are now: the schedule was paused, blocked or frozen after that.
 	OnceOff string `json:"once_off,omitempty"`
 	Going   int64  `json:"going,omitempty"` // the number of its run that goes on
 	// Since when that goes on.
@@ -1880,11 +1880,11 @@ type LastSchedRun struct {
 	Ended   int64  `json:"ended"`
 	Result  string `json:"result"`
 	Summary string `json:"summary"`
-	// The agents on which the job didn't pass, in the run's order: skipped and refused ones are here too.
+	// The agents on which the job did not pass, in the run's order: skipped and refused ones are here too.
 	NotPassed []NotPassed `json:"not_passed,omitempty"`
 }
 
-// NotPassed is an agent on which a schedule's job didn't pass, and how its turn ended, as Turn.State says it.
+// NotPassed is an agent on which a schedule's job did not pass, and how its turn ended, as Turn.State says it.
 type NotPassed struct {
 	Agent string `json:"agent"`
 	State string `json:"state"`
@@ -1938,7 +1938,7 @@ func (s *scheduler) status() (Document, []ScheduleStatus) {
 	return doc, all
 }
 
-// NextRun is when a schedule next starts one of an agent's jobs, or why it doesn't (decision 49).
+// NextRun is when a schedule next starts one of an agent's jobs, or why it does not (decision 49).
 type NextRun struct {
 	Schedule string `json:"schedule"`
 	Job      string `json:"job"`

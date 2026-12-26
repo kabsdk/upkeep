@@ -43,14 +43,14 @@ const (
 )
 
 // outbox keeps what the Upkeep server is to hear of each run, in the run's folder, and sends it while upkeep-connect is
-// connected, from the first message that the server hasn't acknowledged. So nothing is lost while the server is down or
+// connected, from the first message that the server has not acknowledged. So nothing is lost while the server is down or
 // the machine reboots, and the server may get a message twice. It is a jobs.Watcher.
 type outbox struct {
 	dir   string // where the runs' folders are
 	limit int64  // runs.max_output: the most output of one run that is sent
 	hash  string // the agent's config: its fileHash
 	log   *slog.Logger
-	send  func(link.Msg) bool                          // to upkeep-connect: false if it isn't connected, or doesn't take it now
+	send  func(link.Msg) bool                          // to upkeep-connect: false if it is not connected, or does not take it now
 	end   func(runner.RunID) (v jobs.Event, over bool) // jobs.Engine's EndOf
 	now   func() time.Time
 	kick  chan struct{}
@@ -59,7 +59,7 @@ type outbox struct {
 	boxes   map[string]*box    // by the run's name, such as patch-15
 	gone    map[string]goneRun // runs whose end the server waits for, and the agent has none to send
 	reopens int                // how many runs the server asked for again since then, after it had had all of them
-	rewinds int                // and how often it took back an acknowledgement of one that it didn't have all of yet
+	rewinds int                // and how often it took back an acknowledgement of one that it did not have all of yet
 	since   time.Time
 }
 
@@ -70,7 +70,7 @@ const reopensAnHour = 20
 // resultLost is the end of a run that nobody can know any more.
 const (
 	resultLost = "lost"
-	noEnd      = "its end isn't known: the agent has lost what it kept of this run"
+	noEnd      = "its end is not known: the agent has lost what it kept of this run"
 )
 
 // goneRun is a run that the agent has nothing of: how much the server has of it, and when it was last told that the run is lost.
@@ -83,26 +83,26 @@ type goneRun struct {
 type box struct {
 	run      string
 	began    int64  // when the first message in the file is from
-	config   string // the hash of the config that the run began with, or empty: a run that another agent process began, and couldn't write it down
+	config   string // the hash of the config that the run began with, or empty: a run that another agent process began, and could not write it down
 	noted    bool   // the file has that, or began without it
 	n        uint64 // messages in the file
 	acked    uint64 // up to which the server has them
 	ackedAt  int64  // where the message after acked begins in the file
 	sent     uint64 // up to which they were sent since the connection or the last acknowledgement
 	sentAt   int64
-	waiting  time.Time // since when the server has had messages that it hasn't acknowledged
+	waiting  time.Time // since when the server has had messages that it has not acknowledged
 	size     int64     // of the file
 	output   int64     // bytes of output in the file, as JSON
-	cut      cut       // the lines of output that aren't in it, as they were over the limit
+	cut      cut       // the lines of output that are not in it, as they were over the limit
 	step     string    // the last event's: the output after it is that step's
-	lost     int       // messages that couldn't be written to it since the last that could
+	lost     int       // messages that could not be written to it since the last that could
 	next     map[int]int64
 	ended    bool
-	end      []byte // the run's end, which couldn't be written yet, and its time
+	end      []byte // the run's end, which could not be written yet, and its time
 	endAt    int64
 	marks    []mark // where each batch that was sent ends
 	reopened bool   // the server had all of it once, and is sent it again (see reopen)
-	broken   bool   // its file can't be read: the server gets nothing more of the run
+	broken   bool   // its file cannot be read: the server gets nothing more of the run
 	failing  bool   // the last read for the server failed, which was logged
 }
 
@@ -120,7 +120,7 @@ type entry struct {
 	Config string `json:"config,omitempty"` // the box's: with the first event that could be written
 }
 
-// cut is how many lines of a run's output weren't kept for the server, and where the command that had the last of them goes on.
+// cut is how many lines of a run's output were not kept for the server, and where the command that had the last of them goes on.
 type cut struct {
 	Lines   int   `json:"lines"`
 	Command int   `json:"command,omitempty"`
@@ -136,13 +136,13 @@ func newOutbox(dir string, cfg *agentconfig.Config, log *slog.Logger, send func(
 
 func (o *outbox) file(run string) string { return filepath.Join(o.dir, run, outboxFile) }
 
-// load finds the runs whose messages the server doesn't have all of yet, as the agent left them when it stopped, and those
+// load finds the runs whose messages the server does not have all of yet, as the agent left them when it stopped, and those
 // without an end.
 func (o *outbox) load() {
 	dirs, err := os.ReadDir(o.dir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			o.log.Warn("can't read the runs' folders for what the Upkeep server is to get", "error", err)
+			o.log.Warn("cannot read the runs' folders for what the Upkeep server is to get", "error", err)
 		}
 		return
 	}
@@ -190,14 +190,14 @@ func (o *outbox) finish() {
 	}
 }
 
-// open is a run's box, read from its file if there is one, or a broken one if it can't be read.
+// open is a run's box, read from its file if there is one, or a broken one if it cannot be read.
 func (o *outbox) open(run string) *box {
 	if b := o.boxes[run]; b != nil {
 		return b
 	}
 	b := &box{run: run, next: map[int]int64{}}
 	if err := o.read(b); err != nil {
-		o.log.Warn(fmt.Sprintf("can't read what the Upkeep server is to get of %s; it gets nothing more of it", run),
+		o.log.Warn(fmt.Sprintf("cannot read what the Upkeep server is to get of %s; it gets nothing more of it", run),
 			"run", run, "error", err)
 		b = &box{run: run, broken: true}
 	}
@@ -266,7 +266,7 @@ func (o *outbox) read(b *box) error {
 	return nil
 }
 
-// add writes a message at the end of a run's file. The run waits for it, so it only appends. One that can't be
+// add writes a message at the end of a run's file. The run waits for it, so it only appends. One that cannot be
 // written, as on a full disk, is lost, and the next that can says how many were.
 func (o *outbox) add(b *box, e entry) bool {
 	line, err := json.Marshal(e)
@@ -280,7 +280,7 @@ func (o *outbox) add(b *box, e entry) bool {
 func (o *outbox) addLine(b *box, line []byte, at int64) bool {
 	if err := o.put(b, line, at); err != nil {
 		if b.lost == 0 {
-			o.log.Warn(fmt.Sprintf("can't keep a message of %s for the Upkeep server; it hears how many were lost once one "+
+			o.log.Warn(fmt.Sprintf("cannot keep a message of %s for the Upkeep server; it hears how many were lost once one "+
 				"can be kept again", b.run), "run", b.run, "error", err)
 		}
 		b.lost++
@@ -296,7 +296,7 @@ func (o *outbox) put(b *box, line []byte, at int64) error {
 	}
 	if b.lost > 0 {
 		note, _ := json.Marshal(entry{RunMsg: link.RunMsg{At: at, Bad: true, Text: fmt.Sprintf("%d of the run's messages "+
-			"for the Upkeep server were lost, as the agent couldn't keep them; the agent's journal says why", b.lost)}})
+			"for the Upkeep server were lost, as the agent could not keep them; the agent's journal says why", b.lost)}})
 		if err := o.write(b, note); err != nil {
 			return err
 		}
@@ -319,7 +319,7 @@ func (o *outbox) write(b *box, line []byte) error {
 		return errors.Join(err, f.Truncate(b.size), f.Close())
 	}
 	b.size += int64(len(line)) + 1
-	f.Close() // a write that the disk didn't take shows when the batch is synced, before it is sent
+	f.Close() // a write that the disk did not take shows when the batch is synced, before it is sent
 	return nil
 }
 
@@ -346,7 +346,7 @@ func (o *outbox) Event(v jobs.Event) {
 		return
 	}
 	if v.Result != "" && b.cut.Lines > 0 {
-		o.add(b, entry{RunMsg: link.RunMsg{At: v.At.UnixMilli(), Text: fmt.Sprintf("%d lines of output weren't sent to "+
+		o.add(b, entry{RunMsg: link.RunMsg{At: v.At.UnixMilli(), Text: fmt.Sprintf("%d lines of output were not sent to "+
 			"the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them", b.cut.Lines)}, Cut: &cut{}})
 		b.cut = cut{}
 	}
@@ -386,7 +386,7 @@ func (o *outbox) Event(v jobs.Event) {
 	o.poke()
 }
 
-// ending writes the ends of runs that couldn't be written before.
+// ending writes the ends of runs that could not be written before.
 func (o *outbox) ending() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -399,7 +399,7 @@ func (o *outbox) ending() {
 }
 
 // overLimit is what the server gets in place of a step's first line that is over the limit, with the run's folder after it; how many there
-// were comes with the run's end. The page looks for it: from there on it can't tell whether two tries of a check wrote the same.
+// were comes with the run's end. The page looks for it: from there on it cannot tell whether two tries of a check wrote the same.
 const overLimit = "from here on, output is missing: the run has more than runs.max_output of it. What the machine keeps of the rest is in "
 
 func (o *outbox) Output(run runner.RunID, command int, l runner.Line) {
@@ -489,7 +489,7 @@ func (o *outbox) ack(run string, upto uint64) {
 	// agent stops before the server has all of it, the server asks again.
 	if !b.reopened {
 		if err := durable.WriteFile(filepath.Join(o.dir, run, ackedFile), []byte(strconv.FormatUint(upto, 10)+"\n")); err != nil {
-			o.log.Warn("can't note what the Upkeep server has of a run; it may get it again", "run", run, "error", err)
+			o.log.Warn("cannot note what the Upkeep server has of a run; it may get it again", "run", run, "error", err)
 		}
 	}
 	if b.ended && b.acked == b.n {
@@ -544,7 +544,7 @@ func (o *outbox) rewind(b *box, upto uint64) {
 	}
 	at, err := o.offset(b.run, upto)
 	if err != nil {
-		o.log.Warn(fmt.Sprintf("the Upkeep server has %d of %s's messages, and the agent can't find where the rest begin", upto,
+		o.log.Warn(fmt.Sprintf("the Upkeep server has %d of %s's messages, and the agent cannot find where the rest begin", upto,
 			b.run), "run", b.run, "error", err)
 		return
 	}
@@ -554,7 +554,7 @@ func (o *outbox) rewind(b *box, upto uint64) {
 	b.sent, b.sentAt, b.marks, b.waiting = b.acked, b.ackedAt, nil, time.Time{}
 	if !b.reopened { // see ack
 		if err := durable.WriteFile(filepath.Join(o.dir, b.run, ackedFile), []byte(strconv.FormatUint(upto, 10)+"\n")); err != nil {
-			o.log.Warn("can't note what the Upkeep server has of a run", "run", b.run, "error", err)
+			o.log.Warn("cannot note what the Upkeep server has of a run", "run", b.run, "error", err)
 		}
 	}
 	o.poke()
@@ -579,7 +579,7 @@ func (o *outbox) offset(run string, n uint64) (int64, error) {
 	return at, nil
 }
 
-// again sends whatever the server hasn't acknowledged again: after a new connection, or when it didn't acknowledge in time.
+// again sends whatever the server has not acknowledged again: after a new connection, or when it did not acknowledge in time.
 func (o *outbox) again() {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -614,7 +614,7 @@ func (o *outbox) run(ctx context.Context) {
 	}
 }
 
-// flush sends what it can: of each run in turn, up to window messages that the server hasn't acknowledged.
+// flush sends what it can: of each run in turn, up to window messages that the server has not acknowledged.
 func (o *outbox) flush() {
 	o.mu.Lock()
 	gone, runs := maps.Clone(o.gone), slices.Sorted(maps.Keys(o.boxes))
@@ -640,7 +640,7 @@ func (o *outbox) flush() {
 			msgs, end, err := o.batch(run, from, int(most))
 			o.mu.Lock()
 			if err != nil && !b.failing {
-				o.log.Warn(fmt.Sprintf("can't read what the Upkeep server is to get of %s; the agent tries again", run), "run", run,
+				o.log.Warn(fmt.Sprintf("cannot read what the Upkeep server is to get of %s; the agent tries again", run), "run", run,
 					"error", err)
 			}
 			b.failing = err != nil
@@ -673,7 +673,7 @@ func (o *outbox) lost(run string, g goneRun) bool {
 	b := o.boxes[run]
 	broken := b != nil && b.broken
 	if !over || b != nil && !broken {
-		if over || !broken { // one that goes on with a file that can't be read is lost later: its end won't be in there
+		if over || !broken { // one that goes on with a file that cannot be read is lost later: its end will not be in there
 			delete(o.gone, run)
 		}
 		o.mu.Unlock()

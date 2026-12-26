@@ -45,7 +45,7 @@ func (f *fakeJobs) Requested(seq uint64, _, job, _ string) jobs.Answer {
 		return a
 	}
 	if seq != f.last+1 {
-		return jobs.Answer{Job: job, Refused: fmt.Sprintf("request %d isn't the next one", seq), Last: f.last}
+		return jobs.Answer{Job: job, Refused: fmt.Sprintf("request %d is not the next one", seq), Last: f.last}
 	}
 	f.last = seq
 	f.started = append(f.started, job)
@@ -155,7 +155,7 @@ func TestRunsOnTheWire(t *testing.T) {
 	f.mu.Unlock()
 	ask("patch", "patch-5")
 
-	// The server doesn't get the answer in time. Asked for the same job again, it asks with the same number, and gets
+	// The server does not get the answer in time. Asked for the same job again, it asks with the same number, and gets
 	// the run that the first request started.
 	f.mu.Lock()
 	f.slow = 300 * time.Millisecond
@@ -180,7 +180,7 @@ func TestRunsOnTheWire(t *testing.T) {
 	}
 }
 
-// A restarted agent finds what the server doesn't have yet of a run, and sends it; half a line at the end is cut off.
+// A restarted agent finds what the server does not have yet of a run, and sends it; half a line at the end is cut off.
 func TestOutboxLoad(t *testing.T) {
 	dir := t.TempDir()
 	run := filepath.Join(dir, "patch-7")
@@ -249,7 +249,7 @@ func TestOutboxDuplicateAck(t *testing.T) {
 	}
 }
 
-// A message that can't be written is lost, and the next one that can says how many were.
+// A message that cannot be written is lost, and the next one that can says how many were.
 func TestOutboxLost(t *testing.T) {
 	dir := t.TempDir()
 	id := runner.RunID{Job: "patch", Number: 1}
@@ -275,11 +275,11 @@ func TestOutboxLost(t *testing.T) {
 	o.Output(id, 1, runner.Line{Text: "d", Next: 8})
 	o.flush()
 	if len(sent) != 3 || sent[0].Text != "a" || sent[1].Text != "2 of the run's messages for the Upkeep server were lost, "+
-		"as the agent couldn't keep them; the agent's journal says why" || !sent[1].Bad || sent[2].Text != "d" {
+		"as the agent could not keep them; the agent's journal says why" || !sent[1].Bad || sent[2].Text != "d" {
 		t.Fatalf("sent %+v", sent)
 	}
 
-	// The run's end can't be written: it isn't lost, and goes once it can be.
+	// The run's end cannot be written: it is not lost, and goes once it can be.
 	must(os.Rename(file, file+".away"))
 	must(os.Mkdir(file, 0o700))
 	o.Event(jobs.Event{Run: id, Text: "patch #1 succeeded", Result: jobs.Succeeded})
@@ -297,7 +297,7 @@ func TestOutboxLost(t *testing.T) {
 	}
 }
 
-// Output over runs.max_output isn't sent, and the run's end says how much.
+// Output over runs.max_output is not sent, and the run's end says how much.
 func TestOutboxLimit(t *testing.T) {
 	dir := t.TempDir()
 	id := runner.RunID{Job: "patch", Number: 1}
@@ -338,7 +338,7 @@ func TestOutboxLimit(t *testing.T) {
 	o.Event(jobs.Event{Run: id, Step: "post-check", Text: "step post-check: command 02, /check"})
 	o = newOutbox(dir, withLimit(o.limit), o.log, o.send)
 	lines(2, "p", "q")
-	// The sentence can't be written, as on a full disk: it comes with the next line that is missing, and isn't counted as lost.
+	// The sentence cannot be written, as on a full disk: it comes with the next line that is missing, and is not counted as lost.
 	o.Event(jobs.Event{Run: id, Step: "last", Text: "step last: command 03, /last"})
 	file := o.file("patch-1")
 	for _, err := range []error{os.Rename(file, file+".away"), os.Mkdir(file, 0o700)} {
@@ -360,7 +360,7 @@ func TestOutboxLimit(t *testing.T) {
 	for _, m := range sent[3:] {
 		got = append(got, m.Step+": "+m.Text)
 	}
-	over := "8 lines of output weren't sent to the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them"
+	over := "8 lines of output were not sent to the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them"
 	if want := []string{"patch: " + says, "post-check: step post-check: command 02, /check", "post-check: " + says, "last: step last: command 03, /last",
 		"last: " + says, ": " + over, ": patch #1 failed"}; !slices.Equal(got, want) {
 		t.Fatalf("sent %q, not %q", got, want)
@@ -374,15 +374,16 @@ func TestOutboxLimit(t *testing.T) {
 	if misses == nil {
 		t.Fatal("page.js has no missesIn")
 	}
-	for _, text := range []string{says, over, "2 of the run's messages for the Upkeep server were lost, as the agent couldn't keep them"} {
+	for _, text := range []string{says, over, "8 lines of output weren't sent to the Upkeep server, as they were over runs.max_output", // 0.1.0
+		"2 of the run's messages for the Upkeep server were lost, as the agent could not keep them"} {
 		if ok, err := regexp.MatchString(string(misses[1]), text); !ok {
-			t.Errorf("the page doesn't know %q: %v", text, err)
+			t.Errorf("the page does not know %q: %v", text, err)
 		}
 	}
 }
 
 // A person's program asks for a job through the people port with an API token, and follows its output while the run
-// goes on. A viewer's token can look, and can't ask; a token that the server doesn't have, or that has expired, can't
+// goes on. A viewer's token can look, and cannot ask; a token that the server does not have, or that has expired, cannot
 // do either.
 func TestPeopleOnTheWire(t *testing.T) {
 	k := newKnown(t)
@@ -471,7 +472,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 		!strings.Contains(string(got), `"result":"succeeded"`) {
 		t.Errorf("runs: %s", got)
 	}
-	// From the middle; a run that the server doesn't have; a name that isn't a run's.
+	// From the middle; a run that the server does not have; a name that is not a run's.
 	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents/a.example.com/runs/patch-1/messages?from=3&follow=1", "", 200); string(got) !=
 		`{"n":3,"at":1797000000000,"text":"patch #1 succeeded","result":"succeeded"}`+"\n" {
 		t.Errorf("from 3: %s", got)
@@ -482,7 +483,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 }
 
 // Schedules over the people port, run against an agent on the wire: what the agent's Hello said of its config, a change
-// with its revision, a run now, a failure that blocks the schedule, an unblock that doesn't end the block, and a success
+// with its revision, a run now, a failure that blocks the schedule, an unblock that does not end the block, and a success
 // that does.
 func TestSchedulesOnTheWire(t *testing.T) {
 	k := newKnown(t)
@@ -538,7 +539,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	call("view-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", doc, 403)
 	call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", `{"revision":0,"schedules":[]}`, 400) // no reason
 	if got := call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", strings.Replace(doc, "a.example.com", "b.example.com", 1), 400); !strings.Contains(got,
-		"b.example.com, which isn't in the Upkeep server's list of machines") {
+		"b.example.com, which is not in the Upkeep server's list of machines") {
 		t.Errorf("an unknown agent: %s", got)
 	}
 	if got := call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", doc, 200); got != `{"revision":1,"warnings":[],"what":["added nightly: patch on a.example.com, every day at 02:00"]}`+"\n" {
@@ -728,7 +729,7 @@ func TestOutboxReopen(t *testing.T) {
 	if len(o.gone) != 0 {
 		t.Errorf("left: %v", o.gone)
 	}
-	// One that can't be sent now goes later, and none is sent with the lock held: to send takes the connection's lock.
+	// One that cannot be sent now goes later, and none is sent with the lock held: to send takes the connection's lock.
 	sent, now = nil, now.Add(time.Hour)
 	busy := true
 	o.send = func(m link.Msg) bool {
@@ -753,7 +754,7 @@ func TestOutboxReopen(t *testing.T) {
 	if o.flush(); len(sent) != 1 || sent[0].Runs.First != 1 || len(sent[0].Runs.Msgs) != 1 {
 		t.Fatalf("sent %+v", sent)
 	}
-	// The run's folder doesn't become new by it, also when the server takes back what it said: runs.keep goes by that.
+	// The run's folder does not become new by it, also when the server takes back what it said: runs.keep goes by that.
 	long, old := filepath.Join(dir, "runs", "patch-2"), time.Unix(1_700_000_000, 0)
 	os.Mkdir(long, 0o700)
 	os.WriteFile(filepath.Join(long, outboxFile), append(bytes.Repeat(line, batchMsgs), `{"at":2,"text":"over","result":"succeeded"}`+"\n"...), 0o600)
@@ -817,9 +818,9 @@ func TestOutboxWithoutEnd(t *testing.T) {
 		}
 	}
 	check("patch-1", 2, "succeeded", "succeeded after 5s")
-	check("unblock-1", 2, resultLost, "its end isn't known")
-	check("patch-4", 2, resultLost, "its end isn't known")
-	check("find-1", 2, resultLost, "its end isn't known")
+	check("unblock-1", 2, resultLost, "its end is not known")
+	check("patch-4", 2, resultLost, "its end is not known")
+	check("find-1", 2, resultLost, "its end is not known")
 	if r := sent["patch-3"]; r == nil || len(r.Msgs) != 2 || r.Msgs[1].Result != "" {
 		t.Errorf("one with an end got another: %+v", r)
 	}
@@ -831,8 +832,8 @@ func TestOutboxWithoutEnd(t *testing.T) {
 	o.finish()
 	o.acknowledged(&link.Ack{Run: "patch-2", Upto: 1, Unended: true})
 	o.flush()
-	check("patch-2", 2, resultLost, "its end isn't known")
-	check("patch-5", 2, resultLost, "its end isn't known")
+	check("patch-2", 2, resultLost, "its end is not known")
+	check("patch-5", 2, resultLost, "its end is not known")
 	for run := range maps.Clone(o.gone) {
 		o.acknowledged(&link.Ack{Run: run, Upto: 2})
 	}

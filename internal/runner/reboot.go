@@ -50,7 +50,7 @@ type power interface {
 	// inhibited says what the "block" locks of all users keep the machine from doing, such as "shutdown:sleep".
 	inhibited() (string, error)
 	inhibitors() ([]inhibitor, error)
-	// hasLogin says whether the machine has a logind, also if that doesn't run now.
+	// hasLogin says whether the machine has a logind, also if that does not run now.
 	hasLogin() (bool, error)
 	// preparing says whether logind is about to have the machine shut down, and stopping whether systemd does so.
 	preparing() (bool, error)
@@ -60,7 +60,7 @@ type power interface {
 	target() error
 }
 
-// inhibitor is a lock of a program that doesn't want the machine to go down now: (ssssuu).
+// inhibitor is a lock of a program that does not want the machine to go down now: (ssssuu).
 type inhibitor struct {
 	What, Who, Why, Mode string
 	UID, PID             uint32
@@ -76,7 +76,7 @@ func reboot(p power) error {
 	case errors.Is(sorted(err), errNoAnswer):
 		return fmt.Errorf("%w: systemd-logind: %v", errNotSent, err) // not the question that counts
 	case err != nil:
-		// A logind that has failed, as in the middle of an update of systemd, can't say that rpm holds a lock.
+		// A logind that has failed, as in the middle of an update of systemd, cannot say that rpm holds a lock.
 		if has, err2 := p.hasLogin(); has || err2 != nil {
 			return fmt.Errorf("%w: systemd-logind: %v", errNotSent, errors.Join(err, err2))
 		}
@@ -113,7 +113,7 @@ func held(p power) (held bool, why string, err error) {
 	}
 	locks, err := p.inhibitors()
 	if err != nil {
-		return true, "a program keeps the machine from shutting down, and the agent can't find out which: " + err.Error(), nil
+		return true, "a program keeps the machine from shutting down, and the agent cannot find out which: " + err.Error(), nil
 	}
 	for _, l := range locks {
 		if l.UID == 0 && l.Mode == "block" && shutdown(l.What) {
@@ -125,7 +125,7 @@ func held(p power) (held bool, why string, err error) {
 
 func shutdown(what string) bool { return slices.Contains(strings.Split(what, ":"), "shutdown") }
 
-// refused is sorted, and names who refused: systemd's own words, such as "Permission denied", don't.
+// refused is sorted, and names who refused: systemd's own words, such as "Permission denied", do not.
 func refused(err error) error {
 	err = sorted(err)
 	if err == nil || errors.Is(err, errNotSent) || errors.Is(err, errNoAnswer) {

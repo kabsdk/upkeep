@@ -6,9 +6,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// alone takes from the process, for good, what its unit can't take without Go's threads: a child, another program in its
+// alone takes from the process, for good, what its unit cannot take without Go's threads: a child, another program in its
 // place, and a core dump. systemd and systemd-coredump log each child that crashes, which the unit's limit on what it logs
-// doesn't count, so whoever breaks in could push everything else out of the machine's journal.
+// does not count, so whoever breaks in could push everything else out of the machine's journal.
 func alone() error {
 	for _, set := range [][2]int{{unix.PR_SET_NO_NEW_PRIVS, 1}, {unix.PR_SET_DUMPABLE, 0}} {
 		if err := unix.Prctl(set[0], uintptr(set[1]), 0, 0, 0); err != nil {
@@ -39,7 +39,7 @@ func alone() error {
 		end(unix.SECCOMP_RET_ALLOW),
 	}
 	p := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
-	// For each thread that there is. It gives the ID of one that it can't be for.
+	// For each thread that there is. It gives the ID of one that it cannot be for.
 	if tid, _, e := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_TSYNC, uintptr(unsafe.Pointer(&p))); e != 0 {
 		return e
 	} else if tid != 0 {

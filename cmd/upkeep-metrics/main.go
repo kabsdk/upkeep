@@ -41,7 +41,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// To stderr: the unit lets it open no socket, and so not the journal's.
 		log := slog.New(slog.NewTextHandler(stderr, nil))
 		if err := scrape.Run(ctx, scrape.Agent, os.Getenv, log); err != nil {
-			log.Error("upkeep-metrics can't run", "error", err)
+			log.Error("upkeep-metrics cannot run", "error", err)
 			return 1
 		}
 		return 0

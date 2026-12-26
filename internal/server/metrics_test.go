@@ -78,7 +78,7 @@ func TestServerMetricsOfAGoneBlock(t *testing.T) {
 	}
 }
 
-// The file is written at the start, soon after a change and every 30 seconds, for upkeep-server-metrics to read; a file that can't
+// The file is written at the start, soon after a change and every 30 seconds, for upkeep-server-metrics to read; a file that cannot
 // be written is logged once for each new reason.
 func TestWriteMetrics(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "run")
@@ -99,7 +99,7 @@ func TestWriteMetrics(t *testing.T) {
 				t.Fatal(err)
 			}
 			if fi.Mode().Perm() != 0o644 {
-				t.Errorf("mode %04o, and whoever answers Prometheus isn't the server's user", fi.Mode().Perm())
+				t.Errorf("mode %04o, and whoever answers Prometheus is not the server's user", fi.Mode().Perm())
 			}
 			data, _ := os.ReadFile(s.metricsFile)
 			return string(data)
@@ -132,10 +132,10 @@ func TestWriteMetrics(t *testing.T) {
 		}
 		time.Sleep(3 * metricsEvery)
 		synctest.Wait()
-		if n := strings.Count(l.String(), "the server can't write its metrics"); n != 1 {
+		if n := strings.Count(l.String(), "the server cannot write its metrics"); n != 1 {
 			t.Errorf("%d warnings:\n%s", n, l)
 		}
-		if !strings.Contains(l.String(), "isn't there. The server's unit makes it (RuntimeDirectory=upkeep-server)") {
+		if !strings.Contains(l.String(), "is not there. The server's unit makes it (RuntimeDirectory=upkeep-server)") {
 			t.Errorf("not said what to do:\n%s", l)
 		}
 		if err := os.Mkdir(dir, 0o755); err != nil {

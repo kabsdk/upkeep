@@ -43,7 +43,7 @@ func closed(t *testing.T, c *tls.Conn, what string) {
 	t.Helper()
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := io.Copy(io.Discard, c); err != nil && strings.Contains(err.Error(), "timeout") {
-		t.Errorf("%s: the server didn't close the connection", what)
+		t.Errorf("%s: the server did not close the connection", what)
 	}
 }
 
@@ -61,7 +61,7 @@ func TestWhoIsLetIn(t *testing.T) {
 	}
 	forTwo := must(w.key("a.example.com").Certificate())
 	forTwo.Certificate = append(slices.Clone(forTwo.Certificate), must(w.key("b.example.com").Certificate()).Certificate...)
-	copied := must(w.key("a.example.com").Certificate()) // everybody may see it, as it isn't secret
+	copied := must(w.key("a.example.com").Certificate()) // everybody may see it, as it is not secret
 	copied.PrivateKey = another.Main
 	for _, c := range []struct {
 		name string
@@ -72,9 +72,9 @@ func TestWhoIsLetIn(t *testing.T) {
 		{"the key of another", []tls.Certificate{must((&keys.Key{Kind: keys.Agent, Name: "a.example.com", Main: w.key("b.example.com").Main}).Certificate())},
 			"it says that it is a.example.com, and the list of machines has another key for it"},
 		{"the server's key", []tls.Certificate{must((&keys.Key{Kind: keys.Agent, Name: "a.example.com", Main: w.own.Main}).Certificate())}, "has another key for it"},
-		{"not in the list", []tls.Certificate{must(newKey(t, keys.Agent, "e.example.com").Certificate())}, "it says that it is e.example.com, and it isn't in the list of machines"},
+		{"not in the list", []tls.Certificate{must(newKey(t, keys.Agent, "e.example.com").Certificate())}, "it says that it is e.example.com, and it is not in the list of machines"},
 		{"none", []tls.Certificate{must(newKey(t, keys.Agent, "c.example.com").Certificate())}, "the list of machines has no key (none) for it"},
-		{"a line that doesn't count", []tls.Certificate{must(newKey(t, keys.Agent, "d.example.com").Certificate())}, "its line in the list of machines doesn't count: line 4: "},
+		{"a line that does not count", []tls.Certificate{must(newKey(t, keys.Agent, "d.example.com").Certificate())}, "its line in the list of machines does not count: line 4: "},
 		{"no key", nil, "it shows 0 certificates, and Upkeep's programs show one"},
 		{"two keys", []tls.Certificate{forTwo}, "it shows 2 certificates"},
 		{"a certificate of version 0.1", old("a.example.com"), "it shows a key of another kind (ECDSA) than Upkeep's programs have"},
@@ -153,10 +153,10 @@ func TestPutOut(t *testing.T) {
 		out  func(w *world)
 		says string
 	}{
-		{"its line is gone", func(w *world) { w.lists("b.example.com") }, "a.example.com: it isn't in the list of machines"},
+		{"its line is gone", func(w *world) { w.lists("b.example.com") }, "a.example.com: it is not in the list of machines"},
 		{"it has none", func(w *world) { w.lists("agent a.example.com none", "b.example.com") }, "a.example.com: the list of machines has no key (none) for it"},
 		{"it has another key", func(w *world) { w.keys["a.example.com"] = nil; w.lists("a.example.com", "b.example.com") }, "a.example.com: the list of machines has another key for it"},
-		{"it has two lines", func(w *world) { w.lists("a.example.com", "a.example.com", "b.example.com") }, "a.example.com: its line in the list of machines doesn't count: line 1: a.example.com has 2 lines"},
+		{"it has two lines", func(w *world) { w.lists("a.example.com", "a.example.com", "b.example.com") }, "a.example.com: its line in the list of machines does not count: line 1: a.example.com has 2 lines"},
 		{"it is quarantined", func(w *world) {
 			w.srv.hold("a.example.com", func(h *Held) error { h.Quarantined = &Action{By: "kabs", Reason: "stolen"}; return nil })
 		}, "quarantined"},
@@ -240,7 +240,7 @@ func TestQuarantineEndsTheConnection(t *testing.T) {
 	}
 	closed(t, silent, "a silent one")
 	w.noConns()
-	conn := w.conn(w.key("a.example.com")) // it may come again, and hears why it can't stay
+	conn := w.conn(w.key("a.example.com")) // it may come again, and hears why it cannot stay
 	s, err := w.stream(conn)
 	expectEnd(t, s, err, codes.PermissionDenied, "quarantined")
 	w.noConns()
@@ -278,7 +278,7 @@ func TestNothingAfterTheEnd(t *testing.T) {
 	expectLease(t, b, leaseTo("b.example.com", "in time"))
 }
 
-// The agents' connection has only key exchanges that a quantum computer doesn't break, no older TLS, and nothing by which a later connection
+// The agents' connection has only key exchanges that a quantum computer does not break, no older TLS, and nothing by which a later connection
 // could do without the key.
 func TestHandshake(t *testing.T) {
 	w := newWorld(t, "a.example.com")
@@ -315,7 +315,7 @@ func TestHandshake(t *testing.T) {
 	}
 }
 
-// An agent of version 0.1 can't check the server's key, and the log says so.
+// An agent of version 0.1 cannot check the server's key, and the log says so.
 func TestOlderAgentsHandshake(t *testing.T) {
 	w := newWorld(t, "a.example.com")
 	w.start()
@@ -330,7 +330,7 @@ func TestOlderAgentsHandshake(t *testing.T) {
 		t.Fatalf("one that can check it: %s", w.logs)
 	}
 	ask(tls.ECDSAWithP256AndSHA256, tls.PSSWithSHA256)
-	w.expectLog("it can't check a key such as the server's, as no agent of version 0.1 can")
+	w.expectLog("it cannot check a key such as the server's, as no agent of version 0.1 can")
 }
 
 // The list may change while a handshake goes on: it counts as it is at the end.
@@ -344,7 +344,7 @@ func TestListChangesDuringAHandshake(t *testing.T) {
 	if err := w.srv.lookAtList(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.srv.begin(remote{at: "192.0.2.1:2"}, time.Now(), "a.example.com", w.key("a.example.com").Hash()); err == nil || !strings.Contains(err.Error(), "isn't in the list of machines") {
+	if _, err := w.srv.begin(remote{at: "192.0.2.1:2"}, time.Now(), "a.example.com", w.key("a.example.com").Hash()); err == nil || !strings.Contains(err.Error(), "is not in the list of machines") {
 		t.Errorf("got %v", err)
 	}
 	w.srv.mu.Lock()
@@ -445,7 +445,7 @@ func TestSignatureOfAnotherHandshake(t *testing.T) {
 	}
 }
 
-// Whoever was in an agent's upkeep-connect may have a signed handshake left that isn't finished. It counts for nothing once the agent has had
+// Whoever was in an agent's upkeep-connect may have a signed handshake left that is not finished. It counts for nothing once the agent has had
 // a connection that began later, also when that one is over.
 func TestHandshakeFromBefore(t *testing.T) {
 	for _, over := range []bool{false, true} {

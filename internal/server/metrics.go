@@ -22,7 +22,7 @@ const metricsEvery = 30 * time.Second
 
 // writeMetrics writes the server's metrics when it starts, soon after a schedule's state changes, and every
 // metricsEvery, until ctx ends. A file that stops changing says that the server has stopped. Nothing reads them back:
-// they change nothing that the server does. It logs why it can't write them, once for each new reason.
+// they change nothing that the server does. It logs why it cannot write them, once for each new reason.
 func (s *Server) writeMetrics(ctx context.Context) {
 	t := time.NewTicker(metricsEvery)
 	defer t.Stop()
@@ -30,7 +30,7 @@ func (s *Server) writeMetrics(ctx context.Context) {
 	for {
 		why := ""
 		if err := durable.WriteReadable(s.metricsFile, s.metrics()); errors.Is(err, fs.ErrNotExist) {
-			why = err.Error() + "; " + filepath.Dir(s.metricsFile) + " isn't there. The server's unit makes it " +
+			why = err.Error() + "; " + filepath.Dir(s.metricsFile) + " is not there. The server's unit makes it " +
 				"(RuntimeDirectory=upkeep-server). An older unit in /etc/systemd/system is used instead of the package's: remove " +
 				"it, then systemctl daemon-reload, and restart upkeep-server"
 		} else if err != nil {
@@ -39,7 +39,7 @@ func (s *Server) writeMetrics(ctx context.Context) {
 		switch {
 		case why == failed:
 		case why != "":
-			s.log.Warn("the server can't write its metrics: "+why, "file", s.metricsFile)
+			s.log.Warn("the server cannot write its metrics: "+why, "file", s.metricsFile)
 		default:
 			s.log.Info("the server writes its metrics again", "file", s.metricsFile)
 		}

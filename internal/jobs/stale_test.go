@@ -38,7 +38,7 @@ func TestGroupRebootHeldUp(t *testing.T) {
 		{name: "the window has closed", window: "00:00-01:00", steps: before + "post-check shared",
 			why: "a reboot is still needed: step patch asked for it; not rebooted: it is "},
 		{name: "the peer has gone", steps: before + "peer app02=1 post-check shared", peer: 1,
-			why: "a reboot is still needed: step patch asked for it; not rebooted: the peer check of app02.example.com didn't pass: command 07, "},
+			why: "a reboot is still needed: step patch asked for it; not rebooted: the peer check of app02.example.com did not pass: command 07, "},
 		{name: "all is well", steps: before + "peer app02 post-check shared", reboots: 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -74,9 +74,9 @@ func TestGroupRebootHeldUp(t *testing.T) {
 	}
 }
 
-// The checks before the first command with the lease have passed, and that can't be written down for a while.
+// The checks before the first command with the lease have passed, and that cannot be written down for a while.
 func TestGroupHeldUp(t *testing.T) {
-	const why = "its checks are old by now, so step patch isn't started until the job runs again"
+	const why = "its checks are old by now, so step patch is not started until the job runs again"
 	for _, c := range []struct {
 		name   string
 		away   time.Duration
@@ -184,7 +184,7 @@ func TestGroupAbortAndRestart(t *testing.T) {
 	}
 }
 
-// The machine goes down by itself while the agent looks whether it may reboot it: that isn't the agent's reboot.
+// The machine goes down by itself while the agent looks whether it may reboot it: that is not the agent's reboot.
 func TestGroupDownBeforeTheReboot(t *testing.T) {
 	for _, goingDown := range []bool{false, true} { // the agent comes back once while the machine goes down
 		synctest.Test(t, func(t *testing.T) {
@@ -277,7 +277,7 @@ func fullDisk(job string) func(one *member, hears func()) {
 }
 
 // A machine is restored to the moment of its reboot, so soon after that nothing tells the two boots apart. Meanwhile a third
-// member has got the lease and reboots, so it can't answer. But the second one can, and knows of that lease.
+// member has got the lease and reboots, so it cannot answer. But the second one can, and knows of that lease.
 func TestGroupRestoredWhileAThirdReboots(t *testing.T) {
 	for _, back := range []bool{true, false} {
 		synctest.Test(t, func(t *testing.T) {
@@ -302,7 +302,7 @@ func TestGroupRestoredWhileAThirdReboots(t *testing.T) {
 			if !back {
 				one.Wait()
 				one.ended(id, Blocked, "another member may have the lease now, and this machine had it before it booted or its group changed: "+
-					"app02.example.com hasn't heard whether the lease that app03.example.com got for reboot #1 is over", ran)
+					"app02.example.com has not heard whether the lease that app03.example.com got for reboot #1 is over", ran)
 				one.has("again for reboot #1")
 				three.boot += "+"
 				three.up()
@@ -331,7 +331,7 @@ func TestGroupThirdIsWell(t *testing.T) {
 		defer n.down()
 		one, two := n.all[0], n.all[1]
 		id := one.rebooting("reboot")
-		// app02 has noted a lease of app03's that is over, and hasn't heard that.
+		// app02 has noted a lease of app03's that is over, and has not heard that.
 		old := lease.Lease{ID: "old", Run: id, By: "root", Since: time.Now()}
 		two.down()
 		s := two.Member().View().State
@@ -346,7 +346,7 @@ func TestGroupThirdIsWell(t *testing.T) {
 		if got := one.cmds.steps(); got != "pre-check peer app02 peer app03 shared" {
 			t.Errorf("it went on: %s", got)
 		}
-		if s, _ := one.Status(); s.Running == nil || !strings.HasPrefix(s.Running.Stuck, "another member may have the lease now: app02.example.com hasn't heard ") {
+		if s, _ := one.Status(); s.Running == nil || !strings.HasPrefix(s.Running.Stuck, "another member may have the lease now: app02.example.com has not heard ") {
 			t.Errorf("%+v", s.Running)
 		}
 		two.down()
@@ -386,6 +386,6 @@ func TestGroupHearsOfAThirdLate(t *testing.T) {
 		}
 		n.set(func(n *network) { n.cut = "app03.example.com" })
 		one.Wait()
-		one.ended(id, Blocked, "another member may have the lease now, and this machine had it before it booted or its group changed: app02.example.com hasn't heard ", ran)
+		one.ended(id, Blocked, "another member may have the lease now, and this machine had it before it booted or its group changed: app02.example.com has not heard ", ran)
 	})
 }

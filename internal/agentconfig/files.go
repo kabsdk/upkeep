@@ -36,7 +36,7 @@ func (osFS) ReadHead(name string, n int) ([]byte, fs.FileInfo, error) {
 	return readHead(name, n, syscall.O_NOFOLLOW)
 }
 
-// readHead is ReadHead, with flags to open the file with. It never waits: a named pipe or a device isn't read.
+// readHead is ReadHead, with flags to open the file with. It never waits: a named pipe or a device is not read.
 func readHead(name string, n, flags int) ([]byte, fs.FileInfo, error) {
 	fh, err := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|flags, 0)
 	if err != nil {
@@ -48,7 +48,7 @@ func readHead(name string, n, flags int) ([]byte, fs.FileInfo, error) {
 		return nil, nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, nil, errors.New("isn't a regular file")
+		return nil, nil, errors.New("is not a regular file")
 	}
 	b, err := io.ReadAll(io.LimitReader(fh, int64(n)))
 	return b, fi, err
@@ -58,11 +58,11 @@ func readHead(name string, n, flags int) ([]byte, fs.FileInfo, error) {
 type Files struct {
 	FS    FS
 	Owner uint32 // the user every trusted file and directory belongs to: root, 0
-	// KeyOwner is the user a key belongs to, if not Owner: the Upkeep server's own user, which isn't root. Its directories
+	// KeyOwner is the user a key belongs to, if not Owner: the Upkeep server's own user, which is not root. Its directories
 	// are Owner's all the same.
 	KeyOwner *uint32
 	// Top is the highest directory that is checked; the ones above it are walked but not checked. "/", or anything
-	// that isn't an absolute path, checks every directory, as the agent does. Tests set it to their own directory.
+	// that is not an absolute path, checks every directory, as the agent does. Tests set it to their own directory.
 	Top string
 
 	unchecked bool // resolve only looks where a path leads, and checks no directory
@@ -95,13 +95,13 @@ const (
 	argument               // a file that is only an argument of a command: a regular file, writable only by its owner
 )
 
-// errNotExist is wrapped when the file, or a directory on the way to it, doesn't exist.
-var errNotExist = errors.New("doesn't exist")
+// errNotExist is wrapped when the file, or a directory on the way to it, does not exist.
+var errNotExist = errors.New("does not exist")
 
 // ErrExposed is in the error of ReadKey when others than the owner can read or write the key.
 var ErrExposed = errors.New("a key must be readable by its owner only (0600)")
 
-// ErrNotExist is in the error of ReadFile and ReadKey when the file, or a directory on the way to it, isn't there.
+// ErrNotExist is in the error of ReadFile and ReadKey when the file, or a directory on the way to it, is not there.
 var ErrNotExist = errNotExist
 
 var plainPath = regexp.MustCompile(`^/[A-Za-z0-9/._-]+$`)
@@ -119,7 +119,7 @@ func (f Files) CheckProgram(path string) error { return f.trusted(path, executab
 func (f Files) CheckDir(path string) error {
 	real, fi, err := f.resolve(path, false)
 	if err == nil && !fi.IsDir() {
-		err = fmt.Errorf("%s isn't a directory", show(real))
+		err = fmt.Errorf("%s is not a directory", show(real))
 	}
 	if err == nil {
 		err = f.checkDirInfo(real, fi)
@@ -169,7 +169,7 @@ func (f Files) program(path string) bool {
 }
 
 // writableByOthers says why others than Owner decide what is in a file that a command's argument names, or nil if they
-// don't or it names none. The argument may be the file's path, start with it, as in "/usr/bin/ssh -p 2222", or give it to
+// do not or it names none. The argument may be the file's path, start with it, as in "/usr/bin/ssh -p 2222", or give it to
 // an option, as in --file=/srv/list, -f/srv/list, --vars=@/srv/list and --set=a=file:/srv/list.
 func (f Files) writableByOthers(arg string) (path string, err error) {
 	may := []string{arg}
@@ -214,7 +214,7 @@ func about(path string, err error) error {
 
 func (f Files) trustedDepth(path string, k kind, depth int) error {
 	if !filepath.IsAbs(path) {
-		return fmt.Errorf("%s isn't an absolute path", show(path))
+		return fmt.Errorf("%s is not an absolute path", show(path))
 	}
 	real, fi, err := f.resolve(path, false)
 	if err != nil {
@@ -233,7 +233,7 @@ func (f Files) trustedDepth(path string, k kind, depth int) error {
 // with ".." taken from the directory reached so far. Every directory it looks a name up in is checked. It returns the
 // path with no links in it, and the last part's information.
 //
-// With missingOK, a part that doesn't exist ends the walk without an error, and fi is nil: whatever the agent makes
+// With missingOK, a part that does not exist ends the walk without an error, and fi is nil: whatever the agent makes
 // there is made in a directory that was checked.
 func (f Files) resolve(path string, missingOK bool) (string, fs.FileInfo, error) {
 	if err := f.checkDir("/"); err != nil {
@@ -299,7 +299,7 @@ func (f Files) resolve(path string, missingOK bool) (string, fs.FileInfo, error)
 			return next, fi, nil
 		}
 		if !fi.IsDir() {
-			return "", nil, fmt.Errorf("%s isn't a directory", show(next))
+			return "", nil, fmt.Errorf("%s is not a directory", show(next))
 		}
 		if err := f.checkDirInfo(next, fi); err != nil {
 			return "", nil, err
@@ -316,7 +316,7 @@ func (f Files) writableDir(path string) error {
 		return err
 	}
 	if !fi.IsDir() {
-		return fmt.Errorf("%s isn't a directory", show(real))
+		return fmt.Errorf("%s is not a directory", show(real))
 	}
 	return f.checkDirInfo(real, fi)
 }
@@ -326,14 +326,14 @@ func (f Files) writableDir(path string) error {
 func (f Files) writableFile(path string, want fs.FileMode) error {
 	dir, name := filepath.Split(path)
 	if name == "" || name == "." || name == ".." {
-		return fmt.Errorf("%s doesn't end in a file name", show(path))
+		return fmt.Errorf("%s does not end in a file name", show(path))
 	}
 	if err := f.writableDir(dir); err != nil {
 		return err
 	}
 	real, fi, err := f.resolve(dir, true)
 	if err != nil || fi == nil {
-		return err // the directory isn't there yet, so neither is the file
+		return err // the directory is not there yet, so neither is the file
 	}
 	fi, err = f.FS.Lstat(filepath.Join(real, name))
 	switch {
@@ -408,7 +408,7 @@ func (f Files) checkFile(asGiven, real string, fi fs.FileInfo, k kind) error {
 		name += " (" + show(real) + ")"
 	}
 	if !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s isn't a regular file", name)
+		return fmt.Errorf("%s is not a regular file", name)
 	}
 	owner := f
 	if k == private && f.KeyOwner != nil {
@@ -435,7 +435,7 @@ func (f Files) checkFile(asGiven, real string, fi fs.FileInfo, k kind) error {
 			name, octal(fi.Mode()))
 	}
 	if k == executable && perm&0o100 == 0 {
-		return fmt.Errorf("%s isn't executable by its owner (mode %s)", name, octal(fi.Mode()))
+		return fmt.Errorf("%s is not executable by its owner (mode %s)", name, octal(fi.Mode()))
 	}
 	return nil
 }
@@ -446,7 +446,7 @@ func (f Files) checkFile(asGiven, real string, fi fs.FileInfo, k kind) error {
 func (f Files) checkInterpreter(asGiven, real string, depth int) error {
 	head, _, err := f.FS.ReadHead(real, headSize)
 	if err != nil {
-		return fmt.Errorf("%s: can't read it: %v", show(asGiven), err)
+		return fmt.Errorf("%s: cannot read it: %v", show(asGiven), err)
 	}
 	if !bytes.HasPrefix(head, []byte("#!")) {
 		return nil
@@ -459,7 +459,7 @@ func (f Files) checkInterpreter(asGiven, real string, depth int) error {
 		return fmt.Errorf("%s: %w", show(asGiven), err)
 	}
 	if !filepath.IsAbs(interp) {
-		return fmt.Errorf("%s: its #! line names %s, which isn't an absolute path", show(asGiven), show(interp))
+		return fmt.Errorf("%s: its #! line names %s, which is not an absolute path", show(asGiven), show(interp))
 	}
 	if err := f.trustedDepth(interp, executable, depth+1); err != nil {
 		return fmt.Errorf("%s: its interpreter %w", show(asGiven), about(interp, err))
@@ -495,7 +495,7 @@ func (f Files) checkInterpreter(asGiven, real string, depth int) error {
 }
 
 // shebang reads a "#!" line as Linux does: the interpreter up to the first space or tab, then everything after it,
-// less the spaces and tabs around it, as one argument. A line the kernel can't read whole, or with a control
+// less the spaces and tabs around it, as one argument. A line the kernel cannot read whole, or with a control
 // character, such as the carriage return of a file written on Windows, is refused.
 func shebang(head []byte) (interp, arg string, err error) {
 	line, _, found := bytes.Cut(head[2:], []byte("\n"))
@@ -527,7 +527,7 @@ func (f Files) envProgram(arg string) (string, error) {
 	case arg == "":
 		return "", errors.New("it names no program")
 	case strings.HasPrefix(arg, "-"):
-		return "", fmt.Errorf("it gives env an option (%s), so the program env runs can't be checked; name the "+
+		return "", fmt.Errorf("it gives env an option (%s), so the program env runs cannot be checked; name the "+
 			"interpreter's absolute path instead", strings.Fields(arg)[0])
 	case strings.ContainsAny(arg, " \t"):
 		return "", errors.New("the kernel passes that to env as one name, spaces and all; name the interpreter's " +
@@ -558,7 +558,7 @@ func (f Files) envProgram(arg string) (string, error) {
 func (f Files) owned(name string, fi fs.FileInfo) error {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	if !ok {
-		return fmt.Errorf("%s: can't tell who owns it", name)
+		return fmt.Errorf("%s: cannot tell who owns it", name)
 	}
 	if st.Uid != f.Owner {
 		return fmt.Errorf("%s belongs to user %d; it must belong to %s", name, st.Uid, ownerName(f.Owner))
@@ -604,7 +604,7 @@ func others(bits fs.FileMode) string {
 	}
 }
 
-// show writes a path as it is, or quoted when it has spaces or characters that can't be seen.
+// show writes a path as it is, or quoted when it has spaces or characters that cannot be seen.
 func show(p string) string {
 	for _, r := range p {
 		if r <= ' ' || r == 0x7f || !strconv.IsPrint(r) {

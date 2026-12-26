@@ -1,9 +1,9 @@
 #!/bin/sh
-# After upkeep-server is installed or upgraded, by rpm and by dpkg. A new server isn't started: it has no config yet. One
+# After upkeep-server is installed or upgraded, by rpm and by dpkg. A new server is not started: it has no config yet. One
 # that runs is restarted. The agents connect again, and their jobs carry on meanwhile.
-systemd-sysusers upkeep-server.conf || echo "upkeep-server: the users upkeep-server and upkeep-server-metrics couldn't be made: the server can't run" \
+systemd-sysusers upkeep-server.conf || echo "upkeep-server: the users upkeep-server and upkeep-server-metrics could not be made: the server cannot run" \
 	"without the first, and Prometheus gets no metrics without the other" >&2
-[ -d /run/systemd/system ] || exit 0 # systemd doesn't run here, as in an image that is being built
+[ -d /run/systemd/system ] || exit 0 # systemd does not run here, as in an image that is being built
 unit=upkeep-server.service
 systemctl daemon-reload || :
 path=$(systemctl show -p FragmentPath --value $unit)
@@ -55,7 +55,7 @@ if [ -e $had ]; then
 	[ -z "$had" ] || rm -f $had
 fi
 case "$(systemctl is-active $unit)" in
-active | activating) ;; # also one that can't run now, and is started again and again
+active | activating) ;; # also one that cannot run now, and is started again and again
 *) exit 0 ;;
 esac
 systemctl restart $unit || :
@@ -66,8 +66,8 @@ if systemctl is-active -q $unit; then
 		[ -z "$people" ] || echo "upkeep-server: the server has no right to a port below 1024 any more, and people reach it on $people: https://kabsdk.github.io/upkeep/#port-443"
 	fi
 else
-	echo "upkeep-server: the server doesn't run. Once what is wrong is repaired, it starts by itself:" >&2
-	if why=$(upkeep-server check-config 2>&1); then # it isn't the config
+	echo "upkeep-server: the server does not run. Once what is wrong is repaired, it starts by itself:" >&2
+	if why=$(upkeep-server check-config 2>&1); then # it is not the config
 		why=$(journalctl -u $unit -n 5 -o cat --no-pager)
 	fi
 	printf '%s\n' "$why" >&2 # as it is: the echo of Debian's sh would read codes such as \n in it

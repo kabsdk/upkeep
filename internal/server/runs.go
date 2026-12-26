@@ -24,17 +24,17 @@ type Store interface {
 	// an agent that somebody broke into could say it of an old run that has none.
 	Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, config string) (upto uint64, err error)
 	// Born notes when an agent's run began, by the agent's clock, and that the server hears it now. A run of its name that
-	// began at another time is another one: Born gives that one a name of its own, and returns it. If it isn't sure that the
+	// began at another time is another one: Born gives that one a name of its own, and returns it. If it is not sure that the
 	// run began then, as by an answer, one that began later is this one. If another would have to get a name and may is
 	// false, nothing changes, and the error is errAsides.
 	Born(agent, run string, at, now int64, sure, may bool) (old string, err error)
-	// Restored gives a run another name, which it returns, if these messages aren't the ones that the store has of it. If it
+	// Restored gives a run another name, which it returns, if these messages are not the ones that the store has of it. If it
 	// may not, nothing changes, and the error is errAsides. What names the run before now goes with the one that gets another name.
 	Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, now int64, may bool) (old string, err error)
 	// Follow is a schedule's turn with the name that its run has now, and the run's result, "" until it has ended, also while the
 	// store has only an older run of that name.
 	Follow(t Turn) (now Turn, result string, err error)
-	// BornAt is when a run began, by the agent's clock, or 0 if the store doesn't know.
+	// BornAt is when a run began, by the agent's clock, or 0 if the store does not know.
 	BornAt(agent, run string) (int64, error)
 	// Old are at most limit runs, each an agent and its run, that the server first heard of before a time and that may go.
 	Old(before int64, limit int) ([][2]string, error)
@@ -81,7 +81,7 @@ type Store interface {
 	// ctx ends.
 	FindOutput(ctx context.Context, text string, limit int) (Search, error)
 
-	// LoadSchedules reads the latest document of schedules, each schedule's state, and the runs that hadn't ended.
+	// LoadSchedules reads the latest document of schedules, each schedule's state, and the runs that had not ended.
 	LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error)
 	// SaveDocument keeps a new revision of the schedules, the change that made it, and what that did to the schedules' states: all or nothing.
 	SaveDocument(d Document, c Change, states map[string]*schedState) error
@@ -103,8 +103,8 @@ type Store interface {
 	SaveConfig(agent string, c *AgentConfig) error
 	// Configs are what each agent last said of its config.
 	Configs() (map[string]*AgentConfig, error)
-	// SaveVersion keeps the config that an agent has now, by its hash, for the runs that begin with it: file is empty if the agent didn't send
-	// it, and hash if the agent doesn't say that. The store keeps keptConfigs of an agent: those without a run go first, and dropped says that one
+	// SaveVersion keeps the config that an agent has now, by its hash, for the runs that begin with it: file is empty if the agent did not send
+	// it, and hash if the agent does not say that. The store keeps keptConfigs of an agent: those without a run go first, and dropped says that one
 	// with a run went.
 	SaveVersion(agent, hash, file string, now int64) (dropped bool, err error)
 	// VersionOf is the hash of the config that a run began with, or empty.
@@ -183,7 +183,7 @@ type RunInfo struct {
 	under             bool // it passed in a schedule's run which has ended
 }
 
-// UseStore makes the server keep the runs' messages in st, which it does in memory if this isn't called before Serve.
+// UseStore makes the server keep the runs' messages in st, which it does in memory if this is not called before Serve.
 func (s *Server) UseStore(st Store) {
 	s.store = st
 	s.sched.st = st
@@ -193,14 +193,14 @@ func (s *Server) UseStore(st Store) {
 }
 
 // answerWithin is how long Ask waits for an agent's answer, askAgainAfter when it sends the request once more meanwhile, and askAgainWithin how long the server asks with the same
-// number again, for the same job, when it didn't get the answer: the agent then gives the same answer.
+// number again, for the same job, when it did not get the answer: the agent then gives the same answer.
 const (
 	answerWithin   = 30 * time.Second
 	askAgainAfter  = 10 * time.Second
 	askAgainWithin = 10 * time.Minute
 )
 
-// unanswered is a request whose answer the server didn't get.
+// unanswered is a request whose answer the server did not get.
 type unanswered struct {
 	seq uint64
 	job string
@@ -233,17 +233,17 @@ func (s *Server) noteAsked(agent, run, says string, at int64) {
 	}
 	for _, by := range q.by {
 		if err := s.store.Asked(agent, run, by, at, q.since); err != nil {
-			s.log.Warn(fmt.Sprintf("can't note that %s's %s was for %s, so the page says that the agent says so", agent, run, by), "agent", agent,
+			s.log.Warn(fmt.Sprintf("cannot note that %s's %s was for %s, so the page says that the agent says so", agent, run, by), "agent", agent,
 				"run", run, "by", by, "error", err)
 		}
 	}
 }
 
 // ErrNotConnected is an agent that has no stream to the server now.
-var ErrNotConnected = errors.New("the agent isn't connected to the Upkeep server")
+var ErrNotConnected = errors.New("the agent is not connected to the Upkeep server")
 
-// errBusy is an agent whose stream is full, so that the request wasn't sent.
-var errBusy = errors.New("doesn't take its messages fast enough")
+// errBusy is an agent whose stream is full, so that the request was not sent.
+var errBusy = errors.New("does not take its messages fast enough")
 
 // Refused is a request or an abort that the agent refused, and why.
 type Refused struct{ Why string }
@@ -308,7 +308,7 @@ func (s *Server) ask(ctx context.Context, agent, job, by, reason string, may fun
 		default:
 			return "", 0, fmt.Errorf("%s %w", agent, errBusy)
 		}
-		// Whatever comes now, this number may be taken: if it was, the next one is the one after it, and if it wasn't,
+		// Whatever comes now, this number may be taken: if it was, the next one is the one after it, and if it was not,
 		// the agent says so and the server catches up.
 		sess.asking.last = max(sess.asking.last, seq)
 		a, err := sess.answer(ctx, m)
@@ -324,17 +324,17 @@ func (s *Server) ask(ctx context.Context, agent, job, by, reason string, may fun
 		}
 		sess.asking.last = a.GetLastSeq()
 		switch {
-		case a.GetJob() != job && try == 0: // the number was taken by a request whose answer the server didn't get
+		case a.GetJob() != job && try == 0: // the number was taken by a request whose answer the server did not get
 			sess.asking.last = max(sess.asking.last, seq)
 			continue
 		case a.GetJob() != job:
 			return "", 0, fmt.Errorf("%s answered request %d for %s, not %s", agent, seq, short(a.GetJob()), job)
 		case a.GetRun() != "" && (!runName.MatchString(a.GetRun()) || jobOf(a.GetRun()) != job):
-			return "", 0, fmt.Errorf("%s says that it started %s, which isn't a run of %s", agent, short(a.GetRun()), job)
+			return "", 0, fmt.Errorf("%s says that it started %s, which is not a run of %s", agent, short(a.GetRun()), job)
 		case a.GetRun() != "":
 			if a.GetStartedMs() > 0 { // before anybody looks at the run: the server may have an older one of its name
 				if err := s.born(agent, a.GetRun(), a.GetStartedMs(), false); err != nil {
-					return "", 0, fmt.Errorf("%s started %s, and the Upkeep server can't store it: %w", agent, a.GetRun(), err)
+					return "", 0, fmt.Errorf("%s started %s, and the Upkeep server cannot store it: %w", agent, a.GetRun(), err)
 				}
 				s.noteAsked(agent, a.GetRun(), "", a.GetStartedMs()) // of an older agent, by the run's first message
 			}
@@ -355,7 +355,7 @@ func (s *Server) ask(ctx context.Context, agent, job, by, reason string, may fun
 }
 
 // unanswered says whether the agent's last request, by the number that the server knows, is one for job whose answer
-// the server didn't get, lately: then it is asked again.
+// the server did not get, lately: then it is asked again.
 func (s *Server) unanswered(agent, job string, last uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -382,7 +382,7 @@ func (sess *session) answer(ctx context.Context, m *upkeepv1.ServerMsg) (*upkeep
 			default: // it takes nothing now
 			}
 		case <-t.C:
-			return nil, fmt.Errorf("%s didn't answer within %s; it may have started the job, which its runs show", sess.name,
+			return nil, fmt.Errorf("%s did not answer within %s; it may have started the job, which its runs show", sess.name,
 				answerWithin)
 		case <-sess.ctx.Done():
 			return nil, fmt.Errorf("%s's stream ended before it answered; it may have started the job, which its runs show",
@@ -408,7 +408,7 @@ func (s *Server) AbortRun(agent, run, by, reason string) error {
 		s.log.Info(fmt.Sprintf("asked %s to abort %s, for %s", agent, run, by), "agent", agent, "run", run, "by", by, "reason", reason)
 		return nil
 	default:
-		return fmt.Errorf("%s doesn't take its messages fast enough", agent)
+		return fmt.Errorf("%s does not take its messages fast enough", agent)
 	}
 }
 
@@ -464,7 +464,7 @@ func tidy(m *upkeepv1.RunMsg, now time.Time) {
 	}
 }
 
-// shown is a text of an agent's as a page can show it, at most n bytes of it, with a ? for what can't be printed.
+// shown is a text of an agent's as a page can show it, at most n bytes of it, with a ? for what cannot be printed.
 func shown(s string, n int) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) || r == '\n' || r == '\t' {
@@ -477,14 +477,14 @@ func shown(s string, n int) string {
 // stored stores a run's messages, and acknowledges them once the server has all of them up to the batch's last.
 func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 	if r.GetFirst() == 0 || len(r.GetMsgs()) == 0 || !runName.MatchString(r.GetRun()) {
-		return errors.New("a run's messages without a number, or with a name that isn't a run's, such as patch-15")
+		return errors.New("a run's messages without a number, or with a name that is not a run's, such as patch-15")
 	}
 	began := r.GetBeganMs()
 	if r.GetFirst() == 1 {
 		began = r.GetMsgs()[0].GetAtUnixMs() // as the agent has it, which tidy may change
 	}
 	for _, m := range r.GetMsgs() {
-		if l := m.GetLine(); l != nil && l.GetCommand() < 1 { // the store would have it as an event, which tidy hasn't seen
+		if l := m.GetLine(); l != nil && l.GetCommand() < 1 { // the store would have it as an event, which tidy has not seen
 			return errors.New("a line of output without its command's number")
 		}
 		tidy(m, s.now())
@@ -511,7 +511,7 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 	}
 	if err != nil {
 		if s.agentSays(sess.name, aboutMessages) {
-			s.log.Warn(fmt.Sprintf("can't store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
+			s.log.Warn(fmt.Sprintf("cannot store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
 				"run", r.GetRun(), "error", err)
 		}
 		return nil
@@ -781,7 +781,7 @@ func jobOf(run string) string {
 // What the scheduler needs of the server, besides ask.
 func (s *Server) connected(agent string) bool { return s.session(agent) != nil }
 
-// view has nothing of whoever isn't in the list any more, as if the server had just started: what such a one said of its group counts for nobody.
+// view has nothing of whoever is not in the list any more, as if the server had just started: what such a one said of its group counts for nobody.
 func (s *Server) view() known {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -806,7 +806,7 @@ func (s *Server) remind(sess *session) {
 	runs, err := s.store.Unended(sess.name, remindOf)
 	if err != nil {
 		if s.agentSays(sess.name, aboutStream) {
-			s.log.Warn(fmt.Sprintf("can't read which runs of %s haven't ended: %v", sess.name, err), "agent", sess.name, "error", err)
+			s.log.Warn(fmt.Sprintf("cannot read which runs of %s have not ended: %v", sess.name, err), "agent", sess.name, "error", err)
 		}
 		return
 	}

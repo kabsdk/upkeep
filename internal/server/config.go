@@ -28,7 +28,7 @@ import (
 // DefaultPath is where the server's config is.
 const DefaultPath = "/etc/upkeep/server.yaml"
 
-// User is the user the server runs as, and who its key belongs to. It isn't root.
+// User is the user the server runs as, and who its key belongs to. It is not root.
 const User = keys.ServerUser
 
 // MaxSize is the longest config that is read.
@@ -84,7 +84,7 @@ type SecondFactor struct {
 	ACR string `yaml:"acr"`
 }
 
-// Roles are the groups whose members have each role. Somebody in none of them can't sign in.
+// Roles are the groups whose members have each role. Somebody in none of them cannot sign in.
 type Roles struct {
 	Viewer   []string `yaml:"viewer"`
 	Operator []string `yaml:"operator"`
@@ -110,7 +110,7 @@ type Token struct {
 var roles = map[string]int{"viewer": 1, "operator": 2, "admin": 3}
 
 // ReadConfig reads and checks a config, as f checks a file before it is trusted: it is root's, and only root may write
-// it. Every problem is in the error, one on each line, at its key. If the file isn't there or can't be read, the error
+// it. Every problem is in the error, one on each line, at its key. If the file is not there or cannot be read, the error
 // is a ReadError.
 func ReadConfig(path string, f agentconfig.Files) (*Config, error) {
 	data, err := f.ReadFile(path)
@@ -123,7 +123,7 @@ func ReadConfig(path string, f agentconfig.Files) (*Config, error) {
 	return ParseConfig(data)
 }
 
-// ReadDraft reads a config that isn't in place yet, such as the one that a deployment tool checks in a temporary directory of its
+// ReadDraft reads a config that is not in place yet, such as the one that a deployment tool checks in a temporary directory of its
 // own before it puts it in place. Only the file itself is checked, and warning says what is wrong with it: the server
 // refuses that once the config is in place.
 func ReadDraft(path string, f agentconfig.Files) (c *Config, warning string, err error) {
@@ -135,24 +135,24 @@ func ReadDraft(path string, f agentconfig.Files) (c *Config, warning string, err
 		return nil, "", &ReadError{err}
 	}
 	if owner != nil {
-		warning = owner.Error() + "; the server refuses to start with a config that root doesn't own or that others can write"
+		warning = owner.Error() + "; the server refuses to start with a config that root does not own or that others can write"
 	}
 	c, err = ParseConfig(data)
 	return c, warning, err
 }
 
-// ReadError is a config that isn't there, or can't be read.
+// ReadError is a config that is not there, or cannot be read.
 type ReadError struct{ error }
 
 func (e *ReadError) Unwrap() error { return e.error }
 
 // Check reads the files that a config names, as New does, and says what is wrong with them. A problem keeps the server from starting. A file
-// that isn't there yet is a warning, as the deployment may write it after the config; the server doesn't start without it either. How it is
+// that is not there yet is a warning, as the deployment may write it after the config; the server does not start without it either. How it is
 // with the key and with the list of machines is setup.Machine's to say.
 func Check(cfg *Config, f agentconfig.Files, now time.Time) (problems, warnings []string) {
 	l, problems, missing := load(cfg, f, now)
 	for _, m := range missing {
-		warnings = append(warnings, m+"; the server doesn't start until it is there")
+		warnings = append(warnings, m+"; the server does not start until it is there")
 	}
 	if p := l.people; p != nil {
 		leaf := p.cert.Leaf
@@ -164,7 +164,7 @@ func Check(cfg *Config, f agentconfig.Files, now time.Time) (problems, warnings 
 		}
 		if in := cfg.People.SignIn; in != nil {
 			if u, err := url.Parse(in.URL); err == nil && leaf.VerifyHostname(u.Hostname()) != nil {
-				warnings = append(warnings, fmt.Sprintf("people.tls.cert: %s isn't for %s, the page's address in people.sign_in.url; "+
+				warnings = append(warnings, fmt.Sprintf("people.tls.cert: %s is not for %s, the page's address in people.sign_in.url; "+
 					"browsers refuse it there, unless a proxy in front has the page", cfg.People.TLS.Cert, u.Hostname()))
 			}
 		}
@@ -211,7 +211,7 @@ func ParseConfig(data []byte) (*Config, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, errors.New("the config is empty")
 		}
-		return nil, fmt.Errorf("the config isn't YAML: %s", agentconfig.NoAlias(strings.TrimPrefix(err.Error(), "yaml: ")))
+		return nil, fmt.Errorf("the config is not YAML: %s", agentconfig.NoAlias(strings.TrimPrefix(err.Error(), "yaml: ")))
 	}
 	if err := d.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return nil, errors.New("the config has more than one YAML document; it is one")
@@ -237,7 +237,7 @@ func ParseConfig(data []byte) (*Config, error) {
 	return &c, nil
 }
 
-// nothing is the line of the key at this path if it is there without a value, which the decoder takes for a key that isn't
+// nothing is the line of the key at this path if it is there without a value, which the decoder takes for a key that is not
 // there; or 0.
 func nothing(n *yaml.Node, path ...string) int {
 	if n.Kind == yaml.DocumentNode && len(n.Content) == 1 {
@@ -287,7 +287,7 @@ func (c *Config) check() []string {
 	var all []string
 	problem := func(key, msg string, a ...any) { all = append(all, key+": "+fmt.Sprintf(msg, a...)) }
 	if c.Version != 1 {
-		problem("version", "%d isn't known; this server reads version 1", c.Version)
+		problem("version", "%d is not known; this server reads version 1", c.Version)
 	}
 	if c.Name == "" {
 		problem("name", "missing; it is the server's full name, as in the agents' lists of machines")
@@ -296,9 +296,9 @@ func (c *Config) check() []string {
 	}
 	listen := func(key, at, example string) {
 		if host, port, err := net.SplitHostPort(at); err != nil {
-			problem(key, "%q isn't host:port, such as %s", at, example)
+			problem(key, "%q is not host:port, such as %s", at, example)
 		} else if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || host != "" && net.ParseIP(host) == nil {
-			problem(key, "%q isn't an IP address and a port, such as %s or 192.0.2.10%s", at, example, example)
+			problem(key, "%q is not an IP address and a port, such as %s or 192.0.2.10%s", at, example, example)
 		}
 	}
 	listen("listen", c.Listen, ":8443")
@@ -312,7 +312,7 @@ func (c *Config) check() []string {
 			key := fmt.Sprintf("people.tokens[%d]", i)
 			switch {
 			case !tokenName.MatchString(t.Name):
-				problem(key+".name", "%q isn't a name of 1 to 64 letters, digits, and . _ @ -", t.Name)
+				problem(key+".name", "%q is not a name of 1 to 64 letters, digits, and . _ @ -", t.Name)
 			case strings.EqualFold(t.Name, "root"):
 				problem(key+".name", "%s is what the log calls root on a machine; give the token another name", t.Name)
 			case names[t.Name]:
@@ -320,17 +320,17 @@ func (c *Config) check() []string {
 			}
 			names[t.Name] = true
 			if roles[t.Role] == 0 {
-				problem(key+".role", "%q isn't viewer, operator or admin", t.Role)
+				problem(key+".role", "%q is not viewer, operator or admin", t.Role)
 			}
 			switch {
 			case !sha256Hex.MatchString(t.SHA256):
-				problem(key+".sha256", "isn't 64 lowercase hex digits: the SHA-256 of the token, which upkeepctl token prints")
+				problem(key+".sha256", "is not 64 lowercase hex digits: the SHA-256 of the token, which upkeepctl token prints")
 			case sums[t.SHA256]:
 				problem(key+".sha256", "is another token's too")
 			}
 			sums[t.SHA256] = true
 			if _, err := time.Parse(time.DateOnly, t.Expires); err != nil {
-				problem(key+".expires", "%q isn't a date, such as 2027-06-30; every token has an end", t.Expires)
+				problem(key+".expires", "%q is not a date, such as 2027-06-30; every token has an end", t.Expires)
 			}
 		}
 		if in := p.SignIn; in != nil {
@@ -344,7 +344,7 @@ func (c *Config) check() []string {
 				problem(x.key, "missing; it is the file's full path")
 			} else if !strings.HasPrefix(x.path, "/") || path.Clean(x.path) != x.path {
 				// Without what is there: somebody may have put the key itself where its file's path belongs.
-				problem(x.key, "isn't a clean absolute path, such as /etc/upkeep/people.key")
+				problem(x.key, "is not a clean absolute path, such as /etc/upkeep/people.key")
 			}
 		}
 	}
@@ -352,8 +352,8 @@ func (c *Config) check() []string {
 }
 
 // notAFile is said of a client_secret_file, without what is there: somebody may have written the secret itself.
-const notAFile = "isn't a clean absolute path. It names the file with the secret, and is never the secret. If you wrote the secret here, get a new one at " +
-	"the provider: this file isn't kept secret"
+const notAFile = "is not a clean absolute path. It names the file with the secret, and is never the secret. If you wrote the secret here, get a new one at " +
+	"the provider: this file is not kept secret"
 
 // noPassword is an address for a message, but for one with a user in it, which may have a password too.
 func noPassword(address string) string {
@@ -367,10 +367,10 @@ func (in *SignIn) check() []string {
 	var all []string
 	problem := func(key, msg string, a ...any) { all = append(all, "people.sign_in."+key+": "+fmt.Sprintf(msg, a...)) }
 	if u, err := url.Parse(in.Issuer); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		problem("issuer", "%s isn't the OIDC provider's https:// address, such as https://auth.example.com", noPassword(in.Issuer))
+		problem("issuer", "%s is not the OIDC provider's https:// address, such as https://auth.example.com", noPassword(in.Issuer))
 	}
 	if !named(in.ClientID, 255) {
-		problem("client_id", "%q isn't the client's ID at the provider: 1 to 255 printable characters", in.ClientID)
+		problem("client_id", "%q is not the client's ID at the provider: 1 to 255 printable characters", in.ClientID)
 	}
 	if !strings.HasPrefix(in.ClientSecretFile, "/") || path.Clean(in.ClientSecretFile) != in.ClientSecretFile {
 		problem("client_secret_file", notAFile)
@@ -379,13 +379,13 @@ func (in *SignIn) check() []string {
 	switch {
 	case err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" ||
 		u.Opaque != "" || strings.HasSuffix(in.URL, "?") || strings.HasSuffix(in.URL, "#"):
-		problem("url", "%s isn't the page's address as browsers reach it, https://name or https://name:port, without a path", noPassword(in.URL))
+		problem("url", "%s is not the page's address as browsers reach it, https://name or https://name:port, without a path", noPassword(in.URL))
 	case net.ParseIP(u.Hostname()) == nil && agentconfig.NameProblem(u.Hostname()) != "":
-		problem("url", "%s isn't a full name, such as upkeep.example.com", u.Hostname())
+		problem("url", "%s is not a full name, such as upkeep.example.com", u.Hostname())
 	}
 	// Its port may differ from people.listen's: a proxy in front may have the page at another.
 	if !claimName.MatchString(in.GroupsClaim) {
-		problem("groups_claim", "%q isn't a claim's name of 1 to 64 letters, digits, and _ . : / -", in.GroupsClaim)
+		problem("groups_claim", "%q is not a claim's name of 1 to 64 letters, digits, and _ . : / -", in.GroupsClaim)
 	}
 	seen, given := map[string]string{}, false
 	for _, r := range []struct {
@@ -396,7 +396,7 @@ func (in *SignIn) check() []string {
 			key := fmt.Sprintf("roles.%s[%d]", r.role, i)
 			switch {
 			case !named(g, 255):
-				problem(key, "%q isn't a group's name: 1 to 255 printable characters", g)
+				problem(key, "%q is not a group's name: 1 to 255 printable characters", g)
 			case seen[g] == r.role:
 				problem(key, "%s is there twice", g)
 			case seen[g] != "":
@@ -413,12 +413,12 @@ func (in *SignIn) check() []string {
 		case two.ClientID == in.ClientID:
 			problem("second_factor.client_id", "%s is the sign-in's own; leave it out if the provider asks for a second factor there too", two.ClientID)
 		case two.ClientID != "" && !named(two.ClientID, 255):
-			problem("second_factor.client_id", "%q isn't the client's ID at the provider: 1 to 255 printable characters", two.ClientID)
+			problem("second_factor.client_id", "%q is not the client's ID at the provider: 1 to 255 printable characters", two.ClientID)
 		case two.ClientID != "" && (!strings.HasPrefix(two.ClientSecretFile, "/") || path.Clean(two.ClientSecretFile) != two.ClientSecretFile):
 			problem("second_factor.client_secret_file", notAFile)
 		}
 		if two.ACR != "" && (!named(two.ACR, 255) || strings.ContainsAny(two.ACR, " \t")) {
-			problem("second_factor.acr", "%q isn't one value of 1 to 255 printable characters without a space", two.ACR)
+			problem("second_factor.acr", "%q is not one value of 1 to 255 printable characters without a space", two.ACR)
 		}
 	}
 	if !given {
@@ -434,11 +434,11 @@ func named(s string, most int) bool { return s != "" && utf8.ValidString(s) && p
 func TokenProblem(name, role string) string {
 	switch {
 	case !tokenName.MatchString(name):
-		return fmt.Sprintf("%q isn't a name of 1 to 64 letters, digits, and . _ @ -", name)
+		return fmt.Sprintf("%q is not a name of 1 to 64 letters, digits, and . _ @ -", name)
 	case strings.EqualFold(name, "root"):
 		return fmt.Sprintf("%q is what the log calls root on a machine; give the token another name", name)
 	case roles[role] == 0:
-		return fmt.Sprintf("%q isn't viewer, operator or admin", role)
+		return fmt.Sprintf("%q is not viewer, operator or admin", role)
 	}
 	return ""
 }
@@ -452,7 +452,7 @@ var (
 	cannot    = regexp.MustCompile("^line (\\d+): cannot unmarshal !!(\\w+)(?: `(.*)`)? into (\\S+)$")
 )
 
-// gone are the keys of version 0.1 that aren't there any more.
+// gone are the keys of version 0.1 that are not there any more.
 var gone = map[string]string{
 	"tls":    "there are no certificates any more: take it out. sudo upkeep-server key makes this server's key, and says what comes next",
 	"agents": "the agents are in " + machines.Path + " now, each with its key: take it out. On an agent's machine, sudo upkeep-agent key prints its line",
@@ -463,7 +463,7 @@ var gone = map[string]string{
 func inWords(err error) []string {
 	var te *yaml.TypeError
 	if !errors.As(err, &te) {
-		return []string{"the config can't be read: " + strings.TrimPrefix(err.Error(), "yaml: ")}
+		return []string{"the config cannot be read: " + strings.TrimPrefix(err.Error(), "yaml: ")}
 	}
 	var all []string
 	for _, e := range te.Errors {
@@ -505,7 +505,7 @@ func inWords(err error) []string {
 			if _, err := strconv.Atoi(line); err != nil {
 				line = "?"
 			}
-			all = append(all, "line "+line+": this isn't what belongs there, or has a tag, which begins with !. Quote a text that begins so")
+			all = append(all, "line "+line+": this is not what belongs there, or has a tag, which begins with !. Quote a text that begins so")
 		}
 	}
 	return all

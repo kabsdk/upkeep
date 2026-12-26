@@ -26,7 +26,7 @@ echo "PASS 1: the agent's and the server's metrics are as Prometheus reads them"
 
 missing=$(grep -o 'upkeep_[a-z_]*' monitoring/alerts.yml | grep -v -x 'upkeep_job' | sort -u |
 	while read -r m; do grep -q "^$m[{ ]" "$work/upkeep.prom" "$work/upkeep-server.prom" || echo "$m"; done)
-[ -z "$missing" ] || fail "alerts.yml reads metrics that it doesn't get: $missing"
+[ -z "$missing" ] || fail "alerts.yml reads metrics that it does not get: $missing"
 echo "PASS 2: every metric that an alert reads is one that Prometheus gets"
 
 promtool check rules /m/alerts.yml >/dev/null || fail "promtool check rules monitoring/alerts.yml"

@@ -5,7 +5,7 @@
 #   OUT              where the packages go: bin/packages, which is emptied of Upkeep's packages first
 #   PACKAGE_VERSION  a release's, such as 0.1.0. Without one, the time and the commit: 0~20261220163711.870c47a, so that
 #                    a later commit is a newer package, and any release is newer than all of them
-#   UNCOMMITTED      yes: also a release of what isn't committed, as the install test makes them
+#   UNCOMMITTED      yes: also a release of what is not committed, as the install test makes them
 # The same commit gives the same packages: their files have the commit's time.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -17,15 +17,15 @@ OUT=${OUT:-bin/packages}
 # The version is how an operator tells what is installed, so the programs must be of the one that the package says.
 commit=$(bash tools/version.sh)
 if [[ $commit = *-dirty && -n ${PACKAGE_VERSION:-} && ${UNCOMMITTED:-} != yes ]]; then
-	echo "$PACKAGE_VERSION would have what isn't in the commit: see git status, and commit it or take it away" >&2
+	echo "$PACKAGE_VERSION would have what is not in the commit: see git status, and commit it or take it away" >&2
 	exit 1
 fi
 built=${PACKAGE_VERSION:-$commit}
-native=$([ "$(go env GOARCH)" != "$(go env GOHOSTARCH)" ] || echo yes) # programs for another architecture don't run here
+native=$([ "$(go env GOARCH)" != "$(go env GOHOSTARCH)" ] || echo yes) # programs for another architecture do not run here
 for program in upkeep-agent upkeep-connect upkeep-metrics upkeep-server upkeepctl; do
 	[ -x "$BIN/$program" ] || { echo "$BIN/$program is missing: make packages builds it" >&2; exit 1; }
 	[ "$native" = yes ] || continue
-	says=$("$BIN/$program" version) || { echo "$BIN/$program doesn't run here" >&2; exit 1; }
+	says=$("$BIN/$program" version) || { echo "$BIN/$program does not run here" >&2; exit 1; }
 	[ "${says##* }" = "$built" ] || { echo "$BIN/$program is version ${says##* }, and this makes packages of $built. Run make packages, and for a release make packages PACKAGE_VERSION=0.1.0" >&2; exit 1; }
 done
 

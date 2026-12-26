@@ -37,16 +37,16 @@ type fakeCommands struct {
 	facts     map[string]string // what a step's commands write to their file with facts
 	all       []*fakeCommand
 	twice     bool
-	unread    int    // how many times Last can't tell
-	notMade   int    // how many times a command's files can't be made
-	gone      string // a step whose program isn't there
-	full      string // a step whose commands' files can't be made
-	stopLate  int    // how many times Stop doesn't work
+	unread    int    // how many times Last cannot tell
+	notMade   int    // how many times a command's files cannot be made
+	gone      string // a step whose program is not there
+	full      string // a step whose commands' files cannot be made
+	stopLate  int    // how many times Stop does not work
 	over      int64  // how much there is to cut of a run's output
 	trims     []string
 	limits    []int64 // of the commands that were followed
 	reboots   int     // how many times it was asked to reboot the machine
-	staysUp   error   // why the machine doesn't reboot
+	staysUp   error   // why the machine does not reboot
 	goingDown bool    // it is on its way down
 	blind     int     // how many times nobody can tell whether it is
 	unsure    error   // why nobody knows whether it does
@@ -117,7 +117,7 @@ func (f *fakeCommands) Run(ctx context.Context, c runner.Command, out func(runne
 	}
 	if f.gone == name {
 		f.mu.Unlock()
-		return runner.Exit{Code: -1, NeverStarted: true}, fmt.Errorf("%s doesn't exist", c.Argv[0])
+		return runner.Exit{Code: -1, NeverStarted: true}, fmt.Errorf("%s does not exist", c.Argv[0])
 	}
 	f.twice = f.twice || f.find(c.Run, c.N) != nil
 	code := 0
@@ -173,7 +173,7 @@ func (f *fakeCommands) Stop(_ context.Context, run runner.RunID, n int) error {
 	}
 	if f.stopLate > 0 {
 		f.stopLate--
-		return errors.New("systemd didn't answer")
+		return errors.New("systemd did not answer")
 	}
 	if time.Now().Before(c.ends) {
 		c.ends, c.exit = time.Now(), runner.Exit{Code: -1, Note: "stopped", At: time.Now()}
@@ -222,12 +222,12 @@ func (f *fakeCommands) GoingDown(context.Context) (bool, error) {
 	defer f.mu.Unlock()
 	if f.blind > 0 {
 		f.blind--
-		return false, errors.New("systemd-logind didn't answer")
+		return false, errors.New("systemd-logind did not answer")
 	}
 	return f.goingDown, nil
 }
 
-// steps are the steps of the commands that ran, in order, with the exit codes that aren't 0.
+// steps are the steps of the commands that ran, in order, with the exit codes that are not 0.
 func (f *fakeCommands) steps() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -556,7 +556,7 @@ func TestBlocked(t *testing.T) {
 	})
 }
 
-// A patch that can't be started has changed nothing, and nobody has to look at the machine.
+// A patch that cannot be started has changed nothing, and nobody has to look at the machine.
 func TestNeverStarted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -565,7 +565,7 @@ func TestNeverStarted(t *testing.T) {
 		m.cmds.gone = "patch"
 		id := m.start("pg")
 		m.Wait()
-		if r := m.read(id); r.Result != Failed || r.reason() != "step patch: command 05, /patch: couldn't be started: /patch doesn't exist; the step has changed nothing" || r.Held ||
+		if r := m.read(id); r.Result != Failed || r.reason() != "step patch: command 05, /patch: could not be started: /patch does not exist; the step has changed nothing" || r.Held ||
 			m.cmds.steps() != "pre-check failover failover check failback post-check" {
 			t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 		}
@@ -608,24 +608,24 @@ func TestAbort(t *testing.T) {
 		job     string
 		at      time.Duration
 		restart bool // the agent restarts right after the abort
-		late    bool // systemd doesn't answer at first
+		late    bool // systemd does not answer at first
 		steps   string
 		refused string
 	}{
 		{"a check", "patch", second, false, false, "pre-check pre-check stopped", ""},
-		{"a check, and systemd doesn't answer at first", "patch", second, false, true, "pre-check pre-check stopped", ""},
+		{"a check, and systemd does not answer at first", "patch", second, false, true, "pre-check pre-check stopped", ""},
 		{"a check, and the agent restarts", "patch", second, true, true, "pre-check pre-check stopped", ""},
 		{"a step with an undo", "k3s", second, false, false, "pre-check drain uncordon post-check", ""},
 		{"a step with an undo, and the agent restarts", "k3s", second, true, false, "pre-check drain uncordon post-check", ""},
 		{"too late", "patch", second + time.Second, false, false, "pre-check pre-check patch post-check", "patch #1 is past its point of no return, step patch: the machine may be half changed, so the run goes on to its end"},
 		{"later still", "patch", second + 2*time.Second, false, false, "pre-check pre-check patch post-check", "past its point of no return"},
-		{"another run", "backup", second, false, false, "dump copy", "patch #1 isn't running"},
+		{"another run", "backup", second, false, false, "dump copy", "patch #1 is not running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := newMachine(t)
 				m.up()
-				refuses(t, m.Abort(t.Context(), patch, "root"), "patch #1 isn't running")
+				refuses(t, m.Abort(t.Context(), patch, "root"), "patch #1 is not running")
 				id := m.start(tc.job)
 				time.Sleep(tc.at - 750*time.Millisecond)
 				if tc.late {
@@ -642,7 +642,7 @@ func TestAbort(t *testing.T) {
 				} else if err != nil {
 					t.Error(err)
 				} else if r := m.read(id); r.AbortedBy != "root" {
-					t.Error("it isn't written down")
+					t.Error("it is not written down")
 				} else if !tc.late && tc.job == "k3s" {
 					refuses(t, m.Abort(t.Context(), id, "root"), "is being aborted already, by root")
 				}
@@ -666,7 +666,7 @@ func TestAbort(t *testing.T) {
 				if d := r.Ended.Sub(r.Started); tc.late && !tc.restart && d < 15*time.Second {
 					t.Errorf("it asked systemd four times in %s", d)
 				}
-				refuses(t, m.Abort(t.Context(), id, "root"), "isn't running")
+				refuses(t, m.Abort(t.Context(), id, "root"), "is not running")
 			})
 		})
 	}
@@ -728,7 +728,7 @@ func TestMachineRebooted(t *testing.T) {
 	}
 }
 
-// What can't be read can't be carried on with, and isn't taken for "all is well".
+// What cannot be read cannot be carried on with, and is not taken for "all is well".
 func TestUnreadable(t *testing.T) {
 	for name, tc := range map[string]struct{ text, why string }{
 		"empty":     {"", "run.json: it is empty or cut off"},
@@ -748,12 +748,12 @@ func TestUnreadable(t *testing.T) {
 				if err := os.WriteFile(m.runFile(id), []byte(tc.text), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				// The agent can't carry on with the run. Its command still runs, and until it has ended nothing else does.
+				// The agent cannot carry on with the run. Its command still runs, and until it has ended nothing else does.
 				for range 2 { // also after another restart
 					m.up()
 					_, err := m.Start("backup", "root", false, here)
 					refuses(t, err, "it is running patch #1, and runs one job at a time")
-					refuses(t, m.Abort(t.Context(), id, "root"), "the agent can't carry on with patch #1, and only waits for its last command to end")
+					refuses(t, m.Abort(t.Context(), id, "root"), "the agent cannot carry on with patch #1, and only waits for its last command to end")
 					m.down()
 				}
 				m.up()
@@ -787,7 +787,7 @@ func TestUnreadable(t *testing.T) {
 	}
 }
 
-// A run that the agent can't make sense of is refused as a whole, before anything relies on it.
+// A run that the agent cannot make sense of is refused as a whole, before anything relies on it.
 func TestUsable(t *testing.T) {
 	id := runner.RunID{Job: "k3s", Number: 15}
 	for name, change := range map[string]func(r *Run){
@@ -795,7 +795,7 @@ func TestUsable(t *testing.T) {
 		"another number of records":         func(r *Run) { r.Steps = r.Steps[1:] },
 		"a step before the first":           func(r *Run) { r.Step = -1 },
 		"a step after the last":             func(r *Run) { r.Step = len(r.Steps) },
-		"a command the step hasn't":         func(r *Run) { r.Next = 1 },
+		"a command the step has not":        func(r *Run) { r.Next = 1 },
 		"no such phase":                     func(r *Run) { r.Phase = "resting" },
 		"putting back, and nobody says why": func(r *Run) { r.Step, r.Phase = 4, Back },
 		"a time below zero":                 func(r *Run) { r.Used = -1 },
@@ -822,7 +822,7 @@ func TestUsable(t *testing.T) {
 		"the lease ends before it starts":   func(r *Run) { r.Plan.LeaseFrom = 9 },
 		"no such point of no return":        func(r *Run) { r.Plan.NoReturn = 6 },
 		"no such closing check":             func(r *Run) { r.Plan.Closing = 6 },
-		"the closing check isn't the last":  func(r *Run) { r.Plan.Closing = 4 },
+		"the closing check is not the last": func(r *Run) { r.Plan.Closing = 4 },
 	} {
 		r := testRun(testConfig(t), "k3s")
 		if err := r.usable(id); err != nil {
@@ -834,7 +834,7 @@ func TestUsable(t *testing.T) {
 	}
 	for job := range testConfig(t).Jobs {
 		if !testRun(testConfig(t), job).Plan.sound() {
-			t.Errorf("the plan of %s isn't", job)
+			t.Errorf("the plan of %s is not", job)
 		}
 	}
 }
@@ -961,7 +961,7 @@ func TestAgentFileGone(t *testing.T) {
 			}
 		})
 	})
-	t.Run("a run can't be read", func(t *testing.T) {
+	t.Run("a run cannot be read", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := newMachine(t)
 			m.up()
@@ -976,7 +976,7 @@ func TestAgentFileGone(t *testing.T) {
 			defer m.down()
 			m.Wait() // for its last command, which has ended
 			_, err := m.Start("patch", "root", false, here)
-			refuses(t, err, "agent.json is gone, and this run can't be read")
+			refuses(t, err, "agent.json is gone, and this run cannot be read")
 		})
 	})
 	t.Run("a run has ended early", func(t *testing.T) {
@@ -1021,7 +1021,7 @@ func TestAgentFileGone(t *testing.T) {
 	})
 }
 
-// While the agent is blocked, another run can't be carried on with. The reason of the first stays, and the other job has to
+// While the agent is blocked, another run cannot be carried on with. The reason of the first stays, and the other job has to
 // be unblocked too.
 func TestBlockedKeepsItsReason(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -1047,7 +1047,7 @@ func TestBlockedKeepsItsReason(t *testing.T) {
 	})
 }
 
-// The disk may hang while a job is being started. If whoever asked has given up by then, it doesn't start, also not when the
+// The disk may hang while a job is being started. If whoever asked has given up by then, it does not start, also not when the
 // agent is being restarted meanwhile.
 func TestGoneBeforeItStarts(t *testing.T) {
 	const had, never = "kabs as root had stopped waiting before it could begin", "it never began, because the agent stopped or its disk was full"
@@ -1135,7 +1135,7 @@ func (m *machine) full(path string) (room func()) {
 	}
 }
 
-// Nothing runs that couldn't be written down first. The time that a run waits for room on the disk isn't the step's.
+// Nothing runs that could not be written down first. The time that a run waits for room on the disk is not the step's.
 func TestDiskFull(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -1219,7 +1219,7 @@ func TestDiskFull(t *testing.T) {
 			t.Errorf("the next try ended after %s", d)
 		}
 
-		// A run that can't be written down at all isn't started, also not when the agent restarts and finds it.
+		// A run that cannot be written down at all is not started, also not when the agent restarts and finds it.
 		room = m.full(m.agentFile())
 		if _, err := m.Start("patch", "root", false, here); err == nil || errors.As(err, new(Refused)) {
 			t.Errorf("err = %v", err)
@@ -1276,7 +1276,7 @@ func TestAwayBeforeTheStart(t *testing.T) {
 	})
 }
 
-// The disk is full at two, and there is room at ten: then the machine isn't patched any more.
+// The disk is full at two, and there is room at ten: then the machine is not patched any more.
 func TestDiskFullForHours(t *testing.T) {
 	for name, full := range map[string]func(m *machine, id runner.RunID) (room func()){
 		"the run's own file": func(m *machine, id runner.RunID) func() { return m.full(m.runFile(id)) },
@@ -1296,7 +1296,7 @@ func TestDiskFullForHours(t *testing.T) {
 				time.Sleep(8 * time.Hour)
 				room()
 				m.Wait()
-				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.reason(), "held up for 15m") || !strings.Contains(r.reason(), " because its files couldn't be written (is the disk full? See journalctl -t upkeep-agent _UID=0); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.blocked() != nil {
+				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.reason(), "held up for 15m") || !strings.Contains(r.reason(), " because its files could not be written (is the disk full? See journalctl -t upkeep-agent _UID=0); its checks are old by now, so step patch is not started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.blocked() != nil {
 					t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 				}
 			})
@@ -1319,7 +1319,7 @@ func TestAwayTwice(t *testing.T) {
 		m.Wait()
 		m.down()
 		if r := m.read(id); r.Result != Deferred || m.cmds.steps() != "pre-check drain uncordon post-check" ||
-			r.reason() != "held up for 15m59s in all because the agent was away; its checks are old by now, so step patch isn't started until the job runs again" {
+			r.reason() != "held up for 15m59s in all because the agent was away; its checks are old by now, so step patch is not started until the job runs again" {
 			t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 		}
 	})
@@ -1362,7 +1362,7 @@ func TestAwayDuringARetry(t *testing.T) {
 	}
 }
 
-// A run that waits for room on the disk can be aborted, and says so if that can't be written down.
+// A run that waits for room on the disk can be aborted, and says so if that cannot be written down.
 func TestAbortOnAFullDisk(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -1387,7 +1387,7 @@ func TestAbortOnAFullDisk(t *testing.T) {
 				time.Sleep(tc.wait)
 				before := time.Now()
 				err := m.Abort(t.Context(), id, "root")
-				if err == nil || errors.As(err, new(Refused)) || !strings.Contains(err.Error(), "#1 is being aborted, but that couldn't be written down: ") {
+				if err == nil || errors.As(err, new(Refused)) || !strings.Contains(err.Error(), "#1 is being aborted, but that could not be written down: ") {
 					t.Errorf("err = %v", err)
 				}
 				if d := time.Since(before); d != 0 {
@@ -1405,7 +1405,7 @@ func TestAbortOnAFullDisk(t *testing.T) {
 	}
 }
 
-// The run can be written down, but the files of its next command can't be made.
+// The run can be written down, but the files of its next command cannot be made.
 func TestFilesNotMade(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -1430,7 +1430,7 @@ func TestFilesNotMade(t *testing.T) {
 				ran := m.cmds.steps()
 				m.cmds.set(func(f *fakeCommands) { f.notMade = 1000 }) // more than an hour
 				wait := time.Hour
-				if tc.abort { // before the patch, so it doesn't wait for long
+				if tc.abort { // before the patch, so it does not wait for long
 					wait = 10 * time.Minute
 				}
 				time.Sleep(wait)
@@ -1474,7 +1474,7 @@ func TestAbortWhileFilesAreNotMade(t *testing.T) {
 			t.Errorf("after %s: %s: %s: %s", time.Since(before), r.Result, r.reason(), m.cmds.steps())
 		}
 
-		// And for the steps that put things back: they wait, and the run doesn't end early a second time.
+		// And for the steps that put things back: they wait, and the run does not end early a second time.
 		id = m.start("k3s")
 		time.Sleep(1500 * time.Millisecond)
 		m.cmds.set(func(f *fakeCommands) { f.notMade = 10 })
@@ -1556,7 +1556,7 @@ func TestRightAfterAnother(t *testing.T) {
 	})
 }
 
-// Whether a command was started can't be told at first. It isn't started a second time.
+// Whether a command was started cannot be told at first. It is not started a second time.
 // A job whose last run has the highest number has no next one: the number never wraps, and never leaves the range that
 // the folders are read back in.
 func TestNumbersUsedUp(t *testing.T) {
@@ -1573,7 +1573,7 @@ func TestNumbersUsedUp(t *testing.T) {
 			if n < runner.MaxNumber && (err != nil || id.Number != runner.MaxNumber) {
 				t.Errorf("after #%d: %v, %v", n, id, err)
 			}
-			if n == runner.MaxNumber && (err == nil || !strings.Contains(err.Error(), "job patch can't have another run: its last was #9007199254740992")) {
+			if n == runner.MaxNumber && (err == nil || !strings.Contains(err.Error(), "job patch cannot have another run: its last was #9007199254740992")) {
 				t.Errorf("after the highest: %v, %v", id, err)
 			}
 		}
@@ -1620,7 +1620,7 @@ func TestConfigChangesUnderARun(t *testing.T) {
 	})
 }
 
-// A clock that is set back doesn't make a step wait, or run, for longer than its config says.
+// A clock that is set back does not make a step wait, or run, for longer than its config says.
 func TestClockSetBack(t *testing.T) {
 	c := testConfig(t)
 	r := testRun(c, "backup")
@@ -1651,14 +1651,14 @@ func TestFacts(t *testing.T) {
 		{"as documented", "updates.pending=12\nsummary=15 packages installed; æ = ok\n", map[string]string{"updates.pending": "12", "summary": "15 packages installed; æ = ok"}, ""},
 		{"no newline at the end, and empty lines", "\na=1\r\n \nb=", map[string]string{"a": "1", "b": ""}, ""},
 		{"the last value counts", "a=1\na=2\n", map[string]string{"a": "2"}, ""},
-		{"a key that isn't one", "a=1\nB=2\n", map[string]string{"a": "1"}, "command 01, line 2: a key is a lower-case letter"},
+		{"a key that is not one", "a=1\nB=2\n", map[string]string{"a": "1"}, "command 01, line 2: a key is a lower-case letter"},
 		{"not a fact", "hello\na=1\n", map[string]string{"a": "1"}, "command 01, line 1: a fact is key=value"},
 		{"too long", "a=" + strings.Repeat("x", 257) + "\nb=" + strings.Repeat("x", 256), map[string]string{"b": strings.Repeat("x", 256)}, "command 01, line 1: a is longer than 256 bytes"},
-		{"an escape sequence", "a=\x1b[31mred\nb=1", map[string]string{"b": "1"}, "command 01, line 1: a isn't plain text"},
-		{"text that runs the other way", "a=x\u202ey", nil, "command 01, line 1: a isn't plain text"},
-		{"not UTF-8", "a=\xff", nil, "command 01, line 1: a isn't plain text"},
-		{"too large", strings.Repeat("a=1\n", 40000) + "b=1\n", map[string]string{"a": "1"}, "command 01: its facts are longer than 128 KiB, and the rest wasn't read"},
-		{"one long line", strings.Repeat("a", 200000), nil, "command 01: its facts are longer than 128 KiB, and the rest wasn't read"},
+		{"an escape sequence", "a=\x1b[31mred\nb=1", map[string]string{"b": "1"}, "command 01, line 1: a is not plain text"},
+		{"text that runs the other way", "a=x\u202ey", nil, "command 01, line 1: a is not plain text"},
+		{"not UTF-8", "a=\xff", nil, "command 01, line 1: a is not plain text"},
+		{"too large", strings.Repeat("a=1\n", 40000) + "b=1\n", map[string]string{"a": "1"}, "command 01: its facts are longer than 128 KiB, and the rest was not read"},
+		{"one long line", strings.Repeat("a", 200000), nil, "command 01: its facts are longer than 128 KiB, and the rest was not read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "01.facts")
@@ -1696,7 +1696,7 @@ func TestFacts(t *testing.T) {
 	if len(r.Facts.Before) != 64 || r.Facts.Dropped != "command 01, line 65: n64 is one too many: a run has at most 64" {
 		t.Errorf("%d facts; %s", len(r.Facts.Before), r.Facts.Dropped)
 	}
-	// Anything but a file isn't read, and can't hold up the agent.
+	// Anything but a file is not read, and cannot hold up the agent.
 	for _, make := range []func(string) error{
 		func(p string) error { return os.Symlink(path, p) },
 		func(p string) error { return os.Mkdir(p, 0o700) },

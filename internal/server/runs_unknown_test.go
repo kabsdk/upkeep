@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// unreadable is a store whose runs can't be read.
+// unreadable is a store whose runs cannot be read.
 type unreadable struct{ Store }
 
 func (unreadable) Runs(context.Context, RunQuery) ([]RunInfo, error) {
@@ -48,13 +48,13 @@ func TestAgentsAskedAndGone(t *testing.T) {
 	for _, query := range []string{"", "?job=patch"} {
 		w := httptest.NewRecorder()
 		pp.srv.apiAgents(w, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/agents"+query, nil), caller{})
-		if log := pp.logs.String(); strings.Contains(log, "can't read") || w.Body.Len() > 0 {
+		if log := pp.logs.String(); strings.Contains(log, "cannot read") || w.Body.Len() > 0 {
 			t.Errorf("%q: answered %q, and said:\n%s", query, w.Body, log)
 		}
 	}
 }
 
-// An agent whose runs the server can't read isn't shown as one that is well and never ran anything.
+// An agent whose runs the server cannot read is not shown as one that is well and never ran anything.
 func TestUnreadableRunsShown(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	pp.srv.mu.Lock()
@@ -71,7 +71,7 @@ func TestUnreadableRunsShown(t *testing.T) {
 				t.Fatalf("%d %v %s", resp.StatusCode, err, body)
 			}
 			if a := got.Agents[0]; a.Status != "runs unknown" || a.RunsUnknown == "" {
-				t.Errorf("%T: nothing says that its runs can't be read: %s", st, body)
+				t.Errorf("%T: nothing says that its runs cannot be read: %s", st, body)
 			}
 		}
 	}

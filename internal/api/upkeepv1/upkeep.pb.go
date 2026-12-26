@@ -382,7 +382,7 @@ type AgentConfig struct {
 	PeerCheck    []string `protobuf:"bytes,8,rep,name=peer_check,json=peerCheck,proto3" json:"peer_check,omitempty"`
 	SharedCheck  []string `protobuf:"bytes,9,rep,name=shared_check,json=sharedCheck,proto3" json:"shared_check,omitempty"`
 	RebootWindow string   `protobuf:"bytes,10,opt,name=reboot_window,json=rebootWindow,proto3" json:"reboot_window,omitempty"` // reboot_limit.window, as remote_window below, or empty for any time; to show, too
-	// SHA-256 of the file as the agent read it, also of one that it doesn't send: a run names its config by it. An older agent doesn't say it.
+	// SHA-256 of the file as the agent read it, also of one that it does not send: a run names its config by it. An older agent does not say it.
 	FileSha256 []byte `protobuf:"bytes,11,opt,name=file_sha256,json=fileSha256,proto3" json:"file_sha256,omitempty"`
 	// The keys by which it knows the members, in their order, each as sha256//HASH, or none. To show which two members differ in.
 	MemberKeys    []string `protobuf:"bytes,12,rep,name=member_keys,json=memberKeys,proto3" json:"member_keys,omitempty"`
@@ -668,7 +668,7 @@ func (x *JobStep) GetNoReturn() bool {
 
 // Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
 // the same answer. boot_id is the boot the server knows the agent to be in: a request from before a reboot is refused.
-// requested_by and reason are what the server says, and the agent can't check them.
+// requested_by and reason are what the server says, and the agent cannot check them.
 type JobRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
@@ -904,10 +904,10 @@ type RunMsgs struct {
 	Msgs  []*RunMsg              `protobuf:"bytes,3,rep,name=msgs,proto3" json:"msgs,omitempty"`
 	// When the run began: at_unix_ms of its first message, which these may be long after. The server may have another run of that
 	// name, from before the machine was rebuilt, and by this never adds one's messages to the other's (decision 52). An older agent
-	// doesn't say it, and then only a first message does.
+	// does not say it, and then only a first message does.
 	BeganMs int64 `protobuf:"varint,4,opt,name=began_ms,json=beganMs,proto3" json:"began_ms,omitempty"`
 	// The config that the run began with: file_sha256 as the Hello of that time had it. These messages may come long after that, when the
-	// agent has another. Empty from an older agent, and if the agent doesn't know it.
+	// agent has another. Empty from an older agent, and if the agent does not know it.
 	ConfigSha256  []byte `protobuf:"bytes,5,opt,name=config_sha256,json=configSha256,proto3" json:"config_sha256,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1070,8 +1070,8 @@ func (*RunMsg_Event) isRunMsg_Msg() {}
 func (*RunMsg_Line) isRunMsg_Msg() {}
 
 // An event of a run, as the agent's job log says it. result is set only on the run's last one. unblocks is set on each
-// event of a run of upkeep-agent unblock: the run that blocked the agent, such as patch-14. Its success doesn't say that the job
-// did its work, so it doesn't clear a blocked schedule (decision 23).
+// event of a run of upkeep-agent unblock: the run that blocked the agent, such as patch-14. Its success does not say that the job
+// did its work, so it does not clear a blocked schedule (decision 23).
 type RunEvent struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Step     string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
@@ -1081,12 +1081,12 @@ type RunEvent struct {
 	By       string                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`
 	Unblocks string                 `protobuf:"bytes,6,opt,name=unblocks,proto3" json:"unblocks,omitempty"`
 	Facts    []*Fact                `protobuf:"bytes,7,rep,name=facts,proto3" json:"facts,omitempty"` // that the step has just reported; an older server ignores them
-	// "taken" when the run has got the group's lease, and "over" when the machine doesn't have it any more, which may be in
+	// "taken" when the run has got the group's lease, and "over" when the machine does not have it any more, which may be in
 	// another run: the one that unblocked the agent, or that gave the lease back. For the page only: the lease itself is
 	// between the members.
 	Lease string `protobuf:"bytes,8,opt,name=lease,proto3" json:"lease,omitempty"`
 	// With result, whether the run may have changed the machine. One with the result reboot pending may have had nothing to do, and one
-	// that failed after the lease may have. An older agent doesn't say it, nor one that can't tell.
+	// that failed after the lease may have. An older agent does not say it, nor one that cannot tell.
 	Changed       *bool `protobuf:"varint,9,opt,name=changed,proto3,oneof" json:"changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1300,7 +1300,7 @@ func (x *OutputLine) GetText() string {
 	return ""
 }
 
-// The server has stored a run's messages up to this number, so the agent needn't send them again.
+// The server has stored a run's messages up to this number, so the agent need not send them again.
 type Ack struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Run   string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
@@ -1363,7 +1363,7 @@ func (x *Ack) GetUnended() bool {
 }
 
 // The server takes the agent. takes_status says that it takes an AgentStatus: an older server ends the stream at a
-// message of a kind that it doesn't know, so an agent sends none to it.
+// message of a kind that it does not know, so an agent sends none to it.
 type Welcome struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Version       string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
@@ -1425,11 +1425,11 @@ type AgentStatus struct {
 	Reboot           *PendingReboot         `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"`                                                // the reboot that the machine still needs, if it does
 	Lease            *LeaseState            `protobuf:"bytes,4,opt,name=lease,proto3" json:"lease,omitempty"`                                                  // the lease that this machine has in its group, or asks for
 	RebootingSinceMs int64                  `protobuf:"varint,5,opt,name=rebooting_since_ms,json=rebootingSinceMs,proto3" json:"rebooting_since_ms,omitempty"` // the agent asked systemd to reboot the machine then, in the run going on
-	// Each job with a remote_limit.min_interval that the server may start, except one of which the agent can't tell when it ran
+	// Each job with a remote_limit.min_interval that the server may start, except one of which the agent cannot tell when it ran
 	// last, and each other one that has had its starts of the hour. An older agent sends none.
 	Again []*StartsAgain `protobuf:"bytes,7,rep,name=again,proto3" json:"again,omitempty"`
 	// Why no run may have the lease now, or empty: this machine has no key, or none of another member, or it said yes to the lease of a
-	// machine that has left the group since, and may be down. An older agent doesn't say it.
+	// machine that has left the group since, and may be down. An older agent does not say it.
 	NoLease       string `protobuf:"bytes,8,opt,name=no_lease,json=noLease,proto3" json:"no_lease,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1514,13 +1514,13 @@ func (x *AgentStatus) GetNoLease() string {
 	return ""
 }
 
-// A run that blocked the agent: its closing check didn't pass, and a person has to look.
+// A run that blocked the agent: its closing check did not pass, and a person has to look.
 type Blocked struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
 	Why           string                 `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
 	SinceMs       int64                  `protobuf:"varint,3,opt,name=since_ms,json=sinceMs,proto3" json:"since_ms,omitempty"`
-	Step          string                 `protobuf:"bytes,4,opt,name=step,proto3" json:"step,omitempty"` // that failed, or empty if none did; an older agent doesn't say it
+	Step          string                 `protobuf:"bytes,4,opt,name=step,proto3" json:"step,omitempty"` // that failed, or empty if none did; an older agent does not say it
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1583,7 +1583,7 @@ func (x *Blocked) GetStep() string {
 	return ""
 }
 
-// The reboot that a step of a run asked for, and that hasn't happened.
+// The reboot that a step of a run asked for, and that has not happened.
 type PendingReboot struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
@@ -1644,7 +1644,7 @@ func (x *PendingReboot) GetSinceMs() int64 {
 	return 0
 }
 
-// This machine's lease in its group, for a run: held, or asked for, and then why it doesn't have it yet.
+// This machine's lease in its group, for a run: held, or asked for, and then why it does not have it yet.
 type LeaseState struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`

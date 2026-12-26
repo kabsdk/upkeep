@@ -51,7 +51,7 @@ func TestConfigRefuses(t *testing.T) {
 	const good = "version: 1\nname: upkeep.example.com\n"
 	for _, c := range []struct{ name, yaml, says string }{
 		{"empty", "", "the config is empty"},
-		{"not YAML", "version: [1", "the config isn't YAML"},
+		{"not YAML", "version: [1", "the config is not YAML"},
 		{"two documents", good + "---\n" + good, "more than one YAML document"},
 		{"an alias", "version: &v 1\nname: upkeep.example.com\n", "line 1: an anchor or alias"},
 		{"an unknown key", good + "agent: [a.example.com]\n", "line 3: unknown key agent; the keys here are version, name, listen, people"},
@@ -59,44 +59,44 @@ func TestConfigRefuses(t *testing.T) {
 		{"a key with a line break", good + "\"my\\nagent\": x\n", "line 3: unknown key (not shown, as no key looks like that"},
 		{"a duplicate key", good + "name: other.example.com\n", "line 3: the key name is given twice, here and on line 2"},
 		{"a string for a number", "version: one\nname: upkeep.example.com\n", `line 1: "one", where a number is wanted`},
-		{"another version", "version: 2\nname: upkeep.example.com\n", "version: 2 isn't known"},
-		{"no version", "name: upkeep.example.com\n", "version: 0 isn't known"},
+		{"another version", "version: 2\nname: upkeep.example.com\n", "version: 2 is not known"},
+		{"no version", "name: upkeep.example.com\n", "version: 0 is not known"},
 		{"no name", "version: 1\n", "name: missing"},
 		{"a short name", "version: 1\nname: upkeep\n", "name: "},
-		{"a port that isn't", good + "listen: ':http'\n", `listen: ":http" isn't an IP address and a port`},
-		{"a host name", good + "listen: upkeep.example.com:8443\n", "isn't an IP address and a port"},
-		{"no port", good + "listen: 192.0.2.10\n", `listen: "192.0.2.10" isn't host:port, such as :8443`},
-		{"no port for people", good + "people: {listen: 192.0.2.10}\n", `people.listen: "192.0.2.10" isn't host:port, such as :9443`},
+		{"a port that is not", good + "listen: ':http'\n", `listen: ":http" is not an IP address and a port`},
+		{"a host name", good + "listen: upkeep.example.com:8443\n", "is not an IP address and a port"},
+		{"no port", good + "listen: 192.0.2.10\n", `listen: "192.0.2.10" is not host:port, such as :8443`},
+		{"no port for people", good + "people: {listen: 192.0.2.10}\n", `people.listen: "192.0.2.10" is not host:port, such as :9443`},
 		{"the agents where people are", good + "listen: \":9443\"\npeople: {}\n", "people.listen: :9443 is where the agents connect; people have a port of their own, :9443 unless this says otherwise"},
-		{"port 0", good + "listen: ':0'\n", "isn't an IP address and a port"},
+		{"port 0", good + "listen: ':0'\n", "is not an IP address and a port"},
 		{"certificates, as before keys", good + "tls: {cert: /etc/upkeep/tls/server.pem}\n", "line 3: tls: there are no certificates any more: take it out. sudo upkeep-server key makes"},
 		{"agents, as before keys", good + "agents: [a.example.com]\n", "line 3: agents: the agents are in /etc/upkeep/machines now, each with its key: take it out."},
 		{"too long", good + "#" + strings.Repeat("x", MaxSize) + "\n", "longer than"},
-		{"an issuer without https", strings.Replace(withSignIn, "https://auth", "http://auth", 1), `people.sign_in.issuer: "http://auth.example.com" isn't`},
-		{"no client", strings.Replace(withSignIn, "    client_id: upkeep\n", "", 1), `people.sign_in.client_id: "" isn't`},
+		{"an issuer without https", strings.Replace(withSignIn, "https://auth", "http://auth", 1), `people.sign_in.issuer: "http://auth.example.com" is not`},
+		{"no client", strings.Replace(withSignIn, "    client_id: upkeep\n", "", 1), `people.sign_in.client_id: "" is not`},
 		{"a page with a path", strings.Replace(withSignIn, "url: https://upkeep.example.com", "url: https://upkeep.example.com/upkeep", 1), "people.sign_in.url: "},
 		{"a people certificate's path with ..", good + "people:\n  tls: {cert: /etc/upkeep/../people.pem, key: /etc/upkeep/people.key}\n",
-			"people.tls.cert: isn't a clean absolute path"},
+			"people.tls.cert: is not a clean absolute path"},
 		{"a people key by a relative path", good + "people:\n  tls: {cert: /etc/upkeep/people.pem, key: people.key}\n",
-			`people.tls.key: isn't a clean absolute path`},
+			`people.tls.key: is not a clean absolute path`},
 		{"a people certificate without its key", good + "people:\n  tls: {cert: /etc/upkeep/people.pem}\n", "people.tls.key: missing"},
 		{"an unknown key in people.tls", good + "people:\n  tls: {cert: /etc/upkeep/people.pem, ca: /etc/ssl/ca.pem}\n",
 			"line 4: unknown key ca; the keys in people.tls are cert, key"},
-		{"a page by a short name", strings.Replace(withSignIn, "url: https://upkeep.example.com", "url: https://upkeep", 1), "people.sign_in.url: upkeep isn't a full name"},
+		{"a page by a short name", strings.Replace(withSignIn, "url: https://upkeep.example.com", "url: https://upkeep", 1), "people.sign_in.url: upkeep is not a full name"},
 		{"no role", strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {}", 1), "people.sign_in.roles: no group has a role"},
 		{"a group in two roles", strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {viewer: [staff], admin: [ops, staff]}", 1),
 			"people.sign_in.roles.admin[1]: staff is in roles.viewer too"},
 		{"a token called root", strings.Replace(withSignIn, "people:\n", "people:\n  tokens: [{name: Root, role: viewer, sha256: "+strings.Repeat("a", 64)+", expires: 2999-01-01}]\n", 1), "people.tokens[0].name: Root is what the log calls root on a machine; give the token another name"},
 		{"a group twice", strings.Replace(withSignIn, "roles: {viewer: [staff]}", "roles: {viewer: [staff, staff]}", 1), "people.sign_in.roles.viewer[1]: staff is there twice"},
-		{"a claim that isn't a name", withSignIn + "    groups_claim: 'a b'\n", `people.sign_in.groups_claim: "a b" isn't`},
+		{"a claim that is not a name", withSignIn + "    groups_claim: 'a b'\n", `people.sign_in.groups_claim: "a b" is not`},
 		{"a second factor with the sign-in's client", withSignIn + "    second_factor: {client_id: upkeep}\n", "people.sign_in.second_factor.client_id: upkeep is the sign-in's own"},
 		{"a second factor's secret without its client", withSignIn + "    second_factor: {client_secret_file: /etc/upkeep/x}\n", "people.sign_in.second_factor.client_secret_file: there is no client_id"},
-		{"a second factor's secret by a relative path", withSignIn + "    second_factor: {client_id: b, client_secret_file: x}\n", `people.sign_in.second_factor.client_secret_file: isn't a clean`},
+		{"a second factor's secret by a relative path", withSignIn + "    second_factor: {client_id: b, client_secret_file: x}\n", `people.sign_in.second_factor.client_secret_file: is not a clean`},
 		{"nothing under second_factor", withSignIn + "    second_factor:\n", "line 9: people.sign_in.second_factor has nothing under it"},
 		{"only a comment under it", withSignIn + "    second_factor:\n      # client_id: b\n", "write second_factor: {} if everybody signs in with two factors anyway"},
-		{"two acr values", withSignIn + "    second_factor: {acr: gold silver}\n", `people.sign_in.second_factor.acr: "gold silver" isn't one value`},
+		{"two acr values", withSignIn + "    second_factor: {acr: gold silver}\n", `people.sign_in.second_factor.acr: "gold silver" is not one value`},
 		{"an unknown key of the second factor", withSignIn + "    second_factor: {amr: mfa}\n", "unknown key amr; the keys in people.sign_in.second_factor are client_id, client_secret_file, acr"},
-		{"a secret by a relative path", withSignIn + "    client_secret_file: secret\n", `people.sign_in.client_secret_file: isn't a clean absolute path`},
+		{"a secret by a relative path", withSignIn + "    client_secret_file: secret\n", `people.sign_in.client_secret_file: is not a clean absolute path`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := ParseConfig([]byte(c.yaml))
@@ -130,13 +130,13 @@ func TestReadConfig(t *testing.T) {
 	}
 	var re *ReadError
 	if _, err := ReadConfig(p+".missing", f); !errors.As(err, &re) || !errors.Is(err, agentconfig.ErrNotExist) {
-		t.Fatalf("a file that isn't there: %v", err)
+		t.Fatalf("a file that is not there: %v", err)
 	}
 	if err := os.Chmod(p, 0o666); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadConfig(p, f); err == nil || errors.As(err, &re) || !strings.Contains(err.Error(), "is writable by its group and others (mode 0666)") {
-		t.Fatalf("a file that others may write is a problem, and not a file that can't be read: %v", err)
+		t.Fatalf("a file that others may write is a problem, and not a file that cannot be read: %v", err)
 	}
 }
 

@@ -22,7 +22,7 @@ var (
 // Certificate is the one for programs of Upkeep's.
 func (k *Key) Certificate() (tls.Certificate, error) { return k.certificate(k.Main) }
 
-// OtherCertificate is the server's for the programs of others that can't check the first.
+// OtherCertificate is the server's for the programs of others that cannot check the first.
 func (k *Key) OtherCertificate() (tls.Certificate, error) { return k.certificate(k.Other) }
 
 func (k *Key) certificate(key crypto.Signer) (tls.Certificate, error) {
@@ -37,7 +37,7 @@ func (k *Key) certificate(key crypto.Signer) (tls.Certificate, error) {
 	serial := new(big.Int).SetBytes(h[:16])
 	c := &x509.Certificate{
 		SerialNumber: serial.SetBit(serial, 127, 0).SetBit(serial, 126, 1), // positive, and always as long
-		Subject:      pkix.Name{CommonName: k.Name[:min(64, len(k.Name))]}, // more isn't allowed there; the name that counts is the next one
+		Subject:      pkix.Name{CommonName: k.Name[:min(64, len(k.Name))]}, // more is not allowed there; the name that counts is the next one
 		DNSNames:     []string{k.Name},
 		NotBefore:    certFrom, NotAfter: certTo,
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{use},

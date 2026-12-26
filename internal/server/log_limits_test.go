@@ -26,8 +26,8 @@ func TestRefusedRequestsInTheLog(t *testing.T) {
 		t.Errorf("%d refused requests are %d lines in the log; of agents' connections, %d are said each minute", n, got, refusals)
 	}
 	pp.srv.report()
-	if l := pp.logs.String(); !strings.Contains(l, "refused somebody who has shown no token and no session 20 more times, which aren't in the log one by one") {
-		t.Errorf("the log doesn't say how many more:\n%s", l)
+	if l := pp.logs.String(); !strings.Contains(l, "refused somebody who has shown no token and no session 20 more times, which are not in the log one by one") {
+		t.Errorf("the log does not say how many more:\n%s", l)
 	}
 }
 
@@ -63,7 +63,7 @@ func TestWhoAskedIsAlwaysInTheLog(t *testing.T) {
 	pp.srv.report()
 	l := pp.logs.String()
 	for says, want := range map[string]int{"eye, a viewer, may not POST": perMinute, "eye2, a viewer, may not POST": 1, "ci asks for POST": 100,
-		"ci paused the agent": 50, "ci resumed the agent": 50, "the people port refused eye 90 more requests, which aren't in the log one by one": 1} {
+		"ci paused the agent": 50, "ci resumed the agent": 50, "the people port refused eye 90 more requests, which are not in the log one by one": 1} {
 		if n := strings.Count(l, says); n != want {
 			t.Errorf("%q is in the log %d times, not %d", says, n, want)
 		}
@@ -78,7 +78,7 @@ func TestWhoAskedIsAlwaysInTheLog(t *testing.T) {
 	}
 }
 
-// Whoever is signed in and sends changes that aren't from the page, and sign-ins that don't work, are said a few times too.
+// Whoever is signed in and sends changes that are not from the page, and sign-ins that do not work, are said a few times too.
 func TestRefusedPeopleInTheLog(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	resp, _ := pp.signIn(map[string]any{"preferred_username": "kabs", "groups": []string{"ops"}}, nil, nil)
@@ -92,19 +92,19 @@ func TestRefusedPeopleInTheLog(t *testing.T) {
 		t.Errorf("%d lines of a person's refused requests", n)
 	}
 	if n := strings.Count(l, "refused a sign-in: "); n != refusals {
-		t.Errorf("%d lines of sign-ins that didn't work", n)
+		t.Errorf("%d lines of sign-ins that did not work", n)
 	}
 	if !strings.Contains(l, "kabs signed in to the page") {
 		t.Error("nothing says that kabs signed in")
 	}
 }
 
-// An agent can't fill the server's log with what it sends, nor by connecting again and again. One kind doesn't hide the other.
+// An agent cannot fill the server's log with what it sends, nor by connecting again and again. One kind does not hide the other.
 func TestLogOfOneAgent(t *testing.T) {
 	const sent = 200
 	for _, c := range []struct{ name, says, more string }{
 		{"a batch after a gap", "asked for the rest again", ""},
-		{"a number that can't be stored", "it sends them again", ""},
+		{"a number that cannot be stored", "it sends them again", ""},
 	} {
 		first := uint64(5)
 		if c.says == "it sends them again" {
@@ -124,7 +124,7 @@ func TestLogOfOneAgent(t *testing.T) {
 				t.Errorf("%d messages of one agent within a minute made %d lines in the log", sent, n)
 			}
 			w.srv.report()
-			w.expectLog(fmt.Sprintf("a.example.com: %d more lines about its runs' messages, which aren't in the log one by one", sent-perMinute))
+			w.expectLog(fmt.Sprintf("a.example.com: %d more lines about its runs' messages, which are not in the log one by one", sent-perMinute))
 		})
 	}
 	t.Run("streams", func(t *testing.T) {
@@ -136,7 +136,7 @@ func TestLogOfOneAgent(t *testing.T) {
 			s.close(sess, nil)
 		}
 		w.connect("b.example.com")
-		w.expectLog("b.example.com connected") // one agent's streams don't hide another's
+		w.expectLog("b.example.com connected") // one agent's streams do not hide another's
 		l := w.logs.String()
 		if n := strings.Count(l, "a.example.com's stream ended"); n != perMinute {
 			t.Errorf("%d streams of one agent made %d lines", sent, n)

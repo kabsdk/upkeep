@@ -35,7 +35,7 @@ func aside(run string, n int) string { return fmt.Sprintf("%s.%d", run, n) }
 
 // Born notes that an agent's run began at at, by the agent's clock, and that the server hears it now. If the server has a run of
 // that name that began at another time, it is another run: it gets a name of its own, which Born returns. Of an answer to a
-// request that isn't sure: the first message of the run that it names may have come before it, with a later time.
+// request that is not sure: the first message of the run that it names may have come before it, with a later time.
 func (st *SQLStore) Born(agent, run string, at, now int64, sure, may bool) (old string, err error) {
 	tx, err := st.db.Begin()
 	if err != nil {
@@ -67,7 +67,7 @@ func (st *SQLStore) Born(agent, run string, at, now int64, sure, may bool) (old 
 	return old, tx.Commit()
 }
 
-// Restored says whether messages that an agent sends again aren't those that the server has: a machine that was restored from
+// Restored says whether messages that an agent sends again are not those that the server has: a machine that was restored from
 // a backup in the middle of a run goes on from there in another way. Then what the server has gets another name, which Restored
 // returns, and the server has nothing of this run, so that the agent sends all of it. Only what the messages say is compared:
 // the server may have changed their times (see tidy).
@@ -98,12 +98,12 @@ func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.R
 // asideOf is a run that the store has under a turn's run's name, or under one that it got when another took that.
 type asideOf struct {
 	run, result string
-	at, seen    int64 // when it began by the agent's clock, and when the server first heard of it by its own; 0 if it isn't known
+	at, seen    int64 // when it began by the agent's clock, and when the server first heard of it by its own; 0 if it is not known
 }
 
 // followed picks a turn's run out of those. Which one it is, says when it began. If the name's run began later than the agent
 // said, it is the turn's all the same if the server first heard of it after it had asked: its first messages were lost. Else it is
-// an older one, of before the machine was rebuilt with a clock that is behind, and the turn's own hasn't sent anything yet.
+// an older one, of before the machine was rebuilt with a clock that is behind, and the turn's own has not sent anything yet.
 func followed(t Turn, all []asideOf) (Turn, string) {
 	var is *asideOf
 	for i := range all {
@@ -168,7 +168,7 @@ func setAside(tx *sql.Tx, agent, run string, since int64) (string, error) {
 			return "", err
 		}
 	}
-	// One that never ended doesn't any more: the machine has forgotten it.
+	// One that never ended does not any more: the machine has forgotten it.
 	if _, err := tx.Exec(`INSERT INTO msgs (agent, run, n, at, text, bad, result) SELECT agent, run, n + 1,
 		coalesce((SELECT max(at) FROM msgs WHERE agent = ?1 AND run = ?2), started), ?3, 1, ?4 FROM runs WHERE agent = ?1 AND run = ?2 AND result = ''`,
 		agent, old, "its end never came: the machine was rebuilt or restored from a backup, and began another "+run, resultForgotten); err != nil {
@@ -207,10 +207,10 @@ func setAside(tx *sql.Tx, agent, run string, since int64) (string, error) {
 	return old, nil
 }
 
-// resultForgotten is the result of a run that hadn't ended when another took its name.
+// resultForgotten is the result of a run that had not ended when another took its name.
 const resultForgotten = "lost"
 
-// differ says whether the server has other messages with these numbers. Its own note in place of what it doesn't keep isn't one.
+// differ says whether the server has other messages with these numbers. Its own note in place of what it does not keep is not one.
 func differ(tx *sql.Tx, agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (bool, error) {
 	rows, err := tx.Query(`SELECT n, command, step, text FROM msgs WHERE agent = ? AND run = ? AND n >= ? AND n < ? AND n <= ?`, agent, run, first,
 		first+uint64(len(msgs)), maxRunMsgs)
@@ -340,7 +340,7 @@ func (s *Server) forget(ctx context.Context) {
 		}
 	}()
 	if err != nil {
-		s.log.Warn("can't delete old runs; it tries again tomorrow", "error", err)
+		s.log.Warn("cannot delete old runs; it tries again tomorrow", "error", err)
 	}
 	if n > 0 {
 		s.log.Info(fmt.Sprintf("deleted %d runs that began more than a year ago", n), "runs", n)

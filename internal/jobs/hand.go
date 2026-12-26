@@ -21,7 +21,7 @@ type Hand string
 const (
 	// It takes the lease, as a job does, and keeps it when it has succeeded.
 	Take Hand = "take"
-	// It gives that back. If it doesn't succeed, the machine keeps it.
+	// It gives that back. If it does not succeed, the machine keeps it.
 	Release Hand = "release"
 )
 
@@ -56,7 +56,7 @@ func (r *Run) byHand(now time.Time) {
 
 const seeLease = "To see whether the machine has the lease: sudo upkeep-agent lease"
 
-// leaseOver is what a run says once the machine doesn't have the lease any more.
+// leaseOver is what a run says once the machine does not have the lease any more.
 const leaseOver = "the lease is over, and another member can have it"
 
 // handVerdict is what the last event of such a run says.
@@ -72,7 +72,7 @@ func (r *Run) handVerdict() string {
 	case r.Hand == Take && r.Held: // it went down meanwhile, or had it before
 		return string(r.Result) + ": " + r.Why + ". " + seeLease
 	case r.Hand == Take:
-		return "the machine doesn't have the lease: " + r.Why
+		return "the machine does not have the lease: " + r.Why
 	}
 	return string(r.Result) + ": " + r.Why + keeps
 }
@@ -90,7 +90,7 @@ func (e *Engine) Take(by string, there func() bool) (runner.RunID, error) {
 		case e.dropped() != "":
 			return refused("%s", e.dropped())
 		case mine != nil && !v.Held: // also if the agent is blocked
-			return refused("this machine had the lease %s, and isn't sure of it since it booted, its group changed or it lost its files. Don't take it down before "+
+			return refused("this machine had the lease %s, and is not sure of it since it booted, its group changed or it lost its files. Do not take it down before "+
 				"sudo upkeep-agent lease says that it has it. Now: %s", mine.Purpose(), e.whyNot(v))
 		case b != nil:
 			return refused("the machine has the lease already, because %s blocked the agent. It keeps it until upkeep-agent unblock", b.Run.Title())
@@ -110,7 +110,7 @@ func (e *Engine) Release(by string, there func() bool) (runner.RunID, error) {
 	return e.hand(Release, by, there, func() error {
 		switch l, b := e.lease.View().Mine, e.agent.blocked(); {
 		case l == nil:
-			return refused("the machine doesn't have the lease")
+			return refused("the machine does not have the lease")
 		case !l.ByHand():
 			return refused("the machine has the lease %s, and not to work on it by hand. It is over once the closing check has passed: upkeep-agent unblock runs "+
 				"that", l.Purpose())
@@ -160,12 +160,12 @@ func (e *Engine) Forget(o, by string) (string, error) {
 	said := fmt.Sprintf("this machine has forgotten that %s has the lease since %s, %s, asked for by %s", o, l.Since.Local().Format(time.DateTime+" MST"),
 		l.Purpose(), l.By)
 	if g := e.cfg.Group; g != nil && slices.Contains(g.Members, o) {
-		said += ". " + o + " is still a member, so nobody gets the lease while it doesn't answer"
+		said += ". " + o + " is still a member, so nobody gets the lease while it does not answer"
 	}
 	return said, nil
 }
 
-// whyNot says why a machine that asks for the lease doesn't have it yet.
+// whyNot says why a machine that asks for the lease does not have it yet.
 func (e *Engine) whyNot(v lease.View) string {
 	if v.Refused != "" {
 		return v.Refused
@@ -200,20 +200,20 @@ func (e *Engine) handChecks(take runner.RunID) Checks {
 type Lease struct {
 	Group string       `json:"group"`          // nothing if the machine is in none any more, and root took the lease while it was
 	Mine  *lease.Lease `json:"mine,omitempty"` // the one that this machine has, or asks for
-	// The machine has it for sure. Otherwise it asks for it, and Waits says what it waits for, or why it can't have it.
+	// The machine has it for sure. Otherwise it asks for it, and Waits says what it waits for, or why it cannot have it.
 	Held  bool   `json:"held,omitempty"`
 	Waits string `json:"waits,omitempty"`
 	// It had it before it booted or lost its files, and asks for it again.
 	Again bool `json:"again,omitempty"`
-	// Root has it, and doesn't know yet whether the other members are well.
+	// Root has it, and does not know yet whether the other members are well.
 	Checks Checks `json:"checks,omitempty"`
-	// Those of the other members that this machine has said yes to, and hasn't heard are over, by member.
+	// Those of the other members that this machine has said yes to, and has not heard are over, by member.
 	Others []Other `json:"others,omitempty"`
-	// Why the machine can't ask anybody now, or nothing if it can.
+	// Why the machine cannot ask anybody now, or nothing if it can.
 	Down string `json:"down,omitempty"`
 	// Why it answers nobody now, so that no other member gets the lease either.
 	Mute string `json:"mute,omitempty"`
-	// The leases that this machine has said yes to, and hasn't heard are over, of machines that aren't members any more.
+	// The leases that this machine has said yes to, and has not heard are over, of machines that are not members any more.
 	// Until root forgets them, no job that needs the lease runs here, and no other member gets it (decision 43).
 	Dropped []Other `json:"dropped,omitempty"`
 	// The members whose last lease message counted for nothing, as one of the two has another key for the other.

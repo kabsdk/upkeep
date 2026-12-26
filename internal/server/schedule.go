@@ -29,7 +29,7 @@ type Schedule struct {
 type Document struct {
 	Revision  int64      `json:"revision"`
 	Schedules []Schedule `json:"schedules"`
-	Freezes   []Freeze   `json:"freezes,omitzero"` // nil if whoever made the document doesn't know of them
+	Freezes   []Freeze   `json:"freezes,omitzero"` // nil if whoever made the document does not know of them
 }
 
 // Change is one revision of the document: who made it, when, why, and what it changed, a line each.
@@ -69,7 +69,7 @@ type known struct {
 	quarantined map[string]bool
 }
 
-// members are group g's members, in their order, or why the server can't tell. Each member has to say itself that it is
+// members are group g's members, in their order, or why the server cannot tell. Each member has to say itself that it is
 // in the group, with the same members as every other agent whose word on it counts: no agent's word counts for another. One that is
 // quarantined says nothing: it is in the group if the others name it, and its turn is skipped.
 func (w known) members(g string) ([]string, string) {
@@ -82,7 +82,7 @@ func (w known) members(g string) ([]string, string) {
 		case members == nil:
 			members, first = c.Members, a
 		case !slices.Equal(c.Members, members):
-			return nil, fmt.Sprintf("the members of group %s don't agree on who is in it: %s says %s, and %s says %s", g, first,
+			return nil, fmt.Sprintf("the members of group %s do not agree on who is in it: %s says %s, and %s says %s", g, first,
 				strings.Join(members, ", "), a, strings.Join(c.Members, ", "))
 		}
 	}
@@ -93,7 +93,7 @@ func (w known) members(g string) ([]string, string) {
 		switch c := w.configs[m]; {
 		case w.quarantined[m]:
 		case c == nil && !w.listed(m):
-			return nil, fmt.Sprintf("group %s has %s, which isn't in the Upkeep server's list of machines", g, m)
+			return nil, fmt.Sprintf("group %s has %s, which is not in the Upkeep server's list of machines", g, m)
 		case c == nil:
 			return nil, fmt.Sprintf("group %s has %s, and the server has nothing of its config%s", g, m, w.why(m))
 		case c.Group != g:
@@ -105,8 +105,8 @@ func (w known) members(g string) ([]string, string) {
 }
 
 // claims are the agents that say they are in group g, by name: those whose word on it counts, and those outside it, as none of the
-// others that say so names them. So one agent holds up no group that it isn't in (decision 44). If nobody names another one, the server
-// can't tell who is outside, and all count.
+// others that say so names them. So one agent holds up no group that it is not in (decision 44). If nobody names another one, the server
+// cannot tell who is outside, and all count.
 func (w known) claims(g string) (in, outside []string) {
 	var all []string
 	named := map[string]bool{} // by another agent than itself
@@ -131,7 +131,7 @@ func (w known) claims(g string) (in, outside []string) {
 	return in, outside
 }
 
-// why is why the server has nothing of an agent's config, after a colon, or nothing if it doesn't know.
+// why is why the server has nothing of an agent's config, after a colon, or nothing if it does not know.
 func (w known) why(agent string) string {
 	if why := w.said[agent]; why != "" {
 		return ": " + why
@@ -139,7 +139,7 @@ func (w known) why(agent string) string {
 	return ""
 }
 
-// agents are the schedule's agents now, in their order, each once, and what can't be said of its targets.
+// agents are the schedule's agents now, in their order, each once, and what cannot be said of its targets.
 func (w known) agents(sc Schedule) (agents []string, notes []string) {
 	agents, _, notes = w.turns(sc)
 	return agents, notes
@@ -179,7 +179,7 @@ func (w known) turns(sc Schedule) (agents []string, group map[string]string, not
 }
 
 // counts is the group of each agent that is in one: the one that it says it is in, if its word on that counts, or else one that an
-// agent whose word counts names it in, if the server has nothing of its own word, or it is quarantined. Members that don't agree are in the group all the same: they may be the same machines.
+// agent whose word counts names it in, if the server has nothing of its own word, or it is quarantined. Members that do not agree are in the group all the same: they may be the same machines.
 func (w known) counts() map[string]string {
 	groups := map[string]bool{}
 	for a, c := range w.configs {
@@ -209,7 +209,7 @@ func (w known) counts() map[string]string {
 
 // check says what is wrong with the schedules that a change would make, each problem at its schedule, and fills in what
 // was left out: at_once, and stop_on_failure, which is on if the job needs the lease on any of the schedule's agents, or
-// if one hasn't said what its jobs are (decision 23).
+// if one has not said what its jobs are (decision 23).
 func (w known) check(in []Schedule) ([]Schedule, []string) {
 	var problems []string
 	say := func(i int, sc Schedule, format string, a ...any) {
@@ -238,7 +238,7 @@ func (w known) check(in []Schedule) ([]Schedule, []string) {
 					return fmt.Sprintf("targets has group %s, and %s", g, why)
 				}
 			} else if !w.listed(t) {
-				return fmt.Sprintf("targets has %s, which isn't in the Upkeep server's list of machines; a group is group:NAME", short(t))
+				return fmt.Sprintf("targets has %s, which is not in the Upkeep server's list of machines; a group is group:NAME", short(t))
 			}
 			return ""
 		})
@@ -280,10 +280,10 @@ func (sc Schedule) form(most int, target func(string) string) (wrong []string) {
 		return wrong
 	}
 	if !scheduleName.MatchString(sc.Name) {
-		say("name %q isn't one: a lower-case letter, then up to 62 lower-case letters, digits and hyphens", short(sc.Name))
+		say("name %q is not one: a lower-case letter, then up to 62 lower-case letters, digits and hyphens", short(sc.Name))
 	}
 	if !jobName.MatchString(sc.Job) {
-		say("job %q isn't a job's name, such as patch", short(sc.Job))
+		say("job %q is not a job's name, such as patch", short(sc.Job))
 	}
 	if len(sc.Targets) == 0 {
 		say("targets has to list from 1 to %d agents and groups", maxTargets)
@@ -298,7 +298,7 @@ func (sc Schedule) form(most int, target func(string) string) (wrong []string) {
 		}
 		seen[t] = true
 		if g, ok := strings.CutPrefix(t, groupPrefix); ok && !groupName.MatchString(g) {
-			say("targets has %q, which isn't a group's name", short(t))
+			say("targets has %q, which is not a group's name", short(t))
 		} else if target != nil {
 			if why := target(t); why != "" {
 				say("%s", why)
@@ -355,7 +355,7 @@ func (sc Schedule) on(d time.Weekday) bool {
 	return len(sc.Days) == 0 || slices.Contains(sc.Days, weekdays[d])
 }
 
-// next is the schedule's first start after t, in loc, and for a window when it closes. A time that a day doesn't have, as
+// next is the schedule's first start after t, in loc, and for a window when it closes. A time that a day does not have, as
 // when the clocks go forward, is the end of the gap, so a window inside it is empty; a time that a day has twice is taken once.
 func (sc Schedule) next(t time.Time, loc *time.Location) (start, until time.Time) {
 	from, to := sc.At, ""
@@ -385,7 +385,7 @@ func (sc Schedule) next(t time.Time, loc *time.Location) (start, until time.Time
 }
 
 // last is the schedule's latest start at or before t, in loc, and for a window when it closes, or nothing if it has
-// none within the week before, which only a schedule without a day doesn't.
+// none within the week before, which only a schedule without a day does not.
 func (sc Schedule) last(t time.Time, loc *time.Location) (start, until time.Time) {
 	from := sc.At
 	if sc.Window != "" {
@@ -413,7 +413,7 @@ func at(day time.Time, hhmm string) time.Time {
 	t := time.Date(y, mo, d, h, m, 0, 0, day.Location())
 	was := time.Duration(h)*time.Hour + time.Duration(m)*time.Minute
 	is := time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute
-	switch from, to := t.ZoneBounds(); { // Go goes by the zone before the gap or the one after it, and doesn't say which
+	switch from, to := t.ZoneBounds(); { // Go goes by the zone before the gap or the one after it, and does not say which
 	case is == was:
 		return t
 	case t.Day() == d && is > was || t.Day() != d && t.After(day): // it is after the gap
@@ -423,7 +423,7 @@ func at(day time.Time, hhmm string) time.Time {
 	}
 }
 
-// stops says whether a failure stops the schedule's run and blocks it. check fills the switch in; one that isn't there, in
+// stops says whether a failure stops the schedule's run and blocks it. check fills the switch in; one that is not there, in
 // what the store kept, stops it.
 func (sc Schedule) stops() bool { return sc.StopOnFailure == nil || *sc.StopOnFailure }
 
@@ -521,7 +521,7 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 		}
 		l, err := time.LoadLocation(tz)
 		if err != nil {
-			l = nil // the server can't tell what the agent's clock says
+			l = nil // the server cannot tell what the agent's clock says
 		}
 		zones[tz] = l
 		return l
@@ -574,7 +574,7 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 						there = " in " + c.TimeZone
 					}
 					say("%s may refuse %s at %s: its remote_limit opens at %s by the machine's clock%s, as the schedule starts, "+
-						"and a clock a moment behind the server's isn't there yet; start it a minute or more later", a, sc.Job,
+						"and a clock a moment behind the server's is not there yet; start it a minute or more later", a, sc.Job,
 						sc.when(), j.RemoteWindow[:5], there)
 				}
 			}
@@ -587,8 +587,8 @@ func (w known) warnings(scs []Schedule, loc *time.Location, zone string, now tim
 		}
 		if len(silent) > 0 {
 			say("%s %s said what jobs %s yet, as %s connected to this server", strings.Join(silent, ", "),
-				pick(len(silent) == 1, "hasn't", "haven't"), pick(len(silent) == 1, "it has", "they have"),
-				pick(len(silent) == 1, "it hasn't", "they haven't"))
+				pick(len(silent) == 1, "has not", "have not"), pick(len(silent) == 1, "it has", "they have"),
+				pick(len(silent) == 1, "it has not", "they have not"))
 		}
 		if len(without) > 0 {
 			say("%s %s no job %s, and will refuse it", strings.Join(without, ", "), pick(len(without) == 1, "has", "have"), sc.Job)
@@ -663,7 +663,7 @@ func (sc Schedule) span(start, until time.Time) time.Duration {
 }
 
 // outsideWindow says why an agent with this remote window, in its time zone tz, which is at, refuses a turn that starts
-// at start, or until until, or nothing if it doesn't, or if the server can't tell, as it doesn't know that zone. loc is
+// at start, or until until, or nothing if it does not, or if the server cannot tell, as it does not know that zone. loc is
 // the server's.
 func outsideWindow(rw, tz string, at *time.Location, start, until time.Time, loc *time.Location) string {
 	if tz == "" || at == nil {
@@ -693,7 +693,7 @@ func outsideWindow(rw, tz string, at *time.Location, start, until time.Time, loc
 
 // opensAt says whether an agent's remote window, in its time zone tz, which is at, opens in the very minute that a turn
 // starts. The server starts on the second, and the agent goes by the minute on its own clock: if that is a moment behind,
-// it is still the minute before, and the agent refuses. False if the server can't tell, as it doesn't know that zone.
+// it is still the minute before, and the agent refuses. False if the server cannot tell, as it does not know that zone.
 func opensAt(rw, tz string, at *time.Location, start time.Time) bool {
 	if tz == "" || at == nil {
 		return false

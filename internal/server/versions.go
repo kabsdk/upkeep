@@ -28,7 +28,7 @@ const configsSchema = `
 CREATE TABLE IF NOT EXISTS configs (
 	agent TEXT NOT NULL,
 	hash  TEXT NOT NULL,
-	file  TEXT NOT NULL,    -- empty if the agent didn't send it, as it is too long
+	file  TEXT NOT NULL,    -- empty if the agent did not send it, as it is too long
 	until INTEGER NOT NULL, -- when the agent had another one, by the server's clock, or 0 for its last
 	PRIMARY KEY (agent, hash)
 ) WITHOUT ROWID;
@@ -163,13 +163,13 @@ func configHash(b []byte) string {
 	return hex.EncodeToString(b)
 }
 
-// keepVersion keeps the config that an agent has now, as its Hello says. A text that isn't the one of the hash it leaves out: an agent that
+// keepVersion keeps the config that an agent has now, as its Hello says. A text that is not the one of the hash it leaves out: an agent that
 // somebody broke into could change what the runs before that show, and those once it is repaired.
 func (s *Server) keepVersion(agent string, c *upkeepv1.AgentConfig) {
 	hash, file := configHash(c.GetFileSha256()), shown(c.GetFile(), link.MaxConfigFile)
 	if sum := sha256.Sum256([]byte(c.GetFile())); hash != "" && file != "" && configHash(sum[:]) != hash {
 		if s.agentSays(agent, aboutStream) {
-			s.log.Warn(fmt.Sprintf("%s says that its config file has the hash %s, and sent one that has another: the server doesn't keep it for the runs that begin with it",
+			s.log.Warn(fmt.Sprintf("%s says that its config file has the hash %s, and sent one that has another: the server does not keep it for the runs that begin with it",
 				agent, hash), "agent", agent)
 		}
 		hash = ""
@@ -202,7 +202,7 @@ func (s *Server) keepVersion(agent string, c *upkeepv1.AgentConfig) {
 		s.oddConfigs(agent, fmt.Sprintf("the server keeps %d versions of its config, and dropped the oldest that a run began with", keptConfigs))
 	}
 	if err != nil && s.agentSays(agent, aboutStream) {
-		s.log.Warn(fmt.Sprintf("can't keep %s's config on the disk for the runs that begin with it; it tries again when the agent connects", agent),
+		s.log.Warn(fmt.Sprintf("cannot keep %s's config on the disk for the runs that begin with it; it tries again when the agent connects", agent),
 			"agent", agent, "error", err)
 	}
 }
@@ -213,7 +213,7 @@ func (s *Server) oddConfigs(agent, what string) {
 	s.noteConnection(Entry{Agent: agent, Text: what})
 }
 
-// ConfigVersion is a version of an agent's config file, or why the server doesn't have it.
+// ConfigVersion is a version of an agent's config file, or why the server does not have it.
 type ConfigVersion struct {
 	SHA256 string `json:"sha256,omitempty"` // of the file on the machine
 	File   string `json:"file,omitempty"`
@@ -234,8 +234,8 @@ type PassedConfig struct {
 
 const (
 	whyUnsaid = "nobody noted which config it was, as when the agent or the server is of an older version: update both, and the runs that begin after that have it"
-	whyGone   = "the server doesn't have this version of the file: it never got it, or didn't keep it"
-	whyUnsent = "the file is longer than %d KiB, so the agent didn't send it"
+	whyGone   = "the server does not have this version of the file: it never got it, or did not keep it"
+	whyUnsent = "the file is longer than %d KiB, so the agent did not send it"
 )
 
 // ofRun is the config that a run began with.
@@ -292,7 +292,7 @@ func (s *Server) apiRunConfig(w http.ResponseWriter, r *http.Request, _ caller) 
 		}
 	}
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the run's config can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the run's config cannot be read: "+err.Error())
 		return
 	}
 	if out.Now.SHA256 == out.SHA256 {

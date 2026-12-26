@@ -13,7 +13,7 @@ import (
 )
 
 // This test tries every order of events, with the code that the agent runs. The Upkeep server is the worst there can be:
-// every message that was ever sent may arrive at any time, any number of times, or never. It can't make one up, because
+// every message that was ever sent may arrive at any time, any number of times, or never. It cannot make one up, because
 // they are signed. The one thing that may never happen is that a machine gets the lease while another is down.
 //
 // And the group never gets stuck. From every moment that the search meets, once whoever has the lease is healthy again,
@@ -23,7 +23,7 @@ import (
 // What a machine does depends on nothing but itself and the message, so each node that is ever met, and what each event
 // makes of it, is worked out once and has a number. A world is a few numbers then, and there is room for millions.
 //
-// A message that was sent stays there, and nothing depends on one that wasn't. So whatever can come of a world can also
+// A message that was sent stays there, and nothing depends on one that was not. So whatever can come of a world can also
 // come of one with the same nodes and more messages, and only that one is looked at: see covers. And what only sends
 // messages happens at once: see settle.
 
@@ -74,7 +74,7 @@ func (b *bits) take() int {
 	return -1
 }
 
-// node is one machine, and what its State doesn't say.
+// node is one machine, and what its State does not say.
 type node struct {
 	Machine
 	down     bool // in maintenance, whatever its State says
@@ -94,7 +94,7 @@ type trial struct {
 	restores bool  // it gets an older State back then, and not none
 	joins    bool  // the last member is new, and each of the others hears of it in a config of its own
 	// The last member is taken out of the group, in a config of each of the others' own. It keeps its own: it may be down in
-	// the middle of its run, and can't be reached. It may be gone for good, and then root on the others may forget its lease.
+	// the middle of its run, and cannot be reached. It may be gone for good, and then root on the others may forget its lease.
 	leaves bool
 	// With leaves: the last member gets a config without the others too, while it is in its run, and later one with them
 	// again, as when a change is rolled back. Meanwhile it asks for no lease of its own: that would be no group's business.
@@ -107,7 +107,7 @@ type trial struct {
 	sabotage func(before State, after *Machine, msg Message, out *Out)
 }
 
-// outside is the member of another group that isn't in the search: see trial.comes.
+// outside is the member of another group that is not in the search: see trial.comes.
 const outside = "m9"
 
 // most is how many worlds a search may meet, so that one that is too big fails before it takes all the machine's memory:
@@ -233,7 +233,7 @@ func (s *search) after(id uint32, event int) *after {
 	return a
 }
 
-// happens is the event itself. It says false if it can't happen to this node.
+// happens is the event itself. It says false if it cannot happen to this node.
 func (s *search) happens(n *node, event int) (Out, string, bool) {
 	mine, last := n.State.Mine, group[len(s.asks)-1]
 	if n.dead {
@@ -563,12 +563,12 @@ func TestEveryOrderFinds(t *testing.T) {
 				out.Send = []Message{after.message(Yes, msg.From, msg.Lease)}
 			}
 		}},
-		{"a member doesn't write down whom it said yes to", trial{asks: []int{2, 1}, losses: 1}, func(_ State, after *Machine, msg Message, _ *Out) {
+		{"a member does not write down whom it said yes to", trial{asks: []int{2, 1}, losses: 1}, func(_ State, after *Machine, msg Message, _ *Out) {
 			if msg.Kind == Ask {
 				after.State.Notes = nil
 			}
 		}},
-		{"a machine says of a lease that it doesn't know that it is over", trial{asks: []int{2, 1}, losses: 1},
+		{"a machine says of a lease that it does not know that it is over", trial{asks: []int{2, 1}, losses: 1},
 			func(before State, after *Machine, msg Message, out *Out) {
 				if out.Forgot != nil && msg.Kind == Open {
 					after.State, after.yes, after.waits = before, map[string]bool{}, map[string]string{}
@@ -581,7 +581,7 @@ func TestEveryOrderFinds(t *testing.T) {
 				*out = after.Take(msg)
 			}
 		}},
-		{"a member doesn't wait to hear that another one's lease is over", trial{asks: []int{1, 1}, losses: 1}, func(_ State, after *Machine, msg Message, out *Out) {
+		{"a member does not wait to hear that another one's lease is over", trial{asks: []int{1, 1}, losses: 1}, func(_ State, after *Machine, msg Message, out *Out) {
 			if msg.Kind == Yes && after.State.Mine != nil && !after.State.Held && len(after.silent()) == 0 {
 				after.State.Notes = nil
 				*out = after.all()
@@ -616,7 +616,7 @@ func TestEveryOrderFinds(t *testing.T) {
 				out.Send = after.Asks()
 			}
 		}},
-		{"a member doesn't count one that was taken out", trial{asks: []int{1, 1, 1}, leaves: true}, func(_ State, after *Machine, _ Message, _ *Out) {
+		{"a member does not count one that was taken out", trial{asks: []int{1, 1, 1}, leaves: true}, func(_ State, after *Machine, _ Message, _ *Out) {
 			for _, o := range after.dropped() {
 				delete(after.State.Notes, o)
 			}
@@ -634,13 +634,13 @@ func TestEveryOrderFinds(t *testing.T) {
 					after.State.Instead = nil
 				}
 			}},
-		{"a machine stays sure of its lease when a member comes that hasn't said yes to it", trial{asks: []int{1, 1, 1}, joins: true, comes: true},
+		{"a machine stays sure of its lease when a member comes that has not said yes to it", trial{asks: []int{1, 1, 1}, joins: true, comes: true},
 			func(before State, after *Machine, msg Message, out *Out) {
 				if msg.Kind == "" && before.Held && !before.Alone && after.State.Mine != nil && !after.State.Held {
 					after.State, after.yes, *out = before, map[string]bool{}, Out{}
 				}
 			}},
-		{"two machines lose their files", trial{asks: []int{2, 1}, losses: 2}, nil}, // which it doesn't promise to survive
+		{"two machines lose their files", trial{asks: []int{2, 1}, losses: 2}, nil}, // which it does not promise to survive
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.trial.sabotage = c.sabotage
@@ -649,7 +649,7 @@ func TestEveryOrderFinds(t *testing.T) {
 				t.Fatalf("nothing found in %d worlds", n)
 			}
 			if got, want := story[len(story)-1] == stuck, strings.Contains(c.name, "forgets"); got != want {
-				t.Errorf("it isn't what was to be found")
+				t.Errorf("it is not what was to be found")
 			}
 			t.Logf("found after %d worlds:\n%s", n, strings.Join(story, "\n"))
 		})

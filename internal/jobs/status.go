@@ -40,7 +40,7 @@ type Running struct {
 	Unblocks *runner.RunID `json:"unblocks,omitempty"`
 }
 
-// LastRun is how a job ended the last time. One that only unblocked the agent doesn't count.
+// LastRun is how a job ended the last time. One that only unblocked the agent does not count.
 type LastRun struct {
 	Job       string        `json:"job"`
 	Run       *runner.RunID `json:"run,omitempty"` // nil if it has never run
@@ -110,9 +110,9 @@ func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
 		}
 		r, err := e.load(id)
 		switch {
-		case errors.Is(err, fs.ErrNotExist): // a folder that isn't a run's
+		case errors.Is(err, fs.ErrNotExist): // a folder that is not a run's
 		case err != nil:
-			l.Run, l.Why = &id, "it can't be read: "+err.Error()
+			l.Run, l.Why = &id, "it cannot be read: "+err.Error()
 			return l
 		case r.Result == "":
 		case r.Unblocks != nil:
@@ -121,7 +121,7 @@ func (e *Engine) lastRun(job string, numbers []uint64) LastRun {
 			case r.Unblocks.Job == job && slices.Contains(numbers, r.Unblocks.Number):
 				l.Unblocked = &id // that run comes next
 			default:
-				// The run that blocked the agent isn't on this machine, which was restored or rebuilt since. Shown with
+				// The run that blocked the agent is not on this machine, which was restored or rebuilt since. Shown with
 				// a run before it, the unblock would seem to be that one's.
 				l.Run, l.Result, l.Ended, l.Warned = &id, r.Result, r.Ended, r.warned()
 				l.Why = "it unblocked the agent, which " + r.Unblocks.Title() + " had blocked. This machine has no record of " +

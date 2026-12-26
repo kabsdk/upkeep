@@ -90,13 +90,13 @@ type agentState struct {
 	Reboot  *PendingReboot       `json:"reboot,omitempty"`
 	Request *Answered            `json:"request,omitempty"` // the Upkeep server's last job request, and its answer
 	// When the runs began that the Upkeep server started, of each job, the latest last: no more than StartsAnHour of each.
-	// Here and not read from the runs, so that neither the clean-up, nor a run that can't be read, nor a hundred runs that
+	// Here and not read from the runs, so that neither the clean-up, nor a run that cannot be read, nor a hundred runs that
 	// did nothing make the agent lose count. A machine that was rebuilt has none, and starts anew.
 	Starts map[string][]time.Time `json:"starts,omitempty"`
 }
 
-// GoingOn is the run that hasn't ended, by what agent.json in the agent's state directory has, or "". It can be asked while the agent
-// doesn't run.
+// GoingOn is the run that has not ended, by what agent.json in the agent's state directory has, or "". It can be asked while the agent
+// does not run.
 func GoingOn(data []byte) (string, error) {
 	var a agentState
 	if err := durable.DecodeJSON("agent.json", data, &a); err != nil {
@@ -111,7 +111,7 @@ func GoingOn(data []byte) (string, error) {
 	return a.Current.Title(), nil
 }
 
-// blocked is the block that has to go first, or nil if the agent isn't blocked.
+// blocked is the block that has to go first, or nil if the agent is not blocked.
 func (a *agentState) blocked() *Block {
 	if len(a.Blocked) == 0 {
 		return nil
@@ -119,7 +119,7 @@ func (a *agentState) blocked() *Block {
 	return &a.Blocked[0]
 }
 
-// current is a run, with what has to be known about it if its own file can't be read any more.
+// current is a run, with what has to be known about it if its own file cannot be read any more.
 type current struct {
 	runner.RunID
 	Closing *string `json:"closing,omitempty"` // as in Block
@@ -139,7 +139,7 @@ type Block struct {
 
 const agentFormat = 1
 
-// Refused says why a job wasn't started, or a run wasn't aborted.
+// Refused says why a job was not started, or a run was not aborted.
 type Refused struct{ Why string }
 
 func (r Refused) Error() string { return "refused: " + r.Why }
@@ -213,7 +213,7 @@ func (e *Engine) read() error {
 			return err
 		}
 	case err != nil:
-		// It may say that the agent is blocked, so it can't be taken for empty.
+		// It may say that the agent is blocked, so it cannot be taken for empty.
 		return fmt.Errorf("%w. This file says whether the agent is blocked, and which run was going on. If a newer "+
 			"version of the agent wrote it, install that one. If it is damaged, look at the machine first, and then delete "+
 			"the file: the agent finds out the same from its runs in %s", err, e.runsDir())
@@ -231,14 +231,14 @@ func (e *Engine) read() error {
 }
 
 // recall finds out from the runs' own files what agent.json would say, when there is none. On a new machine there are no
-// runs. But somebody may have deleted the file, and that mustn't make the agent forget that it is blocked or in the
+// runs. But somebody may have deleted the file, and that must not make the agent forget that it is blocked or in the
 // middle of a run.
 func (e *Engine) recall() error {
 	runs, err := e.numbers()
 	if err != nil {
 		return err
 	}
-	var lost *current // the latest run that can't be read: its last command may still run
+	var lost *current // the latest run that cannot be read: its last command may still run
 	var lostAt time.Time
 	for _, job := range slices.Sorted(maps.Keys(runs)) {
 		id := runner.RunID{Job: job}
@@ -265,22 +265,22 @@ func (e *Engine) recall() error {
 		case err == nil && r == nil: // nothing but copies
 		case job == lease.JobByHand && (err != nil || r.Result == "" && e.agent.Current != nil): // it ran nothing but checks
 		case err != nil:
-			e.agent.block(current{RunID: id}, "agent.json is gone, and this run can't be read: "+err.Error(), time.Now())
+			e.agent.block(current{RunID: id}, "agent.json is gone, and this run cannot be read: "+err.Error(), time.Now())
 			if info, err := os.Stat(e.commands.Dir(id)); err == nil && (lost == nil || info.ModTime().After(lostAt)) {
 				lost, lostAt = &current{RunID: id}, info.ModTime()
 			}
 		case r.Unblocks != nil && r.Result != "" && !r.unblocked():
-			e.agent.block(current{*r.Unblocks, r.closing()}, "agent.json is gone, and "+id.Title()+" didn't unblock it: "+r.Why, r.Ended)
+			e.agent.block(current{*r.Unblocks, r.closing()}, "agent.json is gone, and "+id.Title()+" did not unblock it: "+r.Why, r.Ended)
 		case r.Result == Blocked:
 			e.agent.blockedBy(r)
 		case r.Result != "":
 		case e.agent.Current == nil:
 			e.agent.Current = &current{id, r.closing()}
 			if r.Unblocks != nil { // until it has passed
-				e.agent.block(current{*r.Unblocks, r.closing()}, "agent.json is gone, and "+id.Title()+" hasn't unblocked it yet", r.Started)
+				e.agent.block(current{*r.Unblocks, r.closing()}, "agent.json is gone, and "+id.Title()+" has not unblocked it yet", r.Started)
 			}
 		default:
-			e.agent.block(current{id, r.closing()}, "agent.json is gone, and two runs haven't ended", time.Now())
+			e.agent.block(current{id, r.closing()}, "agent.json is gone, and two runs have not ended", time.Now())
 		}
 	}
 	if e.agent.Current == nil && lost != nil { // no other job runs beside it: see outlast
@@ -332,7 +332,7 @@ func (e *Engine) runFile(id runner.RunID) string {
 	return filepath.Join(e.commands.Dir(id), "run.json")
 }
 
-// Start starts a job, for whoever by names, and says which run it became. A Refused error says why it wasn't started.
+// Start starts a job, for whoever by names, and says which run it became. A Refused error says why it was not started.
 //
 // With ignoreLimit it reboots the machine also when the reboot limit says no. Only root may ask for that (decision 30).
 //
@@ -343,7 +343,7 @@ func (e *Engine) Start(job, by string, ignoreLimit bool, there func() bool) (run
 }
 
 // StartRemote is Start for the Upkeep server, on behalf of whoever by names. It starts only what the config lets the
-// server start, and when (decision 35), and never ignores the reboot limit. The agent can't check who asked the server,
+// server start, and when (decision 35), and never ignores the reboot limit. The agent cannot check who asked the server,
 // so the job log says that the server says so.
 func (e *Engine) StartRemote(job, by string, there func() bool) (runner.RunID, error) {
 	if by != "" {
@@ -446,7 +446,7 @@ func (e *Engine) unblock(by string, there func() bool) (runner.RunID, error) {
 	}
 	b := e.agent.blocked()
 	if b == nil {
-		return none, refused("it isn't blocked")
+		return none, refused("it is not blocked")
 	}
 	const again = "in %s, and then: sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep-agent unblock"
 	j, ok := e.cfg.Jobs[b.Run.Job]
@@ -475,14 +475,14 @@ func (e *Engine) unblock(by string, there func() bool) (runner.RunID, error) {
 	case c != nil && *c != "":
 		if why := j.WhyNotClosing(*c); why != "" {
 			return none, refused("it was blocked by %s, and only its closing check, step %s, can unblock it. In the config that "+
-				"the agent runs with, that isn't the closing check of job %s any more: %s. Repair that "+again,
+				"the agent runs with, that is not the closing check of job %s any more: %s. Repair that "+again,
 				b.Run.Title(), *c, b.Run.Job, why, agentconfig.DefaultPath)
 		}
 	}
 	return e.begin(b.Run.Job, there, func(id runner.RunID) *Run { return newUnblock(id, b.Run, j, by, e.bootID, time.Now()) })
 }
 
-// neededLease says whether a run had steps with the lease, or can't be read, so that it may have had some.
+// neededLease says whether a run had steps with the lease, or cannot be read, so that it may have had some.
 func (e *Engine) neededLease(id runner.RunID) bool {
 	r, err := e.load(id)
 	return err != nil || r.Plan.LeaseTo > 0
@@ -495,9 +495,9 @@ func (e *Engine) begin(job string, there func() bool, plan func(runner.RunID) *R
 	if err != nil {
 		return none, err
 	}
-	// The run's own file first: the agent's then never names a run that isn't there. It says that the run never began until
+	// The run's own file first: the agent's then never names a run that is not there. It says that the run never began until
 	// drive writes it, right before the first command. If the agent goes down in between, whoever asked for the run may have
-	// given up, and the next agent mustn't begin it.
+	// given up, and the next agent must not begin it.
 	r := plan(runner.RunID{Job: job, Number: number})
 	r.MaxOutput, r.Pending = e.cfg.Runs.MaxOutput.Bytes, e.agent.Reboot
 	if err := os.MkdirAll(e.commands.Dir(r.ID), 0o700); err != nil {
@@ -561,7 +561,7 @@ func (e *Engine) tell(v Event) {
 	result := string(v.Result)
 	if v.Unblocks != nil {
 		attrs = append(attrs, slog.String("unblocks", v.Unblocks.String()))
-		// Whoever searches for the patches that succeeded mustn't find this one.
+		// Whoever searches for the patches that succeeded must not find this one.
 		switch {
 		case result == "":
 		case v.Bad:
@@ -599,7 +599,7 @@ func (e *Engine) tellNews(r *Run) {
 	}
 }
 
-// tellOver tells that the machine doesn't have the lease any more.
+// tellOver tells that the machine does not have the lease any more.
 func (e *Engine) tellOver(r *Run) {
 	e.tell(Event{Run: r.ID, At: time.Now(), Text: leaseOver, Unblocks: r.Unblocks, Lease: link.LeaseOver})
 }
@@ -619,20 +619,20 @@ func (e *Engine) waits(what string) {
 // number is the next run's number: higher than the last one's, and than any folder's, in case agent.json was deleted.
 //
 // It counts from what this machine did itself, and from nothing else. A machine that was restored or rebuilt hears from the
-// others of its lease, and of the run that it was for, which its own files don't have. That name is another member's word:
-// the next run doesn't take it, such as the one that unblocks the agent, and nothing is counted from it. Else a member
+// others of its lease, and of the run that it was for, which its own files do not have. That name is another member's word:
+// the next run does not take it, such as the one that unblocks the agent, and nothing is counted from it. Else a member
 // that says "the highest number there is" would leave this machine without a next run, and so without upkeep-agent unblock.
 func (e *Engine) number(job string) (uint64, error) {
 	runs, err := e.numbers()
 	n := max(e.agent.Numbers[job], slices.Max(append(runs[job], 0)))
 	if err == nil && n >= runner.MaxNumber {
-		err = fmt.Errorf("job %s can't have another run: its last was #%d, and #%d is the highest that a run can have. The "+
+		err = fmt.Errorf("job %s cannot have another run: its last was #%d, and #%d is the highest that a run can have. The "+
 			"number is in %s, and in the names of the folders in %s", job, n, uint64(runner.MaxNumber), e.agentFile(), e.runsDir())
 	}
 	for n++; err == nil && e.named(runner.RunID{Job: job, Number: n}); n++ { // at most once for a block and once for the lease
 	}
 	if err == nil && n > runner.MaxNumber {
-		err = fmt.Errorf("job %s can't have another run: #%d is the highest that a run can have", job, uint64(runner.MaxNumber))
+		err = fmt.Errorf("job %s cannot have another run: #%d is the highest that a run can have", job, uint64(runner.MaxNumber))
 	}
 	return n, err
 }
@@ -665,7 +665,7 @@ func (e *Engine) numbers() (map[string][]uint64, error) {
 	return runs, nil
 }
 
-// change changes agent.json. If it says that it couldn't, the agent goes on as if nothing had changed, but the file may
+// change changes agent.json. If it says that it could not, the agent goes on as if nothing had changed, but the file may
 // have.
 func (e *Engine) change(how func(*agentState)) error {
 	a := e.agent
@@ -721,7 +721,7 @@ func (e *Engine) askAbort(ctx context.Context, run runner.RunID, by string) erro
 	a := abortRequest{run: run, by: by, reply: make(chan error, 1)}
 	for {
 		if now, ok := e.Current(); !ok || now != run {
-			return refused("%s isn't running", run.Title())
+			return refused("%s is not running", run.Title())
 		}
 		if e.life.Err() != nil {
 			return refused("the agent is stopping; %s goes on when it is back, and can be aborted then", run.Title())
@@ -740,10 +740,10 @@ func (e *Engine) askAbort(ctx context.Context, run runner.RunID, by string) erro
 const maxRefusals = 10
 
 // abort takes in an abort, and says whether to stop the command that runs. It is written down before whoever asked hears
-// that it worked, so that a restart doesn't forget it.
+// that it worked, so that a restart does not forget it.
 func (e *Engine) abort(r *Run, a abortRequest) (stop bool) {
 	if a.run != r.ID {
-		a.reply <- refused("%s isn't running", a.run.Title())
+		a.reply <- refused("%s is not running", a.run.Title())
 		return false
 	}
 	stop, err := r.abort(a.by, time.Now())
@@ -756,7 +756,7 @@ func (e *Engine) abort(r *Run, a abortRequest) (stop bool) {
 	}
 	e.tellNews(r)
 	if err := durable.WriteJSON(e.runFile(r.ID), r); err != nil {
-		a.reply <- fmt.Errorf("%s is being aborted, but that couldn't be written down: %w. If the agent restarts before "+
+		a.reply <- fmt.Errorf("%s is being aborted, but that could not be written down: %w. If the agent restarts before "+
 			"the run has ended, abort it again", r.ID.Title(), err)
 		return stop
 	}
@@ -785,7 +785,7 @@ func (e *Engine) resume() error {
 	r, err := e.load(id)
 	if err != nil {
 		// Nobody knows whether the machine is down or half changed, so a person has to look.
-		why := "the agent restarted and can't carry on with it: " + err.Error()
+		why := "the agent restarted and cannot carry on with it: " + err.Error()
 		e.tell(Event{Run: id, At: time.Now(), Bad: true, Text: why + ". It waits for the last command to end"})
 		if id.Job != lease.JobByHand { // such a run has changed nothing, and root looks after the machine anyway
 			if err := e.change(func(a *agentState) { a.block(*a.Current, why, time.Now()) }); err != nil {
@@ -797,14 +797,14 @@ func (e *Engine) resume() error {
 	}
 	if r.Running && !r.atReboot() {
 		n, err := e.commands.Last(id)
-		r.begun = err != nil || n >= r.Command // if that can't be told, it may have, and follow finds out
+		r.begun = err != nil || n >= r.Command // if that cannot be told, it may have, and follow finds out
 	}
 	r.group = e.inGroup(r)
 	if l := e.lease.View().Mine; r.Guard == GuardLease && (l == nil || l.Run != id) {
-		r.Guard = "" // it hadn't asked for the lease yet
+		r.Guard = "" // it had not asked for the lease yet
 	}
 	// Its group has changed while it had the lease (decision 58). What was running goes on, and nothing more begins before the others have had
-	// their say: the answers take a moment, and the next command, or the reboot, wouldn't wait for them.
+	// their say: the answers take a moment, and the next command, or the reboot, would not wait for them.
 	if e.lease.View().Again && r.BootID == e.bootID && r.Hand == "" && r.group.gone != nil && r.Confirm == "" &&
 		r.Held && r.Step >= r.Plan.LeaseFrom && r.leased() {
 		r.Confirm = ConfirmMay
@@ -819,8 +819,8 @@ func (e *Engine) resume() error {
 	}
 	was := r.snapshot()
 	switch rebooting := r.Running && r.atReboot(); {
-	case rebooting && r.BootID == e.bootID && !r.Checking: // while it checked the others, it hadn't asked yet
-		// If nobody can tell, the reboot may still come. The lease mustn't be given back before that is known: see reboot.
+	case rebooting && r.BootID == e.bootID && !r.Checking: // while it checked the others, it had not asked yet
+		// If nobody can tell, the reboot may still come. The lease must not be given back before that is known: see reboot.
 		down, err := e.commands.GoingDown(e.life)
 		if r.begun, r.blind = down || err != nil, err != nil; !r.begun {
 			r.rebootAgain(time.Now())
@@ -832,7 +832,7 @@ func (e *Engine) resume() error {
 		r.rebooted(e.bootID, time.Now())
 		was = r.snapshot() // its end says that
 	}
-	if r.AbortedBy != "" && r.Running && !r.begun && !r.Checking { // what it was about to do hasn't begun, and mustn't now
+	if r.AbortedBy != "" && r.Running && !r.begun && !r.Checking { // what it was about to do has not begun, and must not now
 		r.giveUp(time.Now())
 	}
 	e.spawn(r, was)
@@ -848,11 +848,11 @@ func (e *Engine) load(id runner.RunID) (*Run, error) {
 	return r, r.usable(id)
 }
 
-// outlast waits for the last command of a run that the agent can't carry on with. Until it has ended, no other job runs
+// outlast waits for the last command of a run that the agent cannot carry on with. Until it has ended, no other job runs
 // beside it.
 func (e *Engine) outlast(ctx context.Context, id runner.RunID, why string) {
 	no := func(a abortRequest) {
-		a.reply <- refused("the agent can't carry on with %s, and only waits for its last command to end", id.Title())
+		a.reply <- refused("the agent cannot carry on with %s, and only waits for its last command to end", id.Title())
 	}
 	done := make(chan bool, 1)
 	go func() {
@@ -1012,7 +1012,7 @@ func (e *Engine) drive(ctx context.Context, r *Run) {
 			case !errors.Is(err, runner.ErrNotMade): // ctx ended
 				return
 			default:
-				why := "it waits, because a command can't be started: " + err.Error()
+				why := "it waits, because a command cannot be started: " + err.Error()
 				e.waits(why)
 				if now.Sub(said) >= time.Minute {
 					e.trouble(r.ID, why)
@@ -1094,7 +1094,7 @@ func (e *Engine) trim(ctx context.Context, r *Run) bool {
 	if r.Cut == 0 {
 		cut, err := e.commands.Trim(r.ID, r.MaxOutput)
 		if err != nil { // no reason to hold up the run's end
-			e.trouble(r.ID, "its output couldn't be cut, and may have zeros where the middle was: "+err.Error())
+			e.trouble(r.ID, "its output could not be cut, and may have zeros where the middle was: "+err.Error())
 		}
 		if err != nil || cut == 0 {
 			return true
@@ -1106,12 +1106,12 @@ func (e *Engine) trim(ctx context.Context, r *Run) bool {
 		e.tellTrimmed(r.ID, r.Unblocks, r.MaxOutput, cut)
 	}
 	if err := e.commands.Trimmed(r.ID); err != nil {
-		e.trouble(r.ID, "its output without the middle couldn't be put in place, and is in the files that end in .cut: "+err.Error())
+		e.trouble(r.ID, "its output without the middle could not be put in place, and is in the files that end in .cut: "+err.Error())
 	}
 	return true
 }
 
-// trimLost does the same for a run whose file can't be read, with the limit that its last command was followed with.
+// trimLost does the same for a run whose file cannot be read, with the limit that its last command was followed with.
 func (e *Engine) trimLost(id runner.RunID) {
 	limit := e.cfg.Runs.MaxOutput.Bytes
 	cut, err := e.commands.Trim(id, limit)
@@ -1120,7 +1120,7 @@ func (e *Engine) trimLost(id runner.RunID) {
 		err = e.commands.Trimmed(id)
 	}
 	if err != nil {
-		e.trouble(id, "its output couldn't be cut, and may have zeros where the middle was: "+err.Error())
+		e.trouble(id, "its output could not be cut, and may have zeros where the middle was: "+err.Error())
 	}
 }
 
@@ -1144,7 +1144,7 @@ func (e *Engine) insist(ctx context.Context, id runner.RunID, write func() error
 			}
 			return true
 		}
-		why := "it waits, because where it is can't be written down: " + err.Error()
+		why := "it waits, because where it is cannot be written down: " + err.Error()
 		e.waits(why)
 		if tries%12 == 0 { // once a minute
 			e.trouble(id, why)
@@ -1175,7 +1175,7 @@ func (e *Engine) pause(ctx context.Context, r *Run, d time.Duration) bool {
 var errNotBegun = errors.New("it was never started")
 
 // command runs a run's last command if it is new, or follows it if it may have been started before the agent restarted. An
-// error is runner.ErrNotMade or errNotBegun, and it wasn't started; or ctx ended, and it carries on.
+// error is runner.ErrNotMade or errNotBegun, and it was not started; or ctx ended, and it carries on.
 func (e *Engine) command(ctx context.Context, r *Run, c runner.Command, first bool) (runner.Exit, error) {
 	type end struct {
 		exit runner.Exit
@@ -1200,10 +1200,10 @@ func (e *Engine) command(ctx context.Context, r *Run, c runner.Command, first bo
 			case errors.Is(d.err, runner.ErrNotMade) || errors.Is(d.err, errNotBegun) || ctx.Err() != nil && errors.Is(d.err, ctx.Err()):
 				return runner.Exit{}, d.err
 			}
-			// It wasn't started, or nobody can tell how it ended: it has failed either way.
+			// It was not started, or nobody can tell how it ended: it has failed either way.
 			note := d.err.Error()
 			if d.exit.NeverStarted {
-				note = "couldn't be started: " + note
+				note = "could not be started: " + note
 			}
 			return runner.Exit{Code: -1, Note: note, NeverStarted: d.exit.NeverStarted}, nil
 		case a := <-e.aborts:
@@ -1229,7 +1229,7 @@ func (e *Engine) follow(ctx context.Context, c runner.Command, first bool) (runn
 		last, err := e.commands.Last(c.Run)
 		switch {
 		case err != nil:
-			return runner.Exit{}, fmt.Errorf("%w: its folder can't be read: %w", runner.ErrNotMade, err)
+			return runner.Exit{}, fmt.Errorf("%w: its folder cannot be read: %w", runner.ErrNotMade, err)
 		case last < c.N:
 			return e.settled(ctx, c, out, func() (runner.Exit, error) { return e.commands.Run(ctx, c, out) })
 		}
@@ -1245,7 +1245,7 @@ func (e *Engine) follow(ctx context.Context, c runner.Command, first bool) (runn
 	return e.settled(ctx, c, out, func() (runner.Exit, error) { return e.commands.Attach(ctx, c, 0, out) })
 }
 
-// settled is how a command ended, once that can be told: one that never started, and still could as the disk can't take back its
+// settled is how a command ended, once that can be told: one that never started, and still could as the disk cannot take back its
 // files, is asked about again. Meanwhile the run says what it waits for.
 func (e *Engine) settled(ctx context.Context, c runner.Command, out func(runner.Line), end func() (runner.Exit, error)) (runner.Exit, error) {
 	for tries := 0; ; tries++ {
@@ -1270,7 +1270,7 @@ func (e *Engine) settled(ctx context.Context, c runner.Command, out func(runner.
 	}
 }
 
-// last is the number of the last command that a run started. While that can't be told, nothing is started a second time:
+// last is the number of the last command that a run started. While that cannot be told, nothing is started a second time:
 // it waits. It says false when ctx ended.
 func (e *Engine) last(ctx context.Context, id runner.RunID) (int, bool) {
 	for tries := 0; ; tries++ {
@@ -1281,7 +1281,7 @@ func (e *Engine) last(ctx context.Context, id runner.RunID) (int, bool) {
 			}
 			return n, true
 		}
-		why := "it waits, because its folder can't be read: " + err.Error()
+		why := "it waits, because its folder cannot be read: " + err.Error()
 		e.waits(why)
 		e.trouble(id, why)
 		select {
@@ -1302,7 +1302,7 @@ func (e *Engine) stop(ctx context.Context, c runner.Command) {
 		}
 		again := 100 * time.Millisecond
 		if !errors.Is(err, fs.ErrNotExist) && ctx.Err() == nil {
-			e.trouble(c.Run, fmt.Sprintf("command %02d was aborted, and couldn't be stopped yet: %v", c.N, err))
+			e.trouble(c.Run, fmt.Sprintf("command %02d was aborted, and could not be stopped yet: %v", c.N, err))
 			again = 5 * time.Second
 		}
 		select {

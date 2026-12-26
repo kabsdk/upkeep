@@ -34,7 +34,7 @@ func TestTrim(t *testing.T) {
 		if len(m.cmds.trims) > 0 {
 			t.Errorf("before its end: %q", m.cmds.trims)
 		}
-		// The run has ended, and the new files are there. That can't be noted before the agent restarts.
+		// The run has ended, and the new files are there. That cannot be noted before the agent restarts.
 		time.Sleep(900 * time.Millisecond)
 		room := m.full(m.runFile(id))
 		m.cmds.set(func(f *fakeCommands) { f.trims = nil })
@@ -75,7 +75,7 @@ func TestTrim(t *testing.T) {
 	})
 }
 
-// Also when the agent can't read the run, and only waits for its last command to end.
+// Also when the agent cannot read the run, and only waits for its last command to end.
 func TestTrimUnreadable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -100,7 +100,7 @@ func TestTrimUnreadable(t *testing.T) {
 	})
 }
 
-// That the output can't be cut is no reason for a run not to end.
+// That the output cannot be cut is no reason for a run not to end.
 func TestTrimFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -112,7 +112,7 @@ func TestTrimFails(t *testing.T) {
 		if r := m.read(id); r.Result != Succeeded || r.Cut != 0 {
 			t.Errorf("%s: %s", r.Result, r.Why)
 		}
-		if got := m.told(); !strings.Contains(got, "patch-1: its output couldn't be cut, and may have zeros where the middle was: no space left on device\n") ||
+		if got := m.told(); !strings.Contains(got, "patch-1: its output could not be cut, and may have zeros where the middle was: no space left on device\n") ||
 			strings.Contains(got, "cut out of the middle") || len(m.cmds.trims) != 1 {
 			t.Errorf("got\n%s%q", got, m.cmds.trims)
 		}
@@ -136,7 +136,7 @@ func TestOldRuns(t *testing.T) {
 			m.start("pg")
 			m.Wait()
 		}
-		// patch #2 blocks the agent, and #3 and #4 don't unblock it. k3s #2 can't be read,
+		// patch #2 blocks the agent, and #3 and #4 do not unblock it. k3s #2 cannot be read,
 		// so nobody knows whether #1 is the last that counts.
 		m.start("patch")
 		m.Wait()
@@ -207,7 +207,7 @@ func TestOldRuns(t *testing.T) {
 		if s, err := m.Status(); err != nil || *s.Jobs[slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Job == "patch" })].Run != s.Blocked[0].Run {
 			t.Errorf("%+v, %v", s, err)
 		}
-		// Once it is unblocked and has patched again, they aren't needed any more. The agent does it when it starts, too.
+		// Once it is unblocked and has patched again, they are not needed any more. The agent does it when it starts, too.
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
 		m.unblock()
 		m.Wait()
@@ -228,7 +228,7 @@ func TestOldRuns(t *testing.T) {
 	})
 }
 
-// A job's last run isn't always the one that matters: somebody has taken the lease out of the job that blocked the agent,
+// A job's last run is not always the one that matters: somebody has taken the lease out of the job that blocked the agent,
 // and it has run since. And a folder that somebody has made by hand may have a higher number than the run that is going on.
 func TestNeededRuns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -261,7 +261,7 @@ func TestNeededRuns(t *testing.T) {
 	})
 }
 
-// The last run that counts for min_interval stays, also if later ones that don't count have come after it: the clock was a year ahead
+// The last run that counts for min_interval stays, also if later ones that do not count have come after it: the clock was a year ahead
 // when the agent looked for old runs, and is right again.
 func TestOldRunsAfterAWrongClock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -298,7 +298,7 @@ func TestOldRunsAfterAWrongClock(t *testing.T) {
 	})
 }
 
-// Somebody kept copies of a run beside the runs. They aren't runs: they don't block the agent when agent.json is gone, and don't
+// Somebody kept copies of a run beside the runs. They are not runs: they do not block the agent when agent.json is gone, and do not
 // keep the server from starting the job.
 func TestCopiesAreNoRuns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

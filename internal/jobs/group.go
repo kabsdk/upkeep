@@ -22,7 +22,7 @@ type Guard string
 // The guards.
 const (
 	// Before the first step with the lease: the lease, and then the peer and shared checks. Nothing has changed yet, so a
-	// run that doesn't get past it is Deferred.
+	// run that does not get past it is Deferred.
 	GuardLease Guard = "lease"
 	// After a boot: the lease again. The machine may have been restored from a backup of when it had it.
 	GuardBoot Guard = "boot"
@@ -30,12 +30,12 @@ const (
 	GuardShared Guard = "shared"
 )
 
-// Confirm says what a run does after a boot if somebody doesn't say whether the machine still has the lease.
+// Confirm says what a run does after a boot if somebody does not say whether the machine still has the lease.
 type Confirm string
 
 // The values of Confirm.
 const (
-	// The machine was back in time, or only its group has changed: the run goes on. An Upkeep server that is down mustn't keep a patched
+	// The machine was back in time, or only its group has changed: the run goes on. An Upkeep server that is down must not keep a patched
 	// machine out of service.
 	ConfirmMay Confirm = "may"
 	// It was away for long, or its clock is behind, so it may be a restored one: the agent is blocked.
@@ -43,7 +43,7 @@ const (
 )
 
 const (
-	// askFor is how long a run waits for members that don't answer. One may just be restarting its agent.
+	// askFor is how long a run waits for members that do not answer. One may just be restarting its agent.
 	askFor = time.Minute
 	// fresh is how old the checks of the others may be when the command or the reboot that they were for starts.
 	fresh = time.Minute
@@ -54,7 +54,7 @@ const (
 // group is what a run has to know of the group that the machine is in now.
 type group struct {
 	others bool // there is somebody to ask
-	// why no run may have the lease now, or nothing: this machine said yes to the lease of one that isn't a member any more
+	// why no run may have the lease now, or nothing: this machine said yes to the lease of one that is not a member any more
 	dropped func() string
 	gone    func() string // why the run may not go on with the lease that it had, or nothing if it may
 	third   func() bool   // another member may have got the lease since, and nobody knows: see confirm
@@ -68,7 +68,7 @@ func (r *Run) withLease() bool {
 
 // leased says whether the run has the lease and has started a command with it. Until then it has changed nothing, and an
 // agent that restarts asks for the lease again: it may have a config that puts the machine in a group. A reboot that was
-// skipped doesn't count.
+// skipped does not count.
 func (r *Run) leased() bool {
 	before := r.Steps[r.Plan.LeaseFrom:r.Step]
 	return r.Held && (r.touched() || slices.ContainsFunc(before, func(s StepRecord) bool { return s.Commands > 0 }))
@@ -148,7 +148,7 @@ func (r *Run) unsure() bool {
 	return r.Held && r.group.gone != nil && (r.group.gone() != "" || r.group.third())
 }
 
-// old says whether the checks of the others haven't passed yet in this process, or too long ago.
+// old says whether the checks of the others have not passed yet in this process, or too long ago.
 func (r *Run) old(now time.Time) bool { return r.checked.IsZero() || now.Sub(r.checked) > fresh }
 
 // needsChecks says whether the first command with the lease, or the reboot, has waited for so long that the checks of the
@@ -157,10 +157,10 @@ func (r *Run) needsChecks(now time.Time) bool {
 	return r.group.others && r.withLease() && !r.leased() && r.old(now)
 }
 
-// pass goes on after a guard. How long that took doesn't count as standing still.
+// pass goes on after a guard. How long that took does not count as standing still.
 func (r *Run) pass(now time.Time) { r.Guard, r.Confirm, r.Began = "", "", now }
 
-// notNow ends a run that doesn't get past the lease's guard.
+// notNow ends a run that does not get past the lease's guard.
 func (r *Run) notNow(so, why string, now time.Time) {
 	r.pass(now)
 	if r.Hand == "" {
@@ -172,10 +172,10 @@ func (r *Run) notNow(so, why string, now time.Time) {
 // What so says in notNow.
 const (
 	needsLease = "needs the lease, and "
-	notStarted = "isn't started, because "
+	notStarted = "is not started, because "
 )
 
-// lose ends a run whose machine had the lease before it booted or its group changed, and can't have it again.
+// lose ends a run whose machine had the lease before it booted or its group changed, and cannot have it again.
 func (r *Run) lose(why string, now time.Time) {
 	if r.Running {
 		r.takeBack()
@@ -201,7 +201,7 @@ func (r *Run) unconfirmed(why string) {
 }
 
 // newShared says whether the closing check's try began with other shared checks than the group has now: the agent has restarted
-// with another config. What that try says doesn't count.
+// with another config. What that try says does not count.
 func (r *Run) newShared() bool {
 	if r.group.shared == nil || r.Step != r.Plan.Closing || r.Try == 0 {
 		return false
@@ -279,14 +279,14 @@ func (e *Engine) inGroup(r *Run) group {
 }
 
 // dropped says why no run may have the lease now, or nothing if one may: this machine said yes to the lease of a machine
-// that was taken out of the group since, and hasn't heard that it is over. That one may be down in the middle of its run
+// that was taken out of the group since, and has not heard that it is over. That one may be down in the middle of its run
 // (decision 43).
 func (e *Engine) dropped() string {
 	v := e.lease.View()
 	var all []string
 	for _, o := range v.Gone {
 		all = append(all, lease.Gone(o, v.Notes[o])+". It may be down in the middle of its run, and this machine waits until it says that it "+
-			"is over. If it can't, put it back in the group, or if it will never come back: sudo upkeep-agent lease forget "+o)
+			"is over. If it cannot, put it back in the group, or if it will never come back: sudo upkeep-agent lease forget "+o)
 	}
 	return strings.Join(all, "; ")
 }
@@ -302,7 +302,7 @@ func (e *Engine) gone(id runner.RunID) string {
 		return "the machine may have been restored from a backup: another member says that it had the lease " + v.Mine.Purpose() + " since"
 	case v.Refused != "":
 		return "another member has the lease now, and this machine had it before it booted or its group changed: " + v.Refused +
-			". Don't take this one down before that is over"
+			". Do not take this one down before that is over"
 	}
 	return ""
 }
@@ -353,7 +353,7 @@ func (e *Engine) guard(ctx context.Context, r *Run) bool {
 	return true
 }
 
-// getLease asks for the lease. If it didn't get it, the run ends early and has no guard any more. It says false when ctx
+// getLease asks for the lease. If it did not get it, the run ends early and has no guard any more. It says false when ctx
 // ended.
 func (e *Engine) getLease(ctx context.Context, r *Run) bool {
 	abort := func(a abortRequest) { e.abort(r, a) }
@@ -373,7 +373,7 @@ func (e *Engine) getLease(ctx context.Context, r *Run) bool {
 		case b != nil: // since it has started: another member has told the machine of a lease that it had
 			r.notNow(needsLease, "the agent is blocked by "+b.Run.Title()+", "+b.Why, now)
 			return true
-		case r.Hand == Take && v.Forgot: // it isn't this run's, also if that has the same number
+		case r.Hand == Take && v.Forgot: // it is not this run's, also if that has the same number
 			r.pass(now)
 			r.Held = true
 			r.because("root had the lease before, and this machine had forgotten that. Another member says so")
@@ -403,7 +403,7 @@ func (e *Engine) getLease(ctx context.Context, r *Run) bool {
 	}
 }
 
-// silent says why the machine doesn't have its lease, when nobody said no, and what to do about that.
+// silent says why the machine does not have its lease, when nobody said no, and what to do about that.
 func (e *Engine) silent() (why, then string) {
 	if why := e.lease.Down(); why != "" {
 		return why, ""
@@ -429,19 +429,19 @@ func (e *Engine) silent() (why, then string) {
 	return v.Waits, then
 }
 
-// confirm waits until the other members have said yes again after a boot (decision 31). If they don't, and the run goes on
+// confirm waits until the other members have said yes again after a boot (decision 31). If they do not, and the run goes on
 // all the same, it may still hear a no later: see unsure.
 //
 // One that answers may have noted the lease of a third member, which may be down now. Then the run waits for longer, also if
-// the machine was back in time, and doesn't go on until that lease is over.
+// the machine was back in time, and does not go on until that lease is over.
 func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 	long := max(askFor, e.cfg.RebootLimit.BootTimeout.Duration)
 	waits, limit := "it asks the other members of the group for the lease again, because the machine has booted or its group has changed. ", askFor
 	if r.Confirm == ConfirmMust {
 		limit = long
-		waits += "It was away for long, or its clock is behind, so if one doesn't answer within " + show(limit) + ", the agent is blocked"
+		waits += "It was away for long, or its clock is behind, so if one does not answer within " + show(limit) + ", the agent is blocked"
 	} else {
-		waits += "If one doesn't answer within " + show(limit) + ", the run goes on"
+		waits += "If one does not answer within " + show(limit) + ", the run goes on"
 	}
 	say := func(what string) {
 		e.waits(what)
@@ -488,13 +488,13 @@ func (e *Engine) confirm(ctx context.Context, r *Run) bool {
 	}
 }
 
-// checks runs checks that belong to no step, one after the other, and says why one didn't pass. An abort stops the one that
+// checks runs checks that belong to no step, one after the other, and says why one did not pass. An abort stops the one that
 // runs. It says false when ctx ended.
 func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, ok bool) {
 	defer e.waits("")
 	abort := func(a abortRequest) { e.abort(r, a) }
 	timeout, before := e.cfg.CheckTimeout.Duration, r.AbortedBy
-	var held time.Time // since when one couldn't be started
+	var held time.Time // since when one could not be started
 	for i := 0; i < len(all); i++ {
 		c := all[i]
 		r.Command++
@@ -513,7 +513,7 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 				if held.IsZero() {
 					held = began
 				}
-				e.waits("it waits, because a command can't be started: " + err.Error())
+				e.waits("it waits, because a command cannot be started: " + err.Error())
 				if !e.pause(ctx, r, retryDisk) {
 					return "", false
 				}
@@ -523,7 +523,7 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 				return "", false
 			}
 			if code := exitCode(exit); code != 0 {
-				why = c.what + " didn't pass: " + ending(r.Command, c.argv, "check_timeout is "+show(timeout), code, exit.Note)
+				why = c.what + " did not pass: " + ending(r.Command, c.argv, "check_timeout is "+show(timeout), code, exit.Note)
 			} else if e.printedNothing(r) {
 				e.tell(Event{Run: r.ID, At: time.Now(), Text: quiet(r.Command, code, time.Since(began))})
 			}
@@ -541,7 +541,7 @@ func (e *Engine) checks(ctx context.Context, r *Run, all []check) (why string, o
 	return "", true
 }
 
-// checked waits for the end of a check that an agent before this one started. What it says doesn't count: the guard that
+// checked waits for the end of a check that an agent before this one started. What it says does not count: the guard that
 // it was for starts anew. It says false when ctx ended.
 func (e *Engine) checked(ctx context.Context, r *Run) bool {
 	n, ok := e.last(ctx, r.ID)
@@ -569,8 +569,8 @@ func (e *Engine) write(r *Run) error {
 	if r.Held || r.Guard == GuardLease || r.Unblocks != nil || r.Hand == Release { // for the last two, see over
 		return nil
 	}
-	// The lease is this run's if it names the run, and the machine hadn't forgotten it: one that another member told it of
-	// isn't, also if its run had the same number, as on a machine that was restored. Only upkeep-agent unblock or upkeep-agent lease
+	// The lease is this run's if it names the run, and the machine had not forgotten it: one that another member told it of
+	// is not, also if its run had the same number, as on a machine that was restored. Only upkeep-agent unblock or upkeep-agent lease
 	// release ends that one. By its ID, which is another one once the machine hears of a lease that it had forgotten: so
 	// what the view says of it is still true when it ends.
 	v := e.lease.View()
@@ -602,7 +602,7 @@ func (e *Engine) tidyLease() error {
 		return nil
 	}
 	const has = "the machine has the lease for it, and "
-	if v.Forgot { // the run of that name that is here isn't the one that had it: its end says nothing
+	if v.Forgot { // the run of that name that is here is not the one that had it: its end says nothing
 		return e.blockFor(*v.Mine, has+"had forgotten that until another member said so. Nothing here says how it ended")
 	}
 	r, err := e.load(v.Mine.Run)
@@ -614,11 +614,11 @@ func (e *Engine) tidyLease() error {
 	case errors.Is(err, fs.ErrNotExist):
 		return e.blockFor(*v.Mine, has+"there is no such run")
 	}
-	return e.blockFor(*v.Mine, has+"it can't be read: "+err.Error())
+	return e.blockFor(*v.Mine, has+"it cannot be read: "+err.Error())
 }
 
 // unblocked says whether a later run of the same job has unblocked the agent since that one had blocked it. Then the lease
-// was over too, and only an agent that doesn't know lease.json, an older one, leaves it.
+// was over too, and only an agent that does not know lease.json, an older one, leaves it.
 func (e *Engine) unblocked(id runner.RunID) bool {
 	runs, err := e.numbers()
 	return err == nil && slices.ContainsFunc(runs[id.Job], func(n uint64) bool {
@@ -630,13 +630,13 @@ func (e *Engine) unblocked(id runner.RunID) bool {
 	})
 }
 
-// forgot blocks the agent when it turns out that the machine had a lease, or may have had it, and doesn't know how that
+// forgot blocks the agent when it turns out that the machine had a lease, or may have had it, and does not know how that
 // ended: it may be half changed, or have old data. If root had it, they look at it themselves.
 func (e *Engine) forgot(l lease.Lease) error {
 	if l.ByHand() {
 		return nil
 	}
-	return e.blockFor(l, "the machine had the lease for it, or may have had it, and doesn't know how that ended: it was rebuilt, restored from a "+
+	return e.blockFor(l, "the machine had the lease for it, or may have had it, and does not know how that ended: it was rebuilt, restored from a "+
 		"backup, or went down while it asked for the lease")
 }
 

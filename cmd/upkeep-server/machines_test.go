@@ -64,7 +64,7 @@ func TestKeyAndAdd(t *testing.T) {
 		}
 	}
 
-	// check-config says what is wrong with them. A server whose user can't read them wouldn't start, or would let nobody in.
+	// check-config says what is wrong with them. A server whose user cannot read them would not start, or would let nobody in.
 	uid := uint32(os.Geteuid())
 	serverAccount = func() (account, bool) { return account{uid: uid + 1}, true }
 	os.Chmod(m.List, 0o640)
@@ -74,22 +74,22 @@ func TestKeyAndAdd(t *testing.T) {
 	}
 	os.WriteFile(installed, []byte("version: 1\nname: upkeep.example.com\ncolour: red\n"), 0o644) // also with a config that is wrong
 	if code, _, all := do("check-config", installed); code != 1 || strings.Count(all, m.List) != strings.Count(errs, m.List) {
-		t.Errorf("check-config of a config that can't be used: %d, %s", code, all)
+		t.Errorf("check-config of a config that cannot be used: %d, %s", code, all)
 	}
 	os.WriteFile(installed, []byte("version: 1\nname: upkeep.example.com\n"), 0o644)
-	for _, want := range []string{"warning: " + m.List + " has no key (none) for a.example.com: who has none can't connect\n", "the server couldn't start again, or would let nobody in:\n  user upkeep-server can't read " + m.List + ", which has mode 0640",
-		"\n  user upkeep-server can't read " + m.ServerKey} {
+	for _, want := range []string{"warning: " + m.List + " has no key (none) for a.example.com: who has none cannot connect\n", "the server could not start again, or would let nobody in:\n  user upkeep-server cannot read " + m.List + ", which has mode 0640",
+		"\n  user upkeep-server cannot read " + m.ServerKey} {
 		if !strings.Contains(errs, want) {
 			t.Errorf("check-config says\n%swant %s", errs, want)
 		}
 	}
 	serverAccount = func() (account, bool) { return account{uid: uid}, true }
-	if code, out, errs := do("check-config", installed); code != 0 || strings.Contains(errs, "can't read") {
+	if code, out, errs := do("check-config", installed); code != 0 || strings.Contains(errs, "cannot read") {
 		t.Errorf("check-config: %d, %s%s", code, out, errs)
 	}
 	os.Remove(m.ServerKey)
 	if code, out, errs := do("check-config", installed); code != 1 || !strings.HasPrefix(out, installed+": ok\n") ||
-		!strings.HasPrefix(errs, "the server couldn't start again, or would let nobody in:\n  there is no "+m.ServerKey+", and agents may know ") {
+		!strings.HasPrefix(errs, "the server could not start again, or would let nobody in:\n  there is no "+m.ServerKey+", and agents may know ") {
 		t.Errorf("check-config without the key: %d, %s%s", code, out, errs)
 	}
 	// The key has one line, whatever is wrong with it: here it is another user's, who alone can read it.
@@ -98,7 +98,7 @@ func TestKeyAndAdd(t *testing.T) {
 	os.Chmod(m.List, 0o644)
 	m.ServerUser = uid + 1
 	serverAccount = func() (account, bool) { return account{uid: uid + 1}, true }
-	if code, _, errs := do("check-config", installed); code != 1 || strings.Count(errs, "\n  ") != 1 || !strings.Contains(errs, "\n  "+m.ServerKey+" can't be used: ") {
+	if code, _, errs := do("check-config", installed); code != 1 || strings.Count(errs, "\n  ") != 1 || !strings.Contains(errs, "\n  "+m.ServerKey+" cannot be used: ") {
 		t.Errorf("check-config with a key of another user: %d, %s", code, errs)
 	}
 }
@@ -155,7 +155,7 @@ func TestReread(t *testing.T) {
 	if is, err := m.Knows(); err != nil || !is.Now || !slices.Equal(is.Agents, []string{"a.example.com", "b?[2J"}) || len(is.Out) != 1 || is.Out[0] != (setup.PutOut{Agent: "a.example.com", At: 5}) {
 		t.Errorf("what it knows: %+v, %v", is, err)
 	}
-	// If it doesn't say, its database does: also while systemd has it as running, as it begins again and again without its key.
+	// If it does not say, its database does: also while systemd has it as running, as it begins again and again without its key.
 	os.Mkdir(dataDir, 0o700)
 	st, err := server.OpenStore(filepath.Join(dataDir, server.DBFile))
 	if err != nil {
@@ -185,12 +185,12 @@ func TestReread(t *testing.T) {
 	database("no socket")
 	os.Remove(filepath.Join(dataDir, server.DBFile))
 	os.Mkdir(filepath.Join(dataDir, server.DBFile), 0o700)
-	if is, err := m.Knows(); err == nil || len(is.Agents) > 0 || !strings.Contains(err.Error(), "The Upkeep server can't be asked either: it doesn't answer") {
+	if is, err := m.Knows(); err == nil || len(is.Agents) > 0 || !strings.Contains(err.Error(), "The Upkeep server cannot be asked either: it does not answer") {
 		t.Errorf("when nobody can tell: %+v, %v", is, err)
 	}
 }
 
-// While the server doesn't run, its database says who was in the last list that it could use.
+// While the server does not run, its database says who was in the last list that it could use.
 func TestLastKnown(t *testing.T) {
 	old := dataDir
 	t.Cleanup(func() { dataDir = old })

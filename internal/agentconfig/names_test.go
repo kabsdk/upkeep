@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-// YAML reads some names as something else than text. The decoder doesn't take such a key for the same one as its text, so a job
-// that overrides one from a merge wouldn't.
+// YAML reads some names as something else than text. The decoder does not take such a key for the same one as its text, so a job
+// that overrides one from a merge would not.
 func TestJobNamesAreText(t *testing.T) {
 	const job = "\n    steps: [{name: list, run: [/usr/bin/true]}]\n"
 	const head = "version: 1\nagent_name: app01.example.com\nupkeep_server: {name: patch01.example.com}\njobs:\n"

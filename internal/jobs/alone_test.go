@@ -115,8 +115,8 @@ func TestLeaseOfAnOlderAgent(t *testing.T) {
 // the middle of its run, so no job that needs the lease runs here until root says that it is gone for good (decision 43).
 func TestLeftAloneWithANote(t *testing.T) {
 	const why = "this machine said yes to the lease of app02.example.com since 2000-01-01 "
-	const then = ", to work on it by hand, asked for by kabs as root, and hasn't heard that it is over, and app02.example.com isn't in the " +
-		"group's members any more. It may be down in the middle of its run, and this machine waits until it says that it is over. If it can't, " +
+	const then = ", to work on it by hand, asked for by kabs as root, and has not heard that it is over, and app02.example.com is not in the " +
+		"group's members any more. It may be down in the middle of its run, and this machine waits until it says that it is over. If it cannot, " +
 		"put it back in the group, or if it will never come back: sudo upkeep-agent lease forget app02.example.com"
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -197,18 +197,18 @@ func TestForgetAMember(t *testing.T) {
 		two.hand(two.Take, Succeeded, handTaken)
 		two.down()
 		said, err := one.Forget(two.name, "root")
-		if err != nil || !strings.HasSuffix(said, ". app02.example.com is still a member, so nobody gets the lease while it doesn't answer") {
+		if err != nil || !strings.HasSuffix(said, ". app02.example.com is still a member, so nobody gets the lease while it does not answer") {
 			t.Errorf("%q, %v", said, err)
 		}
 		id := one.start("k3s")
 		one.Wait()
-		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com didn't answer", "pre-check")
+		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com did not answer", "pre-check")
 	})
 }
 
 // A group of three loses the member that has the lease: the owner takes it out of members on the other two. Neither goes
 // down until root on each has said that it is gone for good (decision 43).
-// A member that is taken out while it has the lease, and can't be reached, still has the others among its members. When its
+// A member that is taken out while it has the lease, and cannot be reached, still has the others among its members. When its
 // lease is over, it says so, and they go on without root.
 func TestTakenOutWhileItHasTheLease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -263,7 +263,7 @@ func TestGroupMemberTakenOut(t *testing.T) {
 		}
 		id := one.start("k3s")
 		one.Wait()
-		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com hasn't heard whether the lease that app03.example.com got to work on "+
+		one.ended(id, Deferred, "step drain needs the lease, and app02.example.com has not heard whether the lease that app03.example.com got to work on "+
 			"it by hand is over", "pre-check")
 		if _, err := two.Forget(three.name, "root"); err != nil {
 			t.Fatal(err)
@@ -382,7 +382,7 @@ func TestJoinsBeforeItsCommandStarts(t *testing.T) {
 	}
 }
 
-// In a group, unblock doesn't end the lease unchecked: the job in the new config may have no closing check either, as no step of it has
+// In a group, unblock does not end the lease unchecked: the job in the new config may have no closing check either, as no step of it has
 // the lease. Once it has one, that runs.
 func TestUnblockNeedsACheckInAGroup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

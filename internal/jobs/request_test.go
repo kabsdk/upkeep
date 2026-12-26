@@ -31,9 +31,9 @@ func TestRequested(t *testing.T) {
 			return len(n["at-night"])
 		}
 
-		want(m.Requested(2, m.boot, "at-night", "kabs"), Answer{Job: "at-night", Refused: "request 2 isn't the next one: the agent's last was 0"})
+		want(m.Requested(2, m.boot, "at-night", "kabs"), Answer{Job: "at-night", Refused: "request 2 is not the next one: the agent's last was 0"})
 		if m.LastRequest() != 0 {
-			t.Fatal("a refused number that isn't the next one was written down")
+			t.Fatal("a refused number that is not the next one was written down")
 		}
 		run := runner.RunID{Job: "at-night", Number: 1}
 		began := time.Now()

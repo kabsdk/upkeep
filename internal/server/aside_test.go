@@ -135,7 +135,7 @@ func TestRestoredMidRun(t *testing.T) {
 	}
 	a, b, c := event(1, "started", ""), line(2, 1, "one"), line(3, 1, "two")
 	add(1, 3, a, b, c)
-	add(3, 4, line(9, 1, "two"), line(4, 1, "three")) // sent again: its time doesn't matter
+	add(3, 4, line(9, 1, "two"), line(4, 1, "three")) // sent again: its time does not matter
 	other := event(8, "the machine restarted in the middle of it", "failed")
 	add(3, 0, other)
 	add(1, 3, a, b, other)
@@ -173,7 +173,7 @@ func TestBornBefore(t *testing.T) {
 	}
 }
 
-// Through the server: the times that it corrects don't make a run another one, an answer with a new run's name moves the
+// Through the server: the times that it corrects do not make a run another one, an answer with a new run's name moves the
 // older one before anybody looks at it, and the API gives both.
 func TestRunOfTheSameName(t *testing.T) {
 	pp := newPeople(t, asideAgent)
@@ -232,10 +232,10 @@ func TestRunOfTheSameName(t *testing.T) {
 		t.Errorf("the runs: %s", body)
 	}
 	if resp, body := pp.get("GET", "/api/v1/agents/"+asideAgent+"/runs/patch-1.0/messages", "op-token-of-at-least-32-characters"); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("a name that isn't one: %s %s", resp.Status, body)
+		t.Errorf("a name that is not one: %s %s", resp.Status, body)
 	}
 	if resp, body := pp.get("POST", "/api/v1/agents/"+asideAgent+"/runs/patch-1.1/abort", "op-token-of-at-least-32-characters"); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("an abort of a run whose name the agent doesn't know: %s %s", resp.Status, body)
+		t.Errorf("an abort of a run whose name the agent does not know: %s %s", resp.Status, body)
 	}
 	// A batch from the middle says by its time which run it is of. One of a run that the server has nothing of leaves nothing behind.
 	for run, began := range map[string]int64{"patch-1": ahead + 60_000, "patch-77": 5} {
@@ -255,7 +255,7 @@ func TestRunOfTheSameName(t *testing.T) {
 	if _, found, _ := st.Run(asideAgent, "patch-1.2"); found {
 		t.Error("an answer put the run that it names aside")
 	}
-	// Whoever has the agent can't replace what a run said without a word, nor without end.
+	// Whoever has the agent cannot replace what a run said without a word, nor without end.
 	for i := range asidesAnHour + 5 {
 		acked := pp.srv.stored(sess, &upkeepv1.RunMsgs{Run: "patch-1", First: 1, Msgs: []*upkeepv1.RunMsg{event(ahead+60_000, fmt.Sprint("nothing happened ", i), "")}})
 		if acked != nil {
@@ -267,7 +267,7 @@ func TestRunOfTheSameName(t *testing.T) {
 		}
 	}
 	if _, found, _ := st.Run(asideAgent, fmt.Sprintf("patch-1.%d", asidesAnHour)); !found {
-		t.Errorf("%d runs weren't put aside", asidesAnHour)
+		t.Errorf("%d runs were not put aside", asidesAnHour)
 	}
 	if _, found, _ := st.Run(asideAgent, fmt.Sprintf("patch-1.%d", asidesAnHour+1)); found {
 		t.Errorf("more than %d runs were put aside within an hour", asidesAnHour)
@@ -279,7 +279,7 @@ func TestRunOfTheSameName(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(sess.out) == 0 {
-			t.Fatalf("a new run's message %d, past the limit, isn't acknowledged: %s", n+1, pp.logs.String())
+			t.Fatalf("a new run's message %d, past the limit, is not acknowledged: %s", n+1, pp.logs.String())
 		}
 		if got := (<-sess.out).GetAck(); got.GetRun() != "find-updates-900" || got.GetUpto() != uint64(n+1) {
 			t.Errorf("a new run's message %d, past the limit: %v", n+1, got)
@@ -300,7 +300,7 @@ func TestRunOfTheSameName(t *testing.T) {
 	if n := acked(1, event(ahead+60_000, "after an hour", "")); n != 1 {
 		t.Errorf("an hour later: acknowledged %d", n)
 	}
-	// An agent can't give a run such a name.
+	// An agent cannot give a run such a name.
 	if err := pp.srv.stored(sess, &upkeepv1.RunMsgs{Run: "patch-1.1", First: 1, Msgs: []*upkeepv1.RunMsg{event(1, "x", "")}}); err == nil {
 		t.Error("an agent wrote to an older run")
 	}
@@ -422,7 +422,7 @@ func TestForget(t *testing.T) {
 	}
 	for _, run := range []string{"patch-45", "patch-41"} {
 		if _, found, err := st.Run(asideAgent, run); err != nil || !found {
-			t.Errorf("%s, which isn't older than that, is gone: %v", run, err)
+			t.Errorf("%s, which is not older than that, is gone: %v", run, err)
 		}
 	}
 	if !strings.Contains(pp.logs.String(), "deleted 57 runs that began more than a year ago") {

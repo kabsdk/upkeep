@@ -23,7 +23,7 @@ import (
 type Facts struct {
 	Before map[string]Fact `json:"before,omitempty"`
 	After  map[string]Fact `json:"after,omitempty"`
-	// Why some weren't kept. A script that reports nonsense hasn't failed: only exit codes count.
+	// Why some were not kept. A script that reports nonsense has not failed: only exit codes count.
 	Dropped string `json:"dropped,omitempty"`
 }
 
@@ -44,7 +44,7 @@ var factKey = regexp.MustCompile(`^[a-z][a-z0-9_.]{0,63}$`)
 
 // report keeps the facts in a command's file, if it wrote one.
 func (r *Run) report(path string, now time.Time) {
-	// The script made the file, so it can be anything. Opening a pipe mustn't wait for somebody to write to it.
+	// The script made the file, so it can be anything. Opening a pipe must not wait for somebody to write to it.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return
@@ -54,7 +54,7 @@ func (r *Run) report(path string, now time.Time) {
 		defer f.Close()
 		var fi fs.FileInfo
 		if fi, err = f.Stat(); err == nil && !fi.Mode().IsRegular() {
-			err = fmt.Errorf("%s isn't a file", path)
+			err = fmt.Errorf("%s is not a file", path)
 		}
 	}
 	if err == nil {
@@ -66,7 +66,7 @@ func (r *Run) report(path string, now time.Time) {
 	}
 	if len(data) > maxFactsFile {
 		data = data[:bytes.LastIndexByte(data[:maxFactsFile], '\n')+1]
-		r.dropped(fmt.Sprintf("command %02d: its facts are longer than %d KiB, and the rest wasn't read", r.Command, maxFactsFile>>10))
+		r.dropped(fmt.Sprintf("command %02d: its facts are longer than %d KiB, and the rest was not read", r.Command, maxFactsFile>>10))
 	}
 	n := 0
 	for line := range strings.Lines(string(data)) {
@@ -80,7 +80,7 @@ func (r *Run) report(path string, now time.Time) {
 	}
 }
 
-// keep takes in one line, or says why it doesn't.
+// keep takes in one line, or says why it does not.
 func (r *Run) keep(line string, now time.Time) string {
 	key, value, ok := strings.Cut(line, "=")
 	switch {
@@ -91,7 +91,7 @@ func (r *Run) keep(line string, now time.Time) string {
 	case len(value) > maxFactValue:
 		return fmt.Sprintf("%s is longer than %d bytes", key, maxFactValue)
 	case !utf8.ValidString(value) || strings.ContainsFunc(value, func(c rune) bool { return !unicode.IsPrint(c) && c != '\t' }):
-		return key + " isn't plain text"
+		return key + " is not plain text"
 	}
 	_, before := r.Facts.Before[key]
 	_, after := r.Facts.After[key]
@@ -133,7 +133,7 @@ type told struct {
 }
 
 // since are the facts that were reported after was: those that are new, or that a step reported again with another value.
-// The same value again isn't news: a check that is tried for an hour would give the same each time.
+// The same value again is not news: a check that is tried for an hour would give the same each time.
 func (f Facts) since(was Facts) []told {
 	var all []told
 	for _, side := range []struct {

@@ -47,7 +47,7 @@ func TestStepsOf(t *testing.T) {
 			[]StepRun{{Name: "reboot", From: 2, To: 96}, {Name: "post", From: 96}}},
 		{"it failed", []runEvent{{at: 2, step: "patch"}, {at: 9, step: "patch", bad: true}, {at: 10, result: true, bad: true}},
 			[]StepRun{{Name: "patch", From: 2, To: 10, Bad: true}}},
-		{"it failed, and then it didn't", []runEvent{{at: 2, step: "check", bad: true}, {at: 9, step: "check"}, {at: 10, result: true}},
+		{"it failed, and then it did not", []runEvent{{at: 2, step: "check", bad: true}, {at: 9, step: "check"}, {at: 10, result: true}},
 			[]StepRun{{Name: "check", From: 2, To: 10}}},
 		{"the end names a step", []runEvent{{at: 2, step: "patch"}, {at: 10, step: "patch", result: true}}, []StepRun{{Name: "patch", From: 2, To: 10}}},
 	} {
@@ -235,7 +235,7 @@ func TestEntries(t *testing.T) {
 	}
 }
 
-// What an agent says of its runs is made fit for everybody's page: a time that can't be, a step, a result and texts that
+// What an agent says of its runs is made fit for everybody's page: a time that cannot be, a step, a result and texts that
 // are no such thing.
 func TestTidy(t *testing.T) {
 	now := time.UnixMilli(1e12)
@@ -328,7 +328,7 @@ func TestOneAgentInTheFeed(t *testing.T) {
 	}
 }
 
-// An agent that answers with a run that isn't one of the job's isn't believed, and why it refused is a text to show.
+// An agent that answers with a run that is not one of the job's is not believed, and why it refused is a text to show.
 func TestAskAnswers(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	sess := &session{name: "a.example.com", ctx: t.Context(), out: make(chan *upkeepv1.ServerMsg, 1)}
@@ -342,7 +342,7 @@ func TestAskAnswers(t *testing.T) {
 		err    string
 	}{
 		{&upkeepv1.Answer{Run: "patch-4"}, "patch-4", ""},
-		{&upkeepv1.Answer{Run: "reboot-4"}, "", "says that it started reboot-4, which isn't a run of patch"},
+		{&upkeepv1.Answer{Run: "reboot-4"}, "", "says that it started reboot-4, which is not a run of patch"},
 		{&upkeepv1.Answer{Run: "patch-4\n" + strings.Repeat("x", 1000)}, "", "says that it started patch-4?xxx"},
 		{&upkeepv1.Answer{Refused: "it is \x1b[31mblocked"}, "", "the agent refused: it is ?[31mblocked"},
 	} {
@@ -396,7 +396,7 @@ func TestSchedRunOf(t *testing.T) {
 			t.Errorf("%T, #1: %+v %v", s, r, err)
 		}
 		if r, err := s.SchedRun("lb", 9); err != nil || r != nil {
-			t.Errorf("%T, one that isn't: %+v %v", s, r, err)
+			t.Errorf("%T, one that is not: %+v %v", s, r, err)
 		}
 		if r, err := s.LastSchedRun("lb"); err != nil || r == nil || r.N != 2 {
 			t.Errorf("%T, the last: %+v %v", s, r, err)
@@ -564,7 +564,7 @@ func TestPageAPI(t *testing.T) {
 	pp.srv.heard("a.example.com", &upkeepv1.Hello{Config: &upkeepv1.AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}, BootTimeoutMs: 1000,
 		Jobs: []*upkeepv1.JobInfo{{Name: "patch", Lease: true, Steps: []*upkeepv1.JobStep{{Name: "pre"}, {Name: "patch", Lease: true}}}}}})
 	if got := last(); got != 0 {
-		t.Errorf("it hasn't had the lease, and was last out at %d", got)
+		t.Errorf("it has not had the lease, and was last out at %d", got)
 	}
 	for _, r := range []struct {
 		run  string
@@ -586,7 +586,7 @@ func leaseEvent(at int64, says string) *upkeepv1.RunMsg {
 	return &upkeepv1.RunMsg{AtUnixMs: at, Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "of the lease", Lease: says}}}
 }
 
-// When a run got the lease and when it ended it, also in more than one batch, and what an agent wouldn't say.
+// When a run got the lease and when it ended it, also in more than one batch, and what an agent would not say.
 func TestLeaseOfARun(t *testing.T) {
 	for _, s := range bothStores(t) {
 		for _, r := range []struct {

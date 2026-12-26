@@ -89,14 +89,14 @@ func TestHandshake(t *testing.T) {
 			t.Errorf("they agreed by %s, and not by %s", s.CurveID, group)
 		}
 	}
-	// Whoever has only the other's certificate, which is no secret, can't be them.
+	// Whoever has only the other's certificate, which is no secret, cannot be them.
 	other, _ := made(t, Agent, app01)
 	client, serve := configs(t, agent, server)
 	client.Certificates[0].PrivateKey = Elsewhere{agent.Main.PublicKey(), other.SignHandshake}.Signer()
 	if _, _, cerr, serr := shake(t, client, serve); cerr == nil || serr == nil {
 		t.Errorf("another key under the agent's certificate: %v, %v", cerr, serr)
 	}
-	// An exchange that a quantum computer breaks isn't one of them.
+	// An exchange that a quantum computer breaks is not one of them.
 	client, serve = configs(t, agent, server)
 	client.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384}
 	if _, _, cerr, serr := shake(t, client, serve); cerr == nil || serr == nil {

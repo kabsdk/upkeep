@@ -76,7 +76,7 @@ func TestNameWithoutARole(t *testing.T) {
 	}
 }
 
-// When the names can't be read, somebody signs in all the same, with a name that is theirs alone.
+// When the names cannot be read, somebody signs in all the same, with a name that is theirs alone.
 func TestNameWithoutTheStore(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	st := openStore(t)
@@ -270,7 +270,7 @@ func TestWhoAskedIsNoted(t *testing.T) {
 	if err := ask(ctx, "kabs", func(uint64) { cancel() }); err == nil {
 		t.Fatal("an answer")
 	}
-	first("patch-5", "the Upkeep server, for ann") // who didn't ask
+	first("patch-5", "the Upkeep server, for ann") // who did not ask
 	first("patch-6", "the Upkeep server, for kabs")
 	first("patch-7", "the Upkeep server, for kabs")
 	is("patch-5", "the agent, which says: the Upkeep server, for ann")
@@ -295,7 +295,7 @@ func TestWhoAskedIsNoted(t *testing.T) {
 	is("patch-1.1", "the Upkeep server, for kabs")
 	is("patch-1", "the agent, which says: the Upkeep server, for kabs")
 
-	// An agent answers with a run that the server had before it asked. That one didn't come of it.
+	// An agent answers with a run that the server had before it asked. That one did not come of it.
 	pp.wait(time.Minute)
 	first("patch-9", "the Upkeep server, for kabs")
 	pp.wait(time.Minute)
@@ -304,7 +304,7 @@ func TestWhoAskedIsNoted(t *testing.T) {
 	}
 	is("patch-9", "the agent, which says: the Upkeep server, for kabs")
 
-	// An older agent doesn't say when the run began, so only its first message tells whether it is the one that the server knows already.
+	// An older agent does not say when the run began, so only its first message tells whether it is the one that the server knows already.
 	pp.wait(time.Minute)
 	first("patch-10", "root")
 	pp.wait(time.Minute)
@@ -354,7 +354,7 @@ func TestDroppedRequestIsSentAgain(t *testing.T) {
 	})
 }
 
-// An answer of the provider that was asked for before another one, and comes after it, doesn't bring back the role that it took away.
+// An answer of the provider that was asked for before another one, and comes after it, does not bring back the role that it took away.
 func TestOlderAnswerOfTheProvider(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	as := func(group string) map[string]any {

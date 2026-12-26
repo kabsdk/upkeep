@@ -78,30 +78,30 @@ func TestReadRefuses(t *testing.T) {
 		is   string
 		want string
 	}{
-		"empty":                    {"", Agent, app01, "isn't a key's file"},
-		"no key":                   {line + "\n", Agent, app01, "isn't a key's file"},
-		"no name":                  {key, Agent, app01, "isn't a key's file"},
-		"an empty first line":      {"\n" + key, Agent, app01, `its first line isn't "agent app01.infra.example.com"`},
+		"empty":                    {"", Agent, app01, "is not a key's file"},
+		"no key":                   {line + "\n", Agent, app01, "is not a key's file"},
+		"no name":                  {key, Agent, app01, "is not a key's file"},
+		"an empty first line":      {"\n" + key, Agent, app01, `its first line is not "agent app01.infra.example.com"`},
 		"another name":             {"agent app02.infra.example.com\n" + key, Agent, app01, "was made for app02.infra.example.com, and this is app01.infra.example.com"},
-		"another kind":             {string(agent), Server, app01, "it hasn't the keys of a server"},
-		"a server's":               {string(server), Agent, upkeep01, "it hasn't the keys of an agent"},
-		"a server's with one":      {"server " + app01 + "\n" + key, Server, app01, "it hasn't the keys of a server"},
-		"an agent's as a server's": {"server " + app01 + "\n" + key, Agent, app01, `its first line isn't "agent app01.infra.example.com"`},
-		"a secret as its name":     {"agent hunter2\n" + key, Agent, app01, `its first line isn't "agent app01.infra.example.com"`},
-		"more on the first line":   {line + " hunter2\n" + key, Agent, app01, `its first line isn't "agent app01.infra.example.com"`},
-		"text in between":          {line + "\nhunter2\n" + key, Agent, app01, "isn't a key's file"},
-		"text after it":            {string(agent) + "hunter2\n", Agent, app01, "isn't a key's file"},
-		"a header":                 {line + "\n" + strings.Replace(key, "\n", "\nhunter2: x\n\n", 1), Agent, app01, "isn't a key's file"},
-		"another type":             {line + "\n" + strings.ReplaceAll(key, "PRIVATE KEY", "HUNTER2"), Agent, app01, "isn't a key's file"},
-		"cut off":                  {string(agent[:len(agent)-30]), Agent, app01, "isn't a key's file"},
-		"a damaged one before it":  {line + "\n-----BEGIN PRIVATE KEY-----\nhunter2!\n-----END PRIVATE KEY-----\n" + key, Agent, app01, "isn't a key's file"},
+		"another kind":             {string(agent), Server, app01, "it does not have the keys of a server"},
+		"a server's":               {string(server), Agent, upkeep01, "it does not have the keys of an agent"},
+		"a server's with one":      {"server " + app01 + "\n" + key, Server, app01, "it does not have the keys of a server"},
+		"an agent's as a server's": {"server " + app01 + "\n" + key, Agent, app01, `its first line is not "agent app01.infra.example.com"`},
+		"a secret as its name":     {"agent hunter2\n" + key, Agent, app01, `its first line is not "agent app01.infra.example.com"`},
+		"more on the first line":   {line + " hunter2\n" + key, Agent, app01, `its first line is not "agent app01.infra.example.com"`},
+		"text in between":          {line + "\nhunter2\n" + key, Agent, app01, "is not a key's file"},
+		"text after it":            {string(agent) + "hunter2\n", Agent, app01, "is not a key's file"},
+		"a header":                 {line + "\n" + strings.Replace(key, "\n", "\nhunter2: x\n\n", 1), Agent, app01, "is not a key's file"},
+		"another type":             {line + "\n" + strings.ReplaceAll(key, "PRIVATE KEY", "HUNTER2"), Agent, app01, "is not a key's file"},
+		"cut off":                  {string(agent[:len(agent)-30]), Agent, app01, "is not a key's file"},
+		"a damaged one before it":  {line + "\n-----BEGIN PRIVATE KEY-----\nhunter2!\n-----END PRIVATE KEY-----\n" + key, Agent, app01, "is not a key's file"},
 		"not a key":                {line + "\n" + string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("hunter2")})), Agent, app01, "the key in it is damaged"},
-		"ML-DSA-65":                {line + "\n" + block(small), Agent, app01, "isn't an ML-DSA-87 key"},
-		"0.1.0's":                  {line + "\n" + block(p256), Agent, app01, "isn't an ML-DSA-87 key"},
-		"a server's with P-256":    {"server " + upkeep01 + "\n" + block(k.Main) + block(p256), Server, upkeep01, "it hasn't the keys of a server"},
-		"a server's the wrong way": {"server " + upkeep01 + "\n" + block(p384) + block(k.Main), Server, upkeep01, "isn't an ML-DSA-87 key"},
-		"a server's with three":    {"server " + upkeep01 + "\n" + two + block(p384), Server, upkeep01, "it hasn't the keys of a server"},
-		"far too long":             {string(agent) + strings.Repeat("\n", maxFile), Agent, app01, "isn't a key's file"},
+		"ML-DSA-65":                {line + "\n" + block(small), Agent, app01, "is not an ML-DSA-87 key"},
+		"0.1.0's":                  {line + "\n" + block(p256), Agent, app01, "is not an ML-DSA-87 key"},
+		"a server's with P-256":    {"server " + upkeep01 + "\n" + block(k.Main) + block(p256), Server, upkeep01, "it does not have the keys of a server"},
+		"a server's the wrong way": {"server " + upkeep01 + "\n" + block(p384) + block(k.Main), Server, upkeep01, "is not an ML-DSA-87 key"},
+		"a server's with three":    {"server " + upkeep01 + "\n" + two + block(p384), Server, upkeep01, "it does not have the keys of a server"},
+		"far too long":             {string(agent) + strings.Repeat("\n", maxFile), Agent, app01, "is not a key's file"},
 	} {
 		got, err := Read([]byte(c.file), c.kind, c.is)
 		if got != nil || err == nil || !strings.Contains(err.Error(), c.want) {
@@ -212,7 +212,7 @@ func TestCertificate(t *testing.T) {
 	for i, c := range first {
 		for _, at := range []time.Time{time.Unix(0, 0).AddDate(31, 0, 0), time.Date(9000, 1, 1, 0, 0, 0, 0, time.UTC)} {
 			if _, err := c.Verify(x509.VerifyOptions{Roots: pool, DNSName: upkeep01, CurrentTime: at}); err != nil {
-				t.Errorf("%d: whoever trusts the two doesn't trust it in %d: %v", i, at.Year(), err)
+				t.Errorf("%d: whoever trusts the two does not trust it in %d: %v", i, at.Year(), err)
 			}
 		}
 		if _, err := c.Verify(x509.VerifyOptions{Roots: pool, DNSName: app01}); err == nil {

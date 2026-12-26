@@ -26,7 +26,7 @@ type reporter struct {
 	state func() jobs.State
 	post  func(link.Msg) bool
 	poke  chan struct{}
-	// Why the members can't all be asked for the lease, or empty: a key is missing.
+	// Why the members cannot all be asked for the lease, or empty: a key is missing.
 	noLease string
 
 	mu        sync.Mutex
@@ -76,7 +76,7 @@ func (r *reporter) again() {
 	r.changed()
 }
 
-// report makes the report, and sends it if it changed or wasn't taken.
+// report makes the report, and sends it if it changed or was not taken.
 func (r *reporter) report() {
 	st := r.state()
 	r.mu.Lock()
@@ -131,11 +131,11 @@ func (r *reporter) build(st jobs.State) *link.Status {
 	return s
 }
 
-// ms is a time for the report, in Unix milliseconds, or 0 for one that isn't known: the server takes none before 1970.
+// ms is a time for the report, in Unix milliseconds, or 0 for one that is not known: the server takes none before 1970.
 func ms(t time.Time) int64 { return max(t.UnixMilli(), 0) }
 
 // Event notes the reboot that the agent asks for, and sends the report that says so at once, before the machine goes
-// down: the engine asks systemd only after this. Any other event of that run says that the machine didn't go down.
+// down: the engine asks systemd only after this. Any other event of that run says that the machine did not go down.
 func (r *reporter) Event(v jobs.Event) {
 	r.mu.Lock()
 	switch {
@@ -159,7 +159,7 @@ func (r *reporter) Event(v jobs.Event) {
 // Output is nothing to the report.
 func (r *reporter) Output(runner.RunID, int, runner.Line) {}
 
-// brief is text of the agent's own for the report: what can't be printed as '?', in at most link.MaxStatusText bytes.
+// brief is text of the agent's own for the report: what cannot be printed as '?', in at most link.MaxStatusText bytes.
 func brief(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {

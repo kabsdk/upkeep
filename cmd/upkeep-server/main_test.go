@@ -51,7 +51,7 @@ func TestRun(t *testing.T) {
 	os.WriteFile(open, []byte("version: 1\nname: upkeep.example.com\n"), 0o600)
 	os.Chmod(open, 0o666)
 	// The installed config is checked as the server reads it. Another is a draft: only the file itself is checked, and
-	// a warning, as a deployment tool checks one in a temporary directory of its own, which root needn't own.
+	// a warning, as a deployment tool checks one in a temporary directory of its own, which root need not own.
 	oldInstalled := installed
 	installed = open
 	t.Cleanup(func() { installed = oldInstalled })
@@ -73,15 +73,15 @@ func TestRun(t *testing.T) {
 		{nil, "", 2, "", "Usage:"},
 		{[]string{"version"}, "", 0, "upkeep-server " + version.Version + "\n", ""},
 		{[]string{"check-config", good}, "", 0, "good.yaml: ok\n  server  upkeep.example.com, on :8443\n  people  none: no page and no API, and upkeepctl only for root on the server's machine\n", ""},
-		{[]string{"check-config", bad}, "", 1, "", "bad.yaml: 2 problems; the server can't use it\n  version: 2 isn't known; this server reads version 1\n  name: "},
-		{[]string{"check-config", open}, "", 1, "", "open.yaml: 1 problem; the server can't use it\n  " + open + " is writable by its group and others (mode 0666)"},
-		{[]string{"check-config", filepath.Join(dir, "none.yaml")}, "", 2, "", "none.yaml doesn't exist; the server can't start without its config\n"},
-		{[]string{"check-config", loose}, "", 0, "loose.yaml: ok\n", "warning: " + loose + " is writable by its group and others (mode 0666); it must be writable by its owner only; the server refuses to start with a config that root doesn't own or that others can write\n"},
+		{[]string{"check-config", bad}, "", 1, "", "bad.yaml: 2 problems; the server cannot use it\n  version: 2 is not known; this server reads version 1\n  name: "},
+		{[]string{"check-config", open}, "", 1, "", "open.yaml: 1 problem; the server cannot use it\n  " + open + " is writable by its group and others (mode 0666)"},
+		{[]string{"check-config", filepath.Join(dir, "none.yaml")}, "", 2, "", "none.yaml does not exist; the server cannot start without its config\n"},
+		{[]string{"check-config", loose}, "", 0, "loose.yaml: ok\n", "warning: " + loose + " is writable by its group and others (mode 0666); it must be writable by its owner only; the server refuses to start with a config that root does not own or that others can write\n"},
 		{[]string{"check-config", draft}, "", 0, ".source.yaml: ok\n", ""},
-		{[]string{"check-config", filepath.Join(dir, "a-directory.yaml")}, "", 2, "", "a-directory.yaml isn't a regular file\n"},
+		{[]string{"check-config", filepath.Join(dir, "a-directory.yaml")}, "", 2, "", "a-directory.yaml is not a regular file\n"},
 		{[]string{"check-config", "-"}, "version: 1\nname: upkeep.example.com\n", 0, "stdin: ok\n", ""},
 		{[]string{"check-config", "-"}, "version: 1\nname: upkeep.example.com\nagents: [a.example.com]\ntls:\n  cert: /etc/upkeep/tls/server.pem\n", 1, "",
-			"stdin: 2 problems; the server can't use it\n  line 3: agents: the agents are in /etc/upkeep/machines now, each with its key: take it out. On an agent's machine, sudo upkeep-agent key prints its line\n" +
+			"stdin: 2 problems; the server cannot use it\n  line 3: agents: the agents are in /etc/upkeep/machines now, each with its key: take it out. On an agent's machine, sudo upkeep-agent key prints its line\n" +
 				"  line 4: tls: there are no certificates any more: take it out. sudo upkeep-server key makes this server's key, and says what comes next\n"},
 		{[]string{"check-config", "--file"}, "", 2, "", "Usage:"},
 		{[]string{"check-config", good, bad}, "", 2, "", "Usage:"},
@@ -132,7 +132,7 @@ func TestCheckConfigFiles(t *testing.T) {
 	}
 	os.Chmod(filepath.Join(dir, "page.key"), 0o644)
 	if code := check(m.Config); code != 1 ||
-		!strings.Contains(stderr.String(), "server.yaml: 1 problem; the server can't use it\n  people.tls.key: "+dir+"/page.key can be read or written by its group and others") {
+		!strings.Contains(stderr.String(), "server.yaml: 1 problem; the server cannot use it\n  people.tls.key: "+dir+"/page.key can be read or written by its group and others") {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
 	}
 }
@@ -217,8 +217,8 @@ func newServer(t *testing.T, more string) (string, setup.Machine) {
 	return dir, m
 }
 
-// With people.sign_in, check-config says how people sign in, and that the server's user can't read the client's secret
-// when it can't.
+// With people.sign_in, check-config says how people sign in, and that the server's user cannot read the client's secret
+// when it cannot.
 func TestCheckConfigSignIn(t *testing.T) {
 	dir, m := newServer(t, "people:\n  tokens: [{name: old, role: viewer, expires: 2001-01-01, sha256: "+strings.Repeat("a", 64)+"}]\n"+
 		"  sign_in:\n    issuer: https://auth.example.com\n    client_id: upkeep\n    client_secret_file: DIR/private/sign-in.secret\n"+
@@ -237,12 +237,12 @@ func TestCheckConfigSignIn(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(private, 0o700) })
 	stdout.Reset()
 	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 1 ||
-		!strings.Contains(stderr.String(), private+"/sign-in.secret: user upkeep-server can't search "+private+", which has mode 0055") {
+		!strings.Contains(stderr.String(), private+"/sign-in.secret: user upkeep-server cannot search "+private+", which has mode 0055") {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
 	}
 }
 
-// A port that the service has no right to is a problem, of a draft too: with it in place, the server wouldn't start again. Where none ran
+// A port that the service has no right to is a problem, of a draft too: with it in place, the server would not start again. Where none ran
 // yet, it is a warning.
 func TestPortsWithoutARight(t *testing.T) {
 	dir := t.TempDir()
@@ -268,10 +268,10 @@ func TestPortsWithoutARight(t *testing.T) {
 		{"neither named", "people: {}\n", false, nil, 0, 0, ""},
 		{"no port for people", "", false, nil, 0, 0, ""},
 		{"the first that anybody may open", "people: {listen: \":1024\"}\n", false, nil, 0, 0, ""},
-		{"both without the right", low, false, nil, 1, 1, ": 2 problems; the server can't use it\n  " + agents + "  " + people},
+		{"both without the right", low, false, nil, 1, 1, ": 2 problems; the server cannot use it\n  " + agents + "  " + people},
 		{"both with the right", low, true, nil, 0, 1, ""},
-		{"nobody knows", low, false, errors.New("can't ask systemd"), 0, 1, "warning: listen: can't tell whether upkeep-server.service has the right to open :1023: can't ask systemd\n" +
-			"warning: people.listen: can't tell whether upkeep-server.service has the right to open 192.0.2.10:443: can't ask systemd\n"},
+		{"nobody knows", low, false, errors.New("cannot ask systemd"), 0, 1, "warning: listen: cannot tell whether upkeep-server.service has the right to open :1023: cannot ask systemd\n" +
+			"warning: people.listen: cannot tell whether upkeep-server.service has the right to open 192.0.2.10:443: cannot ask systemd\n"},
 	} {
 		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\n"+c.ports), 0o600)
 		for _, installed = range []string{cfg, there, filepath.Join(dir, "none")} {
@@ -312,14 +312,14 @@ func TestPortsForThePackage(t *testing.T) {
 		{"no such port, and what the server's user wrote", "people:\n  tls: {cert: " + cert + ", key: " + key + "}\n", false, nil, 0},
 		{"one without the right", low, false, nil, 1},
 		{"one with the right", low, true, nil, 3},
-		{"nobody knows", low, false, errors.New("can't ask systemd"), 2},
-		{"a config that can't be used", low + "colour: red\n", false, nil, 2},
+		{"nobody knows", low, false, errors.New("cannot ask systemd"), 2},
+		{"a config that cannot be used", low + "colour: red\n", false, nil, 2},
 	} {
 		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\n"+c.more), 0o600)
 		mayBind = func() (bool, error) { return c.may, c.err }
 		if said := (&bytes.Buffer{}); strings.Contains(c.more, key) {
 			if installed = cfg; checkConfig(cfg, files, nil, said, said) != 1 || !strings.Contains(said.String(), "has no right to open") {
-				t.Errorf("check-config doesn't repeat what is in the key's file, so this shows nothing: %s", said)
+				t.Errorf("check-config does not repeat what is in the key's file, so this shows nothing: %s", said)
 			}
 		}
 		if got := ports(cfg, files); got != c.want {
@@ -331,7 +331,7 @@ func TestPortsForThePackage(t *testing.T) {
 	}
 }
 
-// The log has the ports in its text, and a warning when the page isn't where people are sent.
+// The log has the ports in its text, and a warning when the page is not where people are sent.
 func TestSayUp(t *testing.T) {
 	const both = "level=INFO msg=\"the Upkeep server is up, for agents on :8443 and for people on :9443\" name=a\n"
 	for _, c := range []struct {
@@ -377,7 +377,7 @@ func TestCantOpen(t *testing.T) {
 	}
 }
 
-// The daemon doesn't start without a config, or without its key: with agents in the list, that is a lost one. Without a list it does.
+// The daemon does not start without a config, or without its key: with agents in the list, that is a lost one. Without a list it does.
 func TestDaemonRefuses(t *testing.T) {
 	_, m := newServer(t, "")
 	log := slog.New(slog.DiscardHandler)
@@ -390,12 +390,12 @@ func TestDaemonRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Remove(m.Config)
-	if err := daemon(context.Background(), m, log); err == nil || err.Error() != m.Config+" doesn't exist" {
+	if err := daemon(context.Background(), m, log); err == nil || err.Error() != m.Config+" does not exist" {
 		t.Fatal(err)
 	}
 }
 
-// The server has root's socket also without people in its config, takes it away when it stops, and runs without one that can't be made.
+// The server has root's socket also without people in its config, takes it away when it stops, and runs without one that cannot be made.
 // On it, add has the server read its list at once.
 func TestDaemonRootsSocket(t *testing.T) {
 	dir, m := newServer(t, "")
@@ -433,7 +433,7 @@ func TestDaemonRootsSocket(t *testing.T) {
 			t.Errorf("no socket: %s", says.String())
 		}
 		if there {
-			// Only root is heard there, and the test's user usually isn't: then the server ends the connection.
+			// Only root is heard there, and the test's user usually is not: then the server ends the connection.
 			err := askServer(m.ServerUser, "POST", server.ListPath, &struct{}{})
 			if os.Getuid() == 0 && err != nil || os.Getuid() != 0 && !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.EPIPE) &&
 				!strings.Contains(err.Error(), "server closed idle connection") {
@@ -449,7 +449,7 @@ func TestDaemonRootsSocket(t *testing.T) {
 		if _, err := os.Lstat(path); err == nil {
 			t.Error("the socket is still there after the server has stopped")
 		}
-		if without := strings.Contains(says.String(), "sudo upkeepctl can't ask the server on this machine without an address"); without == there {
+		if without := strings.Contains(says.String(), "sudo upkeepctl cannot ask the server on this machine without an address"); without == there {
 			t.Errorf("%s: %s", path, says.String())
 		}
 	}
@@ -495,7 +495,7 @@ func (s *safe) String() string {
 func TestCheckDataDir(t *testing.T) {
 	dir := t.TempDir()
 	data := filepath.Join(dir, "upkeep-server")
-	if err := checkDataDir(data); err == nil || !strings.Contains(err.Error(), "doesn't exist") {
+	if err := checkDataDir(data); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Errorf("missing: %v", err)
 	}
 	if err := os.Mkdir(data, 0o750); err != nil {
@@ -512,7 +512,7 @@ func TestCheckDataDir(t *testing.T) {
 	}
 }
 
-// check-config finds what root can read and the server's own user can't, by the modes on the way.
+// check-config finds what root can read and the server's own user cannot, by the modes on the way.
 func TestCannotRead(t *testing.T) {
 	dir := t.TempDir()
 	etc := filepath.Join(dir, "etc")
@@ -525,12 +525,12 @@ func TestCannotRead(t *testing.T) {
 	}
 	os.Chmod(etc, 0o055) // as if the server's user owned it, and only others could search it
 	t.Cleanup(func() { os.Chmod(etc, 0o755) })
-	if got := me.cannotRead(list); len(got) != 1 || !strings.Contains(got[0], "user upkeep-server can't search "+etc+", which has mode 0055") {
+	if got := me.cannotRead(list); len(got) != 1 || !strings.Contains(got[0], "user upkeep-server cannot search "+etc+", which has mode 0055") {
 		t.Errorf("got %v", got)
 	}
 	os.Chmod(etc, 0o755)
 	os.Chmod(list, 0o044)
-	if got := me.cannotRead(list); len(got) != 1 || !strings.Contains(got[0], "can't read "+list+", which has mode 0044") {
+	if got := me.cannotRead(list); len(got) != 1 || !strings.Contains(got[0], "cannot read "+list+", which has mode 0044") {
 		t.Errorf("got %v", got)
 	}
 }
@@ -557,14 +557,14 @@ func TestBackupCommand(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "upkeep.db")
 	os.WriteFile(file, []byte("yesterday's"), 0o644)
-	if out, _ := do(0, "", "backup", file); !strings.Contains(out, "0 runs of 0 agents, and revision 0 of the schedules. /etc/upkeep/server.key and /etc/upkeep/machines aren't in it, and without them no agent can connect: keep copies of them too.\nThe copy is "+file+".\n") {
+	if out, _ := do(0, "", "backup", file); !strings.Contains(out, "0 runs of 0 agents, and revision 0 of the schedules. /etc/upkeep/server.key and /etc/upkeep/machines are not in it, and without them no agent can connect: keep copies of them too.\nThe copy is "+file+".\n") {
 		t.Errorf("backup says %q", out)
 	}
 	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("the copy: %v, %v", fi, err)
 	}
 	good, _ := os.ReadFile(file)
-	if out, says := do(0, "", "backup", "-"); len(out) != len(good) || !strings.HasPrefix(out, "SQLite format 3\x00") || !strings.Contains(says, "aren't in it") {
+	if out, says := do(0, "", "backup", "-"); len(out) != len(good) || !strings.HasPrefix(out, "SQLite format 3\x00") || !strings.Contains(says, "are not in it") {
 		t.Errorf("backup to stdout: %d bytes, want %d, and it says %q", len(out), len(good), says)
 	}
 	if _, says := do(1, "", "restore", file); !strings.Contains(says, "nothing was restored: the Upkeep server runs") {
@@ -573,7 +573,7 @@ func TestBackupCommand(t *testing.T) {
 	st.Close()
 	out, _ := do(0, "", "restore", file)
 	said := regexp.MustCompile(`What was there before is (` + regexp.QuoteMeta(filepath.Join(dataDir, "upkeep.db.old-")) + `\d{8}-\d{6}), 1 MB\. To put that back: sudo upkeep-server restore (\S+)\n` +
-		`Nothing else deletes it\. Once you don't need it any more: sudo rm (\S+)\n`).FindStringSubmatch(out)
+		`Nothing else deletes it\. Once you do not need it any more: sudo rm (\S+)\n`).FindStringSubmatch(out)
 	if said == nil || said[2] != said[1] || said[3] != said[1] || strings.Contains(out, "Earlier restores") || !strings.Contains(out, "systemctl enable --now upkeep-server") {
 		t.Fatalf("restore says %q", out)
 	}
@@ -615,7 +615,7 @@ func TestBackupCommand(t *testing.T) {
 	link := filepath.Join(dir, "link")
 	os.Symlink(file, link)
 	for _, f := range []string{"/dev/null", dir, link} {
-		if _, says := do(1, "", "backup", f); !strings.Contains(says, f+" is there and isn't a file") {
+		if _, says := do(1, "", "backup", f); !strings.Contains(says, f+" is there and is not a file") {
 			t.Errorf("a copy in the place of %s: %q", f, says)
 		}
 	}

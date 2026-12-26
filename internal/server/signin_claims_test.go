@@ -17,7 +17,7 @@ func someClaims(more map[string]any) map[string]any {
 	return c
 }
 
-// What the user info says of a second factor doesn't count: only the ID token is signed for this sign-in.
+// What the user info says of a second factor does not count: only the ID token is signed for this sign-in.
 func TestSecondFactorNotFromUserInfo(t *testing.T) {
 	for name, two := range map[string]*SecondFactor{"amr": {}, "acr": {ACR: "gold"}} {
 		t.Run(name, func(t *testing.T) {
@@ -83,7 +83,7 @@ func TestCookies(t *testing.T) {
 }
 
 // The cookie of a sign-in on its way counts only as the server made it: with any one part changed, and all of them there,
-// it doesn't. (TestSignInRefused leaves the last part out, so its cookie is refused for its form.)
+// it does not. (TestSignInRefused leaves the last part out, so its cookie is refused for its form.)
 func TestPendingCookieIsTheServers(t *testing.T) {
 	in := newSignIn(&SignIn{}, "", "", nil, time.Now)
 	v := in.cookie(onTheWay{state: "abc", until: time.Unix(2000000000, 0), to: "/agents"})
@@ -127,7 +127,7 @@ func TestWhichRole(t *testing.T) {
 	}
 }
 
-// A subject that isn't printable text, or is very long, isn't somebody.
+// A subject that is not printable text, or is very long, is not somebody.
 func TestOddSubject(t *testing.T) {
 	for name, sub := range map[string]any{"none": nil, "empty": "", "two lines": "a\nb", "long": strings.Repeat("a", 256), "a number": 7} {
 		pp := newPeople(t, "a.example.com")
@@ -138,7 +138,7 @@ func TestOddSubject(t *testing.T) {
 }
 
 // The provider decides how long a second factor counts, by the length of its own session (decision 51, as the owner has it):
-// one that it remembers from a month ago lets a session change things, and the server doesn't ask when it was.
+// one that it remembers from a month ago lets a session change things, and the server does not ask when it was.
 func TestSecondFactorThatTheProviderRemembers(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	pp.srv.in.cfg.SecondFactor, pp.srv.in.second = &SecondFactor{ClientID: "upkeep-changes"}, "s3cret-too"
@@ -150,6 +150,6 @@ func TestSecondFactorThatTheProviderRemembers(t *testing.T) {
 		s = c
 	}
 	if _, body := pp.get("GET", "/api/v1/me", "", s); !strings.Contains(body, `"changes":true`) {
-		t.Errorf("a second factor that the provider remembers doesn't count: %s", body)
+		t.Errorf("a second factor that the provider remembers does not count: %s", body)
 	}
 }

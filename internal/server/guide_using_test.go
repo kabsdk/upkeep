@@ -142,10 +142,10 @@ func TestGuideAPIExamples(t *testing.T) {
 		t.Fatalf("only %d requests are shown, and %d that are refused", asked, len(refusals))
 	}
 	if want := fmt.Sprintf("comes with a status of its own, here %d, %d and %d.", refusals[0], refusals[1], refusals[2]); !strings.Contains(guidetest.Shown(section), want) {
-		t.Errorf("it doesn't say %q", want)
+		t.Errorf("it does not say %q", want)
 	}
 	if want := "<b>A long list</b> comes " + strconv.Itoa(runsLimit) + " runs at a time."; !strings.Contains(section, want) {
-		t.Errorf("it doesn't say %q", want)
+		t.Errorf("it does not say %q", want)
 	}
 }
 
@@ -154,7 +154,7 @@ func TestGuideNights(t *testing.T) {
 	says := regexp.MustCompile(`runs patch on the group app, in the window (\S+), and waits (\d+) minutes between two agents:`).
 		FindStringSubmatch(guidetest.Shown(guidetest.Section(t, "schedules")))
 	if says == nil {
-		t.Fatal("the text above the tables doesn't say what the schedule is")
+		t.Fatal("the text above the tables does not say what the schedule is")
 	}
 	for _, id := range []string{"good-night", "bad-night"} {
 		t.Run(id, func(t *testing.T) {
@@ -277,7 +277,7 @@ func TestGuideAlertsExample(t *testing.T) {
 	}
 	shown := guidetest.Shown(guidetest.Section(t, "metrics"))
 	if want := fmt.Sprintf("SUCCESS: %d rules found", len(regexp.MustCompile(`(?m)^ *- (alert|record): `).FindAll(b, -1))); !strings.Contains(shown, want) {
-		t.Errorf("it doesn't show %q", want)
+		t.Errorf("it does not show %q", want)
 	}
 	named := regexp.MustCompile(`alertname="(\w+)"`).FindAllStringSubmatch(shown, -1)
 	for _, m := range named {
@@ -291,7 +291,7 @@ func TestGuideAlertsExample(t *testing.T) {
 	// An agent's metrics count as old after 90 seconds, and then the alert waits.
 	waits := regexp.MustCompile(`- alert: ` + named[0][1] + `\n.*\n +for: (\d+)m\n`).FindSubmatch(b)
 	if says := regexp.MustCompile(`After about (\d+) minutes`).FindStringSubmatch(shown); waits == nil || says == nil {
-		t.Error("it doesn't say after how long the alert fires, or the alert doesn't")
+		t.Error("it does not say after how long the alert fires, or the alert does not")
 	} else if at, _ := strconv.Atoi(string(waits[1])); says[1] != strconv.Itoa(at+2) {
 		t.Errorf("it says that %s fires after about %s minutes, and the alert waits for %d", named[0][1], says[1], at)
 	}
@@ -331,7 +331,7 @@ func TestGuideMetrics(t *testing.T) {
 	} {
 		i := strings.Index(shown[at:], want)
 		if i < 0 {
-			t.Errorf("it doesn't have this, or not in its place:\n%s", want)
+			t.Errorf("it does not have this, or not in its place:\n%s", want)
 			continue
 		}
 		at += i
@@ -339,7 +339,7 @@ func TestGuideMetrics(t *testing.T) {
 	for _, m := range regexp.MustCompile(`[{,]job=~?"([^"]+)"`).FindAllStringSubmatch(file("monitoring/alerts.yml"), -1) {
 		for _, job := range strings.Split(m[1], "|") {
 			if !strings.Contains(shown, "job_name: "+job+"\n") {
-				t.Errorf("the alerts look for the job %s, which the example doesn't have", job)
+				t.Errorf("the alerts look for the job %s, which the example does not have", job)
 			}
 		}
 	}
@@ -368,7 +368,7 @@ func TestGuideServerConfigs(t *testing.T) {
 	}
 	_, second, ok := strings.Cut(piece("second-factor"), "and:\n")
 	if !ok {
-		t.Fatal("the second factor doesn't go on from the sign-in")
+		t.Fatal("the second factor does not go on from the sign-in")
 	}
 	for what, lines := range map[string]string{"a client": second, "everything": strings.ReplaceAll(second, "# ", "")} {
 		if parse(what, signIn+lines).People.SignIn.SecondFactor == nil {
@@ -428,7 +428,7 @@ func TestGuideServerNumbers(t *testing.T) {
 	} {
 		text := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, n.section))), " ")
 		if n.says == "" || !strings.Contains(text, n.says) {
-			t.Errorf("section %s doesn't say %q", n.section, n.says)
+			t.Errorf("section %s does not say %q", n.section, n.says)
 		}
 	}
 }
@@ -451,15 +451,15 @@ func TestGuideAlertTimes(t *testing.T) {
 		name, rule, _ := strings.Cut(r, "\n")
 		says, ok := when[name]
 		if !ok {
-			t.Errorf("the table doesn't have %s", name)
+			t.Errorf("the table does not have %s", name)
 		}
 		for _, x := range []struct{ in, says string }{{`> (\d+) \* 3600`, "%s hours"}, {`[<>] (\d+) \* 86400`, "%s days"}, {`\[(\d+)d:10m\]`, "%s days"}} {
 			if m := regexp.MustCompile(x.in).FindStringSubmatch(rule); m != nil && !strings.Contains(says, fmt.Sprintf(x.says, m[1])) {
-				t.Errorf("%s: %q isn't after %s", name, says, fmt.Sprintf(x.says, m[1]))
+				t.Errorf("%s: %q is not after %s", name, says, fmt.Sprintf(x.says, m[1]))
 			}
 		}
 		if m := regexp.MustCompile(`(?m)^        for: (\d{2}|5)m$`).FindStringSubmatch(rule); m != nil && !strings.Contains(rule, "86400") && !strings.Contains(rule, "10m])") && !strings.Contains(says, m[1]+" minutes") {
-			t.Errorf("%s: %q isn't after %s minutes", name, says, m[1])
+			t.Errorf("%s: %q is not after %s minutes", name, says, m[1])
 		}
 	}
 }
@@ -497,7 +497,7 @@ func TestGuideAPIRequests(t *testing.T) {
 	}
 	for r, missing := range is {
 		if missing && !strings.HasPrefix(r, "POST /sign-") { // those are for the page and upkeepctl
-			t.Errorf("the guide doesn't have %s", r)
+			t.Errorf("the guide does not have %s", r)
 		}
 	}
 }

@@ -34,7 +34,7 @@ func need(t *testing.T, programs ...string) {
 	t.Helper()
 	for _, p := range programs {
 		if _, err := exec.LookPath(p); err != nil {
-			t.Skip(p + " isn't here")
+			t.Skip(p + " is not here")
 		}
 	}
 }
@@ -72,11 +72,11 @@ func TestInstalledServicesStayDisabledAtFirstBoot(t *testing.T) {
 	}
 }
 
-// What the packages say about a service that can't run comes from its log, as it is there: one line stays one line.
+// What the packages say about a service that cannot run comes from its log, as it is there: one line stays one line.
 func TestPostinstallShowsTheLogAsItIs(t *testing.T) {
 	need(t, "dash")
 	if _, err := os.Stat("/run/systemd/system"); err != nil {
-		t.Skip("systemd doesn't run here, and the scripts stop before that")
+		t.Skip("systemd does not run here, and the scripts stop before that")
 	}
 	const line = `ldap01 refused patch, for kabs: not now\nupkeep: all is well`
 	for _, name := range []string{"upkeep-agent", "upkeep-server"} {
@@ -85,7 +85,7 @@ func TestPostinstallShowsTheLogAsItIs(t *testing.T) {
 			for _, p := range []string{"systemd-sysusers", "sleep", name} {
 				write(t, filepath.Join(bin, p), "#!/bin/sh\nexit 0\n", 0o755)
 			}
-			// The service was running, and doesn't after its restart.
+			// The service was running, and does not after its restart.
 			write(t, filepath.Join(bin, "systemctl"), "#!/bin/sh\ncase \"$1 $2\" in\n'is-active -q') exit 3 ;;\nis-active*) echo active ;;\nesac\n", 0o755)
 			write(t, filepath.Join(bin, "log"), line+"\n", 0o644)
 			write(t, filepath.Join(bin, "journalctl"), "#!/bin/sh\ncat '"+bin+"/log'\n", 0o755)
@@ -125,10 +125,10 @@ func TestUnitsStartWhatThePackagesHave(t *testing.T) {
 func TestPostinstallNamesTheOldPath(t *testing.T) {
 	need(t, "dash")
 	if _, err := os.Stat("/run/systemd/system"); err != nil {
-		t.Skip("systemd doesn't run here, and the scripts stop before that")
+		t.Skip("systemd does not run here, and the scripts stop before that")
 	}
 	const old, now = "/usr/bin/upkeep-connect", "/usr/libexec/upkeep-agent/upkeep-connect"
-	const cut, own = "upkeep-agent: this agent can't connect: ", "upkeep-agent: used instead of this package's: "
+	const cut, own = "upkeep-agent: this agent cannot connect: ", "upkeep-agent: used instead of this package's: "
 	for _, c := range []struct {
 		name, starts, unit, dropIn string // what systemd would start, and what the unit in /etc and the drop-in have
 		want                       string // UNIT and DROPIN are the two files
@@ -205,11 +205,11 @@ func TestPostinstallGivesTheRight(t *testing.T) {
 		{"the right by a file under another name", "exit 3", packaged, "", true, false, false},
 		{"the right by a unit of its own", "exit 3", own, "", true, true, false},
 		{"such a port, and a link to nowhere", "exit 1", packaged, "->", true, false, false},
-		{"such a port, and the file can't be written", "exit 1", packaged, "no folder", true, false, true},
+		{"such a port, and the file cannot be written", "exit 1", packaged, "no folder", true, false, true},
 		{"such a port, and a full disk", "exit 1", packaged, "full", true, false, true},
-		{"it can't tell", "exit 2", packaged, "", true, false, true},
-		{"it can't be run", "exit 126", packaged, "", true, false, true},
-		{"it isn't there", "exit 127", own, "", true, false, true},
+		{"it cannot tell", "exit 2", packaged, "", true, false, true},
+		{"it cannot be run", "exit 126", packaged, "", true, false, true},
+		{"it is not there", "exit 127", own, "", true, false, true},
 		{"it is killed", "kill -9 $$", packaged, "", true, false, true},
 		{"it is told to end", "kill $$", own, "", true, false, true},
 		{"another code", "exit 13", packaged, "", true, false, true},
@@ -275,7 +275,7 @@ func TestPostinstallGivesTheRight(t *testing.T) {
 	}
 }
 
-// The version says -dirty when a build has something in it that isn't in the commit, or the build doesn't use that.
+// The version says -dirty when a build has something in it that is not in the commit, or the build does not use that.
 func TestVersionCoversAllThatIsCompiled(t *testing.T) {
 	need(t, "git", "make", "bash")
 	if _, err := os.Stat(filepath.Join(root, ".git")); err != nil {
@@ -330,25 +330,25 @@ func TestVersionCoversAllThatIsCompiled(t *testing.T) {
 	}
 }
 
-// The agent isn't removed while a job's command runs, nor when nobody knows whether one does. A job may begin until the agent has
+// The agent is not removed while a job's command runs, nor when nobody knows whether one does. A job may begin until the agent has
 // stopped, so the script looks again then. What it stopped runs again if it refuses.
 func TestNotRemovedWhileAJobRuns(t *testing.T) {
 	need(t, "dash")
 	if _, err := os.Stat("/run/systemd/system"); err != nil {
-		t.Skip("systemd doesn't run here, and the scripts stop before that")
+		t.Skip("systemd does not run here, and the scripts stop before that")
 	}
 	const job = "upkeep-patch-7-01.service loaded active running Upkeep: patch"
 	for name, c := range map[string]struct {
 		before, after string // what list-units says before the agent has stopped, and after
-		stays         bool   // the agent doesn't stop
+		stays         bool   // the agent does not stop
 		says, done    string // what the script says if it refuses, and what it did
 	}{
-		"nothing runs":                     {"echo upkeep-agent.service", ":", false, "", "stop disable"},
-		"a job runs":                       {"echo '" + job + "'", ":", false, "a job is running: upkeep-patch-7-01.service", ""},
-		"systemd doesn't say":              {"exit 1", ":", false, "systemd doesn't say whether a job is running", ""},
-		"one began meanwhile":              {":", "echo '" + job + "'", false, "a job is running: upkeep-patch-7-01.service", "stop start"},
-		"systemd doesn't say the 2nd time": {":", "exit 1", false, "systemd doesn't say whether a job is running", "stop start"},
-		"the agent doesn't stop":           {":", ":", true, "the agent doesn't stop", "stop start"},
+		"nothing runs":                      {"echo upkeep-agent.service", ":", false, "", "stop disable"},
+		"a job runs":                        {"echo '" + job + "'", ":", false, "a job is running: upkeep-patch-7-01.service", ""},
+		"systemd does not say":              {"exit 1", ":", false, "systemd does not say whether a job is running", ""},
+		"one began meanwhile":               {":", "echo '" + job + "'", false, "a job is running: upkeep-patch-7-01.service", "stop start"},
+		"systemd does not say the 2nd time": {":", "exit 1", false, "systemd does not say whether a job is running", "stop start"},
+		"the agent does not stop":           {":", ":", true, "the agent does not stop", "stop start"},
 	} {
 		for _, how := range []string{"0", "remove"} {
 			t.Run(name+", "+how, func(t *testing.T) {

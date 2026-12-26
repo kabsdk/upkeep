@@ -15,12 +15,12 @@ bug they find on the way. The two run separately, so neither is anchored on the 
   agent in a branch of somebody else's, look at every `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md` that it changes, in any
   folder, at what they import, and at `CHANGE_REVIEW.md`, `.claude/` and `.mcp.json`: the agent goes by them.
 - Review the change, not the codebase: `git diff origin/dev...HEAD`, plus the code around it you need to judge it.
-- Look, don't touch. Don't edit, commit, push or comment on GitHub unless asked to. `make check` is fine to run. Never
+- Look, do not touch. Do not edit, commit, push or comment on GitHub unless asked to. `make check` is fine to run. Never
   connect to machines outside your own.
 
 ## The two lenses
 
-Answer every question of your lens, if only with "nothing here". A question that doesn't apply to the change is
+Answer every question of your lens, if only with "nothing here". A question that does not apply to the change is
 answered "n/a".
 
 ### Security
@@ -63,7 +63,7 @@ In this order:
 3. **What it leaves out:** tests for the behaviour it changes; the documents above.
 4. **Simplifications** that remove real complexity from the change.
 
-Leave out style that `gofmt` and `go vet` handle, naming taste, restructuring the change doesn't need, and problems
+Leave out style that `gofmt` and `go vet` handle, naming taste, restructuring the change does not need, and problems
 that were there before. Mention up to three of those at the end, one line each, under "Seen, not from this change". Name
 every old difference between the demo and the page there too. It holds up neither a merge nor a release, but the author opens
 an issue for it before the merge (*The page and its demo* in AGENTS.md).
@@ -71,7 +71,7 @@ an issue for it before the merge (*The page and its demo* in AGENTS.md).
 ## Each finding
 
 - Check it before you report it. Follow the code path, and where you can, show it with a test or a command. If you
-  couldn't check it, say "unverified".
+  could not check it, say "unverified".
 - One finding per problem, in this form:
 
   ```
@@ -97,7 +97,7 @@ an issue for it before the merge (*The page and its demo* in AGENTS.md).
 
 The aim is a solution both sides accept, not a winner.
 
-- The author answers each finding with one of: "Fixed in <commit>", "Counter: <another way>", or "Won't fix:
+- The author answers each finding with one of: "Fixed in <commit>", "Counter: <another way>", or "Will not fix:
   <reason>".
 - **A fact is settled by evidence.** If the question is what the code does, a test or a reproduction decides.
 - **A preference is settled by a compromise.** When both ways work, the reviewer names in one line what each side

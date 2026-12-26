@@ -61,7 +61,7 @@ func TestShownAsText(t *testing.T) {
 	}
 }
 
-// The server's errors are text too, and so is what a server says of itself that isn't the right one. The lines of a list of problems
+// The server's errors are text too, and so is what a server says of itself that is not the right one. The lines of a list of problems
 // stay lines.
 func TestErrorsAreText(t *testing.T) {
 	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +74,7 @@ func TestErrorsAreText(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := connect(address{srv.URL, srv.key.Hash()})
-	for path, want := range map[string]string{"/error": "no such agent2J", "/problems": "the schedules weren't changed:\n  one and more\n  two"} {
+	for path, want := range map[string]string{"/error": "no such agent2J", "/problems": "the schedules were not changed:\n  one and more\n  two"} {
 		if err := c.get(path, nil); err == nil || err.Error() != want {
 			t.Errorf("%s: got %q, not %q", path, err, want)
 		}

@@ -80,7 +80,7 @@ func (n *net) pass(queue []Message) (got Out) {
 	return got
 }
 
-// wants has a machine ask for a while, or until it hears that it has the lease, or can't have it.
+// wants has a machine ask for a while, or until it hears that it has the lease, or cannot have it.
 func (n *net) wants(who string) Out {
 	n.asked++
 	m := n.machines[who]
@@ -105,7 +105,7 @@ func restarted(m *Machine) *Machine {
 func (n *net) got(who string) {
 	n.t.Helper()
 	if o := n.wants(who); !o.Got || !n.machines[who].State.Held {
-		n.t.Fatalf("%s didn't get the lease: %+v", who, o)
+		n.t.Fatalf("%s did not get the lease: %+v", who, o)
 	}
 }
 
@@ -168,7 +168,7 @@ func TestLostOver(t *testing.T) {
 		n.got("ldap01")
 		n.lost(func() { n.done("ldap01") })
 		if len(n.machines["ldap02"].State.Notes) != 1 {
-			t.Fatal("ldap02 heard that the lease is over, and the test is for when it doesn't")
+			t.Fatal("ldap02 heard that the lease is over, and the test is for when it does not")
 		}
 		n.got(next)
 	}
@@ -178,7 +178,7 @@ func TestLostOver(t *testing.T) {
 	two := n.machines["ldap02"]
 	n.pass(two.Opens())
 	if len(two.State.Notes) != 1 {
-		t.Error("ldap02 took a lease for over that isn't")
+		t.Error("ldap02 took a lease for over that is not")
 	}
 	n.lost(func() { n.done("ldap01") })
 	n.pass(two.Opens())
@@ -187,14 +187,14 @@ func TestLostOver(t *testing.T) {
 	}
 }
 
-// One that doesn't answer while it has the lease may be down in the middle of its run: the others say so, as somebody may
+// One that does not answer while it has the lease may be down in the middle of its run: the others say so, as somebody may
 // think of taking it out of the group.
 func TestHolderSilent(t *testing.T) {
 	n := newNet(t, "ldap01", "ldap02")
 	n.got("ldap01")
 	n.drop = func(m Message) bool { return m.From == "ldap01" }
-	if o := n.wants("ldap02"); o.Got || o.Refused != "ldap01 didn't answer; this machine noted that ldap01 has the lease "+since+
-		", for patch #1, asked for by kabs, and hasn't heard that it is over" {
+	if o := n.wants("ldap02"); o.Got || o.Refused != "ldap01 did not answer; this machine noted that ldap01 has the lease "+since+
+		", for patch #1, asked for by kabs, and has not heard that it is over" {
 		t.Errorf("got %+v", o)
 	}
 	n.done("ldap02")
@@ -209,9 +209,9 @@ func TestHolderSilent(t *testing.T) {
 func TestNobodyAnswers(t *testing.T) {
 	n := newNet(t, "ldap01", "ldap02", "ldap03")
 	n.drop = func(m Message) bool { return m.From != "ldap01" }
-	n.refused("ldap01", "ldap02 and ldap03 didn't answer")
+	n.refused("ldap01", "ldap02 and ldap03 did not answer")
 	n.drop = func(m Message) bool { return m.From == "ldap03" }
-	if o := n.wants("ldap01"); o.Got || o.Refused != "ldap03 didn't answer" {
+	if o := n.wants("ldap01"); o.Got || o.Refused != "ldap03 did not answer" {
 		t.Errorf("got %+v", o)
 	}
 	n.drop = nil
@@ -220,7 +220,7 @@ func TestNobodyAnswers(t *testing.T) {
 	}
 }
 
-// Two that ask at once don't keep each other waiting: the first in members goes on.
+// Two that ask at once do not keep each other waiting: the first in members goes on.
 func TestBothAsk(t *testing.T) {
 	n := newNet(t, "ldap01", "ldap02")
 	n.lost(func() { n.wants("ldap01") })
@@ -246,10 +246,10 @@ func TestBothAsk(t *testing.T) {
 // has looked.
 func TestForgotten(t *testing.T) {
 	for name, hears := range map[string]func(*net) Out{
-		"as soon as it is back":           func(n *net) Out { return n.pass(n.machines["ldap02"].Opens()) },
-		"when it asks":                    func(n *net) Out { return n.wants("ldap01") },
-		"when another asks":               func(n *net) Out { return n.wants("ldap02") },
-		"when one asks that wasn't there": func(n *net) Out { n.config("new", "ldap01", "ldap02", "ldap03"); return n.wants("ldap03") },
+		"as soon as it is back":            func(n *net) Out { return n.pass(n.machines["ldap02"].Opens()) },
+		"when it asks":                     func(n *net) Out { return n.wants("ldap01") },
+		"when another asks":                func(n *net) Out { return n.wants("ldap02") },
+		"when one asks that was not there": func(n *net) Out { n.config("new", "ldap01", "ldap02", "ldap03"); return n.wants("ldap03") },
 	} {
 		n := newNet(t, "ldap01", "ldap02")
 		n.got("ldap01")
@@ -283,11 +283,11 @@ func TestNoted(t *testing.T) {
 	n.rebuilt("ldap01")
 	n.drop = func(m Message) bool { return m.Kind == Open } // so ldap01 never hears of it
 	delete(n.machines["ldap03"].State.Notes, "ldap01")
-	if o := n.wants("ldap03"); o.Got || o.Refused != "ldap02 hasn't heard whether the lease that ldap01 got for patch #1 is over" {
+	if o := n.wants("ldap03"); o.Got || o.Refused != "ldap02 has not heard whether the lease that ldap01 got for patch #1 is over" {
 		t.Errorf("ldap03 got %+v", o)
 	}
 	n.done("ldap03")
-	if o := n.wants("ldap02"); o.Got || !strings.Contains(o.Refused, "ldap01 didn't say whether its lease for patch #1 is over") {
+	if o := n.wants("ldap02"); o.Got || !strings.Contains(o.Refused, "ldap01 did not say whether its lease for patch #1 is over") {
 		t.Errorf("ldap02 got %+v", o)
 	}
 }
@@ -328,16 +328,16 @@ func TestRebuiltInPeace(t *testing.T) {
 	n.got("ldap01")
 }
 
-// A member that is gone for good is taken out of the group. What others noted about it doesn't count any more.
+// A member that is gone for good is taken out of the group. What others noted about it does not count any more.
 // A member that is taken out of the group while it has the lease still counts for those that said yes to it: it may be
 // down in the middle of its run. It is over when it says so, or when root on each of them says that it is gone for good
 // (decision 43).
 func TestGone(t *testing.T) {
 	const a, b, c, d = "ldap01.infra.example.com", "ldap02.infra.example.com", "ldap03.infra.example.com", "ldap04.infra.example.com"
-	noted := "this machine said yes to the lease of " + c + " " + since + ", for patch #1, asked for by kabs, and hasn't heard that " +
-		"it is over, and " + c + " isn't in the group's members any more"
+	noted := "this machine said yes to the lease of " + c + " " + since + ", for patch #1, asked for by kabs, and has not heard that " +
+		"it is over, and " + c + " is not in the group's members any more"
 	held := func(o string) string {
-		return o + " hasn't heard whether the lease that " + c + " got for patch #1 is over"
+		return o + " has not heard whether the lease that " + c + " got for patch #1 is over"
 	}
 	start := func() *net {
 		n := newNet(t, a, b, c)
@@ -392,7 +392,7 @@ func TestGone(t *testing.T) {
 	}
 
 	// It was in no group for a while in its run, and booted then: it had the lease again, alone. Put back in the group, it
-	// asks for it again. The lease that was noted isn't over until its run is, though it isn't the one that it has now.
+	// asks for it again. The lease that was noted is not over until its run is, though it is not the one that it has now.
 	n = start()
 	n.drop = nil
 	n.machines[c].Group = Group{Members: []string{c}}
@@ -409,10 +409,10 @@ func TestGone(t *testing.T) {
 	// Or root on each of the others says that it is gone for good: each one's own note holds it back.
 	n = start()
 	if o := n.machines[a].Forget(d); o.Changed {
-		t.Errorf("forgot a lease that it hadn't noted: %+v", o)
+		t.Errorf("forgot a lease that it had not noted: %+v", o)
 	}
 	if o := n.machines[b].Forget(c); !o.Changed || len(n.machines[b].State.Notes) != 0 {
-		t.Fatalf("didn't forget: %+v, %v", o, n.machines[b].State.Notes)
+		t.Fatalf("did not forget: %+v, %v", o, n.machines[b].State.Notes)
 	}
 	if o := n.wants(a); o.Got || o.Refused != noted {
 		t.Fatalf("got %+v", o)
@@ -463,11 +463,11 @@ func TestAgain(t *testing.T) {
 	if o := two.Take(Message{Kind: Yes, Block: "block", From: "ldap01", To: "ldap02", Lease: old}); o.Changed || two.State.Held {
 		t.Errorf("a yes from before the boots: %+v", o)
 	}
-	// The others say no to each other all the while, and whoever wants the lease itself doesn't keep it from this machine.
+	// The others say no to each other all the while, and whoever wants the lease itself does not keep it from this machine.
 	if o := n.wants("ldap01"); o.Got || !strings.Contains(o.Refused, "ldap02 has it "+since+", for patch #1") {
 		t.Errorf("ldap01 got %+v", o)
 	}
-	if o := n.asks("ldap02"); o.Got || o.Refused != "ldap01 didn't answer" && o.Refused != "" {
+	if o := n.asks("ldap02"); o.Got || o.Refused != "ldap01 did not answer" && o.Refused != "" {
 		t.Errorf("while ldap01 asks too, ldap02 got %+v", o)
 	}
 	if !two.State.Again || len(n.machines["ldap01"].State.Notes) != 1 {
@@ -494,7 +494,7 @@ func TestAgain(t *testing.T) {
 	n.got("ldap01")
 }
 
-// The lease from before the boot isn't over because the machine asks for it again: if it loses its files then, a member
+// The lease from before the boot is not over because the machine asks for it again: if it loses its files then, a member
 // that has noted the old one is the only one to know.
 func TestAgainAndForgotten(t *testing.T) {
 	n := newNet(t, "ldap01", "ldap02")
@@ -545,12 +545,12 @@ func TestOtherBlock(t *testing.T) {
 	} {
 		n := newNet(t, "ldap01", "ldap02")
 		n.machines["ldap02"].Group = other
-		n.refused("ldap01", "the group block in the config of ldap02, or the key of a member in its list of machines, isn't the same as here. `upkeep-agent check-config` shows")
+		n.refused("ldap01", "the group block in the config of ldap02, or the key of a member in its list of machines, is not the same as here. `upkeep-agent check-config` shows")
 		if len(n.machines["ldap02"].State.Notes) > 0 {
 			t.Errorf("%s: ldap02 noted it all the same", name)
 		}
 	}
-	// After a boot it may have the lease still: the other block doesn't say that anybody else has it.
+	// After a boot it may have the lease still: the other block does not say that anybody else has it.
 	again := newNet(t, "ldap01", "ldap02")
 	again.got("ldap01")
 	again.machines["ldap02"].Group.Block = "another"
@@ -566,7 +566,7 @@ func TestOtherBlock(t *testing.T) {
 	one := n.rebuilt("ldap01")
 	n.pass(n.machines["ldap02"].Opens())
 	if !one.State.Again {
-		t.Error("ldap01 didn't hear of its lease")
+		t.Error("ldap01 did not hear of its lease")
 	}
 }
 
@@ -585,7 +585,7 @@ func TestNotForThisMachine(t *testing.T) {
 		"for a job with no name":               func(m *Message) { m.Lease.Run.Job = "" },
 		"by a terminal's escape":               func(m *Message) { m.Lease.By = "kabs\x1b[2J" },
 		"by somebody with a line of their own": func(m *Message) { m.Lease.By = "kabs\nok" },
-		"by what isn't text":                   func(m *Message) { m.Lease.By = "kabs\x9b2J" },
+		"by what is not text":                  func(m *Message) { m.Lease.By = "kabs\x9b2J" },
 		"a lease from a machine outside":       func(m *Message) { m.Kind, m.From = Open, "web01" },
 		"for a run numbered 0":                 func(m *Message) { m.Lease.Run.Number = 0 },
 		"for a run past the highest number":    func(m *Message) { m.Lease.Run.Number = runner.MaxNumber + 1 },
@@ -605,11 +605,11 @@ func TestNotForThisMachine(t *testing.T) {
 		asking := fresh()
 		asking.Want(lease.Run, "kabs", night)
 		no.Kind, no.Block, no.From, no.To, no.Lease = No, "block", "ldap02", "ldap01", lease
-		if o := asking.Take(no); o.Refused != "" || asking.Waits() != "ldap02 didn't answer" {
+		if o := asking.Take(no); o.Refused != "" || asking.Waits() != "ldap02 did not answer" {
 			t.Errorf("%s: %+v, %s", what, o, asking.Waits())
 		}
 	}
-	// One that isn't a member, or has another config, hears no.
+	// One that is not a member, or has another config, hears no.
 	m, msg := fresh(), ask
 	msg.From = "web01"
 	if o := m.Take(msg); o.Changed || len(o.Send) != 1 || o.Send[0].Kind != No {
@@ -620,7 +620,7 @@ func TestNotForThisMachine(t *testing.T) {
 	}
 }
 
-// Only what is on the disk counts. If it can't be written, nothing has happened, and the next time isn't taken for a
+// Only what is on the disk counts. If it cannot be written, nothing has happened, and the next time is not taken for a
 // repetition.
 func TestDo(t *testing.T) {
 	m := &Machine{Me: "ldap01", Group: Group{Members: []string{"ldap01", "ldap02"}, Block: "block"}}
@@ -675,7 +675,7 @@ func TestChanged(t *testing.T) {
 				pass(check(m, "Start", m.Start).Send)
 			}
 			if !m.State.Held {
-				t.Fatalf("%s didn't get it: %s", who, m.Waits())
+				t.Fatalf("%s did not get it: %s", who, m.Waits())
 			}
 			pass(check(m, "Done", m.Done).Send)
 		}
@@ -715,7 +715,7 @@ func TestInsteadIsShort(t *testing.T) {
 	}
 	n.pass(two.Opens())
 	if n.pass(one.Asks()); !one.State.Held {
-		t.Errorf("it doesn't get its lease again: %s", one.Waits())
+		t.Errorf("it does not get its lease again: %s", one.Waits())
 	}
 	n.done("ldap01")
 	n.got("ldap02")

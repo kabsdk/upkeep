@@ -43,7 +43,7 @@ type metrics struct {
 // metricsEvery is how often the agent writes its metrics when nothing happens.
 const metricsEvery = 30 * time.Second
 
-// fixed is what the metrics say that doesn't change while the agent runs: it restarts for a new config or key.
+// fixed is what the metrics say that does not change while the agent runs: it restarts for a new config or key.
 type fixed struct {
 	agent, version, group, block, server string
 }
@@ -80,7 +80,7 @@ func (m *metrics) changed() {
 	}
 }
 
-// update writes them, and logs why it can't, once for each new reason.
+// update writes them, and logs why it cannot, once for each new reason.
 func (m *metrics) update() {
 	why := ""
 	if err := m.write(m.render()); err != nil {
@@ -91,14 +91,14 @@ func (m *metrics) update() {
 	switch {
 	case why == m.failed:
 	case why != "":
-		m.log.Warn("the agent can't write its metrics: " + why)
+		m.log.Warn("the agent cannot write its metrics: " + why)
 	default:
 		m.log.Info("the agent writes its metrics again")
 	}
 	m.failed = why
 }
 
-// why is why the agent can't write them, or empty.
+// why is why the agent cannot write them, or empty.
 func (m *metrics) why() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -117,7 +117,7 @@ func (m *metrics) render() []byte {
 		" "+seconds(now))
 	since := map[string]string{}
 	for job := range g.Jobs {
-		since[job] = "0" // said, so that an alert can tell it from metrics that don't come
+		since[job] = "0" // said, so that an alert can tell it from metrics that do not come
 	}
 	for _, k := range g.Blocked {
 		since[k.Run.Job] = seconds(k.Since)
@@ -158,12 +158,12 @@ func (m *metrics) render() []byte {
 		noted = append(noted, labels("group", g.Group, "member", o.Member)+" "+seconds(o.Since))
 	}
 	gauge("upkeep_lease_noted_since_timestamp_seconds",
-		"Since when the member has the lease that this machine said yes to, and hasn't heard is over.", noted...)
+		"Since when the member has the lease that this machine said yes to, and has not heard is over.", noted...)
 	up := "0"
 	if c.Up {
 		up = "1"
 	}
-	gauge("upkeep_connected", "1 while the agent is connected to the Upkeep server, 0 when it isn't.",
+	gauge("upkeep_connected", "1 while the agent is connected to the Upkeep server, 0 when it is not.",
 		labels("server", f.server)+" "+up)
 	gauge("upkeep_connected_changed_timestamp_seconds", "When the agent was last connected or cut off.",
 		labels("server", f.server)+" "+seconds(c.Since))

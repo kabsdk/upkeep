@@ -28,7 +28,7 @@ const (
 	MaxSize = 1 << 20
 
 	mark = "\ufeff" // what some editors put before a text
-	none = "none"   // the machine belongs here, and no key of it counts: it isn't set up yet, or was put out
+	none = "none"   // the machine belongs here, and no key of it counts: it is not set up yet, or was put out
 )
 
 // Machine is what one line says.
@@ -70,7 +70,7 @@ func ParseLine(line string) (Machine, error) {
 	m := Machine{Kind: keys.Kind(f[0]), Name: f[1]}
 	if f[2] == none {
 		if m.Kind == keys.Server {
-			return Machine{}, errors.New("a server without a key can't be: leave its line out")
+			return Machine{}, errors.New("a server's line needs a key: leave the line out if there is none")
 		}
 		return m, nil
 	}
@@ -123,7 +123,7 @@ func Read(data []byte) *List {
 		case err != nil:
 			kind, name := about(line)
 			l.Bad = append(l.Bad, Problem{Line: n, Msg: err.Error(), Name: name})
-			// Somebody may have wanted to put that agent out with this line, so an older one mustn't let it in.
+			// Somebody may have wanted to put that agent out with this line, so an older one must not let it in.
 			if kind == keys.Agent && name != "" {
 				byName[name] = append(byName[name], n)
 			}
@@ -170,7 +170,7 @@ func Read(data []byte) *List {
 	return l
 }
 
-// about is the machine that a line is about, also one that can't be read: the first word in it that is a name, also in capitals, in
+// about is the machine that a line is about, also one that cannot be read: the first word in it that is a name, also in capitals, in
 // quotes or with a dot after it. It is an agent, unless the line says otherwise.
 func about(line string) (keys.Kind, string) {
 	kind, words := keys.Agent, strings.Fields(line)

@@ -15,7 +15,7 @@ import (
 )
 
 // The server hears with all of a run's messages which config the run began with, also those that go to it once the agent has started again
-// with another. The agent never names one that it doesn't know: of a run that an older version began, or whose first events couldn't be kept.
+// with another. The agent never names one that it does not know: of a run that an older version began, or whose first events could not be kept.
 func TestRunSaysItsConfig(t *testing.T) {
 	dir := t.TempDir()
 	var sent []link.Runs
@@ -57,7 +57,7 @@ func TestRunSaysItsConfig(t *testing.T) {
 	o.Event(jobs.Event{Run: run(1), Text: "ended", Result: jobs.Succeeded})
 	said(o, "one")
 
-	// Its first event can't be written, as its folder isn't there, and the next one can.
+	// Its first event cannot be written, as its folder is not there, and the next one can.
 	o.Event(jobs.Event{Run: runner.RunID{Job: "patch", Number: 2}, Begins: true, Text: "started"})
 	o.Output(run(2), 1, runner.Line{Text: "a line comes first", Next: 9})
 	o.Event(jobs.Event{Run: run(2), Text: "a step"})

@@ -27,6 +27,6 @@ Anything that lets someone:
 - stay connected once they are put out: after the line is gone from the server's list or, if it was the only line, has `none` in place of the hash, or in a quarantine;
 - connect with a key that a quarantine put out, under any name, unless an admin has let that key in again;
 - read a key, token or password from logs, output, metrics or the UI;
-- make the agent trust a command file that isn't root-owned and writable only by root.
+- make the agent trust a command file that is not root-owned and writable only by root.
 
 How long ago a second factor was used is the provider's to decide, by the length of its own session. Upkeep takes its word.

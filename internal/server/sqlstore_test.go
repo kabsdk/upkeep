@@ -150,7 +150,7 @@ func TestLastRuns(t *testing.T) {
 }
 
 // What a run says that it ended as, and with, stays, whatever its agent sends later. Only blocked may follow, as the agent says that
-// also of a run that had ended, when the machine doesn't know how its lease did.
+// also of a run that had ended, when the machine does not know how its lease did.
 func TestRunEndsOnce(t *testing.T) {
 	for _, s := range bothStores(t) {
 		for i, c := range [][3]string{{"failed", "succeeded", "failed"}, {"succeeded", "blocked", "blocked"}, {"blocked", "succeeded", "blocked"}} {

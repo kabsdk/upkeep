@@ -12,7 +12,7 @@ import (
 	"syscall"
 )
 
-// ReadJSON reads a file that WriteJSON wrote. It refuses a field that v hasn't: a newer agent may have written something
+// ReadJSON reads a file that WriteJSON wrote. It refuses a field that v does not have: a newer agent may have written something
 // that this one would lose, such as a lease.
 func ReadJSON(path string, v any) error {
 	b, err := os.ReadFile(path)

@@ -43,7 +43,7 @@ type Entry struct {
 	Reason   string `json:"reason,omitempty"`
 	Agent    string `json:"agent,omitempty"`
 	Run      string `json:"run,omitempty"`     // the agent's run, such as patch-15
-	Result   string `json:"result,omitempty"`  // how the run ended; none while it goes on. Or refused, if the agent didn't start it
+	Result   string `json:"result,omitempty"`  // how the run ended; none while it goes on. Or refused, if the agent did not start it
 	Summary  string `json:"summary,omitempty"` // what the run's scripts say of it
 	Schedule string `json:"schedule,omitempty"`
 	N        int64  `json:"n,omitempty"` // the schedule's run
@@ -56,7 +56,7 @@ type Entry struct {
 func (e Entry) place() place { return place{at: e.At, of: inEntries, id: e.id} }
 
 // How many entries the feed gives at once. Of all the agents together, it has at most feedOfOne runs and feedOfOne connections of one agent a day,
-// so that one doesn't hide the others'.
+// so that one does not hide the others'.
 const (
 	feedLimit = 200
 	feedOfOne = 50
@@ -209,7 +209,7 @@ func droppedNoted(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// refusalsHaveResult gives the entries about what an agent refused their result, which 0.1.0 didn't note.
+// refusalsHaveResult gives the entries about what an agent refused their result, which 0.1.0 did not note.
 func refusalsHaveResult(db *sql.DB) error {
 	_, err := db.Exec(`UPDATE activity SET entry = json_set(entry, '$.result', 'refused') WHERE kind = 'person' AND json_extract(entry, '$.result') IS NULL
 		AND json_extract(entry, '$.text') LIKE 'asked for %, which the agent refused: %'`)
@@ -283,14 +283,14 @@ func (m *memorySchedules) Dropped(string, []string) ([]Dropped, error) { return 
 
 func (m *memorySchedules) ForgetEntries(int64) error { return nil }
 
-// note keeps an entry for the feed. The journal has it already, so when the disk doesn't take it, the server says that and
+// note keeps an entry for the feed. The journal has it already, so when the disk does not take it, the server says that and
 // goes on.
 func (s *Server) note(e Entry) {
 	if e.At == 0 {
 		e.At = s.now().UnixMilli()
 	}
 	if err := s.store.SaveEntry(e); err != nil {
-		s.log.Warn("can't keep what happened for the page's activity: "+err.Error(), "kind", e.Kind, "what", e.Text)
+		s.log.Warn("cannot keep what happened for the page's activity: "+err.Error(), "kind", e.Kind, "what", e.Text)
 	}
 }
 
@@ -348,7 +348,7 @@ func (s *Server) noteCame(agent, bootID, version string) {
 		if was != bootID {
 			e.Text = fmt.Sprintf("back after a reboot, away for %s", away.Round(time.Second))
 		}
-	case came && was != bootID: // its power was cut, or its network, and the server hadn't noticed
+	case came && was != bootID: // its power was cut, or its network, and the server had not noticed
 		e.Text = "back after a reboot, before the server knew that it was away"
 	case came:
 		e.Text = "connected again, before the server knew that it was away, version " + short(version)
@@ -485,7 +485,7 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 		fail(w, http.StatusBadRequest, "kind is one of "+strings.Join(actKinds, ", ")+", or left out for all")
 		return
 	case agent != "" && !s.list.Load().has(agent):
-		fail(w, http.StatusNotFound, fmt.Sprintf("%s isn't in the Upkeep server's list of machines", short(agent)))
+		fail(w, http.StatusNotFound, fmt.Sprintf("%s is not in the Upkeep server's list of machines", short(agent)))
 		return
 	}
 	after, only, ok := paged(w, r.URL.Query())
@@ -531,7 +531,7 @@ func (s *Server) apiActivity(w http.ResponseWriter, r *http.Request, _ caller) {
 		dropped, err = s.store.Dropped(agent, kinds)
 	}
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the activity can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the activity cannot be read: "+err.Error())
 		return
 	}
 	all := []Entry{}

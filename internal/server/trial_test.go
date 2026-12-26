@@ -69,14 +69,14 @@ func TestTry(t *testing.T) {
 		f.end(t, "a.example.com", "backup-1", "failed")
 		synctest.Wait()
 		if w.status("w").Blocked == nil {
-			t.Fatal("it isn't blocked")
+			t.Fatal("it is not blocked")
 		}
 		if got := w.s.try([]Schedule{sc}, nil, "w"); got.Unblocks != "" {
 			t.Errorf("another time unblocks it: %s", got.Unblocks)
 		}
 		sc = old
 		sc.Targets = []string{"c.example.com"}
-		if got := w.s.try([]Schedule{sc}, nil, "w"); got.Unblocks != "the agents that failed aren't in it any more" {
+		if got := w.s.try([]Schedule{sc}, nil, "w"); got.Unblocks != "the agents that failed are not in it any more" {
 			t.Errorf("unblocks: %q", got.Unblocks)
 		}
 		if w.status("w").Blocked == nil {
@@ -86,11 +86,11 @@ func TestTry(t *testing.T) {
 		if w.status("w").Blocked != nil {
 			t.Error("it is still blocked")
 		}
-		w.logs.expect(t, "schedule w is no longer blocked: the agents that failed aren't in it any more")
+		w.logs.expect(t, "schedule w is no longer blocked: the agents that failed are not in it any more")
 	})
 }
 
-// The clocks go forward over a window, so the schedule misses that start, and the trial doesn't promise it.
+// The clocks go forward over a window, so the schedule misses that start, and the trial does not promise it.
 func TestTryClocksForward(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		time.Sleep(time.Until(time.Date(2000, 3, 25, 12, 0, 0, 0, time.UTC)))
@@ -166,14 +166,14 @@ func TestCheckAPI(t *testing.T) {
 		t.Errorf("one has no runs: %d %+v", code, got)
 	}
 	if code, _ := ask("viewer-token-of-at-least-32-characters", `{"schedules":[],"reason":"x"}`); code != 400 {
-		t.Errorf("a field it doesn't know: %d", code)
+		t.Errorf("a field it does not know: %d", code)
 	}
 	for _, body := range []string{`{}`, `{"schedules":null}`, `{"schedules":[]} {}`} {
 		if code, _ := ask("viewer-token-of-at-least-32-characters", body); code != 400 {
 			t.Errorf("%s: %d", body, code)
 		}
 	}
-	// As many mistakes as fit into a request don't make an answer that is longer than it.
+	// As many mistakes as fit into a request do not make an answer that is longer than it.
 	if code, got := ask("viewer-token-of-at-least-32-characters", `{"schedules":[{"name":"a","job":"p","at":"02:00","targets":[`+strings.Repeat(`"a",`, 200000)+`"a"]}]}`); code != 200 || len(got.Problems) != 1 || !strings.Contains(got.Problems[0], "it has 200001 targets") {
 		t.Errorf("too many targets: %d %d", code, len(got.Problems))
 	}

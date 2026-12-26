@@ -42,11 +42,11 @@ func TestGuideDefaults(t *testing.T) {
 		}
 	}
 	for key := range want {
-		t.Errorf("the guide doesn't have %s", key)
+		t.Errorf("the guide does not have %s", key)
 	}
 	steps := guidetest.Table(t, "step-keys")
 	i := slices.IndexFunc(steps, func(row []string) bool { return row[0] == "timeout" })
 	if defaultStepTimeout != time.Hour || i < 0 || !strings.Contains(steps[i][1], "Without it, an hour") {
-		t.Errorf("a step's timeout is %s if it isn't given", defaultStepTimeout)
+		t.Errorf("a step's timeout is %s if it is not given", defaultStepTimeout)
 	}
 }

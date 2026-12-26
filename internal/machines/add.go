@@ -35,7 +35,7 @@ type Change struct {
 // What a line is called that is gone and had no key.
 const (
 	noKey   = "a line without a key (none)"
-	badLine = "a line that can't be read"
+	badLine = "a line that cannot be read"
 )
 
 // RefusedError says why nothing was added: one line of text for each reason.
@@ -87,7 +87,7 @@ func parse(lines []string, number bool) ([]Machine, error) {
 		}
 	}
 	if more := len(bad) - Most; more > 0 {
-		bad = append(bad[:Most], fmt.Sprintf("and %d more lines that aren't right", more))
+		bad = append(bad[:Most], fmt.Sprintf("and %d more lines that are not right", more))
 	}
 	if len(bad) == 0 && len(all) == 0 {
 		bad = []string{"there is no line"}
@@ -103,7 +103,7 @@ const header = "# Who takes part, and by which key. See https://kabsdk.github.io
 // Add puts lines into the file with this data, all of them or none, and says what became of each. It touches no line of another name.
 // replace allows what may be a mistake or worse: another key for a name, and a second server.
 func Add(data []byte, add []Machine, here Here, replace bool) ([]byte, []Change, error) {
-	var why, ask []string // what is refused in any case, and what isn't with replace
+	var why, ask []string // what is refused in any case, and what is not with replace
 	var done []Change
 	var lines []string
 	for l := range strings.Lines(strings.TrimPrefix(string(data), mark)) {
@@ -164,12 +164,12 @@ func Add(data []byte, add []Machine, here Here, replace bool) ([]byte, []Change,
 			in = append(in, i+1)
 			switch o, err := ParseLine(lines[i]); {
 			case err != nil:
-				odd = append(odd, fmt.Sprintf("%s has a line here that can't be read, line %d: %v", m.Name, i+1, err))
+				odd = append(odd, fmt.Sprintf("%s has a line here that cannot be read, line %d: %v", m.Name, i+1, err))
 				was(badLine)
 			case o.same(m):
 				c.Alone, keep = true, i
 			case o.Key == nil:
-				odd = append(odd, fmt.Sprintf("%s is here without a key (none), line %d: it isn't set up yet, or somebody put it out", m.Name, i+1))
+				odd = append(odd, fmt.Sprintf("%s is here without a key (none), line %d: it is not set up yet, or somebody put it out", m.Name, i+1))
 				was(noKey)
 			case !slices.Contains(has, o.Key.Short()):
 				has = append(has, o.Key.Short())
@@ -226,7 +226,7 @@ func Add(data []byte, add []Machine, here Here, replace bool) ([]byte, []Change,
 	if len(out) > MaxSize {
 		return nil, nil, &RefusedError{Why: []string{fmt.Sprintf("the list would be longer than %d MB", MaxSize>>20)}}
 	}
-	// Each line has to count, and none that counted may stop: an agent and a server can't have the same key. Two agents with one would both be
+	// Each line has to count, and none that counted may stop: an agent and a server cannot have the same key. Two agents with one would both be
 	// out once somebody quarantines one of them.
 	after := Read(out)
 	has := map[keys.Hash][]string{}
@@ -277,7 +277,7 @@ func program(k keys.Kind) string {
 	return "upkeep-agent"
 }
 
-// notOurs says why a line can't be right because of a key that this machine has itself, or nothing.
+// notOurs says why a line cannot be right because of a key that this machine has itself, or nothing.
 func notOurs(m Machine, own []Own) string {
 	for _, o := range own {
 		it := "this machine's own key"
@@ -286,7 +286,7 @@ func notOurs(m Machine, own []Own) string {
 		}
 		switch mine := m.Key != nil && *m.Key == o.Key; {
 		case m.Kind == o.Kind && m.Name == o.Name && !mine && m.Key != nil: // with none it is from a list that went to several machines
-			has := "the line doesn't have " + it + ", which begins with " + o.Key.Short()
+			has := "the line does not have " + it + ", which begins with " + o.Key.Short()
 			if o.New {
 				has = "it has no key yet, so the line is of an earlier one"
 			}

@@ -20,7 +20,7 @@ func TestLink(t *testing.T) {
 	settings := Msg{Settings: &Settings{Name: "ldap01.example.com", Server: "patch01.example.com", Address: "patch01.example.com:8443",
 		Certificate: []byte{1, 2}, ServerKeys: []keys.Hash{{3}, {4}}, Keepalive: 20 * time.Second}}
 	sealed := Msg{Lease: &Lease{To: "ldap02.example.com", Message: sealed.Message{Body: []byte(`{"kind":"ask"}`), Key: []byte{1, 2}, Sig: []byte{3}}}}
-	state := Msg{State: &State{Why: "can't reach patch01.example.com:8443"}}
+	state := Msg{State: &State{Why: "cannot reach patch01.example.com:8443"}}
 	for _, m := range []Msg{settings, sealed, state} {
 		if err := Write(&b, m); err != nil {
 			t.Fatal(err)
@@ -52,20 +52,20 @@ func TestLinkRefuses(t *testing.T) {
 	}{
 		{"no kind", "{}\n", "no message"},
 		{"two kinds", `{"state":{"up":true},"lease":{"to":"b"}}` + "\n", "more than one"},
-		{"a kind that this end doesn't take", `{"settings":{"name":"a"}}` + "\n", "doesn't take"},
-		{"an unknown field", `{"state":{"up":true,"run":"rm -rf /"}}` + "\n", "can't be read"},
-		{"an unknown kind", `{"command":["sh"]}` + "\n", "can't be read"},
+		{"a kind that this end does not take", `{"settings":{"name":"a"}}` + "\n", "does not take"},
+		{"an unknown field", `{"state":{"up":true,"run":"rm -rf /"}}` + "\n", "cannot be read"},
+		{"an unknown kind", `{"command":["sh"]}` + "\n", "cannot be read"},
 		{"two on one line", `{"state":{"up":true}} {"state":{"up":true}}` + "\n", "more than one"},
-		{"not JSON", "hello\n", "can't be read"},
+		{"not JSON", "hello\n", "cannot be read"},
 		{"cut off", `{"state":{"up":true}}`, "unexpected EOF"},
 		{"too long", long, "too long"},
 		{"a lease message for nobody", `{"lease":{"body":"e30="}}` + "\n", "for nobody"},
 		{"a lease message that is too long", `{"lease":{"to":"b","sig":"` + strings.Repeat("A", 8000) + `"}}` + "\n", "too long"},
-		{"a } too many", `{"state":{"up":true}}}` + "\n", "isn't written as this protocol writes it"},
-		{"keys in capitals", `{"STATE":{"UP":true}}` + "\n", "isn't written as this protocol writes it"},
-		{"a key twice", `{"state":{"up":false,"why":"a"},"state":{"up":true}}` + "\n", "isn't written as this protocol writes it"},
-		{"an empty reason", `{"state":{"up":false,"why":""}}` + "\n", "isn't written as this protocol writes it"},
-		{"spaces", `{"state": {"up":true}}` + "\n", "isn't written as this protocol writes it"},
+		{"a } too many", `{"state":{"up":true}}}` + "\n", "is not written as this protocol writes it"},
+		{"keys in capitals", `{"STATE":{"UP":true}}` + "\n", "is not written as this protocol writes it"},
+		{"a key twice", `{"state":{"up":false,"why":"a"},"state":{"up":true}}` + "\n", "is not written as this protocol writes it"},
+		{"an empty reason", `{"state":{"up":false,"why":""}}` + "\n", "is not written as this protocol writes it"},
+		{"spaces", `{"state": {"up":true}}` + "\n", "is not written as this protocol writes it"},
 		{"a long reason", `{"state":{"up":false,"why":"` + strings.Repeat("x", MaxWhy+1) + `"}}` + "\n", "longer than 2048 bytes"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -77,7 +77,7 @@ func TestLinkRefuses(t *testing.T) {
 	}
 }
 
-// The agent's status reaches upkeep-connect whole, and one that is too long, or has one part too many, doesn't.
+// The agent's status reaches upkeep-connect whole, and one that is too long, or has one part too many, does not.
 func TestLinkStatus(t *testing.T) {
 	full := &Status{Reboot: &Reboot{Run: "patch-15", Step: "reboot", Since: 1}, Lease: &LeaseState{Run: "patch-15", Held: true, Since: 2},
 		Rebooting: 3}
@@ -138,7 +138,7 @@ func TestLinkStatus(t *testing.T) {
 	}
 }
 
-// Random bytes never make the reader give a message that isn't whole, or panic.
+// Random bytes never make the reader give a message that is not whole, or panic.
 func FuzzReader(f *testing.F) {
 	f.Add([]byte(`{"state":{"up":true}}` + "\n"))
 	f.Add([]byte(`{"lease":{"to":"b","body":"e30=","key":"AQI=","sig":"Aw=="}}` + "\n"))

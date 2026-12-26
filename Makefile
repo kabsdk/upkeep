@@ -35,7 +35,7 @@ test: vet
 fmt-check:
 	@root=$$($(GO) env GOROOT) && out=$$("$${root:?}/bin/gofmt" -l $(GO_FILES) </dev/null) || exit 1; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
-# staticcheck, built with the Go that go.mod names: one that an older Go built can't read this code. tools.mod names its version, so that
+# staticcheck, built with the Go that go.mod names: one that an older Go built cannot read this code. tools.mod names its version, so that
 # go.mod has only what the programs need.
 lint:
 	$(GO) tool -modfile=tools.mod staticcheck ./...
@@ -80,7 +80,7 @@ trial: packages
 alerts-test:
 	bash test/monitoring/run.sh
 
-# What the page's script shows when it doesn't know something, and whether the UI demo answers as the server does and its
+# What the page's script shows when it does not know something, and whether the UI demo answers as the server does and its
 # controls do what they say, with Node in a container.
 page-test:
 	docker run --rm --network none -v "$(CURDIR):/src:ro" $(or $(NODE_IMAGE),node:22-alpine) node --test --test-timeout=180000 /src/test/page/page_test.js /src/test/page/demo_test.js

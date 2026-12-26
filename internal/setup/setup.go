@@ -44,13 +44,13 @@ type Machine struct {
 	ServerUser uint32
 	// Lock is a file that only root can open. The command that has it locked works on the others.
 	Lock string
-	// Why the key can't be another one now, or nil if it can, by what the program wrote down.
+	// Why the key cannot be another one now, or nil if it can, by what the program wrote down.
 	InUse func() error
 	// Whether the service runs.
 	Runs func() (bool, error)
 	// Reread has the running service read the list now, and comes back once it goes by it. nil if it reads the list only when it starts.
 	Reread func() error
-	// Knows is what the server knows, also while it doesn't run. nil for an agent.
+	// Knows is what the server knows, also while it does not run. nil for an agent.
 	Knows func() (Known, error)
 }
 
@@ -126,7 +126,7 @@ func (m Machine) root(args []string, stderr io.Writer) bool {
 	return false
 }
 
-// named is what a config says of the machine. A config that can't be used otherwise says this too: the key comes first on a new machine,
+// named is what a config says of the machine. A config that cannot be used otherwise says this too: the key comes first on a new machine,
 // before the jobs' scripts are there.
 type named struct {
 	name    string
@@ -145,7 +145,7 @@ func (m Machine) named() (n named, err error) {
 	}
 	var root yaml.Node
 	if err == nil && (yaml.Unmarshal(data, &root) != nil || len(root.Content) != 1) {
-		err = errors.New("it can't be read")
+		err = errors.New("it cannot be read")
 	}
 	if err != nil {
 		return n, fmt.Errorf("this machine's name comes from %s in %s, and %w. See %s check-config", field, m.Config, err, m.Program)
@@ -176,7 +176,7 @@ func value(n *yaml.Node, key string) *yaml.Node {
 }
 
 // lock keeps a second command from working on the same files. Whoever can open a file or a directory can lock it, so /etc/upkeep itself
-// wouldn't do.
+// would not do.
 func (m Machine) lock(stderr io.Writer) (unlock func(), err error) {
 	if err := m.Files.CheckDir(filepath.Dir(m.List)); errors.Is(err, agentconfig.ErrNotExist) {
 		return nil, fmt.Errorf("%w: make it, root's, mode 0755", err)
@@ -196,7 +196,7 @@ func (m Machine) lock(stderr io.Writer) (unlock func(), err error) {
 	}
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("%s can't be locked: %w", m.Lock, err)
+		return nil, fmt.Errorf("%s cannot be locked: %w", m.Lock, err)
 	}
 	return func() { f.Close() }, nil
 }
@@ -208,7 +208,7 @@ func (m Machine) key(name string) (*keys.Key, error) {
 }
 
 // errUnusable is a key's file that is there and is no use.
-var errUnusable = errors.New("can't be used")
+var errUnusable = errors.New("cannot be used")
 
 // readKey also says what the file has, if it could be read.
 func (m Machine) readKey(name string) (*keys.Key, []byte, error) {
@@ -285,7 +285,7 @@ func (m Machine) newKey(another bool, stdout, stderr io.Writer) int {
 		err := m.InUse()
 		if stop := "sudo systemctl stop " + service(m.Kind); err != nil {
 		} else if m.Kind == keys.Agent && unsure != nil {
-			err = fmt.Errorf("whether the agent runs can't be told: %w. Stop it first: %s", unsure, stop)
+			err = fmt.Errorf("whether the agent runs cannot be told: %w. Stop it first: %s", unsure, stop)
 		} else if m.Kind == keys.Agent && runs {
 			err = errors.New("the agent runs, and could get its group's lease with the old key. Stop it first: " + stop)
 		}
@@ -414,7 +414,7 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 	after := machines.Read(out)
 	known, err := m.knows()
 	if err != nil && machines.Read(data).Empty() && !replace {
-		fail(fmt.Errorf("%s has no line that counts, and this can't tell whether the Upkeep server had agents before: %w. If it had, put the file back first. "+
+		fail(fmt.Errorf("%s has no line that counts, and this cannot tell whether the Upkeep server had agents before: %w. If it had, put the file back first. "+
 			"If it had none, give the same lines to sudo %s add --new", m.List, err, m.Program))
 		fmt.Fprintln(stderr, "Nothing is added.")
 		return 1
@@ -424,7 +424,7 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 		return ok && o.Key != nil || slices.ContainsFunc(lines, func(l machines.Machine) bool { return l.Kind == keys.Agent && l.Name == name })
 	}), known.Now
 	if len(lost) > 0 && machines.Read(data).Empty() && !replace {
-		why := fmt.Sprintf("the last list that the Upkeep server could use had a key for %s. With only the new lines they couldn't connect", some(lost))
+		why := fmt.Sprintf("the last list that the Upkeep server could use had a key for %s. With only the new lines they could not connect", some(lost))
 		if now {
 			why = "the Upkeep server goes on with the list that it had. With only the new lines it would put out " + some(lost)
 		}
@@ -467,19 +467,19 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 		}
 	}
 	if len(others) > 1 {
-		fmt.Fprintf(stdout, "The list has the lines of %s too. They aren't in this machine's group, so here those change nothing.\n", some(others))
+		fmt.Fprintf(stdout, "The list has the lines of %s too. They are not in this machine's group, so here those change nothing.\n", some(others))
 	}
 	if m.Reread != nil {
 		m.reread(lost, now, stdout)
 	}
-	// An agent that runs goes on with what it had, but for what it doesn't use.
+	// An agent that runs goes on with what it had, but for what it does not use.
 	here := changed
 	if m.Kind == keys.Agent && n.server != "" {
 		here = uses(machines.Read(data), n.server, n.members) != uses(after, n.server, n.members)
 	}
 	told := k != nil && slices.ContainsFunc(lines, func(l machines.Machine) bool { return l.Name == n.name && l.Key != nil && *l.Key == k.Hash() })
 	switch {
-	case broken: // which isn't what this was about
+	case broken: // which is not what this was about
 	case m.Kind == keys.Agent && (changed || made || n.name == "" || m.wrong(n)):
 		among := func(kind keys.Kind, name string) bool {
 			return !told && slices.ContainsFunc(done, func(c machines.Change) bool {
@@ -507,13 +507,13 @@ func (m Machine) add(args []string, replace bool, stdin io.Reader, stdout, stder
 // reread has the running server go by the list, or says when it will.
 func (m Machine) reread(lost []string, now bool, w io.Writer) {
 	if len(lost) > 0 && !now {
-		fmt.Fprintf(w, "The last list that the Upkeep server could use had a key for %s too. The file has none, so they can't connect.\n", some(lost))
+		fmt.Fprintf(w, "The last list that the Upkeep server could use had a key for %s too. The file has none, so they cannot connect.\n", some(lost))
 	}
 	if runs, err := m.Runs(); err == nil && !runs {
 		return
 	}
 	if err := m.Reread(); err != nil {
-		fmt.Fprintf(w, "The Upkeep server hasn't taken the list yet, and looks at it every 30 seconds: %v\n", err)
+		fmt.Fprintf(w, "The Upkeep server has not taken the list yet, and looks at it every 30 seconds: %v\n", err)
 		return
 	}
 	said := "The Upkeep server goes by the list now."
@@ -546,7 +546,7 @@ func became(c machines.Change) string {
 	return who
 }
 
-// elsewhere says that a line is for others. All machines may get the same lines, so that isn't wrong. But whoever is on the wrong machine
+// elsewhere says that a line is for others. All machines may get the same lines, so that is not wrong. But whoever is on the wrong machine
 // sees it so.
 func (m Machine) elsewhere(n named, c machines.Change) string {
 	switch {
@@ -555,13 +555,13 @@ func (m Machine) elsewhere(n named, c machines.Change) string {
 	case m.Kind == keys.Server && c.Kind == keys.Server:
 		return " That is a server: the agents need this line, and here it changes nothing."
 	case m.Kind == keys.Agent && c.Kind == keys.Agent && !slices.Contains(n.members, c.Name):
-		return " It isn't in this machine's group, so here its line changes nothing."
+		return " It is not in this machine's group, so here its line changes nothing."
 	}
 	return ""
 }
 
 // next says what comes after key and after add: what the others need of this machine, what it needs of them, and how it starts with that.
-// old is whose key it was that k took the place of, if it did. Who isn't among those whose line is new here has had this machine's line for as
+// old is whose key it was that k took the place of, if it did. Who is not among those whose line is new here has had this machine's line for as
 // long; without among, nobody has it.
 func (m Machine) next(n named, k *keys.Key, old string, changed bool, among func(kind keys.Kind, name string) bool, w io.Writer) {
 	if n.name == "" {
@@ -595,7 +595,7 @@ func (m Machine) next(n named, k *keys.Key, old string, changed bool, among func
 		if among != nil {
 			servers = slices.DeleteFunc(servers, func(name string) bool { return !among(keys.Server, name) })
 			members = slices.DeleteFunc(slices.Clone(members), func(name string) bool { return !among(keys.Agent, name) })
-			on = "If this machine's line isn't there yet, on"
+			on = "If this machine's line is not there yet, on"
 		}
 		if len(servers) > 0 {
 			fmt.Fprintf(w, "%s %s:\n  %s\n", on, some(servers), adding(keys.Server, replaces, k.Line()))
@@ -672,7 +672,7 @@ func (m Machine) lines(args []string, stdin io.Reader, stderr io.Writer) ([]mach
 	return machines.ParseText(string(data))
 }
 
-// own are the keys that are on this machine. One that can't be read is none: whoever needs it says so.
+// own are the keys that are on this machine. One that cannot be read is none: whoever needs it says so.
 func (m Machine) own() []machines.Own {
 	var all []machines.Own
 	for _, kind := range []keys.Kind{keys.Agent, keys.Server} {

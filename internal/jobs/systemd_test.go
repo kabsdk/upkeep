@@ -87,7 +87,7 @@ type neighbour struct {
 	other *lease.Member
 	on    sync.WaitGroup // the messages on their way
 	mu    sync.Mutex
-	agent *lease.Member // of the machine that is tested; nil while it isn't there
+	agent *lease.Member // of the machine that is tested; nil while it is not there
 }
 
 func (n *neighbour) Down() string { return "" }
@@ -204,7 +204,7 @@ if [ "$1" = peer ]; then trap 'exit 0' TERM; sleep 3 & wait; fi
 				t.Errorf("%s: %s: ran %s\nwant %s: %s; the lease: %+v", r.Result, r.reason(), ran, c.want, c.ran, v.Mine)
 			}
 			if c.want == Aborted && time.Since(began) > 3*time.Second {
-				t.Errorf("the check wasn't stopped: it took %s", time.Since(began))
+				t.Errorf("the check was not stopped: it took %s", time.Since(began))
 			}
 		})
 	}
@@ -246,7 +246,7 @@ func TestSystemdJobs(t *testing.T) {
 		{"a reboot is needed", map[string]string{"patch": "exit 10"}, nil, all, RebootPending, ""},
 		{"not now", map[string]string{"drain": "exit 12"}, nil, "look drain uncordon healthy healthy", Deferred, "exit code 12"},
 		{"the patch is gone", map[string]string{"drain": "mv /usr/libexec/upkeep-test/patch /usr/libexec/upkeep-test/gone", "uncordon": "mv /usr/libexec/upkeep-test/gone /usr/libexec/upkeep-test/patch"},
-			nil, "look drain uncordon healthy healthy", Failed, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: couldn't be started: /usr/libexec/upkeep-test/patch doesn't exist; the step has changed nothing"},
+			nil, "look drain uncordon healthy healthy", Failed, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: could not be started: /usr/libexec/upkeep-test/patch does not exist; the step has changed nothing"},
 		{"tries", map[string]string{"healthy": "rm /run/upkeep-test/healthy; exit 1"}, nil, all + " healthy", Succeeded, ""},
 		{"abort", map[string]string{"look": "trap 'exit 0' TERM; sleep 60 & wait"}, func(t *testing.T, m onMachine, id runner.RunID) onMachine {
 			waitFor(t, "look")

@@ -1,5 +1,5 @@
 # What the other members' peer checks ask: it answers while the machine is on and on their network, whatever the job
-# does. So a member that the lease lets go by mistake isn't held back by its peer check, and the witness sees it.
+# does. So a member that the lease lets go by mistake is not held back by its peer check, and the witness sees it.
 [Unit]
 Description=The trial's answer to the peer checks
 After=network.target

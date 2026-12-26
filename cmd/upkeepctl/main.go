@@ -70,7 +70,7 @@ const usage = `Usage:
   upkeepctl schedule run NAME --reason TEXT [--at TIME]
                                                      start a run of the schedule now, or once at that time
   upkeepctl schedule run NAME --reason TEXT --undo
-                                                     don't start the one that somebody asked for with --at
+                                                     do not start the one that somebody asked for with --at
   upkeepctl schedule skip NAME --reason TEXT [--undo]
                                                      skip the schedule's next start; --undo makes it after all
   upkeepctl schedule stop NAME RUN --reason TEXT     stop the run: the agents that run finish, and no other starts
@@ -116,7 +116,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("upkeepctl "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	why := fs.String("reason", "", "why, for the audit log")
-	detach := fs.Bool("detach", false, "don't follow the run")
+	detach := fs.Bool("detach", false, "do not follow the run")
 	role := fs.String("role", "operator", "viewer, operator or admin")
 	expires := fs.String("expires", "", "the date the token stops working, such as 2027-06-30")
 	out := fs.String("out", "", "the file to write the token to")
@@ -125,7 +125,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	sameKey := fs.Bool("same-key", false, "with --end: nobody else can have the key that the agent had before the quarantine")
 	until := fs.String("until", "", "when the pause ends, by the server's clock, such as \"2026-12-30 08:00\"")
 	at := fs.String("at", "", "when to start the run, by the server's clock, such as \"2026-12-30 23:00\"")
-	undo := fs.Bool("undo", false, "make the start that was to be skipped, or don't start the run that was asked for with --at")
+	undo := fs.Bool("undo", false, "make the start that was to be skipped, or do not start the run that was asked for with --at")
 	job := fs.String("job", "", "the runs or the facts of this job only, or the agents that have it")
 	result := fs.String("result", "", "the runs that ended so, such as failed,blocked")
 	before := fs.String("before", "", "what was before this day, or before what the last part of the list said")
@@ -134,7 +134,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	cmd := args[0]
-	if slices.Contains(ownCommands, cmd) { // whose flags parse doesn't know
+	if slices.Contains(ownCommands, cmd) { // whose flags parse does not know
 		fmt.Fprintf(stderr, "upkeepctl %s: %s\n", cmd, forUpkeep(cmd, nil))
 		return 2
 	}
@@ -306,7 +306,7 @@ func forLimit(args []string) string {
 	if args[0] != "run" || !slices.Contains(args, flag) {
 		return ""
 	}
-	return "the Upkeep server can't go over a machine's reboot limit. " + there + "run " + job + " " + flag
+	return "the Upkeep server cannot go over a machine's reboot limit. " + there + "run " + job + " " + flag
 }
 
 // ownCommands are those that upkeep-agent and upkeep-server have, each about its own files. Only an agent has register.
@@ -318,9 +318,9 @@ func forUpkeep(cmd string, pos []string) string {
 	case cmd == "status":
 		return "upkeepctl agents has the status of each machine. " + there + cmd
 	case cmd == "unblock":
-		return "the Upkeep server can't do this. " + there + cmd
+		return "the Upkeep server cannot do this. " + there + cmd
 	case cmd == "lease":
-		return "the Upkeep server can't do this. " + there + strings.Join(append([]string{cmd}, pos...), " ")
+		return "the Upkeep server cannot do this. " + there + strings.Join(append([]string{cmd}, pos...), " ")
 	case cmd == "register":
 		return "an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the server's, sudo upkeep-server key prints that command"
 	case slices.Contains(ownCommands, cmd):
@@ -394,7 +394,7 @@ func newClient(stderr io.Writer) (*client, error) {
 			"to ask the server on this machine as root")
 	default:
 		if s, err := readSession(home("session")); err == nil && isTerminal(stderr) {
-			fmt.Fprintf(stderr, "upkeepctl: this asks the server on this machine, as root. Your sign-in to %s isn't used\n", s.Server)
+			fmt.Fprintf(stderr, "upkeepctl: this asks the server on this machine, as root. Your sign-in to %s is not used\n", s.Server)
 		}
 		return newRootClient()
 	}
@@ -452,7 +452,7 @@ func usualServer() (address, error) {
 	return readAddress(file, string(data))
 }
 
-const noHome = "HOME isn't set, and this account has no directory in /etc/passwd"
+const noHome = "HOME is not set, and this account has no directory in /etc/passwd"
 
 // address is where a server is, and how it is known: by the hash of its key, or, without one, by the system's CAs.
 type address struct {
@@ -473,7 +473,7 @@ func readAddress(where, line string) (a address, err error) {
 	base := strings.TrimRight(f[0], "/")
 	switch u, err := url.Parse(base); {
 	case err != nil || u.Scheme != "https" || u.Host == "":
-		return a, fmt.Errorf("%s isn't a server's address, such as https://upkeep01.infra.example.com:9443", where)
+		return a, fmt.Errorf("%s is not a server's address, such as https://upkeep01.infra.example.com:9443", where)
 	case u.User != nil: // not shown: there may be a password in it
 		return a, fmt.Errorf("%s has a user in the server's address: upkeepctl shows who it is with a sign-in or a token", where)
 	case len(f) > 2:
@@ -484,7 +484,7 @@ func readAddress(where, line string) (a address, err error) {
 			return a, fmt.Errorf("%s, behind the address: %w", where, err)
 		}
 	} else if left, away := ownCA(); left != "" {
-		return a, fmt.Errorf("%s, and upkeepctl doesn't go by it any more, so nothing was sent. Put the hash of the server's key behind the address in %s: "+
+		return a, fmt.Errorf("%s, and upkeepctl does not go by it any more, so nothing was sent. Put the hash of the server's key behind the address in %s: "+
 			"sudo upkeep-server key prints it on the server. Or, if the system's CAs are to check the server, as with people.tls, %s", left, where, away)
 	}
 	a.base = base
@@ -534,7 +534,7 @@ func connect(a address) *client {
 func (a address) verify(cs tls.ConnectionState) error {
 	_, key, err := keys.Shown(cs)
 	if err != nil {
-		return fmt.Errorf("the server doesn't show the key whose hash is behind its address: %w. With people.tls, or with a proxy in front, "+
+		return fmt.Errorf("the server does not show the key whose hash is behind its address: %w. With people.tls, or with a proxy in front, "+
 			"leave the hash out, and the system's CAs check it", err)
 	}
 	if key != a.key {
@@ -554,7 +554,7 @@ func readSecret(path string) (string, error) {
 	}
 	secret := strings.TrimSpace(string(data))
 	if secret == "" || strings.ContainsAny(secret, " \t\r\n") {
-		return "", fmt.Errorf("%s doesn't hold one API token", path)
+		return "", fmt.Errorf("%s does not hold one API token", path)
 	}
 	return secret, nil
 }
@@ -571,8 +571,8 @@ func readOwn(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
-// errEnded is a sign-in that the server doesn't take any more.
-var errEnded = errors.New("you aren't signed in any more: run upkeepctl sign-in again, or upkeepctl sign-out to use the API token in ~/.config/upkeep/token")
+// errEnded is a sign-in that the server does not take any more.
+var errEnded = errors.New("you are not signed in any more: run upkeepctl sign-in again, or upkeepctl sign-out to use the API token in ~/.config/upkeep/token")
 
 func (c *client) do(method, path string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequest(method, c.base+path, body)
@@ -600,7 +600,7 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 			if to.Host == req.URL.Host {
 				why = "Is a name in the command empty, or does a proxy in front of the server ask for a sign-in?"
 			}
-			return nil, fmt.Errorf("%s sends upkeepctl on to %q, and it doesn't go there: what it sends is for the Upkeep server only. %s",
+			return nil, fmt.Errorf("%s sends upkeepctl on to %q, and it does not go there: what it sends is for the Upkeep server only. %s",
 				c.base, to.Scheme+"://"+to.Host+to.EscapedPath(), why)
 		}
 		if c.mine && resp.StatusCode == http.StatusUnauthorized {
@@ -613,7 +613,7 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 		_ = decode(io.LimitReader(resp.Body, 1<<20), &e)
 		switch {
 		case len(e.Problems) > 0:
-			e.Error = "the schedules weren't changed:\n  " + strings.Join(e.Problems, "\n  ")
+			e.Error = "the schedules were not changed:\n  " + strings.Join(e.Problems, "\n  ")
 		case e.Error == "":
 			e.Error = text.Line(resp.Status)
 		}
@@ -622,7 +622,7 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 	return resp, nil
 }
 
-// These are far more than any answer has but a run's messages. Whoever has the server's process mustn't be able to take the memory of
+// These are far more than any answer has but a run's messages. Whoever has the server's process must not be able to take the memory of
 // root's machine, also not with a few bytes that stand for much.
 const (
 	maxAnswer  = 64 << 20
@@ -639,12 +639,12 @@ type atMost struct {
 func (a *atMost) Read(p []byte) (int, error) {
 	n, err := a.ReadCloser.Read(p[:min(len(p), a.left+1)])
 	if a.left -= n; a.left < 0 {
-		return 0, fmt.Errorf("the server's answer is longer than %d MB, so it isn't read", maxAnswer>>20)
+		return 0, fmt.Errorf("the server's answer is longer than %d MB, so it is not read", maxAnswer>>20)
 	}
 	return n, err
 }
 
-// noAnswer says what to do about a server that the system's CAs don't know, and about an address without a port.
+// noAnswer says what to do about a server that the system's CAs do not know, and about an address without a port.
 func (c *client) noAnswer(err error) error {
 	if c.root {
 		return notHere(err)
@@ -657,7 +657,7 @@ func (c *client) noAnswer(err error) error {
 	return err
 }
 
-// unknown says what to do about a certificate that the system's CAs don't answer for.
+// unknown says what to do about a certificate that the system's CAs do not answer for.
 func unknown(err error) error {
 	bad := (*tls.CertificateVerificationError)(nil)
 	if !errors.As(err, &bad) {
@@ -679,14 +679,14 @@ func (e said) Error() string { return text.Line(e.error.Error()) }
 func (e said) Unwrap() error { return e.error }
 
 // decode reads an answer of the server's. Every text in it is one line without what a terminal would take for more than text:
-// scripts, agents and people said it, and the server isn't always the one that it should be. So whatever is printed of it is safe.
+// scripts, agents and people said it, and the server is not always the one that it should be. So whatever is printed of it is safe.
 func decode(r io.Reader, v any) error {
 	answer, err := io.ReadAll(r)
 	if err != nil {
 		return err
 	}
 	if !utf8.Valid(answer) {
-		return errors.New("the server's answer isn't text, so it isn't read")
+		return errors.New("the server's answer is not text, so it is not read")
 	}
 	if err := count(answer); err != nil {
 		return err
@@ -706,11 +706,11 @@ func decode(r io.Reader, v any) error {
 	return json.Unmarshal(data.Bytes(), v)
 }
 
-// count refuses an answer that has too much in it, and one that it can't read to its end.
+// count refuses an answer that has too much in it, and one that it cannot read to its end.
 func count(answer []byte) error {
 	d := json.NewDecoder(bytes.NewReader(answer))
 	d.UseNumber() // as decode: else a number that is too large would end the count here, and not there
-	tooMuch := errors.New("the server's answer has more in it than an Upkeep server says, so it isn't read")
+	tooMuch := errors.New("the server's answer has more in it than an Upkeep server says, so it is not read")
 	var open []int // how many entries each open list has so far; an object's names and values are only counted in all
 	for range maxTokens {
 		t, err := d.Token()
@@ -843,7 +843,7 @@ func (c *client) agents(job string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if r.Job != job { // it would be all agents, each with the last run of any job
-		return errors.New("the Upkeep server is older than this upkeepctl and can't list the agents by --job: update the server, or leave --job out")
+		return errors.New("the Upkeep server is older than this upkeepctl and cannot list the agents by --job: update the server, or leave --job out")
 	}
 	for _, a := range r.Agents {
 		said := says(a)
@@ -857,7 +857,7 @@ func (c *client) agents(job string, stdout, stderr io.Writer) error {
 		if len(r.Agents)+len(r.Without)+len(r.Unknown) > 0 {
 			then = "it goes on with the one that it had, until it restarts"
 		}
-		fmt.Fprintf(stderr, "the Upkeep server can't use its list of machines, so %s: %s\n", then, why)
+		fmt.Fprintf(stderr, "the Upkeep server cannot use its list of machines, so %s: %s\n", then, why)
 	}
 	for _, l := range r.ListLines {
 		fmt.Fprintf(stderr, "the server's list of machines: %s\n", l)
@@ -870,7 +870,7 @@ func (c *client) agents(job string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stderr, "the server refused %s at %s, from %s: %s\n", x.Name, stamp(x.At), x.From, x.Why)
 	}
 	for _, q := range r.AlsoQuarantined {
-		fmt.Fprintf(stderr, "%s is quarantined too, and isn't in the server's list of machines: by %s%s: %s\n", q.Name, q.By, since(q.At), q.Reason)
+		fmt.Fprintf(stderr, "%s is quarantined too, and is not in the server's list of machines: by %s%s: %s\n", q.Name, q.By, since(q.At), q.Reason)
 	}
 	switch {
 	case len(r.Agents) > 0:
@@ -882,7 +882,7 @@ func (c *client) agents(job string, stdout, stderr io.Writer) error {
 	for _, x := range []struct {
 		names []string
 		what  string
-	}{{r.Without, "don't have the job"}, {r.Unknown, "may have it, as the server doesn't know their configs"}} {
+	}{{r.Without, "do not have the job"}, {r.Unknown, "may have it, as the server does not know their configs"}} {
 		if len(x.names) > 0 {
 			fmt.Fprintf(stderr, "%d %s: %s\n", len(x.names), x.what, strings.Join(x.names, ", "))
 		}
@@ -909,7 +909,7 @@ func (c *client) facts(agent, job string, stdout, stderr io.Writer) error {
 				for key, value := range facts {
 					from, ok := r.From[a][j][key]
 					if !ok {
-						return errors.New("the Upkeep server is older than this upkeepctl and can't say which run reported a fact: update the server")
+						return errors.New("the Upkeep server is older than this upkeepctl and cannot say which run reported a fact: update the server")
 					}
 					of[a] = append(of[a], server.AgentFact{Job: j, Key: key, Value: value, Run: from.Run, At: from.At, Old: from.Old})
 				}
@@ -1075,7 +1075,7 @@ func says(a server.AgentInfo) []string {
 
 func stamp(ms int64) string { return time.UnixMilli(ms).Local().Format(time.DateTime) }
 
-// since is " since" a time, or nothing for one that the agent didn't know, which it says as 0.
+// since is " since" a time, or nothing for one that the agent did not know, which it says as 0.
 func since(ms int64) string {
 	if ms <= 0 {
 		return ""
@@ -1091,7 +1091,7 @@ func untilT(ms int64) string {
 	return " until " + time.UnixMilli(ms).Local().Format("2006-01-02 15:04 MST")
 }
 
-// placeText is what the last part of a list says as more: a time in Unix milliseconds, and what stood there. 17.2.2026 isn't one: only
+// placeText is what the last part of a list says as more: a time in Unix milliseconds, and what stood there. 17.2.2026 is not one: only
 // a run, which goes by its machine's clock, may have such an early time.
 var placeText = regexp.MustCompile(`^([0-9]{1,16}\.1\.[^ /]+/[^ /]+|[0-9]{13,16}\.[02]\.[0-9]+)$`)
 
@@ -1119,8 +1119,8 @@ func from(which url.Values, loc *time.Location) {
 	}
 }
 
-// errOlder is for an answer that has what wasn't asked for: a server from before these questions gives the latest of all.
-var errOlder = errors.New("the Upkeep server is older than this upkeepctl and can't list by --result or --before: update the server, or leave them out")
+// errOlder is for an answer that has what was not asked for: a server from before these questions gives the latest of all.
+var errOlder = errors.New("the Upkeep server is older than this upkeepctl and cannot list by --result or --before: update the server, or leave them out")
 
 // isBefore says whether a time, or a schedule's run, is one that --before asked for. Beside a place in a list others have the same time.
 func isBefore(n int64, which url.Values) bool {
@@ -1133,7 +1133,7 @@ func isBefore(n int64, which url.Values) bool {
 }
 
 // ended says whether a run's result, or none while it goes on, is one that --result asked for. With unknown the server gives each that it
-// doesn't know itself: which one that may be isn't known here, but none of those that servers have always had.
+// does not know itself: which one that may be is not known here, but none of those that servers have always had.
 func ended(result string, which url.Values) bool {
 	asked := strings.Split(which.Get("result"), ",")
 	return !which.Has("result") || slices.Contains(asked, result) ||
@@ -1141,7 +1141,7 @@ func ended(result string, which url.Values) bool {
 }
 
 // goesOn says how to get the next part of a list, beside what was asked for, or what there is none of. It does so on stderr: what reads
-// the list needn't skip it.
+// the list need not skip it.
 func goesOn(n int, more, none string, stderr io.Writer) {
 	if more != "" {
 		fmt.Fprintln(stderr, "there are older ones: --before", text.Line(more))
@@ -1191,7 +1191,7 @@ func (c *client) start(agent, job, why string, detach bool, stdout, stderr io.Wr
 	var r server.AskedAnswer
 	err := c.post(fmt.Sprintf("/api/v1/agents/%s/jobs/%s/run", url.PathEscape(agent), url.PathEscape(job)), why, &r)
 	if err != nil {
-		fmt.Fprintf(stderr, "upkeepctl: %s didn't start %s: %v\n", agent, job, err)
+		fmt.Fprintf(stderr, "upkeepctl: %s did not start %s: %v\n", agent, job, err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "%s started %s\n", agent, r.Run)
@@ -1290,7 +1290,7 @@ func token(name, role, expires, out string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if _, err := f.WriteString(secret + "\n"); err != nil || f.Close() != nil {
-		fmt.Fprintln(stderr, "upkeepctl token: can't write", out)
+		fmt.Fprintln(stderr, "upkeepctl token: cannot write", out)
 		return 1
 	}
 	sum := sha256.Sum256([]byte(secret))

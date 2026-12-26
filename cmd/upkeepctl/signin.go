@@ -123,7 +123,7 @@ type session struct {
 func readSession(file string) (s session, err error) {
 	data, err := readOwn(file)
 	if err == nil && (json.Unmarshal(data, &s) != nil || s.Server == "" || s.Token == "") {
-		err = fmt.Errorf("%s isn't what upkeepctl sign-in wrote: remove it, and sign in again", file)
+		err = fmt.Errorf("%s is not what upkeepctl sign-in wrote: remove it, and sign in again", file)
 	}
 	return s, err
 }
@@ -146,17 +146,17 @@ func keep(file string, s session) error {
 	return os.Rename(f.Name(), file)
 }
 
-// signOut ends the sign-in on the server, and forgets it here also when the server can't be asked.
+// signOut ends the sign-in on the server, and forgets it here also when the server cannot be asked.
 func signOut(stdout, stderr io.Writer) int {
 	file := home("session")
 	if _, err := os.Lstat(file); errors.Is(err, fs.ErrNotExist) {
-		fmt.Fprintln(stdout, "You aren't signed in.")
+		fmt.Fprintln(stdout, "You are not signed in.")
 		return 0
 	}
 	s, err := readSession(file)
 	var at address
 	if left, _ := ownCA(); err == nil && left != "" && !strings.Contains(s.Server, " ") {
-		err = errors.New(left + ", and upkeepctl doesn't go by it any more")
+		err = errors.New(left + ", and upkeepctl does not go by it any more")
 	} else if err == nil {
 		at, err = readAddress(file, s.Server)
 	}
@@ -173,7 +173,7 @@ func signOut(stdout, stderr io.Writer) int {
 		return 1
 	}
 	if err != nil && !errors.Is(err, errEnded) {
-		fmt.Fprintf(stderr, "upkeepctl sign-out: forgotten here, but the server couldn't be told, so it stays good there until it ends or you sign out of the page: %v\n", err)
+		fmt.Fprintf(stderr, "upkeepctl sign-out: forgotten here, but the server could not be told, so it stays good there until it ends or you sign out of the page: %v\n", err)
 		return 1
 	}
 	fmt.Fprintln(stdout, "Signed out.")

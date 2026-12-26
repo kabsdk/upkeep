@@ -62,7 +62,7 @@ func TestDamagedDatabaseInUse(t *testing.T) {
 	}
 	defer now.Close()
 	if _, found, _ := now.Run("a.example.com", "patch-1"); !found {
-		t.Error("and the restored database doesn't have them")
+		t.Error("and the restored database does not have them")
 	}
 }
 
@@ -95,7 +95,7 @@ func TestDamagedPages(t *testing.T) {
 	}
 }
 
-// A copy that is cut off at the end of a page, or has a page of nothing in it, isn't restored, and what was there stays.
+// A copy that is cut off at the end of a page, or has a page of nothing in it, is not restored, and what was there stays.
 func TestBadCopies(t *testing.T) {
 	dir := t.TempDir()
 	quarantinedStore(t, dir).Close()
@@ -113,7 +113,7 @@ func TestBadCopies(t *testing.T) {
 		}
 	}
 	if _, err := Restore(dir, io.MultiReader(bytes.NewReader(good), iotest.ErrReader(errors.New("the disk is full")))); err == nil {
-		t.Error("a copy that couldn't be read to its end was restored")
+		t.Error("a copy that could not be read to its end was restored")
 	}
 	after, _ := os.ReadFile(filepath.Join(dir, DBFile))
 	if !bytes.Equal(before, after) {

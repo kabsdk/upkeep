@@ -196,7 +196,7 @@ func TestRequestAfterWindow(t *testing.T) {
 	})
 }
 
-// The wait between two agents also goes for two members of one group when more than one agent may run at once. Others needn't wait for it.
+// The wait between two agents also goes for two members of one group when more than one agent may run at once. Others need not wait for it.
 func TestWaitInOneGroup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newSched(t, newFleet(), NewMemoryStore())

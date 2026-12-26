@@ -22,7 +22,7 @@ import (
 //
 // While a command writes, the agent only gives the disk back the blocks of the middle. The file keeps its size, with a
 // hole that reads as zeros, so the command can write on at its end. Once the run has ended, Trim writes the files anew, so
-// nothing may be freed that isn't cut in the end.
+// nothing may be freed that is not cut in the end.
 type output struct {
 	limit int64 // 0 for none
 	files []outputFile
@@ -41,7 +41,7 @@ type gap struct {
 }
 
 const (
-	// minGap is the smallest. A smaller one isn't cut: the line that tells of it would be as long.
+	// minGap is the smallest. A smaller one is not cut: the line that tells of it would be as long.
 	minGap = 128
 	// keptEnd is how much of the end of each command's output stays. Half the limit is never less, or what was freed while
 	// the command was the last one could be too much.
@@ -136,7 +136,7 @@ func (o *output) grown(size int64) (g gap) {
 	return g
 }
 
-// free gives the disk back a gap. If that can't be done, as on a file system that has no holes, it is cut when the run has
+// free gives the disk back a gap. If that cannot be done, as on a file system that has no holes, it is cut when the run has
 // ended.
 func (f *outputFile) free(g gap) error {
 	if f.freed >= g.to {

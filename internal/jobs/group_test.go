@@ -32,7 +32,7 @@ group:
 type member struct {
 	*machine
 	name  string
-	alive sync.RWMutex // held for writing while its agent isn't there
+	alive sync.RWMutex // held for writing while its agent is not there
 	off   bool
 }
 
@@ -142,7 +142,7 @@ func (m *member) down() {
 // at all, so the test's own goroutine calls synctest.Wait first.
 func (m *member) fills(file string) {
 	if err := os.MkdirAll(filepath.Join(m.dir, file+".tmp", "full"), 0o700); err != nil {
-		m.t.Errorf("the disk isn't full: %v", err)
+		m.t.Errorf("the disk is not full: %v", err)
 	}
 }
 
@@ -239,7 +239,7 @@ func TestGroup(t *testing.T) {
 	})
 }
 
-// A run says when it has got the lease, and when the machine doesn't have it any more, which may be in another run.
+// A run says when it has got the lease, and when the machine does not have it any more, which may be in another run.
 func TestGroupTellsOfTheLease(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -313,7 +313,7 @@ func TestGroupNotNow(t *testing.T) {
 		steps string
 	}{
 		{"a member's agent is down", func(_ *testing.T, n *network, _ *member) { n.all[2].down() }, time.Minute, Deferred,
-			"step drain needs the lease, and app03.example.com didn't answer", "pre-check"},
+			"step drain needs the lease, and app03.example.com did not answer", "pre-check"},
 		{"this machine has lost its connection", func(_ *testing.T, n *network, _ *member) {
 			time.Sleep(500 * time.Millisecond)
 			n.set(func(n *network) { n.cut = "app01.example.com" })
@@ -322,28 +322,28 @@ func TestGroupNotNow(t *testing.T) {
 			n.all[2].down()
 			n.all[2].cfg.Group.SharedCheck = nil
 			n.all[2].up()
-		}, 0, Deferred, "step drain needs the lease, and the group block in the config of app03.example.com, or the key of a member in its list of machines, isn't the same as here", "pre-check"},
+		}, 0, Deferred, "step drain needs the lease, and the group block in the config of app03.example.com, or the key of a member in its list of machines, is not the same as here", "pre-check"},
 		{"a member has another key for a third one", func(_ *testing.T, n *network, _ *member) {
 			n.all[2].down()
 			n.all[2].cfg.Keys = map[string]keys.Hash{"app02.example.com": {1}}
 			n.all[2].up()
-		}, 0, Deferred, "step drain needs the lease, and the group block in the config of app03.example.com, or the key of a member in its list of machines, isn't the same as here", "pre-check"},
-		{"a peer isn't healthy", func(_ *testing.T, _ *network, m *member) {
+		}, 0, Deferred, "step drain needs the lease, and the group block in the config of app03.example.com, or the key of a member in its list of machines, is not the same as here", "pre-check"},
+		{"a peer is not healthy", func(_ *testing.T, _ *network, m *member) {
 			m.cmds.set(func(f *fakeCommands) { f.exits["peer app03"] = []int{1} })
 		}, 0, Deferred,
-			"step drain isn't started, because the peer check of app03.example.com didn't pass: command 03, /peer app03.example.com: exit code 1",
+			"step drain is not started, because the peer check of app03.example.com did not pass: command 03, /peer app03.example.com: exit code 1",
 			"pre-check peer app02 peer app03=1"},
 		{"nor the service", func(_ *testing.T, _ *network, m *member) {
 			m.cmds.set(func(f *fakeCommands) { f.exits["shared"] = []int{timedOut} })
 		}, 0, Deferred,
-			"step drain isn't started, because the shared check didn't pass: command 04, /shared: timed out; check_timeout is 2m",
+			"step drain is not started, because the shared check did not pass: command 04, /shared: timed out; check_timeout is 2m",
 			"pre-check peer app02 peer app03 shared timed out"},
 		{"only 0 is healthy", func(_ *testing.T, _ *network, m *member) {
 			m.cmds.set(func(f *fakeCommands) { f.exits["shared"] = []int{10} })
 		}, 0, Deferred,
-			"step drain isn't started, because the shared check didn't pass: command 04, /shared: exit code 10", "pre-check peer app02 peer app03 shared=10"},
+			"step drain is not started, because the shared check did not pass: command 04, /shared: exit code 10", "pre-check peer app02 peer app03 shared=10"},
 		{"a check's program is missing", func(_ *testing.T, _ *network, m *member) { m.cmds.set(func(f *fakeCommands) { f.gone = "peer app02" }) }, 0, Deferred,
-			"step drain isn't started, because the peer check of app02.example.com didn't pass: command 02, /peer app02.example.com: couldn't be started: /peer doesn't exist",
+			"step drain is not started, because the peer check of app02.example.com did not pass: command 02, /peer app02.example.com: could not be started: /peer does not exist",
 			"pre-check"},
 		{"it is aborted while it asks", func(t *testing.T, n *network, m *member) {
 			n.all[1].down()
@@ -442,7 +442,7 @@ func TestGroupReboot(t *testing.T) {
 	}{
 		{name: "it goes on", away: time.Minute, as: Succeeded, steps: before + "peer app02 post-check shared"},
 		{name: "the peer has gone", set: func(n *network) { n.all[0].cmds.exits["peer app02"] = []int{0, 1} }, as: RebootPending,
-			why: "a reboot is still needed: step patch asked for it; not rebooted: the peer check of app02.example.com didn't pass: command 06, /peer app02.example.com: " +
+			why: "a reboot is still needed: step patch asked for it; not rebooted: the peer check of app02.example.com did not pass: command 06, /peer app02.example.com: " +
 				"exit code 1", steps: before + "peer app02=1 post-check shared"},
 		{name: "nobody answers", away: time.Minute, set: func(n *network) { n.cut = "app01.example.com" }, as: Succeeded, steps: before + "peer app02 post-check shared",
 			warns: "nobody knows whether the machine still has the lease: " + noConnection},
@@ -450,7 +450,7 @@ func TestGroupReboot(t *testing.T) {
 			warns: "the machine was away for 1h, and reboot_limit.boot_timeout is 15m"},
 		{name: "it was away for long, and nobody answers", away: time.Hour, set: func(n *network) { n.cut = "app02.example.com" }, as: Blocked,
 			why: "the machine was away for longer than reboot_limit.boot_timeout, 15m, or its clock is behind. So it may have been restored from a backup of " +
-				"when it had the lease: app02.example.com didn't answer. Nobody gets the lease until every member answers",
+				"when it had the lease: app02.example.com did not answer. Nobody gets the lease until every member answers",
 			steps: before + "peer app02", warns: "the machine was away for 1h, and reboot_limit.boot_timeout is 15m"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -508,7 +508,7 @@ func (m *member) keep() (restore func()) {
 }
 
 // The member that has the lease is switched off in the middle of its run. The other says whose lease it waits for, and
-// doesn't advise to take that one out of the group, which would let it go down too.
+// does not advise to take that one out of the group, which would let it go down too.
 func TestGroupHolderSwitchedOff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -520,8 +520,8 @@ func TestGroupHolderSwitchedOff(t *testing.T) {
 		one.Wait()
 		r := one.read(id)
 		why := r.reason()
-		if r.Result != Deferred || !strings.HasPrefix(why, "step drain needs the lease, and app02.example.com didn't answer; this machine noted that "+
-			"app02.example.com has the lease since ") || !strings.Contains(why, ", for reboot #1, asked for by root, and hasn't heard that it is over. "+
+		if r.Result != Deferred || !strings.HasPrefix(why, "step drain needs the lease, and app02.example.com did not answer; this machine noted that "+
+			"app02.example.com has the lease since ") || !strings.Contains(why, ", for reboot #1, asked for by root, and has not heard that it is over. "+
 			"Nobody gets the lease until every member answers. One that has the lease may be down in the middle of its run: bring it back, and see "+
 			"with upkeep-agent status on it whether its run goes on or it is blocked. Only if it will never come back, run on this machine and on every "+
 			"other member that is left: sudo upkeep-agent lease forget app02.example.com, and then take it out of the group's members") {
@@ -555,7 +555,7 @@ func TestGroupRestoredWithTheLease(t *testing.T) {
 			"pre-check peer app02 shared")
 		one.has("again for reboot #1")
 		_, err := one.Take("root", here)
-		refuses(t, err, "this machine had the lease for reboot #1, and isn't sure of it since it booted, its group changed or it lost its files. Don't take it down "+
+		refuses(t, err, "this machine had the lease for reboot #1, and is not sure of it since it booted, its group changed or it lost its files. Do not take it down "+
 			"before sudo upkeep-agent lease says that it has it. Now: app02.example.com has it since ")
 		two.Wait()
 		one.unblocks(t)
@@ -679,7 +679,7 @@ func TestGroupFilesDeleted(t *testing.T) {
 				two.Wait()
 				two.ended(id, Deferred, "step drain needs the lease, and app01.example.com has it since ", "pre-check")
 				one.Wait()
-				// A run that was lost never got to the failures of its post-check, which aren't the unblock's.
+				// A run that was lost never got to the failures of its post-check, which are not the unblock's.
 				one.cmds.set(func(f *fakeCommands) { clear(f.exits) })
 				one.unblocks(t)
 				one.has("")
@@ -735,7 +735,7 @@ func TestGroupForgot(t *testing.T) {
 	}{
 		{"restored", false, "", "", "k3s #2"},
 		{"rebuilt", true, "backup", "succeeded", "k3s #2"},
-		// It has the same number, and so the same name, as the run that had the lease: it hasn't heard of that one yet.
+		// It has the same number, and so the same name, as the run that had the lease: it has not heard of that one yet.
 		{"rebuilt, and runs the same job", true, "k3s", "deferred: step drain needs the lease, and the agent is blocked by k3s #1, the machine had the lease for it, ", "k3s #2"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -766,7 +766,7 @@ func TestGroupForgot(t *testing.T) {
 				one.has("for k3s #1")
 				_, err := one.Start("k3s", "root", false, here)
 				refuses(t, err, "it is blocked since ")
-				refuses(t, err, "k3s #1, the machine had the lease for it, or may have had it, and doesn't know how that ended")
+				refuses(t, err, "k3s #1, the machine had the lease for it, or may have had it, and does not know how that ended")
 				other := two.start("k3s")
 				two.Wait()
 				two.ended(other, Deferred, "step drain needs the lease, and app01.example.com has it since ", "pre-check")
@@ -778,7 +778,7 @@ func TestGroupForgot(t *testing.T) {
 				if r := one.read(id); r.Result != Succeeded || id.Title() != c.unblock {
 					t.Errorf("%s: %s: %s", id.Title(), r.Result, r.reason())
 				}
-				// The status shows the unblock with the run it unblocked, or by itself if that one isn't there. A run
+				// The status shows the unblock with the run it unblocked, or by itself if that one is not there. A run
 				// that has the same name stands in for it.
 				s, err := one.Status()
 				if err != nil {
@@ -983,7 +983,7 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 			if id, ok := m.Current(); ok && one(3) {
 				file = "runs/" + id.String() + "/run.json"
 			}
-			tell("%s: %s can't be written", m.name[:5], file)
+			tell("%s: %s cannot be written", m.name[:5], file)
 			synctest.Wait() // until nobody writes
 			m.fills(file)
 		case what == 17:
@@ -1030,7 +1030,7 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 		id := m.start("k3s")
 		m.settles()
 		if r := m.read(id); r.Result != Succeeded {
-			t.Errorf("%s doesn't get the lease: %s: %s", m.name, r.Result, r.reason())
+			t.Errorf("%s does not get the lease: %s: %s", m.name, r.Result, r.reason())
 		}
 	}
 	n.down()
@@ -1049,7 +1049,7 @@ func randomGroup(t *testing.T, seed uint64, results map[Result]int) {
 	}
 }
 
-// askedToReboot says whether the agent has asked for a reboot that hasn't happened yet.
+// askedToReboot says whether the agent has asked for a reboot that has not happened yet.
 func (f *fakeCommands) askedToReboot() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

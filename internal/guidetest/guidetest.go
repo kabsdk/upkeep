@@ -97,7 +97,7 @@ var drawn = regexp.MustCompile(`<rect class="(l|x)[^"]*" x="(\d+)" y="(\d+)" wid
 	`|<text(?: class="b")? x="([\d.]+)" y="([\d.]+)"[^>]*>(.*?)</text>`)
 
 // Picture is what the picture of a section says, from top to bottom: "app01: patch" for a box, and "app01 > app02: yes" for a line, with
-// "directly" if it is dashed. One that isn't, and is between two machines, has its dot at the server. What the yellow is behind begins with "* ".
+// "directly" if it is dashed. One that is not, and is between two machines, has its dot at the server. What the yellow is behind begins with "* ".
 func Picture(t testing.TB, id string) []string {
 	t.Helper()
 	num := func(s string) float64 { n, _ := strconv.ParseFloat(s, 64); return n }
@@ -164,7 +164,7 @@ func Picture(t testing.TB, id string) []string {
 	return all
 }
 
-// Desc is what the picture of a section says to somebody who can't see it.
+// Desc is what the picture of a section says to somebody who cannot see it.
 func Desc(t testing.TB, id string) string {
 	t.Helper()
 	_, s, _ := strings.Cut(Section(t, id), "<desc>")

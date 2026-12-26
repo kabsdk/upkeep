@@ -11,7 +11,7 @@ license: Apache-2.0 AND OFL-1.1 # the page's font
 description: |
   The Upkeep server: decides when each machine's maintenance jobs run
   Upkeep runs the maintenance jobs that you define on each Linux machine, one
-  group member at a time, and doesn't let the next one start until the last has
+  group member at a time, and does not let the next one start until the last has
   passed its checks. This is the server that the agents connect to, one for all
   of them: schedules, the page, and every run with its output.
 
@@ -21,7 +21,7 @@ contents:
   - {src: dist/systemd/upkeep-server.service, dst: /usr/lib/systemd/system/upkeep-server.service, file_info: {mode: 0644}}
   - {src: dist/systemd/upkeep-server-metrics.service, dst: /usr/lib/systemd/system/upkeep-server-metrics.service, file_info: {mode: 0644}}
   - {src: dist/systemd/upkeep-server-metrics.socket, dst: /usr/lib/systemd/system/upkeep-server-metrics.socket, file_info: {mode: 0644}}
-  # The root directory of upkeep-server-metrics.service, with what systemd mounts on: SELinux doesn't let it make them itself.
+  # The root directory of upkeep-server-metrics.service, with what systemd mounts on: SELinux does not let it make them itself.
   - {dst: /usr/lib/upkeep-server-metrics, type: dir, file_info: {mode: 0755}}
   - {src: usr/bin, dst: /usr/lib/upkeep-server-metrics/bin, type: symlink}
   - {dst: /usr/lib/upkeep-server-metrics/dev, type: dir, file_info: {mode: 0755}}

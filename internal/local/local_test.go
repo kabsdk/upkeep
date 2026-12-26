@@ -24,7 +24,7 @@ func TestListen(t *testing.T) {
 	if err := os.WriteFile(path, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Listen(path, 0o600, -1); err == nil || !strings.Contains(err.Error(), "isn't a socket") {
+	if _, err := Listen(path, 0o600, -1); err == nil || !strings.Contains(err.Error(), "is not a socket") {
 		t.Errorf("err = %v", err)
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "mine" {

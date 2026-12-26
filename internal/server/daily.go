@@ -24,8 +24,9 @@ const (
 	aDay = 24 * time.Hour
 	// rowBytes is what a message takes on the disk beyond its own size: its agent, its run, its number and the time.
 	rowBytes = 100
-	// notKept begins the note in place of what isn't kept, in every version of the server: Restored knows it by that.
-	notKept = "what came here isn't kept: "
+	// notKept begins the note in place of what is not kept. knowsNotKept is how a stored one is known: that of 0.1.0 goes on in other words.
+	notKept      = knowsNotKept + " not kept: "
+	knowsNotKept = "what came here is"
 )
 
 // day is what an agent has used since a time.
@@ -93,7 +94,7 @@ func (s *Server) keep(agent string, r *upkeepv1.RunMsgs) (uint64, error) {
 		if ending {
 			result = as
 		}
-		if r.GetFirst()+i > maxRunMsgs && !ending { // Add doesn't keep it either
+		if r.GetFirst()+i > maxRunMsgs && !ending { // Add does not keep it either
 			continue
 		}
 		size := int64(proto.Size(m)) + rowBytes
@@ -103,7 +104,7 @@ func (s *Server) keep(agent string, r *upkeepv1.RunMsgs) (uint64, error) {
 		}
 		// What it says of the lease is kept, a row for each run: the schedules and the page go by when an agent was last out.
 		e := &upkeepv1.RunEvent{Lease: m.GetEvent().GetLease()}
-		if r.GetFirst()+i == 1 { // who asked for the run is in the record whatever else isn't
+		if r.GetFirst()+i == 1 { // who asked for the run is in the record whatever else is not
 			e.By = m.GetEvent().GetBy()
 		}
 		if !d.noted[r.GetRun()] && len(d.noted) < dayRuns {
@@ -125,7 +126,7 @@ func (s *Server) keep(agent string, r *upkeepv1.RunMsgs) (uint64, error) {
 		s.noteConnection(Entry{Agent: agent, Text: what})
 	}
 	upto, err := s.store.Add(agent, r.GetRun(), r.GetFirst(), msgs, config)
-	if err != nil { // the agent sends it again, which isn't more
+	if err != nil { // the agent sends it again, which is not more
 		s.mu.Lock()
 		d.bytes -= used
 		d.runs -= began
@@ -142,5 +143,5 @@ func saysNothing(m *upkeepv1.RunMsg) bool {
 
 // noteOfNotKept says whether a stored message is the server's own note, and not what the agent sent.
 func noteOfNotKept(command int32, step, text string) bool {
-	return command == 0 && step == "" && strings.HasPrefix(text, notKept)
+	return command == 0 && step == "" && strings.HasPrefix(text, knowsNotKept)
 }

@@ -52,13 +52,13 @@ const (
 	askedPerMinute = 20
 	wireRefusals   = 10 // callers that are refused and logged each minute; the rest are counted
 	wireChanges    = 10 // the same for lines about upkeep-connect that comes and goes, and its stream
-	// What the agent says while upkeep-connect is connected and hasn't said yet whether it has a stream.
-	notYet = "upkeep-connect hasn't said yet whether it is connected"
+	// What the agent says while upkeep-connect is connected and has not said yet whether it has a stream.
+	notYet = "upkeep-connect has not said yet whether it is connected"
 )
 
-// NotConnected is why lease messages can't be sent, when that is the stream to the Upkeep server.
+// NotConnected is why lease messages cannot be sent, when that is the stream to the Upkeep server.
 func NotConnected(why string) string {
-	return "this machine isn't connected to the Upkeep server: " + why
+	return "this machine is not connected to the Upkeep server: " + why
 }
 
 // Connection is what the agent knows of its stream to the Upkeep server, as upkeep-connect tells it.
@@ -86,7 +86,7 @@ type wire struct {
 	lookup   func() account // upkeep-connect's user and group, as they are now
 	settings link.Settings  // what upkeep-connect gets
 	key      *keys.Key      // nil if there is none that can be used
-	// Why the agent can't connect, whatever upkeep-connect does, and why it can't ask every member for the lease; or empty. Both are so
+	// Why the agent cannot connect, whatever upkeep-connect does, and why it cannot ask every member for the lease; or empty. Both are so
 	// until the agent starts again.
 	noServer, noLease string
 
@@ -104,7 +104,7 @@ type wire struct {
 	requests chan *link.Request
 	aborts   func(*link.Abort)
 	acks     func(*link.Ack)
-	again    func()                // the outbox sends again what the server hasn't acknowledged
+	again    func()                // the outbox sends again what the server has not acknowledged
 	lastSeq  func() uint64         // the last job request the agent answered
 	fresh    func()                // has the agent's report sent again, to an upkeep-connect that has just connected
 	drops    map[dropKind]*dropped // since report said them, by what was dropped
@@ -159,7 +159,7 @@ func newWire(cfg *agentconfig.Config, id setup.Identity, bootID string, log *slo
 	few := newAllowance(askedBurst, askedPerMinute/60.)
 	w := &wire{log: log, me: cfg.AgentName, now: now, key: id.Key, lookup: lookupAccount, noServer: id.NoServer(cfg.UpkeepServer.Name),
 		leases: newAllowance(wireBurst, wirePerSecond), asked: few, aborted: few, signs: few,
-		state: Connection{Why: "upkeep-connect hasn't connected to the agent", Since: now()},
+		state: Connection{Why: "upkeep-connect has not connected to the agent", Since: now()},
 		settings: link.Settings{Name: cfg.AgentName, BootID: bootID, Server: cfg.UpkeepServer.Name, Address: cfg.UpkeepServer.Address,
 			ServerKeys: id.Servers(cfg.UpkeepServer.Name), Keepalive: cfg.Connection.Keepalive.Duration,
 			ReconnectMin: cfg.Connection.ReconnectMin.Duration, ReconnectMax: cfg.Connection.ReconnectMax.Duration, Config: summary(cfg)}}
@@ -198,7 +198,7 @@ func accountOf(lookupUser func(string) (*user.User, error), lookupGroup func(str
 	const restart = ", restart the agent: sudo systemctl restart upkeep-agent"
 	u, err := lookupUser(link.User)
 	if err != nil {
-		return account{why: "upkeep-connect isn't installed: there was no user " + link.User + " when the agent started. Once it is" + restart}
+		return account{why: "upkeep-connect is not installed: there was no user " + link.User + " when the agent started. Once it is" + restart}
 	}
 	g, err := lookupGroup(link.User)
 	if err != nil {
@@ -208,7 +208,7 @@ func accountOf(lookupUser func(string) (*user.User, error), lookupGroup func(str
 	gid, err2 := strconv.ParseUint(g.Gid, 10, 32)
 	switch {
 	case errors.Join(err1, err2) != nil:
-		return account{why: fmt.Sprintf("user or group %s has an ID that isn't a number: %v", link.User, errors.Join(err1, err2))}
+		return account{why: fmt.Sprintf("user or group %s has an ID that is not a number: %v", link.User, errors.Join(err1, err2))}
 	case uid == 0:
 		return account{why: "user " + link.User + " has user ID 0, which is root's. Once it has one of its own" + restart}
 	case gid == 0:
@@ -225,7 +225,7 @@ func (w *wire) to(m *lease.Member) {
 }
 
 // Send seals a message and passes it to upkeep-connect, if it is connected to the Upkeep server. It never waits. A member whose key this
-// machine doesn't know gets none, which Down says.
+// machine does not know gets none, which Down says.
 func (w *wire) Send(m lease.Message) {
 	w.mu.Lock()
 	p, up := w.conn, w.state.Up
@@ -235,17 +235,17 @@ func (w *wire) Send(m lease.Message) {
 	}
 	s, err := lease.Seal(m, w.key)
 	if err != nil {
-		w.drop(toSend, fmt.Errorf("it can't be sealed: %w", err))
+		w.drop(toSend, fmt.Errorf("it cannot be sealed: %w", err))
 		return
 	}
 	select {
 	case p.out <- link.Msg{Lease: &link.Lease{To: m.To, Message: sealed.Message(s)}}:
 	default:
-		w.drop(toSend, errors.New("upkeep-connect doesn't take them as fast as the agent sends them"))
+		w.drop(toSend, errors.New("upkeep-connect does not take them as fast as the agent sends them"))
 	}
 }
 
-// Down says why the members can't all be asked for the lease now, or nothing if they can.
+// Down says why the members cannot all be asked for the lease now, or nothing if they can.
 func (w *wire) Down() string {
 	if w.noLease != "" {
 		return w.noLease
@@ -276,7 +276,7 @@ func (w *wire) Lost() int {
 	return w.lost
 }
 
-// changed says whether upkeep-connect's user or group isn't what it was when the agent made the socket: then the agent
+// changed says whether upkeep-connect's user or group is not what it was when the agent made the socket: then the agent
 // takes the wrong one, or none.
 func (w *wire) changed() string {
 	w.mu.Lock()
@@ -317,7 +317,7 @@ func (w *wire) set(p *peer, now Connection) bool {
 			connected() // the others may have waited for this machine
 		}
 		if again != nil {
-			again() // what the server didn't acknowledge on the last connection
+			again() // what the server did not acknowledge on the last connection
 		}
 	case !up && why != notYet && (was.Up || why != was.Why): // it says soon, and that is logged
 		if w.changeSays() {
@@ -362,7 +362,7 @@ func (w *wire) drop(what dropKind, why error) {
 }
 
 // report says what was dropped since it last did: how many, and why the last one was. And how many callers on the socket
-// were refused, and how often the connection changed, that weren't logged one by one.
+// were refused, and how often the connection changed, that were not logged one by one.
 func (w *wire) report() {
 	w.mu.Lock()
 	drops, unsaid, changes := w.drops, w.refused.Unsaid(), w.changes.Unsaid()
@@ -380,11 +380,11 @@ func (w *wire) report() {
 		if c := w.Connection(); !c.Up {
 			now = NotConnected(c.Why)
 		}
-		w.log.Warn(fmt.Sprintf("the connection comes and goes: %s about it, which aren't in the log one by one. Now %s", count(changes, "more line"), now),
+		w.log.Warn(fmt.Sprintf("the connection comes and goes: %s about it, which are not in the log one by one. Now %s", count(changes, "more line"), now),
 			"count", changes)
 	}
 	if unsaid > 0 {
-		w.log.Warn(fmt.Sprintf("refused %s on the socket for upkeep-connect, which aren't in the log one by one",
+		w.log.Warn(fmt.Sprintf("refused %s on the socket for upkeep-connect, which are not in the log one by one",
 			count(unsaid, "more caller")), "count", unsaid)
 	}
 }
@@ -446,7 +446,7 @@ func (w *wire) serve(l *net.UnixListener) {
 			return
 		}
 		if err != nil {
-			w.log.Error("can't take a connection on the socket for upkeep-connect", "error", err)
+			w.log.Error("cannot take a connection on the socket for upkeep-connect", "error", err)
 			time.Sleep(time.Second)
 			continue
 		}
@@ -473,7 +473,7 @@ func (w *wire) serve(l *net.UnixListener) {
 	}
 }
 
-// admit says why a caller isn't upkeep-connect, or nil if it is. The user is looked up again: one that was made anew
+// admit says why a caller is not upkeep-connect, or nil if it is. The user is looked up again: one that was made anew
 // since the agent started may have other IDs, and its old ones another user.
 func (w *wire) admit(cred *syscall.Ucred) error {
 	w.mu.Lock()
@@ -481,7 +481,7 @@ func (w *wire) admit(cred *syscall.Ucred) error {
 	w.mu.Unlock()
 	switch {
 	case w.lookup() != was:
-		return fmt.Errorf("PID %d is refused, as the user or group %s isn't what it was when the agent started. To use the "+
+		return fmt.Errorf("PID %d is refused, as the user or group %s is not what it was when the agent started. To use the "+
 			"new one, restart the agent: sudo systemctl restart upkeep-agent", cred.Pid, link.User)
 	case cred.Uid != was.uid:
 		return fmt.Errorf("PID %d is user ID %d, and only user %s may connect here", cred.Pid, cred.Uid, link.User)
@@ -577,7 +577,7 @@ func (w *wire) handle(conn net.Conn, pid int32) {
 		case m.Sign != nil:
 			select {
 			case p.out <- link.Msg{Signed: w.sign(m.Sign.Hash)}:
-			default: // upkeep-connect doesn't read, and tries another handshake later
+			default: // upkeep-connect does not read, and tries another handshake later
 			}
 		case m.Lease != nil:
 			w.take(m.Lease)
@@ -623,7 +623,7 @@ func ended(read, wrote error) string {
 	case errors.Is(wrote, os.ErrDeadlineExceeded):
 		return fmt.Sprintf("upkeep-connect read nothing for %s, so the agent ended the connection", wireWrite)
 	case wrote != nil:
-		return "the agent ended the connection, as it can't write to upkeep-connect: " + wrote.Error()
+		return "the agent ended the connection, as it cannot write to upkeep-connect: " + wrote.Error()
 	case errors.Is(read, io.EOF), errors.Is(read, net.ErrClosed):
 		return "upkeep-connect ended its connection to the agent"
 	}
@@ -695,13 +695,13 @@ func plain(s string) string {
 		s = string(r[:maxWhy]) + "..."
 	}
 	if s == "" {
-		s = "upkeep-connect doesn't say why"
+		s = "upkeep-connect does not say why"
 	}
 	return s
 }
 
 // serveServer takes what the Upkeep server asks of the agent from now on: job requests, which go to requests, aborts,
-// which aborts must take without waiting, and acknowledgements. again sends what the server hasn't acknowledged, after a
+// which aborts must take without waiting, and acknowledgements. again sends what the server has not acknowledged, after a
 // new connection.
 func (w *wire) serveServer(requests chan *link.Request, aborts func(*link.Abort), acks func(*link.Ack), again func(), lastSeq func() uint64) {
 	w.mu.Lock()
@@ -716,7 +716,7 @@ func (w *wire) reports(fresh func()) {
 	w.fresh = fresh
 }
 
-// request passes a job request on to the agent, which answers them one at a time, in order. One that doesn't fit in the
+// request passes a job request on to the agent, which answers them one at a time, in order. One that does not fit in the
 // queue, or that is one too many, is dropped: the server asks again, and the same number gets the same answer.
 func (w *wire) request(q *link.Request) {
 	w.mu.Lock()

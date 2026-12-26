@@ -11,7 +11,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// A name in the record means one person, and never what isn't one (decision 59). And who asked for a run is what the Upkeep server knows,
+// A name in the record means one person, and never what is not one (decision 59). And who asked for a run is what the Upkeep server knows,
 // not what an agent says that the server did.
 
 const namesSchema = `
@@ -141,7 +141,7 @@ func (in *signIn) nameFor(name, sub string, take bool) string {
 	for n := 8; ; n *= 2 {
 		theirs, err := in.names.Person(called, sub, take)
 		if err != nil {
-			in.log.Warn("can't read whose name "+called+" is, so the log says it with the person's ID", "error", err)
+			in.log.Warn("cannot read whose name "+called+" is, so the log says it with the person's ID", "error", err)
 			return name + " (" + sub + ")"
 		}
 		if theirs || whole {

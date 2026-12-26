@@ -43,7 +43,7 @@ func (r *roster) expected() []string {
 	return slices.DeleteFunc(slices.Clone(r.names), func(a string) bool { return r.agents[a].Key == nil })
 }
 
-// wrong are the lines that aren't right, for people, or as many as are told one by one.
+// wrong are the lines that are not right, for people, or as many as are told one by one.
 func (r *roster) wrong() (all []string) {
 	for _, p := range slices.Concat(r.bad, r.odd) {
 		all = append(all, p.String())
@@ -59,16 +59,16 @@ func few(all []string) []string {
 	return all
 }
 
-// refuses is why the server doesn't let in whoever has that name and key, or nothing if it does.
+// refuses is why the server does not let in whoever has that name and key, or nothing if it does.
 func (r *roster) refuses(name string, key keys.Hash) string {
 	m, ok := r.agents[name]
 	if !ok {
 		for _, p := range r.bad {
 			if p.Name == name {
-				return "its line in the list of machines doesn't count: " + p.String()
+				return "its line in the list of machines does not count: " + p.String()
 			}
 		}
-		return "it isn't in the list of machines"
+		return "it is not in the list of machines"
 	}
 	if m.Key == nil {
 		return "the list of machines has no key (none) for it"
@@ -79,26 +79,26 @@ func (r *roster) refuses(name string, key keys.Hash) string {
 	return ""
 }
 
-// refuses is why the server doesn't let in whoever has that name and key, or nothing if it does. Who has shown a key that is in the list, and is
+// refuses is why the server does not let in whoever has that name and key, or nothing if it does. Who has shown a key that is in the list, and is
 // quarantined or has a key that is out, hears that on its stream: see admits. s.mu is held.
 func (s *Server) refuses(name string, key keys.Hash) string {
 	r := s.list.Load()
 	if r.empty && s.listed.why != "" {
-		return "the server can't use its list of machines, so it knows nobody: " + s.listed.why
+		return "the server cannot use its list of machines, so it knows nobody: " + s.listed.why
 	}
 	return r.refuses(name, key)
 }
 
 // listState is how it is with the file, apart from the roster that came from it.
 type listState struct {
-	why string // it can't be used, or nothing if it can
-	no  bool   // and that is because it isn't there
+	why string // it cannot be used, or nothing if it can
+	no  bool   // and that is because it is not there
 }
 
 // errChanging says that the list was changed between two looks at it.
 var errChanging = errors.New("it is being written right now; the server looks at it again within 30 seconds")
 
-// readList reads the list, and says why it can't be used, if it can't.
+// readList reads the list, and says why it cannot be used, if it cannot.
 func (s *Server) readList() (*roster, listState) {
 	data, err := s.machine.ReadList()
 	if err != nil {
@@ -115,7 +115,7 @@ func (s *Server) readList() (*roster, listState) {
 	return r, listState{}
 }
 
-// lookAtList takes the list if it has changed, and gives why it can't, if it can't. Two looks have to see the same, as whoever writes the
+// lookAtList takes the list if it has changed, and gives why it cannot, if it cannot. Two looks have to see the same, as whoever writes the
 // file may be in the middle of that.
 func (s *Server) lookAtList() error {
 	s.listing.Lock()
@@ -141,7 +141,7 @@ func (s *Server) look() error {
 	s.listed = st
 	s.mu.Unlock()
 	if st.why != "" {
-		s.log.Error(fmt.Sprintf("the list of machines can't be used, so %s: %s", pick(s.Agents() > 0, "the server goes on with the one it had", nobody), st.why), "file", s.machine.List)
+		s.log.Error(fmt.Sprintf("the list of machines cannot be used, so %s: %s", pick(s.Agents() > 0, "the server goes on with the one it had", nobody), st.why), "file", s.machine.List)
 		return errors.New(st.why)
 	}
 	if was.why != "" {
@@ -151,14 +151,14 @@ func (s *Server) look() error {
 	return nil
 }
 
-// takeList has the server go by another roster: whoever isn't in it is out, on the spot.
+// takeList has the server go by another roster: whoever is not in it is out, on the spot.
 func (s *Server) takeList(r *roster) {
 	old := s.list.Load()
 	var known map[string]*AgentConfig
 	if slices.ContainsFunc(r.names, func(a string) bool { return !old.has(a) }) {
 		var err error
 		if known, err = s.store.Configs(); err != nil { // the agents say it again when they connect
-			s.log.Warn("can't read what the new agents in the list said of their configs before", "error", err)
+			s.log.Warn("cannot read what the new agents in the list said of their configs before", "error", err)
 		}
 	}
 	was := s.takePairs(r)
@@ -215,7 +215,7 @@ func union[V any](a, b map[string]V) map[string]V {
 
 // sayChanges says in the log and in the feed what became of each agent. was are the keys that the agents had had until then: the server may
 // have been off since, or without a list. It notes no agent without a key, so those are from old, the list before, and seen, which the server
-// says at its start, can't tell whether one that has a key now was there without.
+// says at its start, cannot tell whether one that has a key now was there without.
 func (s *Server) sayChanges(old, now *roster, was map[string][]Pair, seen string) {
 	before := &roster{agents: map[string]machines.Machine{}}
 	for a, m := range old.agents {
@@ -277,7 +277,7 @@ func change(old, now *roster, agent string) string {
 	return ""
 }
 
-// sayOdd logs what is wrong with lines of the list that the one before didn't have.
+// sayOdd logs what is wrong with lines of the list that the one before did not have.
 func (s *Server) sayOdd(r, old *roster) {
 	var all []machines.Problem
 	for _, p := range slices.Concat(r.bad, r.odd) {
@@ -287,7 +287,7 @@ func (s *Server) sayOdd(r, old *roster) {
 	}
 	for i, p := range all {
 		if i == machines.Most {
-			s.log.Warn(fmt.Sprintf("%s has %s that aren't right", s.machine.List, count(len(all)-i, "more line")), "file", s.machine.List)
+			s.log.Warn(fmt.Sprintf("%s has %s that are not right", s.machine.List, count(len(all)-i, "more line")), "file", s.machine.List)
 			break
 		}
 		s.log.Warn(fmt.Sprintf("%s, %s", s.machine.List, p), "file", s.machine.List)
@@ -320,12 +320,12 @@ func (s *Server) firstList(held map[string]Held, had map[string][]Pair, knows bo
 	case st.no && !knows:
 		s.log.Info(fmt.Sprintf("there is no %s yet, so %s. An agent's machine prints the command that adds it here when it registers, and later with sudo upkeep-agent key", s.machine.List, nobody))
 	case st.why != "":
-		s.log.Error(fmt.Sprintf("the list of machines can't be used, so %s: %s", nobody, st.why), "file", s.machine.List)
+		s.log.Error(fmt.Sprintf("the list of machines cannot be used, so %s: %s", nobody, st.why), "file", s.machine.List)
 	}
 	s.sayOdd(s.list.Load(), nil)
 }
 
-// listProblem is why the list can't be used, for the page, or nothing.
+// listProblem is why the list cannot be used, for the page, or nothing.
 func (s *Server) listProblem() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -340,7 +340,7 @@ func (s *Server) aboutList() AboutList {
 		AlsoQuarantined: s.quarantinedToo()}
 }
 
-// QuarantinedToo is the quarantine of an agent that isn't in the list, which goes on: an old list would bring the agent back.
+// QuarantinedToo is the quarantine of an agent that is not in the list, which goes on: an old list would bring the agent back.
 type QuarantinedToo struct {
 	Name string `json:"name"`
 	Action
@@ -358,7 +358,7 @@ func (s *Server) quarantinedToo() (all []QuarantinedToo) {
 	return all
 }
 
-// Refusal is somebody whom the server didn't let in, by the name that they gave. That isn't sure to be theirs.
+// Refusal is somebody whom the server did not let in, by the name that they gave. That is not sure to be theirs.
 type Refusal struct {
 	Name  string `json:"name,omitempty"`
 	From  string `json:"from"` // their address
@@ -369,14 +369,14 @@ type Refusal struct {
 
 const (
 	refusalKept   = time.Hour
-	strangersKept = 20 // whose names aren't in the list, as whoever reaches the port can make those up
+	strangersKept = 20 // whose names are not in the list, as whoever reaches the port can make those up
 	turnedKept    = 8  // reasons and addresses for each name in the list, as whoever reaches the port can give that too
 )
 
 // noName is where turnedAway has somebody from that address who gave no name. No agent has such a one.
 func noName(host string) string { return "from " + host }
 
-// turnAway notes somebody whom the server doesn't let in, or who doesn't let the server in and has no name, for the log and for the page.
+// turnAway notes somebody whom the server does not let in, or who does not let the server in and has no name, for the log and for the page.
 func (s *Server) turnAway(name, from, why string) {
 	host := cmp.Or(addressOnly(from), from)
 	at := cmp.Or(name, noName(host))
@@ -415,7 +415,7 @@ func (s *Server) turnAway(name, from, why string) {
 }
 
 // turned counts a refusal of somebody who came in the name of an agent in the list, or who gave none, and gives what the log is to say of it, or
-// nil. Each reason and address is there once, and then once an hour with how often it was since, so agents that try all the time don't hide each
+// nil. Each reason and address is there once, and then once an hour with how often it was since, so agents that try all the time do not hide each
 // other. What comes from too many addresses is counted together. s.mu is held.
 func (s *Server) turned(name, from, why string, now time.Time) *turned {
 	all, most := &s.nameless, strangersKept
@@ -448,7 +448,7 @@ func (s *Server) sayTurned(t *turned, now time.Time) *turned {
 	return &said
 }
 
-// turnedLeft is what the log hasn't said yet of these: of each whose hour is over. s.mu is held.
+// turnedLeft is what the log has not said yet of these: of each whose hour is over. s.mu is held.
 func (s *Server) turnedLeft(of map[string]*turned, now time.Time) (left []turned) {
 	for what, t := range of {
 		over := now.Sub(t.at) >= refusalKept
@@ -461,7 +461,7 @@ func (s *Server) turnedLeft(of map[string]*turned, now time.Time) (left []turned
 	return left
 }
 
-// turnedOver is what the log hasn't said yet of those who came in the name of the agent n, or without a name from its address, as it is there
+// turnedOver is what the log has not said yet of those who came in the name of the agent n, or without a name from its address, as it is there
 // itself now. Their hours go on, and this is once an hour too: an agent that connects again and again would fill the log. s.mu is held.
 func (s *Server) turnedOver(n *name, from string, now time.Time) (left []turned) {
 	if now.Sub(n.over) < refusalKept {
@@ -508,7 +508,7 @@ func (s *Server) logTurned(all ...turned) {
 
 func inTheName(name, why string) error { return fmt.Errorf("it says that it is %s, and %s", name, why) }
 
-// refusals are those that aren't too long ago, of agents in the list or of names that aren't. s.mu is held.
+// refusals are those that are not too long ago, of agents in the list or of names that are not. s.mu is held.
 func (s *Server) refusalOf(name string) *Refusal {
 	r, ok := s.turnedAway[name]
 	if !ok || s.now().Sub(time.UnixMilli(r.At)) >= refusalKept {
@@ -517,7 +517,7 @@ func (s *Server) refusalOf(name string) *Refusal {
 	return &r
 }
 
-// strangersNow are those whom the server didn't let in lately and whose names aren't in its list, the last first.
+// strangersNow are those whom the server did not let in lately and whose names are not in its list, the last first.
 func (s *Server) strangersNow() []Refusal {
 	list := s.list.Load()
 	s.mu.Lock()

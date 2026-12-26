@@ -22,7 +22,7 @@ type BlockInfo struct {
 	Since int64  `json:"since"` // Unix milliseconds
 }
 
-// RebootInfo is the reboot that a step of a run asked for, and that hasn't happened.
+// RebootInfo is the reboot that a step of a run asked for, and that has not happened.
 type RebootInfo struct {
 	Run   string `json:"run"`
 	Step  string `json:"step"`
@@ -48,7 +48,7 @@ type agentStatus struct {
 	rebooting   int64 // when it asked for the reboot, in Unix milliseconds, or 0; never after the server heard it
 	again       []again
 	noLease     string // why no run may have the lease now, or ""
-	refused     string // why the server couldn't use its last report, which it dropped
+	refused     string // why the server could not use its last report, which it dropped
 	at          int64  // when the server heard it, in Unix milliseconds
 }
 
@@ -70,7 +70,7 @@ const (
 func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 	bad := func(format string, a ...any) error { return errors.New("a status with " + fmt.Sprintf(format, a...)) }
 	text := func(s string, n int) bool { return utf8.ValidString(s) && printable(s, n) }
-	notime := func(ms int64) bool { return ms < 0 || ms >= 253402300800_000 } // the year 10000: a browser can't show every later one
+	notime := func(ms int64) bool { return ms < 0 || ms >= 253402300800_000 } // the year 10000: a browser cannot show every later one
 	out := &agentStatus{moreBlocked: int(st.GetMoreBlocked())}
 	n, more := len(st.GetBlocked()), st.GetMoreBlocked()
 	switch {
@@ -82,11 +82,11 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 	for i, b := range st.GetBlocked() {
 		switch which := fmt.Sprintf("blocked run %d of %d", i+1, n); {
 		case !runName.MatchString(b.GetRun()):
-			return nil, bad("%s, whose name isn't a run's, such as patch-15", which)
+			return nil, bad("%s, whose name is not a run's, such as patch-15", which)
 		case !text(b.GetWhy(), maxStatusText):
-			return nil, bad("%s, whose reason is longer than %d bytes or can't be printed", which, maxStatusText)
+			return nil, bad("%s, whose reason is longer than %d bytes or cannot be printed", which, maxStatusText)
 		case b.GetStep() != "" && !stepName.MatchString(b.GetStep()): // the page says it beside its own words
-			return nil, bad("%s, whose step's name isn't one that a config may have", which)
+			return nil, bad("%s, whose step's name is not one that a config may have", which)
 		case notime(b.GetSinceMs()):
 			return nil, bad("%s, blocked since before 1970 or after 9999", which)
 		}
@@ -95,9 +95,9 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 	if r := st.GetReboot(); r != nil {
 		switch {
 		case !runName.MatchString(r.GetRun()):
-			return nil, bad("a pending reboot whose run's name isn't a run's, such as patch-15")
+			return nil, bad("a pending reboot whose run's name is not a run's, such as patch-15")
 		case r.GetStep() != "" && !stepName.MatchString(r.GetStep()):
-			return nil, bad("a pending reboot whose step's name isn't one that a config may have")
+			return nil, bad("a pending reboot whose step's name is not one that a config may have")
 		case notime(r.GetSinceMs()):
 			return nil, bad("a reboot pending since before 1970 or after 9999")
 		}
@@ -106,9 +106,9 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 	if l := st.GetLease(); l != nil {
 		switch {
 		case !runName.MatchString(l.GetRun()):
-			return nil, bad("a lease whose run's name isn't a run's, such as patch-15")
+			return nil, bad("a lease whose run's name is not a run's, such as patch-15")
 		case !text(l.GetWaits(), maxStatusText):
-			return nil, bad("a lease whose wait is longer than %d bytes or can't be printed", maxStatusText)
+			return nil, bad("a lease whose wait is longer than %d bytes or cannot be printed", maxStatusText)
 		case notime(l.GetSinceMs()):
 			return nil, bad("a lease since before 1970 or after 9999")
 		}
@@ -125,24 +125,24 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 	for _, a := range st.GetAgain() {
 		switch {
 		case !jobName.MatchString(a.GetJob()) || seen[a.GetJob()]:
-			return nil, bad("a job that may start again whose name isn't one that a config may have, or that is there twice")
+			return nil, bad("a job that may start again whose name is not one that a config may have, or that is there twice")
 		case notime(a.GetFromMs()):
 			return nil, bad("a job that may start again before 1970 or after 9999")
 		case a.GetRun() != "" && !runName.MatchString(a.GetRun()):
-			return nil, bad("a job that may start again after a run whose name isn't a run's, such as patch-15")
+			return nil, bad("a job that may start again after a run whose name is not a run's, such as patch-15")
 		}
 		seen[a.GetJob()] = true
 		out.again = append(out.again, again{a.GetJob(), a.GetRun(), a.GetFromMs()})
 	}
 	if out.noLease = st.GetNoLease(); !text(out.noLease, maxStatusText) {
-		return nil, bad("a reason for no lease that is longer than %d bytes or can't be printed", maxStatusText)
+		return nil, bad("a reason for no lease that is longer than %d bytes or cannot be printed", maxStatusText)
 	}
 	return out, nil
 }
 
-// reported keeps an agent's report, if it came on the agent's stream of now. One that it can't use is dropped, and the
-// stream goes on, as for a config that it can't use (decision 47): the lease runs through the stream, and the server
-// decides nothing by the report. The log warns of it once on each stream, so that an agent can't fill the log, and the
+// reported keeps an agent's report, if it came on the agent's stream of now. One that it cannot use is dropped, and the
+// stream goes on, as for a config that it cannot use (decision 47): the lease runs through the stream, and the server
+// decides nothing by the report. The log warns of it once on each stream, so that an agent cannot fill the log, and the
 // page has the latest reason.
 func (s *Server) reported(sess *session, st *upkeepv1.AgentStatus) {
 	a, err := checkStatus(st)
@@ -150,7 +150,7 @@ func (s *Server) reported(sess *session, st *upkeepv1.AgentStatus) {
 		a = &agentStatus{refused: err.Error()}
 	}
 	// "Down" is counted from when it asked for the reboot, by its clock, but from no later than the server heard of it, so
-	// that a clock ahead, or an upkeep-connect that lies, can't keep a machine that is gone from being lost.
+	// that a clock ahead, or an upkeep-connect that lies, cannot keep a machine that is gone from being lost.
 	if a.at = s.now().UnixMilli(); a.rebooting > a.at {
 		a.rebooting = a.at
 	}
@@ -161,14 +161,14 @@ func (s *Server) reported(sess *session, st *upkeepv1.AgentStatus) {
 	}
 	if err != nil && !sess.warned && s.nameOf(sess.name).said[aboutStream].Take(s.now(), perMinute) {
 		sess.warned = true
-		s.log.Warn(fmt.Sprintf("%s says something of its state that the server can't use, so its status is only what the "+
+		s.log.Warn(fmt.Sprintf("%s says something of its state that the server cannot use, so its status is only what the "+
 			"server knows, and the page says why; the server warns of it once on each stream: %v", sess.name, err), "agent", sess.name)
 	}
 	s.statuses[sess.name] = a
 }
 
-// downSince is since when an agent that isn't connected is down for the reboot that it said it asked for, in Unix
-// milliseconds, or 0 if it isn't: once its boot_timeout has passed since then, it is lost.
+// downSince is since when an agent that is not connected is down for the reboot that it said it asked for, in Unix
+// milliseconds, or 0 if it is not: once its boot_timeout has passed since then, it is lost.
 func (s *Server) downSince(agent string) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -183,7 +183,7 @@ func (s *Server) downSince(agent string) int64 {
 }
 
 // statusFor is the last report that an agent sent: while it is connected, on its stream of now, as open clears the last
-// stream's, and reported takes none from a stream that isn't the agent's any more; while it isn't, on its last stream.
+// stream's, and reported takes none from a stream that is not the agent's any more; while it is not, on its last stream.
 // nil before it has sent one, and after the server started.
 func (s *Server) statusFor(agent string) *agentStatus {
 	s.mu.Lock()
@@ -192,9 +192,9 @@ func (s *Server) statusFor(agent string) *agentStatus {
 }
 
 // status is an agent's one status, the first of these that is true (decision 47): lost or down; blocked; config differs, as
-// its group's members don't agree; running; reboot
+// its group's members do not agree; running; reboot
 // pending; paused; state unknown; runs unknown; online. differs is the group whose members disagree, with the agent among
-// them, or "". Beside it is what the agent said of itself last: on this stream, or for one that isn't connected, on its
+// them, or "". Beside it is what the agent said of itself last: on this stream, or for one that is not connected, on its
 // last, and when.
 func (s *Server) status(info *AgentInfo, differs string) {
 	st := s.statusFor(info.Name)
@@ -246,9 +246,9 @@ func (s *Server) status(info *AgentInfo, differs string) {
 	}
 	switch {
 	case st == nil:
-		info.StateUnknown = "it hasn't said it since it connected, as one that is older than the server doesn't"
+		info.StateUnknown = "it has not said it since it connected, as one that is older than the server does not"
 	case st.refused != "":
-		info.StateUnknown = "what it said of its state can't be used: " + st.refused
+		info.StateUnknown = "what it said of its state cannot be used: " + st.refused
 	}
 	switch {
 	case len(info.Blocked) > 0:

@@ -95,13 +95,13 @@ func shape(t *testing.T, of reflect.Type) any {
 			case strings.Contains(options, "omitempty") || strings.Contains(options, "omitzero"):
 				name += "?"
 			case f.Type.Kind() == reflect.Pointer && f.Type != reflect.TypeFor[*SchedRun]():
-				t.Fatalf("%s.%s may be null, which the page doesn't expect: leave it out then", of, f.Name)
+				t.Fatalf("%s.%s may be null, which the page does not expect: leave it out then", of, f.Name)
 			}
 			fields[name] = shape(t, f.Type)
 		}
 		return fields
 	}
-	t.Fatalf("shape doesn't know %s", of)
+	t.Fatalf("shape does not know %s", of)
 	return nil
 }
 
@@ -115,7 +115,7 @@ func TestAPIJSON(t *testing.T) {
 	for e, role := range endpoints { // TestEveryEndpointsRole holds these to the server's routes
 		may[strings.Replace(e, "/api/v1", "", 1)] = role
 		if path, ok := strings.CutPrefix(e, "GET /api/v1"); ok && gets[path] == nil {
-			t.Errorf("%s isn't in answers", e)
+			t.Errorf("%s is not in answers", e)
 		}
 	}
 	for path := range answers {
@@ -144,7 +144,7 @@ func TestAPIJSON(t *testing.T) {
 	if got, err := os.ReadFile(file); err != nil {
 		t.Error(err)
 	} else if !bytes.Equal(got, want.Bytes()) {
-		t.Error("test/page/api.json isn't what the API answers. Run: go test ./internal/server -run TestAPIJSON -update, and make page-test, " +
+		t.Error("test/page/api.json is not what the API answers. Run: go test ./internal/server -run TestAPIJSON -update, and make page-test, " +
 			"which says what the demo has to answer")
 	}
 }
@@ -181,10 +181,10 @@ func TestAnswersAreOfTheirTypes(t *testing.T) {
 			dec.DisallowUnknownFields()
 			err := dec.Decode(answer.Interface())
 			if again, _ := json.Marshal(answer.Interface()); err != nil || string(again) != body {
-				t.Errorf("%s %s isn't a %T: %v\n%s\n%s", path, what, of, err, body, again)
+				t.Errorf("%s %s is not a %T: %v\n%s\n%s", path, what, of, err, body, again)
 			}
 			if strings.Contains(body, ":null") || strings.Contains(body, "[null") {
-				t.Errorf("%s %s has null, for which the page's script isn't made: %s", path, what, body)
+				t.Errorf("%s %s has null, for which the page's script is not made: %s", path, what, body)
 			}
 		}
 	}

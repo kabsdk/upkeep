@@ -48,24 +48,24 @@ func TestEnded(t *testing.T) {
 	now := time.Date(2026, 12, 15, 2, 10, 0, 5, time.UTC)
 	for _, tc := range []struct {
 		name, result, code, status string
-		stopping                   func(string) string // what ExecStop= sees; nil if systemd doesn't run it, or it failed
+		stopping                   func(string) string // what ExecStop= sees; nil if systemd does not run it, or it failed
 		want                       Exit
 	}{
 		{"ok", "success", "exited", "0", env("success", "exited", "0"), Exit{Exited: true, Code: 0}},
 		{"reboot needed", "success", "exited", "10", env("success", "exited", "10"), Exit{Exited: true, Code: 10}},
 		{"failed", "exit-code", "exited", "3", nil, Exit{Exited: true, Code: 3}},
 		{"left a process", "timeout", "exited", "0", env("success", "exited", "0"), Exit{Exited: true, Code: 0,
-			Note: "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"}},
+			Note: "it left a process behind that did not stop for SIGTERM, and was killed 30 seconds later"}},
 		{"left a process, and needs a reboot", "timeout", "exited", "10", env("success", "exited", "10"), Exit{Exited: true, Code: 10,
-			Note: "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"}},
+			Note: "it left a process behind that did not stop for SIGTERM, and was killed 30 seconds later"}},
 		{"crash", "core-dump", "dumped", "SEGV", nil, Exit{Code: -1, Note: "killed by SIGSEGV"}},
 		{"SIGTERM from its own script", "success", "killed", "TERM", env("success", "killed", "TERM"), Exit{Code: -1, Note: "killed by SIGTERM"}},
-		{"never started", "resources", "", "", nil, Exit{Code: -1, Note: "systemd couldn't start it: resources"}},
-		// Whatever it exited with, it wasn't done.
+		{"never started", "resources", "", "", nil, Exit{Code: -1, Note: "systemd could not start it: resources"}},
+		// Whatever it exited with, it was not done.
 		{"stopped", "success", "killed", "TERM", stops("success"), Exit{Code: -1, Note: noteStopped}},
 		{"stopped, then exit 0", "success", "exited", "0", stops("success"), Exit{Code: -1, Note: noteStopped}},
 		{"stopped, then exit 10", "success", "exited", "10", stops("success"), Exit{Code: -1, Note: noteStopped}},
-		{"stopped, and didn't listen", "timeout", "killed", "KILL", stops("success"), Exit{Code: -1, Note: noteStopped}},
+		{"stopped, and did not listen", "timeout", "killed", "KILL", stops("success"), Exit{Code: -1, Note: noteStopped}},
 		{"timeout", "timeout", "killed", "TERM", stops("timeout"), Exit{Code: -1, Note: "timed out"}},
 		{"timeout, then exit 0", "timeout", "exited", "0", stops("timeout"), Exit{Code: -1, Note: "timed out"}},
 		{"timeout, then exit 10", "timeout", "exited", "10", nil, Exit{Code: -1, Note: "timed out"}},
@@ -123,7 +123,7 @@ func TestClaimOnce(t *testing.T) {
 	}
 }
 
-// A command that is said to have never started can't start late, also when the disk has no room to write that down.
+// A command that is said to have never started cannot start late, also when the disk has no room to write that down.
 func TestNeverIsCertain(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		base := filepath.Join(t.TempDir(), "04")
@@ -131,7 +131,7 @@ func TestNeverIsCertain(t *testing.T) {
 			t.Fatal(err)
 		}
 		if full {
-			if err := os.Mkdir(base+".exit.tmp", 0o700); err != nil { // so the exit file can't be written
+			if err := os.Mkdir(base+".exit.tmp", 0o700); err != nil { // so the exit file cannot be written
 				t.Fatal(err)
 			}
 		}
@@ -196,7 +196,7 @@ func TestUnitCommand(t *testing.T) {
 		}
 		os.Remove(file)
 	}
-	// A program that can't be run: the exit file says why, and ended doesn't write over it.
+	// A program that cannot be run: the exit file says why, and ended does not write over it.
 	if err := os.WriteFile(base+".todo", []byte(`["/does/not/exist"]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestUnitCommand(t *testing.T) {
 	if err := os.Chmod(prog, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	for argv, want := range map[string]string{`[]`: "its argv can't be read", `["` + prog + `"]`: prog + " is writable by"} {
+	for argv, want := range map[string]string{`[]`: "its argv cannot be read", `["` + prog + `"]`: prog + " is writable by"} {
 		if err := errors.Join(os.Remove(base+".exit"), os.WriteFile(base+".todo", []byte(argv), 0o600)); err != nil {
 			t.Fatal(err)
 		}
@@ -237,7 +237,7 @@ func TestUnitCommand(t *testing.T) {
 			t.Error(err)
 		}
 		if e, done, err := readExit(base); err != nil || !done || e.Exited || e.Code != -1 || !e.NeverStarted ||
-			!strings.HasPrefix(e.Note, "couldn't be started: "+want) {
+			!strings.HasPrefix(e.Note, "could not be started: "+want) {
 			t.Errorf("%+v, %v, %v", e, done, err)
 		}
 	}
@@ -289,7 +289,7 @@ func TestReadExitFromANewerVersion(t *testing.T) {
 	}
 }
 
-// An exit file that can't be understood never counts as an exit code.
+// An exit file that cannot be understood never counts as an exit code.
 func TestReadExitMalformed(t *testing.T) {
 	for _, text := range []string{"0", "{}", "null", `{"result":"success"`, `{"result":"success","code":"exited","status":""}`,
 		`{"result":"exit-code","code":"exited","status":"256"}`, `{"result":"exit-code","code":"exited","status":"-1"}`,

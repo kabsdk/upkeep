@@ -59,7 +59,7 @@ func ParseHash(s string) (h Hash, err error) {
 	case len(s) > hashLen:
 		return h, fmt.Errorf("the key's hash has %d characters, and not %d", len(s), hashLen)
 	case err != nil || len(b) != len(h):
-		return h, errors.New("the key's hash isn't one: a character in it is wrong")
+		return h, errors.New("the key's hash is not one: a character in it is wrong")
 	default:
 		return Hash(b), nil
 	}
@@ -77,7 +77,7 @@ type Key struct {
 	Name string
 	// ML-DSA-87 (FIPS 204). Its hash is what the lists have.
 	Main *mldsa.PrivateKey
-	// The server's alone: P-384, for the programs of others that can't check the first, such as a proxy on an older system. No list
+	// The server's alone: P-384, for the programs of others that cannot check the first, such as a proxy on an older system. No list
 	// has it, and no agent takes it.
 	Other *ecdsa.PrivateKey
 }
@@ -146,7 +146,7 @@ func (e *OtherMachineError) Error() string {
 	return fmt.Sprintf("the key in it was made for %s, and this is %s. Somebody copied the machine or its files, or renamed it", e.Made, e.Is)
 }
 
-var errNoKey = errors.New("it isn't a key's file, which has the machine's name and then the key")
+var errNoKey = errors.New("it is not a key's file, which has the machine's name and then the key")
 
 // Read reads a key's file. The errors never have anything of what is in it but a machine's name.
 func Read(data []byte, kind Kind, name string) (*Key, error) {
@@ -176,24 +176,24 @@ func Read(data []byte, kind Kind, name string) (*Key, error) {
 	}
 	k.Main, _ = got[0].(*mldsa.PrivateKey)
 	if k.Main == nil || k.Main.PublicKey().Parameters() != mldsa.MLDSA87() {
-		return nil, errors.New("the key in it isn't an ML-DSA-87 key")
+		return nil, errors.New("the key in it is not an ML-DSA-87 key")
 	}
 	if kind == Server && len(got) == 2 {
 		k.Other, _ = got[1].(*ecdsa.PrivateKey)
 	}
 	if kind == Server && (k.Other == nil || k.Other.Curve != elliptic.P384()) || kind == Agent && len(got) != 1 {
-		return nil, fmt.Errorf("it hasn't the keys of %s", article(kind))
+		return nil, fmt.Errorf("it does not have the keys of %s", article(kind))
 	}
 	if made != string(kind)+" "+name {
 		if n := Made(data, kind); n != "" {
 			return nil, &OtherMachineError{Made: n, Is: name}
 		}
-		return nil, fmt.Errorf("its first line isn't %q", string(kind)+" "+name)
+		return nil, fmt.Errorf("its first line is not %q", string(kind)+" "+name)
 	}
 	return k, nil
 }
 
-// Made is the name of the machine that the key in a file was made for, by the file's first line, or "" if that isn't one.
+// Made is the name of the machine that the key in a file was made for, by the file's first line, or "" if that is not one.
 func Made(data []byte, kind Kind) string {
 	first, _, _ := bytes.Cut(data, []byte("\n"))
 	k, name, ok := strings.Cut(strings.TrimSpace(string(first)), " ")

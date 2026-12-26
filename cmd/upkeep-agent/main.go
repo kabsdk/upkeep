@@ -1,11 +1,11 @@
-// Command upkeep-agent is Upkeep's agent, and what root on the machine asks it with: see usage. They are one program, so that they can't be
+// Command upkeep-agent is Upkeep's agent, and what root on the machine asks it with: see usage. They are one program, so that they cannot be
 // of two versions (decision 80).
 //
-// check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
-// read the file, as when it isn't run as root. The deployment runs it on every new config before putting it in place: it
+// check-config exits 0 when the config can be used, 1 when it cannot, and 2 when it was called wrongly or could not
+// read the file, as when it is not run as root. The deployment runs it on every new config before putting it in place: it
 // also refuses one that takes a machine out of the group whose lease this machine said yes to (decision 43).
 //
-// Two commands aren't in the usage, as nobody types them. The units of a job's commands run upkeep-agent unit: see internal/runner. And
+// Two commands are not in the usage, as nobody types them. The units of a job's commands run upkeep-agent unit: see internal/runner. And
 // the package runs upkeep-agent metrics-port: see scrape.Source.Port.
 package main
 
@@ -104,7 +104,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		signal.Ignore(syscall.SIGPIPE)
 		log := journal.Logger(stderr, os.Getenv, program)
 		if err := agent.Daemon(ctx, log); err != nil {
-			log.Error("the agent can't run", "error", err)
+			log.Error("the agent cannot run", "error", err)
 			return 1
 		}
 		return 0
@@ -121,7 +121,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // leaseFile is where the agent keeps what it knows of its group's lease.
 var leaseFile = filepath.Join(agentconfig.StateDir, "lease.json")
 
-// checkConfig prints what the config says when it can be used, and every problem when it can't. Warnings go to
+// checkConfig prints what the config says when it can be used, and every problem when it cannot. Warnings go to
 // stderr either way. leases is the agent's lease.json.
 func checkConfig(path string, files agentconfig.Files, leases string, stdout, stderr io.Writer) int {
 	r := agentconfig.CheckFile(path, files)
@@ -142,7 +142,7 @@ func checkConfigData(stdin io.Reader, files agentconfig.Files, leases string, st
 }
 
 // checkLeases refuses a config that takes a machine out of the group, or the group out of the config, while this machine
-// has said yes to that one's lease and hasn't heard that it is over: it may be down in the middle of its run (decision
+// has said yes to that one's lease and has not heard that it is over: it may be down in the middle of its run (decision
 // 43). The agent itself starts with such a config all the same, so that root can tell it to forget, and runs no job that
 // needs the lease until then.
 func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
@@ -152,7 +152,7 @@ func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
 	}
 	// The agent writes it root's, and only root may write it. Nothing in it is secret.
 	data, err := files.ReadFile(path)
-	if errors.Is(err, agentconfig.ErrNotExist) { // the agent hasn't run yet
+	if errors.Is(err, agentconfig.ErrNotExist) { // the agent has not run yet
 		return
 	}
 	var s lease.State
@@ -161,7 +161,7 @@ func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
 	}
 	if err != nil {
 		r.Problems = append(r.Problems, agentconfig.Problem{Msg: "check-config reads the agent's lease state, to see whether the config takes a " +
-			"machine out of the group whose lease this machine said yes to, and can't: " + err.Error()})
+			"machine out of the group whose lease this machine said yes to, and cannot: " + err.Error()})
 		return
 	}
 	members, field := []string{c.AgentName}, "group"
@@ -170,12 +170,12 @@ func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
 	}
 	for _, o := range s.Dropped(members) {
 		l := s.Notes[o]
-		what := o + " isn't in it"
+		what := o + " is not in it"
 		if c.Group == nil {
 			what = "missing, and " + o + " was a member"
 		}
 		r.Problems = append(r.Problems, agentconfig.Problem{Field: field, Msg: fmt.Sprintf("%s. This machine said yes to its lease since %s, %s, "+
-			"asked for by %s, and hasn't heard that it is over, so it may be down in the middle of its run. Keep it in the group until that "+
+			"asked for by %s, and has not heard that it is over, so it may be down in the middle of its run. Keep it in the group until that "+
 			"is over, or if it will never come back, first, on this machine: sudo upkeep-agent lease forget %s", what, l.Since.Local().Format(time.DateTime+" MST"),
 			l.Purpose(), l.By, o)})
 	}
@@ -188,7 +188,7 @@ func report(path string, r *agentconfig.Report, stdout, stderr io.Writer) int {
 	}
 	if !r.OK() {
 		n := len(r.Problems)
-		fmt.Fprintf(stderr, "%s: %d %s; the agent can't use it\n", path, n, plural(n, "problem", "problems"))
+		fmt.Fprintf(stderr, "%s: %d %s; the agent cannot use it\n", path, n, plural(n, "problem", "problems"))
 		for _, p := range r.Problems {
 			fmt.Fprintf(stderr, "  %s\n", p)
 		}
@@ -269,7 +269,7 @@ func describe(j *agentconfig.Job) string {
 		limit += fmt.Sprintf(" at most every %s", l.MinInterval)
 	}
 	switch {
-	case l != nil && l.MinInterval.Duration > 0: // which says more; the ten an hour are then for its runs that don't count
+	case l != nil && l.MinInterval.Duration > 0: // which says more; the ten an hour are then for its runs that do not count
 	case j.NeedsLease():
 		limit += fmt.Sprintf(", with at most %d runs an hour on this machine", agentconfig.StartsAnHour)
 	default:

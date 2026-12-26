@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
 CREATE TABLE IF NOT EXISTS agent_configs (agent TEXT PRIMARY KEY, config TEXT NOT NULL) WITHOUT ROWID;
 `
 
-// LoadSchedules reads the latest document, each schedule's state, and the runs that hadn't ended.
+// LoadSchedules reads the latest document, each schedule's state, and the runs that had not ended.
 func (st *SQLStore) LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error) {
 	doc := Document{Schedules: []Schedule{}}
 	var data string
@@ -58,7 +58,7 @@ func (st *SQLStore) LoadSchedules() (Document, map[string]*schedState, []*SchedR
 		}
 		if into == any(&both) {
 			if doc.Schedules, doc.Freezes = both.Schedules, both.Freezes; doc.Schedules == nil {
-				return doc, nil, nil, fmt.Errorf("the schedules of revision %d aren't there", doc.Revision)
+				return doc, nil, nil, fmt.Errorf("the schedules of revision %d are not there", doc.Revision)
 			}
 		}
 	}
@@ -102,7 +102,7 @@ func (st *SQLStore) states() (map[string]*schedState, error) {
 	return states, rows.Err()
 }
 
-// strictly reads JSON that says who or what is held back, or what runs when. A key that this version doesn't know may be a newer one's
+// strictly reads JSON that says who or what is held back, or what runs when. A key that this version does not know may be a newer one's
 // that matters, so it is an error, and so is a row that says nothing.
 func strictly(data string, v any) error {
 	d := json.NewDecoder(strings.NewReader(data))
@@ -111,13 +111,13 @@ func strictly(data string, v any) error {
 		return err
 	}
 	if d.More() || strings.TrimSpace(data) == "null" {
-		return errors.New("it isn't what this version of the Upkeep server writes")
+		return errors.New("it is not what this version of the Upkeep server writes")
 	}
 	return nil
 }
 
 // keptDocument is how the document is kept while it has a freeze. Without one it is the list of schedules alone, as an older server
-// writes it. That one can't read this, so it doesn't start, rather than start what is held back (decision 53).
+// writes it. That one cannot read this, so it does not start, rather than start what is held back (decision 53).
 type keptDocument struct {
 	Schedules []Schedule `json:"schedules"`
 	Freezes   []Freeze   `json:"freezes"`
@@ -246,7 +246,7 @@ func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
 	return tx.Commit()
 }
 
-// askedBy is the condition that the server asked for a run for a schedule. A turn's name alone doesn't say it: another run may have taken that,
+// askedBy is the condition that the server asked for a run for a schedule. A turn's name alone does not say it: another run may have taken that,
 // or an agent may have answered with an older one that a person asked for.
 func askedBy(schedule string) string {
 	return `EXISTS (SELECT 1 FROM asked AS q WHERE q.agent = runs.agent AND q.run = runs.run

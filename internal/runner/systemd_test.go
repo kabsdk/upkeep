@@ -188,12 +188,12 @@ func TestSystemdExit(t *testing.T) {
 		{"ends itself with SIGTERM", "kill $$; sleep 9", 0, Exit{Code: -1, Note: "killed by SIGTERM"}},
 		{"timeout", "sleep 60", time.Second, Exit{Code: -1, Note: "timed out"}},
 		{"timeout, and says it is fine", "trap 'exit 0' TERM; sleep 60 & wait", time.Second, Exit{Code: -1, Note: "timed out"}},
-		{"leaves what doesn't stop", "(trap '' TERM; exec setsid sleep 60) >/dev/null 2>&1 & sleep 0.3; exit 0", 0,
-			Exit{Exited: true, Code: 0, Note: "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"}},
-		{"leaves what doesn't stop, and needs a reboot", "(trap '' TERM; exec setsid sleep 60) >/dev/null 2>&1 & sleep 0.3; exit 10", 0,
-			Exit{Exited: true, Code: 10, Note: "it left a process behind that didn't stop for SIGTERM, and was killed 30 seconds later"}},
+		{"leaves what does not stop", "(trap '' TERM; exec setsid sleep 60) >/dev/null 2>&1 & sleep 0.3; exit 0", 0,
+			Exit{Exited: true, Code: 0, Note: "it left a process behind that did not stop for SIGTERM, and was killed 30 seconds later"}},
+		{"leaves what does not stop, and needs a reboot", "(trap '' TERM; exec setsid sleep 60) >/dev/null 2>&1 & sleep 0.3; exit 10", 0,
+			Exit{Exited: true, Code: 10, Note: "it left a process behind that did not stop for SIGTERM, and was killed 30 seconds later"}},
 		{"timeout, and says a reboot is needed", "trap 'exit 10' TERM; sleep 60 & wait", time.Second, Exit{Code: -1, Note: "timed out"}},
-		{"doesn't stop for SIGTERM", "trap '' TERM; sleep 60 & sleep 60; wait", time.Second, Exit{Code: -1, Note: "timed out"}},
+		{"does not stop for SIGTERM", "trap '' TERM; sleep 60 & sleep 60; wait", time.Second, Exit{Code: -1, Note: "timed out"}},
 	} {
 		c := command(script(t, "")) // numbered before the tests run at once
 		t.Run(tc.name, func(t *testing.T) {
@@ -214,7 +214,7 @@ func TestSystemdExit(t *testing.T) {
 		if err := os.WriteFile(path, []byte("\x00\x01garbage"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if got := runIt(t, r, command(path)).exit; got.Exited || !got.NeverStarted || got.Note != "couldn't be started: "+path+": exec format error" {
+		if got := runIt(t, r, command(path)).exit; got.Exited || !got.NeverStarted || got.Note != "could not be started: "+path+": exec format error" {
 			t.Errorf("got %+v", got)
 		}
 	})
@@ -287,7 +287,7 @@ func TestSystemdUnit(t *testing.T) {
 	}
 }
 
-// Stopped, a script may say that all is well. It isn't: it wasn't done.
+// Stopped, a script may say that all is well. It is not: it was not done.
 func TestSystemdStop(t *testing.T) {
 	r := onSystemd(t, "1")
 	for _, who := range []string{"Stop", "stop", "restart"} {
@@ -317,7 +317,7 @@ func TestSystemdStop(t *testing.T) {
 	}
 }
 
-// A script that doesn't listen is killed, and was stopped all the same: it didn't time out.
+// A script that does not listen is killed, and was stopped all the same: it did not time out.
 func TestSystemdStopStubborn(t *testing.T) {
 	r := onSystemd(t, "1")
 	c := command(script(t, "trap '' TERM; echo ready; while :; do sleep 1; done"))
@@ -334,7 +334,7 @@ func TestSystemdStopStubborn(t *testing.T) {
 	}
 }
 
-// A script that has used up its unit's processes: upkeep-agent unit can't run when it is stopped.
+// A script that has used up its unit's processes: upkeep-agent unit cannot run when it is stopped.
 func TestSystemdNoProcessesLeft(t *testing.T) {
 	r := onSystemd(t, "1")
 	dropIn := "/run/systemd/system/upkeep-.service.d"
@@ -382,8 +382,8 @@ func TestSystemdNoProcessesLeft(t *testing.T) {
 	}
 }
 
-// What is on the disk when the power goes while a command runs. The container's own restart doesn't show that: the
-// kernel keeps what isn't on the disk yet. So the spool is a file system in a file, and the file is copied.
+// What is on the disk when the power goes while a command runs. The container's own restart does not show that: the
+// kernel keeps what is not on the disk yet. So the spool is a file system in a file, and the file is copied.
 func TestSystemdPowerCut(t *testing.T) {
 	onSystemd(t, "1")
 	dir := "/var/lib/upkeep-power" // and not below /tmp, where others can write
@@ -414,7 +414,7 @@ func TestSystemdPowerCut(t *testing.T) {
 	sh(t, "cp", live, cut)
 	after := New(mount(cut)+"/runs", testHelper)
 	after.systemd = &fakeSystemd{gone: isGone}
-	// What it wrote isn't on the disk yet, or it is: no matter. But it did start.
+	// What it wrote is not on the disk yet, or it is: no matter. But it did start.
 	if e, err := after.Attach(t.Context(), Command{Run: c.Run, N: 1}, 6, func(Line) {}); err != nil || e.Exited || !strings.HasPrefix(e.Note, noteCutOff) {
 		t.Errorf("%+v, %v", e, err)
 	}
@@ -583,7 +583,7 @@ func TestSystemdChangesWhileStarting(t *testing.T) {
 	}
 }
 
-// A full disk: the command's end can't be written down, so it has failed.
+// A full disk: the command's end cannot be written down, so it has failed.
 func TestSystemdDiskFull(t *testing.T) {
 	onSystemd(t, "1")
 	spool := "/mnt/upkeep-full"
@@ -602,7 +602,7 @@ func TestSystemdDiskFull(t *testing.T) {
 		return strings.Contains(sh(t, "journalctl", "-t", "upkeep-agent", "-o", "cat", "--no-pager"), "01: unit ended: write "+spool)
 	})
 
-	// The next command isn't started, and leaves nothing. Once there is room it is, with the same number.
+	// The next command is not started, and leaves nothing. Once there is room it is, with the same number.
 	c.N, c.Argv = 2, []string{script(t, "exit 0")}
 	if _, err := r.Run(t.Context(), c, func(Line) {}); !errors.Is(err, ErrNotMade) || !errors.Is(err, syscall.ENOSPC) {
 		t.Errorf("err = %v", err)

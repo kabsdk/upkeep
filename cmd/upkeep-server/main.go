@@ -10,7 +10,7 @@
 //	upkeep-server metrics              answer Prometheus with the server's metrics, as the upkeep-server-metrics service does
 //	upkeep-server version              print the version
 //
-// check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
+// check-config exits 0 when the config can be used, 1 when it cannot, and 2 when it was called wrongly or could not
 // read the file.
 //
 // upkeep-server metrics-port and upkeep-server ports are for the package alone. See scrape.Source.Port, and ports.
@@ -99,9 +99,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		log := journal.Logger(stderr, os.Getenv, "upkeep-server")
 		m := setup.Server(server.DefaultPath, uint32(os.Geteuid()))
 		m.Files = agentconfig.Files{FS: agentconfig.OS, Owner: owner, Top: top, KeyOwner: &m.ServerUser}
-		m.Knows = func() (setup.Known, error) { return server.LastKnown(dataDir) } // it isn't up yet when it asks
+		m.Knows = func() (setup.Known, error) { return server.LastKnown(dataDir) } // it is not up yet when it asks
 		if err := daemon(ctx, m, log); err != nil {
-			log.Error("the Upkeep server can't run", "error", err)
+			log.Error("the Upkeep server cannot run", "error", err)
 			return 1
 		}
 		return 0
@@ -116,7 +116,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// To stderr: the unit lets it open no socket, and so not the journal's.
 		log := slog.New(slog.NewTextHandler(stderr, nil))
 		if err := scrape.Run(ctx, scrape.Server, os.Getenv, log); err != nil {
-			log.Error("upkeep-server metrics can't run", "error", err)
+			log.Error("upkeep-server metrics cannot run", "error", err)
 			return 1
 		}
 		return 0
@@ -145,7 +145,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if err == nil {
 			_, err = as.do(lastKeys, "-", nil, stdout, stderr)
 		}
-		return done("the agents' keys can't be read", err, stderr)
+		return done("the agents' keys cannot be read", err, stderr)
 	case "backup", "restore":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 			fmt.Fprint(stdout, usage)
@@ -174,7 +174,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-// daemon serves until ctx ends. Without a config, its key or its port, it can't.
+// daemon serves until ctx ends. Without a config, its key or its port, it cannot.
 func daemon(ctx context.Context, m setup.Machine, log *slog.Logger) error {
 	path := m.Config
 	cfg, err := server.ReadConfig(path, m.Files)
@@ -219,7 +219,7 @@ func daemon(ctx context.Context, m setup.Machine, log *slog.Logger) error {
 		return s.Serve(ctx, l)
 	}
 	pl, err := net.Listen("tcp", cfg.People.Listen)
-	if err != nil { // the server doesn't start without a port that its config has
+	if err != nil { // the server does not start without a port that its config has
 		l.Close()
 		return cantOpen("people.listen", cfg.People.Listen, err)
 	}
@@ -233,7 +233,7 @@ func daemon(ctx context.Context, m setup.Machine, log *slog.Logger) error {
 	people := make(chan error, 1)
 	go func() {
 		people <- s.ServePeople(ctx, pl)
-		stop() // the server doesn't go on without its people port
+		stop() // the server does not go on without its people port
 	}()
 	err = s.Serve(ctx, l)
 	stop()
@@ -244,9 +244,9 @@ func daemon(ctx context.Context, m setup.Machine, log *slog.Logger) error {
 }
 
 // forRoot opens root's socket, and gives what closes it: while the lock is still this server's, or it could take away the next one's.
-// The agents and people don't wait for it: without it, the server goes on.
+// The agents and people do not wait for it: without it, the server goes on.
 func forRoot(ctx context.Context, stop context.CancelFunc, s *server.Server, log *slog.Logger) func() {
-	const without = "sudo upkeepctl can't ask the server on this machine without an address"
+	const without = "sudo upkeepctl cannot ask the server on this machine without an address"
 	l, err := server.ListenRoot(socket)
 	if err != nil {
 		log.Error(without, "error", err)
@@ -265,7 +265,7 @@ func forRoot(ctx context.Context, stop context.CancelFunc, s *server.Server, log
 	}
 }
 
-// sayUp logs that the ports are open. The text names them, as an upgrade can move one that server.yaml doesn't have.
+// sayUp logs that the ports are open. The text names them, as an upgrade can move one that server.yaml does not have.
 func sayUp(log *slog.Logger, c *server.Config, more ...any) {
 	up := "the Upkeep server is up, for agents on " + c.Listen
 	if c.People != nil {
@@ -280,7 +280,7 @@ func sayUp(log *slog.Logger, c *server.Config, more ...any) {
 const howToOpen = "Use a port from 1024 up, or give upkeep-server.service the right to it, and run sudo systemctl daemon-reload: " +
 	"https://kabsdk.github.io/upkeep/#port-443"
 
-// cantOpen adds what a port below 1024 takes. Anything else that refuses a port, such as SELinux, isn't about that.
+// cantOpen adds what a port below 1024 takes. Anything else that refuses a port, such as SELinux, is not about that.
 func cantOpen(key, at string, err error) error {
 	if errors.Is(err, syscall.EACCES) && low(at) {
 		return fmt.Errorf("%s: %w. Such a port takes CAP_NET_BIND_SERVICE. %s", key, err, howToOpen)
@@ -288,7 +288,7 @@ func cantOpen(key, at string, err error) error {
 	return fmt.Errorf("%s: %w", key, err)
 }
 
-// ports says whether the config has a port below 1024: 0 if not, 1 if the service has no right to it, 3 if it has, and 2 if it can't tell.
+// ports says whether the config has a port below 1024: 0 if not, 1 if the service has no right to it, 3 if it has, and 2 if it cannot tell.
 // The package gives the right by it, so it looks at nothing that the server's own user can write.
 func ports(path string, files agentconfig.Files) int {
 	c, err := server.ReadConfig(path, files)
@@ -348,7 +348,7 @@ func closedPorts(c *server.Config) (problems, warnings []string) {
 	may, err := mayBind()
 	for p := range slices.Chunk(ports, 2) {
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("%s: can't tell whether upkeep-server.service has the right to open %s: %v", p[0], p[1], err))
+			warnings = append(warnings, fmt.Sprintf("%s: cannot tell whether upkeep-server.service has the right to open %s: %v", p[0], p[1], err))
 		} else if !may {
 			problems = append(problems, fmt.Sprintf("%s: upkeep-server.service has no right to open %s. %s", p[0], p[1], howToOpen))
 		}
@@ -361,7 +361,7 @@ func closedPorts(c *server.Config) (problems, warnings []string) {
 func checkDataDir(dir string) error {
 	fi, err := os.Stat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%s doesn't exist: the server keeps its database there. Its unit makes it, with "+
+		return fmt.Errorf("%s does not exist: the server keeps its database there. Its unit makes it, with "+
 			"StateDirectory=upkeep-server", dir)
 	}
 	if err != nil {
@@ -370,9 +370,9 @@ func checkDataDir(dir string) error {
 	st, _ := fi.Sys().(*syscall.Stat_t)
 	switch {
 	case !fi.IsDir():
-		return fmt.Errorf("%s isn't a directory: the server keeps its database there", dir)
+		return fmt.Errorf("%s is not a directory: the server keeps its database there", dir)
 	case st == nil || st.Uid != uint32(os.Getuid()):
-		return fmt.Errorf("%s doesn't belong to the user that the server runs as, who alone may use its database", dir)
+		return fmt.Errorf("%s does not belong to the user that the server runs as, who alone may use its database", dir)
 	case fi.Mode().Perm()&0o077 != 0:
 		return fmt.Errorf("%s has mode %04o: only the server's own user may use its database, 0700", dir, fi.Mode().Perm())
 	}
@@ -401,7 +401,7 @@ func checking() agentconfig.Files {
 	return agentconfig.Files{FS: agentconfig.OS, Owner: owner, Top: top, KeyOwner: &keys}
 }
 
-// checkConfig prints what the config says when the server can use it, and every problem when it can't. Warnings go to
+// checkConfig prints what the config says when the server can use it, and every problem when it cannot. Warnings go to
 // stderr either way.
 func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, stderr io.Writer) int {
 	var c *server.Config
@@ -424,9 +424,9 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	if re := (*server.ReadError)(nil); errors.As(err, &re) {
 		switch {
 		case errors.Is(err, agentconfig.ErrNotExist) || errors.Is(err, fs.ErrNotExist):
-			fmt.Fprintf(stderr, "%s doesn't exist; the server can't start without its config\n", path)
+			fmt.Fprintf(stderr, "%s does not exist; the server cannot start without its config\n", path)
 		case errors.Is(err, fs.ErrPermission):
-			fmt.Fprintf(stderr, "%s can't be read as user %d; run this as root\n", path, os.Geteuid())
+			fmt.Fprintf(stderr, "%s cannot be read as user %d; run this as root\n", path, os.Geteuid())
 		default:
 			fmt.Fprintf(stderr, "%v\n", err)
 		}
@@ -442,7 +442,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		var more []string
 		problems, more = server.Check(c, files, time.Now())
 		warnings = append(warnings, more...)
-		// Whoever wrote the files may have given them modes that root can read through and the server can't.
+		// Whoever wrote the files may have given them modes that root can read through and the server cannot.
 		if abs, _ := filepath.Abs(path); abs == installed {
 			if a, ok := serverAccount(); !ok {
 				warnings = append(warnings, fmt.Sprintf("there is no user %s, which the service runs as: make it, a system user "+
@@ -463,7 +463,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		}
 		closed, unknown := closedPorts(c)
 		warnings = append(warnings, unknown...)
-		if _, err := os.Lstat(installed); err == nil { // with this one in place, the server wouldn't start again
+		if _, err := os.Lstat(installed); err == nil { // with this one in place, the server would not start again
 			problems = append(problems, closed...)
 		} else { // no server ran here yet, and the right may still come
 			warnings = append(warnings, closed...)
@@ -486,7 +486,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 		}
 	}
 	if n := len(problems); n > 0 {
-		fmt.Fprintf(stderr, "%s: %s; the server can't use it\n", path, count(n, "problem"))
+		fmt.Fprintf(stderr, "%s: %s; the server cannot use it\n", path, count(n, "problem"))
 		for _, p := range problems {
 			fmt.Fprintf(stderr, "  %s\n", p)
 		}
@@ -530,7 +530,7 @@ func count(n int, thing string) string {
 
 func printOther(w io.Writer, problems []string) {
 	if len(problems) > 0 {
-		fmt.Fprintln(w, "the server couldn't start again, or would let nobody in:")
+		fmt.Fprintln(w, "the server could not start again, or would let nobody in:")
 	}
 	for _, p := range problems {
 		fmt.Fprintf(w, "  %s\n", p)
@@ -563,14 +563,14 @@ var serverAccount = func() (account, bool) {
 	return a, true
 }
 
-// cannotRead says which of the files the account can't read, for the mode of the file or of a directory on the way.
-// A file that isn't there, or can't be looked at, is left to the other checks.
+// cannotRead says which of the files the account cannot read, for the mode of the file or of a directory on the way.
+// A file that is not there, or cannot be looked at, is left to the other checks.
 func (a account) cannotRead(paths ...string) []string {
 	var problems []string
 	for _, p := range paths {
 		real, err := filepath.EvalSymlinks(p)
 		if err != nil {
-			real = filepath.Clean(p) // as when this user can't search a directory on the way either
+			real = filepath.Clean(p) // as when this user cannot search a directory on the way either
 		}
 		parts := strings.Split(strings.TrimPrefix(real, "/"), "/")
 		for i := range parts {
@@ -581,7 +581,7 @@ func (a account) cannotRead(paths ...string) []string {
 			}
 			if i == 0 {
 				if ok, why := a.may(filepath.Dir(at), 0o1); !ok {
-					problems = append(problems, fmt.Sprintf("%s: user %s can't search /, %s", p, server.User, why))
+					problems = append(problems, fmt.Sprintf("%s: user %s cannot search /, %s", p, server.User, why))
 					break
 				}
 			}
@@ -590,7 +590,7 @@ func (a account) cannotRead(paths ...string) []string {
 				if at != p {
 					of = p + ": "
 				}
-				problems = append(problems, fmt.Sprintf("%suser %s can't %s %s, %s; the server runs as that user", of, server.User, need, at, why))
+				problems = append(problems, fmt.Sprintf("%suser %s cannot %s %s, %s; the server runs as that user", of, server.User, need, at, why))
 				break
 			}
 		}

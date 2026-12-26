@@ -88,7 +88,7 @@ patch-3: the closing check passed, so the agent takes every job again: a reboot 
 			t.Errorf("got\n%s", got)
 		}
 		_, err = m.Unblock("root", here)
-		refuses(t, err, "it isn't blocked")
+		refuses(t, err, "it is not blocked")
 		m.start("patch")
 		m.Wait()
 	})
@@ -107,7 +107,7 @@ func TestUnblockByTheConfig(t *testing.T) {
 			m.Wait()
 			m.events = nil
 			ran := len(m.cmds.all)
-			// One that was written down, and then the disk was full and it couldn't begin, has unblocked nothing.
+			// One that was written down, and then the disk was full and it could not begin, has unblocked nothing.
 			id := runner.RunID{Job: "unchecked", Number: 2}
 			if err := errors.Join(os.Mkdir(m.cmds.Dir(id), 0o700),
 				durable.WriteJSON(m.runFile(id), newUnblock(id, runner.RunID{Job: "unchecked", Number: 1}, m.cfg.Jobs["unchecked"], "root", m.boot, time.Now()))); err != nil {
@@ -188,7 +188,7 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 					m.up()
 					_, err := m.Unblock("root", here)
 					refuses(t, err, "it was blocked by patch #1, and only its closing check, step post-check, can unblock it. In the config that the agent "+
-						"runs with, that isn't the closing check of job patch any more: "+c.why+". Repair that in /etc/upkeep/agent.yaml, and then: "+
+						"runs with, that is not the closing check of job patch any more: "+c.why+". Repair that in /etc/upkeep/agent.yaml, and then: "+
 						"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep-agent unblock")
 					if m.agent.blocked() == nil || m.agent.Current != nil || m.agent.Numbers["patch"] > 1 || len(m.cmds.all) != ran {
 						t.Errorf("%+v", m.agent)
@@ -208,7 +208,7 @@ unchecked-3: the agent takes every job again: nothing was checked, because job u
 	}
 }
 
-// An agent.json of an older version doesn't name the closing check. The run does.
+// An agent.json of an older version does not name the closing check. The run does.
 func TestUnblockAfterUpdate(t *testing.T) {
 	for _, job := range []string{"patch", "unchecked"} {
 		t.Run(job, func(t *testing.T) {
@@ -240,7 +240,7 @@ func TestUnblockAfterUpdate(t *testing.T) {
 	}
 }
 
-// The agent can't carry on with a run whose file it can't read. agent.json still says whether that had a closing check.
+// The agent cannot carry on with a run whose file it cannot read. agent.json still says whether that had a closing check.
 // Without that too, only a check will do, whatever it is called.
 func TestUnblockUnreadable(t *testing.T) {
 	for _, c := range []struct {
@@ -417,7 +417,7 @@ func TestUnblockInterrupted(t *testing.T) {
 func TestUnblockAborted(t *testing.T) {
 	for name, c := range map[string]struct {
 		at      time.Duration
-		notMade bool // the check can't start, because the disk is full
+		notMade bool // the check cannot start, because the disk is full
 		restart bool // while it is being aborted
 		forget  bool // agent.json is gone before that, and the agent restarts
 	}{
@@ -470,7 +470,7 @@ func TestUnblockAborted(t *testing.T) {
 				m.cmds.notMade = 0
 				m.up()
 				defer m.down()
-				if b := m.agent.blocked(); b == nil || b.Run.Number != 1 || !strings.Contains(b.Why, "patch #2 didn't unblock it: aborted by kabs as root") {
+				if b := m.agent.blocked(); b == nil || b.Run.Number != 1 || !strings.Contains(b.Why, "patch #2 did not unblock it: aborted by kabs as root") {
 					t.Errorf("blocked: %+v", b)
 				}
 				m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
@@ -505,7 +505,7 @@ func TestUnblockNotBegun(t *testing.T) {
 		m.forget()
 		m.up()
 		defer m.down()
-		if b := m.agent.blocked(); b == nil || b.Run.Number != 1 || !strings.Contains(b.Why, "patch #2 didn't unblock it: it never began") {
+		if b := m.agent.blocked(); b == nil || b.Run.Number != 1 || !strings.Contains(b.Why, "patch #2 did not unblock it: it never began") {
 			t.Errorf("blocked: %+v", b)
 		}
 	})
@@ -517,7 +517,7 @@ func (m *machine) forget() {
 	}
 }
 
-// More than one job may have blocked the agent, as when agent.json was lost and a run can't be read. Each has to be
+// More than one job may have blocked the agent, as when agent.json was lost and a run cannot be read. Each has to be
 // unblocked, or the check of one would let the other patch a machine that is half changed.
 func TestUnblockTwo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -535,7 +535,7 @@ func TestUnblockTwo(t *testing.T) {
 		}
 		m.up()
 		defer func() { m.down() }()
-		m.Wait() // for the last command of the one that can't be read, which has ended
+		m.Wait() // for the last command of the one that cannot be read, which has ended
 		if s, err := m.Status(); err != nil || len(s.Blocked) != 2 || s.Blocked[0].Run != k3s || s.Blocked[1].Run != patch {
 			t.Fatalf("%+v, %v", s, err)
 		}
@@ -553,7 +553,7 @@ func TestUnblockTwo(t *testing.T) {
 		}
 		_, err := m.Start("patch", "root", false, here)
 		refuses(t, err, "The reason is patch #1, step patch: ")
-		const want = "k3s-2: the closing check passed (a reboot is still needed: step post-check asked for it), so k3s #1 doesn't block the agent any more, but patch #1 does: step patch: command 03, " +
+		const want = "k3s-2: the closing check passed (a reboot is still needed: step post-check asked for it), so k3s #1 does not block the agent any more, but patch #1 does: step patch: command 03, " +
 			"/patch: exit code 1. " + ThenUnblock + "\n"
 		if last := m.events[len(m.events)-1]; !strings.HasSuffix(m.told(), want) || last.Result != Blocked || last.StillBlocks == nil || *last.StillBlocks != patch {
 			t.Errorf("%+v, got\n%s", last, m.told())

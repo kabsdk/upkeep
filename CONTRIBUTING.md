@@ -18,7 +18,7 @@ make systemd-test   # commands, jobs and the agent's service against a real syst
 make packages-test  # the packages, installed, upgraded and removed in a container with systemd
 make trial          # the container trial: a group of three killed, restored and cut off at random; no two down at once
 make alerts-test    # the alerts in monitoring/ with promtool, in a container, against the metrics that the agent writes
-make page-test      # what the page's script shows when it doesn't know something, and the UI demo against the API, with Node in a container
+make page-test      # what the page's script shows when it does not know something, and the UI demo against the API, with Node in a container
 make ui-test        # the page in a browser, on the UI demo: nothing is cut off, no page fails, and its main links lead where they should; one to two minutes, after a download of 1 GB
 make demo           # the UI demo in website/demo/, from the server's page: after every change of internal/server/page/
 make docs           # the documentation site on http://127.0.0.1:8088/
@@ -61,14 +61,14 @@ If it grows past that, split it.
 ## A release
 
 Versions are `0.1.0`: the last number goes up for fixes, the middle one when an operator has something to change or an
-agent and a server of the two versions can't work together. The owner makes a release:
+agent and a server of the two versions cannot work together. The owner makes a release:
 
 1. On `dev`: `make check`, `make systemd-test`, `make packages-test` and `make trial`. In `CHANGELOG.md`, *Unreleased* becomes `## 0.1.0, 2026-12-31`, with a new, empty *Unreleased*
    above it. What an operator must do comes first in it. If the unit of a metrics' socket changed, say so: another address counts at once, so Prometheus's targets change too, and the rest from the next boot.
 2. `dev` goes to `main` through a pull request, merged with a merge commit, so that `main` has the commits of `dev`.
 3. On `main`: `git tag -a v0.1.0 -m "Upkeep 0.1.0"` and `git push origin v0.1.0`.
 4. `make packages PACKAGE_VERSION=0.1.0` in a fresh clone of the tag. It refuses one with changes. The packages are in
-   `bin/packages`, and the same tag gives the same packages again: compare two clones. They aren't signed.
+   `bin/packages`, and the same tag gives the same packages again: compare two clones. They are not signed.
    `sha256sum *.rpm *.deb > SHA256SUMS` goes with them.
    `gh release create v0.1.0 --draft --verify-tag` puts them on GitHub. Download the draft, install it, and then publish it.
 5. The documentation publishes itself: when `main` gets a change of `website/`, `.github/workflows/pages.yml` puts that folder at
@@ -78,5 +78,5 @@ agent and a server of the two versions can't work together. The owner makes a re
 ## Dependencies
 
 A dependency linked into a program must be under MIT, BSD, ISC, Apache-2.0 or MPL-2.0. Prefer the standard library;
-each new dependency is named, with its licence and why it is needed, in the pull request. The page's font isn't linked
+each new dependency is named, with its licence and why it is needed, in the pull request. The page's font is not linked
 code: it is a file under the SIL Open Font License, which goes with it (decision 49).

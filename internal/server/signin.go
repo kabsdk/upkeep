@@ -56,7 +56,7 @@ type signIn struct {
 	second string          // the secret of second_factor's own client, if it has one
 	tokens map[string]bool // the names of the API tokens, in lower case
 	names  Store           // whose each name is
-	// Whether one more line about a sign-in that didn't work may go into the log, as anybody can cause those: Server.strangerSays.
+	// Whether one more line about a sign-in that did not work may go into the log, as anybody can cause those: Server.strangerSays.
 	few    func() bool
 	log    *slog.Logger
 	now    func() time.Time
@@ -66,7 +66,7 @@ type signIn struct {
 	finding  sync.Mutex // held while the discovery document is read, so that one reads it at a time
 	mu       sync.Mutex
 	provider *oidc.Provider // once its discovery document has been read
-	failed   error          // why it couldn't be read, the last time
+	failed   error          // why it could not be read, the last time
 	failedAt time.Time
 	sessions map[[32]byte]person  // by the SHA-256 of the cookie's value, or of what upkeepctl sends
 	codes    map[[32]byte]cliCode // for upkeepctl, by their SHA-256
@@ -94,7 +94,7 @@ func newSignIn(cfg *SignIn, secret, second string, log *slog.Logger, now func() 
 		sessions: map[[32]byte]person{}, codes: map[[32]byte]cliCode{}, back: map[string]bool{}, roles: map[string]lastRole{}, asking: make(chan struct{}, atOnce)}
 }
 
-// first says whether a sign-in on its way comes back from the provider for the first time. Without that, somebody who isn't signed
+// first says whether a sign-in on its way comes back from the provider for the first time. Without that, somebody who is not signed
 // in could have one sign-in make the server ask the provider without end. The provider takes a code once anyway.
 func (in *signIn) first(o onTheWay) bool {
 	in.mu.Lock()
@@ -112,7 +112,7 @@ func (in *signIn) first(o onTheWay) bool {
 }
 
 // capped asks only over HTTPS, also where a redirect leads, and reads at most providerSays of each answer, so that a provider
-// can't fill the server's memory or its log.
+// cannot fill the server's memory or its log.
 type capped struct{ http.RoundTripper }
 
 func (c capped) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -120,7 +120,7 @@ func (c capped) RoundTrip(r *http.Request) (*http.Response, error) {
 		if r.Body != nil {
 			r.Body.Close()
 		}
-		return nil, fmt.Errorf("%s isn't https", short(r.URL.Redacted()))
+		return nil, fmt.Errorf("%s is not https", short(r.URL.Redacted()))
 	}
 	resp, err := c.RoundTripper.RoundTrip(r)
 	if err == nil {
@@ -141,8 +141,8 @@ func (in *signIn) http() *http.Client {
 
 // discover reads the provider's discovery document the first time it is needed, so that the server starts, and serves
 // agents, while the provider is down. One reads it at a time, and the others wait for what it found; a failure stands for
-// providerAgain, so that visitors can't make the server ask the provider again and again. It goes on when its caller
-// leaves: the client has a timeout of its own, and one visitor's leaving shouldn't fail it for all.
+// providerAgain, so that visitors cannot make the server ask the provider again and again. It goes on when its caller
+// leaves: the client has a timeout of its own, and one visitor's leaving should not fail it for all.
 func (in *signIn) discover(ctx context.Context) (*oidc.Provider, error) {
 	if p, failed := in.known(); p != nil || failed != nil {
 		return p, failed
@@ -165,11 +165,11 @@ func (in *signIn) discover(ctx context.Context) (*oidc.Provider, error) {
 			err = fmt.Errorf("people.sign_in.issuer is %s, and the provider names itself %s: they must be the same, to the last slash",
 				mis.Provided, short(mis.Discovered))
 		} else {
-			err = fmt.Errorf("its discovery document, %s/.well-known/openid-configuration, can't be read: %s",
+			err = fmt.Errorf("its discovery document, %s/.well-known/openid-configuration, cannot be read: %s",
 				strings.TrimSuffix(in.cfg.Issuer, "/"), brief(err.Error()))
 		}
 	} else if plain != "" {
-		err = fmt.Errorf("its discovery document names %s, which isn't https: the client's secret, or who somebody is, would pass in the clear. "+
+		err = fmt.Errorf("its discovery document names %s, which is not https: the client's secret, or who somebody is, would pass in the clear. "+
 			"Behind a proxy, a provider often has to be told that it is reached by https", plain)
 	}
 	if err != nil {
@@ -180,7 +180,7 @@ func (in *signIn) discover(ctx context.Context) (*oidc.Provider, error) {
 	return p, nil
 }
 
-// withoutTLS is the first address that the provider's discovery document names and that isn't https, if there is one: where the
+// withoutTLS is the first address that the provider's discovery document names and that is not https, if there is one: where the
 // browser is sent, and where the server asks for the token, the keys and the user info.
 func withoutTLS(p *oidc.Provider) string {
 	var doc struct {
@@ -199,7 +199,7 @@ func withoutTLS(p *oidc.Provider) string {
 	return ""
 }
 
-// known is the provider, once its discovery document has been read, or why it couldn't be, while that stands.
+// known is the provider, once its discovery document has been read, or why it could not be, while that stands.
 func (in *signIn) known() (*oidc.Provider, error) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
@@ -244,7 +244,7 @@ func (in *signIn) oauth(p *oidc.Provider, second bool) *oauth2.Config {
 }
 
 // twoFactors says whether an ID token's claims say that somebody used a second factor, or else what they do say. The
-// config alone doesn't count: a provider that forgot to ask for one would then let everybody in.
+// config alone does not count: a provider that forgot to ask for one would then let everybody in.
 func (in *signIn) twoFactors(claims map[string]any) (bool, string) {
 	two := in.cfg.SecondFactor
 	if two == nil {
@@ -339,9 +339,9 @@ func (in *signIn) start(w http.ResponseWriter, r *http.Request) {
 	p, err := in.discover(r.Context())
 	if err != nil {
 		if in.few() {
-			in.log.Warn("can't sign anybody in: "+err.Error(), "issuer", in.cfg.Issuer)
+			in.log.Warn("cannot sign anybody in: "+err.Error(), "issuer", in.cfg.Issuer)
 		}
-		say(w, http.StatusBadGateway, "Can't sign in now", "The Upkeep server can't use the sign-in provider "+in.cfg.Issuer+
+		say(w, http.StatusBadGateway, "Cannot sign in now", "The Upkeep server cannot use the sign-in provider "+in.cfg.Issuer+
 			" now. Its log says why.")
 		return
 	}
@@ -371,7 +371,7 @@ func sameHost(host string, u *url.URL) bool {
 func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	http.SetCookie(w, &http.Cookie{Name: pendingCookie, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	title, what := "Not signed in", "The sign-in didn't work: "
+	title, what := "Not signed in", "The sign-in did not work: "
 	refuse := func(why string, args ...any) {
 		if in.few() {
 			in.log.Warn("refused a sign-in: "+brief(fmt.Sprintf(why, args...)), "from", r.RemoteAddr)
@@ -380,13 +380,13 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := r.Cookie(pendingCookie)
 	if err != nil {
-		refuse("it didn't start in this browser at %s, or took longer than %d minutes; open the page there and sign in again",
+		refuse("it did not start in this browser at %s, or took longer than %d minutes; open the page there and sign in again",
 			in.cfg.URL, int(pendingFor.Minutes()))
 		return
 	}
 	o, ok := in.fromCookie(c.Value)
 	if !ok || o.state != q.Get("state") {
-		refuse("it isn't the one that this browser started; open the page at %s and sign in again", in.cfg.URL)
+		refuse("it is not the one that this browser started; open the page at %s and sign in again", in.cfg.URL)
 		return
 	}
 	if o.second {
@@ -414,7 +414,7 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 	}
 	in.mu.Lock()
 	in.asked++
-	turn := in.asked // an answer that was asked for earlier, and comes later, mustn't undo what the provider said since
+	turn := in.asked // an answer that was asked for earlier, and comes later, must not undo what the provider said since
 	in.mu.Unlock()
 	who, err := func() (signedIn, error) {
 		defer func() { <-in.asking }()
@@ -470,7 +470,7 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 			refuse("you signed in to the page as %s, and with a second factor as %s: sign out of the page, and sign in as one of them", was.name, who.name)
 			return
 		case !who.strong:
-			refuse("the provider didn't say that you used a second factor: %s. Whoever runs the provider "+
+			refuse("the provider did not say that you used a second factor: %s. Whoever runs the provider "+
 				"has it ask for one for the client %s", who.not, in.oauth(&oidc.Provider{}, true).ClientID)
 			return
 		}
@@ -494,7 +494,7 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 		delete(in.sessions, key)
 		if o.second && was.role == who.role { // the same session goes on
 			in.endOf(key, &fresh)
-		} else { // or upkeepctl could do what this one can't any more
+		} else { // or upkeepctl could do what this one cannot any more
 			in.endOf(key, nil)
 		}
 	}
@@ -604,7 +604,7 @@ type signedIn struct {
 	sub, name, role string
 	groups          []string
 	strong          bool   // with a second factor
-	not             string // why it isn't
+	not             string // why it is not
 }
 
 // exchange takes the code for the tokens, checks the ID token, and says who it is for and the role that their groups
@@ -623,9 +623,9 @@ func (in *signIn) exchange(ctx context.Context, code string, o onTheWay) (signed
 	tok, err := client.Exchange(ctx, code, oauth2.VerifierOption(in.mac("verifier", state)))
 	if err != nil {
 		if re := (*oauth2.RetrieveError)(nil); errors.As(err, &re) && re.ErrorCode != "" {
-			return signedIn{}, fmt.Errorf("the provider didn't take the code: %s", short(re.ErrorCode))
+			return signedIn{}, fmt.Errorf("the provider did not take the code: %s", short(re.ErrorCode))
 		}
-		return signedIn{}, fmt.Errorf("the provider didn't take the code: %s", brief(err.Error()))
+		return signedIn{}, fmt.Errorf("the provider did not take the code: %s", brief(err.Error()))
 	}
 	raw, _ := tok.Extra("id_token").(string)
 	if raw == "" {
@@ -633,28 +633,28 @@ func (in *signIn) exchange(ctx context.Context, code string, o onTheWay) (signed
 	}
 	id, err := prov.Verifier(&oidc.Config{ClientID: client.ClientID, Now: in.now, SupportedSigningAlgs: signedWith}).Verify(ctx, raw)
 	if err != nil {
-		return signedIn{}, fmt.Errorf("the ID token isn't good: %s", brief(err.Error()))
+		return signedIn{}, fmt.Errorf("the ID token is not good: %s", brief(err.Error()))
 	}
 	if !hmac.Equal([]byte(id.Nonce), []byte(in.mac("nonce", state))) {
 		return signedIn{}, errors.New("the ID token is for another sign-in")
 	}
 	var claims map[string]any
 	if err := id.Claims(&claims); err != nil {
-		return signedIn{}, fmt.Errorf("the ID token's claims can't be read: %w", err)
+		return signedIn{}, fmt.Errorf("the ID token's claims cannot be read: %w", err)
 	}
 	strong, not := in.twoFactors(claims) // by the ID token alone, which the provider signed for this sign-in
 	// Some providers, such as Authelia, give only the user info endpoint the groups and the names.
 	if _, ok := claims[in.cfg.GroupsClaim]; !ok || nameOf(claims) == "" {
 		info, err := prov.UserInfo(ctx, oauth2.StaticTokenSource(tok))
 		if err != nil {
-			return signedIn{}, fmt.Errorf("the provider's user info can't be read: %s", brief(err.Error()))
+			return signedIn{}, fmt.Errorf("the provider's user info cannot be read: %s", brief(err.Error()))
 		}
 		if info.Subject != id.Subject {
 			return signedIn{}, errors.New("the provider's user info is for somebody else than the ID token")
 		}
 		more := map[string]any{}
 		if err := info.Claims(&more); err != nil {
-			return signedIn{}, fmt.Errorf("the provider's user info can't be read: %w", err)
+			return signedIn{}, fmt.Errorf("the provider's user info cannot be read: %w", err)
 		}
 		for k, v := range more {
 			if _, ok := claims[k]; !ok {
@@ -663,7 +663,7 @@ func (in *signIn) exchange(ctx context.Context, code string, o onTheWay) (signed
 		}
 	}
 	if !named(id.Subject, 255) {
-		return signedIn{}, errors.New("the ID token's subject isn't printable text of at most 255 bytes")
+		return signedIn{}, errors.New("the ID token's subject is not printable text of at most 255 bytes")
 	}
 	who := signedIn{sub: id.Subject, name: nameOf(claims), strong: strong, not: not}
 	if who.name == "" {
@@ -730,7 +730,7 @@ func listOf(v any) ([]string, bool) {
 }
 
 // fromPage says whether a browser sent the request from the page itself, and no other site did with the person's cookie.
-// The cookie is SameSite=Lax, which other sites' requests don't send with a POST or a PUT; this is the second lock. Every
+// The cookie is SameSite=Lax, which other sites' requests do not send with a POST or a PUT; this is the second lock. Every
 // browser since 2023 says where a request comes from in Sec-Fetch-Site, and all of them say Origin with a POST or a PUT.
 func (in *signIn) fromPage(r *http.Request) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
@@ -772,7 +772,7 @@ func (in *signIn) session(r *http.Request) (person, [32]byte, bool) {
 	}
 	key := sha256.Sum256([]byte(c.Value))
 	p, ok := in.still(key)
-	return p, key, ok && p.page == [32]byte{} // what upkeepctl has isn't a cookie
+	return p, key, ok && p.page == [32]byte{} // what upkeepctl has is not a cookie
 }
 
 // still is who the session with this key is for, while it is good.

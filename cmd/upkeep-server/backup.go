@@ -30,7 +30,7 @@ const lastKeys = "last-keys"
 // lastKeysWithin is a variable for its test.
 var lastKeysWithin = 30 * time.Second
 
-const notInIt = "/etc/upkeep/server.key and " + machines.Path + " aren't in it, and without them no agent can connect: keep copies of them too."
+const notInIt = "/etc/upkeep/server.key and " + machines.Path + " are not in it, and without them no agent can connect: keep copies of them too."
 
 // backup writes a copy of the server's database to file, or to stdout for -.
 func backup(file string, stdout, stderr io.Writer) int {
@@ -97,7 +97,7 @@ func done(not string, err error, stderr io.Writer) int {
 // SQLite would read as root what that user wrote. So root does all of it as that user.
 type dataUser struct {
 	uid, gid uint32
-	drop     bool // this is root, and the owner isn't
+	drop     bool // this is root, and the owner is not
 }
 
 func dataOwner() (dataUser, error) {
@@ -117,7 +117,7 @@ func dataOwner() (dataUser, error) {
 func makeDataDir() error {
 	u, err := user.Lookup(server.User)
 	if err != nil {
-		return fmt.Errorf("%s isn't there, and neither is the user %s: install the package upkeep-server first", dataDir, server.User)
+		return fmt.Errorf("%s is not there, and neither is the user %s: install the package upkeep-server first", dataDir, server.User)
 	}
 	uid, err := strconv.Atoi(u.Uid)
 	if err != nil {
@@ -134,7 +134,7 @@ func makeDataDir() error {
 }
 
 // named is the file that somebody named, as root may open or write it: in a directory that only root can write, as all above it.
-// In another one somebody could put a link in its place, and root would read out, or write over, what they can't.
+// In another one somebody could put a link in its place, and root would read out, or write over, what they cannot.
 func (as dataUser) named(file, instead string) (string, error) {
 	if !as.drop {
 		return file, nil
@@ -167,7 +167,7 @@ func (as dataUser) open(file string) (*os.File, error) {
 	}
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		f.Close()
-		return nil, errors.Join(fmt.Errorf("%s isn't a file. For what comes from another command, give -", file), err)
+		return nil, errors.Join(fmt.Errorf("%s is not a file. For what comes from another command, give -", file), err)
 	}
 	return f, nil
 }
@@ -212,7 +212,7 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 		c.WaitDelay = wait
 		err := c.Run()
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			err = fmt.Errorf("the database's user doesn't answer within %v", lastKeysWithin)
+			err = fmt.Errorf("the database's user does not answer within %v", lastKeysWithin)
 		}
 		return "", err
 	}
@@ -237,7 +237,7 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 	if did.Kept != "" {
 		files, n := sizeOf(did.Kept)
 		fmt.Fprintf(out, "What was there before is %s, %s. To put that back: sudo upkeep-server restore %[1]s\n", did.Kept, megabytes(n))
-		fmt.Fprintln(out, "Nothing else deletes it. Once you don't need it any more: sudo rm "+strings.Join(files, " "))
+		fmt.Fprintln(out, "Nothing else deletes it. Once you do not need it any more: sudo rm "+strings.Join(files, " "))
 	}
 	if len(did.Earlier) > 0 {
 		_, n := sizeOf(did.Earlier...)
@@ -324,11 +324,11 @@ func (w *writer) Write(p []byte) (int, error) {
 func replace(file string, write func(*os.File) (string, error)) (what string, err error) {
 	defer func() {
 		if e := (*os.PathError)(nil); errors.As(err, &e) && strings.HasPrefix(filepath.Base(e.Path), "."+filepath.Base(file)+".") {
-			err = fmt.Errorf("can't write %s: %w", file, e.Err) // and not the name that it has meanwhile
+			err = fmt.Errorf("cannot write %s: %w", file, e.Err) // and not the name that it has meanwhile
 		}
 	}()
 	if fi, err := os.Lstat(file); err == nil && !fi.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is there and isn't a file, so a copy can't take its place", file)
+		return "", fmt.Errorf("%s is there and is not a file, so a copy cannot take its place", file)
 	}
 	dir := filepath.Dir(file)
 	entries, _ := os.ReadDir(dir)

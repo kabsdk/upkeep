@@ -79,7 +79,7 @@ func TestReport(t *testing.T) {
 		t.Errorf("no lease: %q", s.NoLease)
 	}
 	if err := (link.Msg{Status: &s}).Check(); err != nil {
-		t.Errorf("upkeep-connect wouldn't take it: %v", err)
+		t.Errorf("upkeep-connect would not take it: %v", err)
 	}
 
 	r.report()
@@ -107,7 +107,7 @@ func TestReport(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 
-	// The reboot that the agent asks for is said at once, and until another event of that run says it didn't happen.
+	// The reboot that the agent asks for is said at once, and until another event of that run says it did not happen.
 	r.Event(jobs.Event{Run: patch15, At: at.Add(time.Minute), Reboots: true})
 	got = p.taken()
 	if len(got) != 4 || got[3].Rebooting != at.Add(time.Minute).UnixMilli() || got[3].Lease == nil {
@@ -150,7 +150,7 @@ func TestReportRebootFirst(t *testing.T) {
 	}
 }
 
-// The report goes to upkeep-connect while it isn't connected to the server too, and again after the settings to each
+// The report goes to upkeep-connect while it is not connected to the server too, and again after the settings to each
 // upkeep-connect that connects.
 func TestWireStatus(t *testing.T) {
 	k := newKnown(t)
@@ -173,19 +173,19 @@ func TestWireStatus(t *testing.T) {
 			t.Fatal("connected to the server")
 		}
 		if !w.post(link.Msg{Status: &link.Status{Rebooting: 1}}) {
-			t.Fatal("a report wasn't taken while upkeep-connect isn't connected to the server")
+			t.Fatal("a report was not taken while upkeep-connect is not connected to the server")
 		}
 		if m := f.read(); m.Status == nil || m.Status.Rebooting != 1 {
 			t.Fatalf("got %+v", m)
 		}
 		if w.post(link.Msg{Runs: &link.Runs{Run: "patch-1", First: 1}}) {
-			t.Fatal("a run's messages were taken while upkeep-connect isn't connected to the server")
+			t.Fatal("a run's messages were taken while upkeep-connect is not connected to the server")
 		}
 		conn.Close()
 	}
 }
 
-// A time that the agent doesn't know is 0 in the report, which the server takes, rather than one before 1970.
+// A time that the agent does not know is 0 in the report, which the server takes, rather than one before 1970.
 func TestReportUnknownTime(t *testing.T) {
 	r := reporter{noLease: "no key"}
 	if s := r.build(jobs.State{NoLease: "one left"}); s.NoLease != "one left" {

@@ -15,7 +15,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/guidetest"
 )
 
-// The example of server.yaml in docs/architecture.md is there to be copied, so the server mustn't take it with a token that
+// The example of server.yaml in docs/architecture.md is there to be copied, so the server must not take it with a token that
 // everybody knows.
 func TestExampleConfigHasNoKnownToken(t *testing.T) {
 	doc, err := os.ReadFile("../../docs/architecture.md")
@@ -101,7 +101,7 @@ func TestGuideCountsItsSteps(t *testing.T) {
 	links := regexp.MustCompile(`<a href="#([^"]+)">step (\d+)</a>`)
 	for _, m := range links.FindAllStringSubmatch(string(b), -1) {
 		if h := regexp.MustCompile(`<h3[^>]*>`).Split(guidetest.Section(t, m[1]), 2); len(h) < 2 || !strings.HasPrefix(h[1], m[2]+". ") {
-			t.Errorf("step %s isn't %s", m[2], m[1])
+			t.Errorf("step %s is not %s", m[2], m[1])
 		}
 	}
 	for _, id := range []string{"first-need", "first-packages", "first-server-config", "first-agent-config", "first-agent", "first-run", "first-next"} {
@@ -156,7 +156,7 @@ func TestDocsNameThePorts(t *testing.T) {
 		"docs/decisions.md":    {"| Agent port, " + agents + " |", "| People port, " + people + " |"},
 		"website/index.html": {"the agent port, " + agents + ", for agents alone, and the people port, " + people + ",",
 			"  server  upkeep01.infra.example.com, on :" + agents + "\n", "<code>https://upkeep01.infra.example.com:" + people + " sha256//",
-			// Without one of these, nginx doesn't reach the server, takes any certificate, or holds back the output.
+			// Without one of these, nginx does not reach the server, takes any certificate, or holds back the output.
 			"    proxy_pass https://127.0.0.1:" + people + ";\n    proxy_ssl_protocols TLSv1.3;\n    proxy_ssl_verify on;\n", "    proxy_ssl_trusted_certificate /etc/upkeep/server.pem;\n", "    proxy_buffering off;\n",
 			"<code>listen</code></td><td>:" + agents + "</td>", "<code>people.listen</code></td><td>:" + people + "</td>", "    url: https://upkeep.example.com:" + people + "\n"},
 	} {
@@ -166,7 +166,7 @@ func TestDocsNameThePorts(t *testing.T) {
 		}
 		for _, s := range says {
 			if !strings.Contains(string(text), s) {
-				t.Errorf("%s doesn't say %q", file, s)
+				t.Errorf("%s does not say %q", file, s)
 			}
 		}
 		if file == "website/index.html" {
@@ -211,7 +211,7 @@ func TestGuideContents(t *testing.T) {
 	}
 }
 
-// The site is published as it is, under a path of its own, for people who shouldn't be told on to a third party. So it loads
+// The site is published as it is, under a path of its own, for people who should not be told on to a third party. So it loads
 // nothing from elsewhere, has every file and place that it links to, and links to none from the root of its host.
 func TestSiteStandsAlone(t *testing.T) {
 	const dir = "../../website/"
@@ -227,7 +227,7 @@ func TestSiteStandsAlone(t *testing.T) {
 				continue
 			}
 			if _, err := os.Stat(filepath.Join(filepath.Dir(dir+page), from)); err != nil || from == "" || strings.HasPrefix(from, "/") {
-				t.Errorf("%s loads what isn't in website/: %s", page, m[0])
+				t.Errorf("%s loads what is not in website/: %s", page, m[0])
 			}
 		}
 		if page != "index.html" {
@@ -244,13 +244,13 @@ func TestSiteStandsAlone(t *testing.T) {
 			switch to := m[1]; {
 			case strings.HasPrefix(to, "#"):
 				if !ids[to[1:]] {
-					t.Errorf("%s links to %s, which isn't there", page, to)
+					t.Errorf("%s links to %s, which is not there", page, to)
 				}
 			case strings.HasPrefix(to, "https://"):
 			default:
 				file, _, _ := strings.Cut(to, "#") // of the demo: test/page/ui_test.js opens the place in it
 				if _, err := os.Stat(dir + file); err != nil || strings.HasPrefix(to, "/") {
-					t.Errorf("%s links to %s, which isn't in website/", page, to)
+					t.Errorf("%s links to %s, which is not in website/", page, to)
 				}
 			}
 		}
@@ -260,6 +260,6 @@ func TestSiteStandsAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if page, err := os.ReadFile("page/manrope.woff2"); err != nil || !bytes.Equal(here, page) {
-		t.Errorf("the site's font isn't the page's: %v", err)
+		t.Errorf("the site's font is not the page's: %v", err)
 	}
 }

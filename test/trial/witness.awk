@@ -1,5 +1,5 @@
 # Reads the trial's witness, and says where it breaks a rule. Each line is MACHINE WHAT, then more for some, and the time
-# last, which the rules don't read:
+# last, which the rules do not read:
 #   down, up        the group's job took the member down, and its closing check passed;
 #   boot ID, halt   the machine booted with that boot ID, and shut down in order: a power cut writes nothing;
 #   by-trial X      the trial did X to the machine: kill, shutdown, start, copy NAME, restore NAME, and others.
@@ -35,7 +35,7 @@ $2 == "boot" {
 	next
 }
 $2 == "halt" {
-	if (!asked[$1] && !down[$1]) broke($1 " shut down while it wasn't down, and the trial didn't shut it down")
+	if (!asked[$1] && !down[$1]) broke($1 " shut down while it was not down, and the trial did not shut it down")
 	asked[$1] = 0
 	off[$1] = 1
 	next
@@ -44,7 +44,7 @@ $2 != "by-trial" { broke("what is this?") }
 $3 == "shutdown" { asked[$1] = off[$1] = 1; next }
 $3 == "kill" { off[$1] = 1; next }
 $3 == "start" {
-	if (!off[$1]) broke($1 " stopped without a shutdown in order, and the trial didn't stop it")
+	if (!off[$1]) broke($1 " stopped without a shutdown in order, and the trial did not stop it")
 	next
 }
 $3 == "copy" { was[$4] = down[$1]; next }

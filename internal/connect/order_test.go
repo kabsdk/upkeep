@@ -75,7 +75,7 @@ func (w *world) raw(t *testing.T, s *link.Settings) func() (link.Msg, error) {
 	}
 }
 
-// What the server says before the Welcome, twice, of no kind, or too long doesn't reach the agent.
+// What the server says before the Welcome, twice, of no kind, or too long does not reach the agent.
 func TestServerOrder(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -83,9 +83,9 @@ func TestServerOrder(t *testing.T) {
 		ups  int // how often it is connected before that
 		why  string
 	}{
-		{"a request before the Welcome", []*upkeepv1.ServerMsg{request("")}, 0, "doesn't say welcome"},
-		{"a second Welcome", []*upkeepv1.ServerMsg{welcome(), welcome()}, 1, "sent a message that upkeep-connect doesn't know"},
-		{"a message of no kind", []*upkeepv1.ServerMsg{welcome(), {}}, 1, "sent a message that upkeep-connect doesn't know"},
+		{"a request before the Welcome", []*upkeepv1.ServerMsg{request("")}, 0, "does not say welcome"},
+		{"a second Welcome", []*upkeepv1.ServerMsg{welcome(), welcome()}, 1, "sent a message that upkeep-connect does not know"},
+		{"a message of no kind", []*upkeepv1.ServerMsg{welcome(), {}}, 1, "sent a message that upkeep-connect does not know"},
 		{"a message longer than any", []*upkeepv1.ServerMsg{welcome(), request(strings.Repeat("a", maxMessage))}, 1, "larger than max"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

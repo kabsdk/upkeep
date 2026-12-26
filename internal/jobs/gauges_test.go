@@ -33,7 +33,7 @@ func TestStepLimit(t *testing.T) {
 }
 
 // The agent notes when it first had each job, and when each last succeeded: also across a restart, and from the runs of
-// an older agent that didn't note it.
+// an older agent that did not note it.
 func TestDates(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -76,7 +76,7 @@ func TestDates(t *testing.T) {
 			t.Errorf("agent.json: %s, %v", b, err)
 		}
 
-		// An older agent ran patch meanwhile, and didn't note it in jobs.json.
+		// An older agent ran patch meanwhile, and did not note it in jobs.json.
 		m.down()
 		b, err := os.ReadFile(m.datesFile())
 		if err != nil {
@@ -112,7 +112,7 @@ func TestDates(t *testing.T) {
 			t.Errorf("a job that is gone: %+v", d)
 		}
 
-		// jobs.json can't be read: the runs count.
+		// jobs.json cannot be read: the runs count.
 		m.down()
 		if err := os.WriteFile(m.datesFile(), []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
@@ -124,7 +124,7 @@ func TestDates(t *testing.T) {
 	})
 }
 
-// A run that only unblocks the agent, and one that ends as reboot pending, aren't successes.
+// A run that only unblocks the agent, and one that ends as reboot pending, are not successes.
 func TestDatesNotSuccesses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)

@@ -75,7 +75,7 @@ type server struct {
 	changed func() string
 	// connection says how it is with the stream to the Upkeep server.
 	connection func() Connection
-	// noMetrics says why the agent can't write its metrics.
+	// noMetrics says why the agent cannot write its metrics.
 	noMetrics func() string
 }
 
@@ -93,7 +93,7 @@ func (s *server) serve(ctx context.Context, l *net.UnixListener) error {
 			return nil
 		case err != nil:
 			// Such as too many open files. The runs go on meanwhile.
-			s.log.Error("can't take a connection on the local socket", "error", err)
+			s.log.Error("cannot take a connection on the local socket", "error", err)
 			select {
 			case <-ctx.Done():
 			case <-time.After(time.Second):
@@ -214,7 +214,7 @@ func (s *server) do(ctx context.Context, req Request, by string, there func() bo
 	return run, err
 }
 
-// there says whether whoever asked hasn't closed the connection. Nothing else comes from there after the request.
+// there says whether whoever asked has not closed the connection. Nothing else comes from there after the request.
 func there(conn *net.UnixConn) bool {
 	raw, err := conn.SyscallConn()
 	if err != nil {
@@ -242,14 +242,14 @@ func readRequest(conn net.Conn) (Request, error) {
 	d := json.NewDecoder(bytes.NewReader(line))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&req); err != nil {
-		return req, fmt.Errorf("the request can't be read: %w", err)
+		return req, fmt.Errorf("the request cannot be read: %w", err)
 	}
 	if _, more := d.Token(); more != io.EOF {
-		return req, errors.New("the request can't be read: there is more after its end")
+		return req, errors.New("the request cannot be read: there is more after its end")
 	}
 	switch {
 	case !slices.Contains(verbs, req.Do):
-		return req, fmt.Errorf("the agent can't %q; it can %s", req.Do, strings.Join(verbs, ", "))
+		return req, fmt.Errorf("the agent cannot %q; it can %s", req.Do, strings.Join(verbs, ", "))
 	case (req.Do == DoRun) != (req.Job != ""):
 		return req, errors.New("run needs a job, and nothing else takes one")
 	case (req.Do == DoForget) != (req.Member != ""):
@@ -271,7 +271,7 @@ func (s *server) caller(conn *net.UnixConn) (string, error) {
 	}
 	login, err := local.Login(strconv.Itoa(int(cred.Pid)))
 	if err != nil {
-		s.log.Warn("can't tell who logged in and asks as root, so the record only says root", "error", err)
+		s.log.Warn("cannot tell who logged in and asks as root, so the record only says root", "error", err)
 	}
 	return local.AsRoot(login), nil
 }
