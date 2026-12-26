@@ -2984,10 +2984,14 @@ test("the demo runs in real time, and its bar has the time, the speed and every 
   const passed = Date.parse("2026-12-23T" + (await time()).slice(0, 8) + "Z") - from;
   assert.ok(Math.abs(passed - 60_000) <= 1000, `a minute takes ${passed / 1000} of the demo's seconds`);
   assert.equal(await bar.getByRole("button", { name: "1×", exact: true }).getAttribute("aria-pressed"), "true");
+  await bar.getByRole("button", { name: "10×" }).click();
+  const at10 = await time();
+  await pg.clock.runFor(6_000);
+  assert.ok(at10 < "02:01:10" && (await time()) >= "02:01:55" && (await time()) < "02:02:15", `${at10}, ${await time()}`);
   await bar.getByRole("button", { name: "60×" }).click();
   const at60 = await time();
   await pg.clock.runFor(10_000);
-  assert.ok((await time()) >= "02:10:30" && at60 < "02:02", `${at60}, ${await time()}`);
+  assert.ok((await time()) >= "02:10:30" && at60 < "02:02:20", `${at60}, ${await time()}`);
   assert.equal(await panel.getByRole("button").count(), await pg.evaluate("Object.values(demo.controls).flatMap(Object.keys).length"));
   await pg.done();
 });
@@ -3001,9 +3005,11 @@ test("a control says what it does, and leads to the page that shows it", async (
   await pg.click('#break button:has-text("Repair chat01")');
   await pg.evaluate("demo.pace(1)");
   await pg.click('#break button:has-text("Start a resilver")');
-  assert.match(await says(), /^Start a resilver on storage01: .* so the patch is deferred\.$/);
+  assert.match(await says(), /^Start a resilver on storage01: .* so a patch is deferred\. To see it, run patch on storage01\.$/);
   await pg.click('#break button:has-text("Fix backup01")');
-  assert.match(await says(), /^Fix backup01 .* In real time that takes minutes or longer\. 60× is sixty times as fast\.$/);
+  assert.match(await says(), /^Fix backup01 .* takes every job again\.$/); // at once, as only its post-check is left
+  await pg.click('#break button:has-text("Let ldap02")');
+  assert.match(await says(), /^Let ldap02's next boot hang: ldap02 does not come back .* In real time that takes minutes\. Choose 60× above to see it in seconds\.$/);
   // One that cannot be used now says why, and changes nothing.
   await pg.evaluate(`demo.press(demo.controls["Somebody acts"].updates)`);
   const out = pg.locator('#break button:has-text("Publish new updates")'), hash = await pg.evaluate("location.hash");
@@ -3084,6 +3090,19 @@ test("the demo's bar stays in view, its controls fold away and stay so, and neit
       await pg.waitForFunction(() => scrollY === 0);
       assert.ok(await panel.isVisible());
     }
+    for (const colorScheme of ["light", "dark"]) {
+      await pg.emulateMedia({ colorScheme });
+      await opens.focus();
+      await pg.keyboard.press("Tab"); // Start again has the focus
+      assert.deepEqual(await pg.evaluate(() => {
+        const rgb = (c) => c.match(/[\d.]+/g).map(Number), lum = (c) => rgb(c).slice(0, 3).map((x) => (x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4).reduce((n, x, i) => n + x * [0.2126, 0.7152, 0.0722][i], 0);
+        const on = (e) => { const c = getComputedStyle(e).backgroundColor; return rgb(c)[3] === 0 ? on(e.parentElement) : c; }, ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+        const pale = [...document.querySelectorAll("#demo *, #break *")].filter((e) => [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) && !e.closest("[aria-disabled=true]")).filter((e) => ratio(getComputedStyle(e).color, on(e)) < 4.5).map((e) => e.textContent);
+        const f = document.activeElement, s = getComputedStyle(f);
+        return [...pale, s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2 && ratio(s.outlineColor, on(f.parentElement)) >= 3 ? "" : `${f.textContent}: the focus does not show`].filter(Boolean);
+      }), [], `${width}, ${colorScheme}`);
+    }
+    assert.deepEqual(await panel.getByRole("button").evaluateAll((L) => L.filter((b) => !b.title).map((b) => b.textContent)), [], "says nothing before the press");
     await opens.click();
     assert.ok(!(await panel.isVisible()));
     assert.equal(await opens.getAttribute("aria-expanded"), "false");

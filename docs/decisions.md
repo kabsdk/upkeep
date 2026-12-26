@@ -2282,7 +2282,7 @@ other lacked: Back brought a person back only on the server's page, and any old 
   UTC and another in Copenhagen. So a link into the demo showed different things to different people. The price: the demo does not
   show what the page does for somebody in another time zone than the server's.
 - **It starts at 02:00, whenever somebody opens it, and runs in real time** (the owner, the same day; it ran ten times as fast before). Three schedules begin then. A patch with
-  its reboot takes minutes, as on a machine, so the bar offers 10 and 60 times that speed, and says so when somebody breaks something.
+  its reboot takes minutes, as on a machine, so the bar offers 10 and 60 times that speed. What each control has done is said below them, with what comes of it.
 - **Rejected:**
   - Links in place of the copies, or `make demo` when the site is published: `website/` is published as it is, and only when something in it has changed (decision 60).
 

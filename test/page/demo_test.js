@@ -909,18 +909,18 @@ test("a control says what happens at that moment, or why it cannot be pressed", 
   assert.equal(quiet.network, "If game01 is still cut off at its turn in schedule apps #12, it is skipped.");
   d.press("network");
   await d.until(async () => (await d.agent("db01")).running?.job === "patch", MIN);
-  assert.match(c("behind"), /^The check after the failover fails, so db01 is blocked at that step, and db02 serves\.$/);
-  await d.until(() => !/^The check/.test(c("behind")), 10 * MIN);
-  assert.match(c("behind"), /^Then run patch on db01, when its patch #\d+ has ended\. The check/);
+  assert.match(c("behind"), /^The check after db01's failover fails, so db01 is blocked at that step, and db02 serves\.$/);
+  await d.until(() => /To see it/.test(c("behind")), 10 * MIN);
+  assert.match(c("behind"), /db02 serves\. To see it, run patch on db01, when its patch #\d+ has ended\.$/);
   await d.until(async () => (await d.sched("apps", 12)).ended, 2 * HOUR);
   assert.equal((await d.turn("apps", 12, "game01")).state, "skipped");
   d.press("network");
   d.on(6 * HOUR);
-  assert.equal(c("behind"), "Then run patch on db01. The check after the failover fails, so db01 is blocked at that step, and db02 serves.");
-  assert.equal(c("packages"), "Then run schedule apps: chat01's patch fails and blocks it, the agents after it are skipped, and the schedule is blocked.");
+  assert.equal(c("behind"), "The check after db01's failover fails, so db01 is blocked at that step, and db02 serves. To see it, run patch on db01.");
+  assert.equal(c("packages"), "At its next turn, chat01's patch fails and blocks it, the agents after it are skipped, and the schedule is blocked. To see it, run schedule apps.");
   assert.match(c("network"), /^game01 is lost until it is back\. To see more, run patch on it first: what runs/);
   d.be("viewer");
-  assert.match(c("behind"), /^As an operator, run patch on db01\./);
+  assert.match(c("behind"), / To see it, be an operator, and run patch on db01\.$/);
   d.be("operator");
   assert.equal(d.press("packages").to, "#/schedules/apps");
   d.press("packages");
@@ -929,16 +929,16 @@ test("a control says what happens at that moment, or why it cannot be pressed", 
   const packages = () => { const says = c("packages"), { to } = d.press("packages"); d.press("packages"); return [says, to]; };
   await d.asks("/schedules/find-updates/run");
   await d.until(async () => (await d.agent("chat01")).running?.job === "find-updates", 10 * MIN);
-  assert.match(packages().join(), /^Then run schedule apps: .*,#\/schedules\/apps$/);
+  assert.match(packages().join(), /^At its next turn, .* To see it, run schedule apps\.,#\/schedules\/apps$/);
   await d.until(async () => !(await d.schedule("find-updates")).going, 30 * MIN);
   const [, { run: n }] = await d.asks("/schedules/apps/run"), by = await d.run("game01", "patch");
   assert.match(packages().join(), new RegExp(`^In schedule apps #${n} chat01's .*,#/schedules/apps/runs/${n}$`));
   assert.equal(c("network"), `What runs on game01 goes on, and its output comes later. If game01 is still cut off at its turn in schedule apps #${n}, it is skipped.`);
   await d.asks(`/agents/${long("chat01")}/pause`);
-  assert.deepEqual(packages(), ["Then run patch on chat01. The patch fails and blocks chat01.", "#/agents/" + long("chat01")]);
+  assert.deepEqual(packages(), ["chat01's patch fails, and blocks it. To see it, run patch on chat01.", "#/agents/" + long("chat01")]);
   await d.asks(`/agents/${long("chat01")}/resume`);
   await d.run("chat01", "patch");
-  assert.deepEqual(packages(), ["The patch fails and blocks chat01.", "#/agents/" + long("chat01")]);
+  assert.deepEqual(packages(), ["chat01's patch fails, and blocks it.", "#/agents/" + long("chat01")]);
   await d.ends(by);
   await d.until(async () => (await d.sched("apps", n)).ended, 3 * HOUR);
 
@@ -946,7 +946,7 @@ test("a control says what happens at that moment, or why it cannot be pressed", 
   await d.until(async () => (await d.agent("ldap02")).status === "down", MIN);
   assert.deepEqual(["boot", "config", "both"].map(c), Array(3).fill("ldap02 is rebooting"));
   await d.ends(r);
-  assert.match(c("boot"), new RegExp(`^Then run reboot on ldap02 after ${hhmm(d.machine("ldap02").booted + 2 * HOUR)}, as it was booted less than 2 hours ago\\. ldap02 keeps the lease`));
+  assert.match(c("boot"), new RegExp(`^ldap02 does not come back from its reboot\\. It keeps the lease then, .* To see it, run reboot on ldap02 after ${hhmm(d.machine("ldap02").booted + 2 * HOUR)}, as it was booted less than 2 hours ago\\.$`));
   d.on(3 * HOUR);
   d.press("key");
   assert.deepEqual(["boot", "config"].map(c), Array(2).fill("ldap02 is not connected"));
@@ -997,7 +997,7 @@ test("a control says what happens at that moment, or why it cannot be pressed", 
   assert.equal((await d.does("/schedules", { revision, schedules: [], reason: "a try" }, "PUT"))[0], 200);
   d.on(2 * DAY);
   assert.deepEqual(await d.asks(`/agents/${long("wrk01")}/pause`), [200, { paused: true }]);
-  assert.equal(c("packages"), "Then run patch on chat01. The patch fails and blocks chat01.");
+  assert.equal(c("packages"), "chat01's patch fails, and blocks it. To see it, run patch on chat01.");
 });
 
 // What the demo never sends.
