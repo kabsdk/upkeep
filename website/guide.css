@@ -11,7 +11,7 @@ html{scroll-behavior:smooth}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Manrope,system-ui,-apple-system,"Segoe UI",sans-serif}
 a{color:inherit;text-decoration-color:var(--bd);text-underline-offset:3px}
 a:hover{text-decoration-color:currentColor}
-a:focus-visible,button:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:2px}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:2px}
 .top{background:var(--hd);color:#fff;padding:0 max(16px,env(safe-area-inset-left,0px))}
 .top div{max-width:1180px;margin:0 auto;display:flex;align-items:center;gap:18px;min-height:56px;flex-wrap:wrap}
 .brand{font-size:23px;font-weight:800;text-decoration:none;color:#fff;display:flex;align-items:center;gap:10px}
@@ -66,23 +66,34 @@ td:first-child{font-weight:700;white-space:nowrap}
 aside.toc{font-size:14.5px;min-width:0}
 aside.toc .eyebrow{margin-bottom:8px}
 aside.toc ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-aside.toc>nav>ol>li{margin-top:8px}
-aside.toc>nav>ol>li>a{font-weight:800;color:var(--ink)}
+aside.toc nav>ol>li{margin-top:8px}
+aside.toc nav>ol>li>a{font-weight:800;color:var(--ink)}
 aside.toc ol ol{padding-left:12px;margin-top:2px;border-left:2px solid var(--ln)}
 aside.toc .ch{margin-top:6px}
 aside.toc .ch a{color:var(--ink);font-weight:700}
 aside.toc .ch~li:not(.ch) a{padding-left:10px}
 aside.toc a{text-decoration:none;color:var(--sl);display:block;padding:1px 0}
 aside.toc a:hover{color:var(--ink)}
+aside.toc summary{display:none}
+/* Narrow: a bar with the contents folded, which stays at the top. Without scripts it cannot fold itself, and stays above the text. */
 @media (max-width:1099px){
-  aside.toc{border:1px solid var(--ln);border-radius:8px;padding:14px 16px}
-  aside.toc ol ol{display:none}
-  aside.toc>nav>ol{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:2px 16px}
-  aside.toc>nav>ol>li{margin-top:2px}
+  .layout{display:block;padding-top:0}
+  main{margin-top:24px}
+  main [id]{scroll-margin-top:64px}
+  aside.toc{background:var(--bg);border-bottom:1px solid var(--ln);margin:0 calc(-1*max(16px,env(safe-area-inset-left,0px)));padding:0 max(16px,env(safe-area-inset-left,0px))}
+  aside.toc summary{display:list-item;padding:12px 0;font-weight:800;cursor:pointer}
+  aside.toc nav{padding-bottom:16px}
+  aside.toc a{padding:4px 0}
+  @media (scripting:enabled){
+    aside.toc{position:sticky;top:0;z-index:1}
+    aside.toc nav{max-height:calc(100vh - 80px);overflow-y:auto}
+  }
 }
 @media (min-width:1100px){
   .layout{grid-template-columns:220px minmax(0,860px)}
   aside.toc{position:sticky;top:16px;align-self:start;max-height:calc(100vh - 32px);overflow-y:auto}
 }
 footer{color:var(--sl);font-size:14px;border-top:1px solid var(--ln);padding-top:16px}
-aside.toc a[aria-current]{color:var(--ink)}
+aside.toc a[aria-current]{border-left:3px solid var(--y);padding-left:8px}
+main>h1:not(:first-child){margin-top:64px}
+@media print{.top nav,aside.toc{display:none}.layout{display:block}pre{white-space:pre-wrap;overflow-wrap:anywhere}.tw{overflow:visible}}

@@ -84,7 +84,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		root-on-the-server running safe schedule-commands schedule-file schedule-results schedules second-factor security server server-agent server-broken-into server-config
 		server-crl server-down server-zone setup sign-in spare-key stable states status step-keys steps three-steps token top units upgrades
 		upkeepctl using waysin what who why wont words
-		access back-to-0-1-0 break-in by-alert first-group first-lease first-schedule going-on lost not-working out-of-service pair second-machine server-commands
+		access back-to-0-1-0 break-in by-alert first-group first-lease first-schedule going-on lost not-working out-of-service pair second-machine server-commands three-windows
 		settings the-api upgrade using-commands using-schedules versions watching`)
 	script, err := os.ReadFile("../../website/guide.js")
 	if err != nil {
@@ -123,7 +123,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 	}
 }
 
-// What Getting started calls step 5 is a link to the section with that number.
+// What Getting started calls step 5 is a link to the section with that number. Without a link, a step is one of the section's own.
 func TestGuideCountsItsSteps(t *testing.T) {
 	links := regexp.MustCompile(`<a href="[a-z.-]*#([^"]+)">step (\d+)</a>`)
 	for _, m := range links.FindAllStringSubmatch(guidetest.All(t), -1) {
@@ -131,10 +131,24 @@ func TestGuideCountsItsSteps(t *testing.T) {
 			t.Errorf("step %s is not %s", m[2], m[1])
 		}
 	}
-	for _, id := range []string{"first-need", "first-packages", "first-server-config", "first-agent-config", "first-agent", "first-run", "first-next"} {
-		if m := regexp.MustCompile(`\bsteps? \d`).FindString(links.ReplaceAllString(guidetest.Section(t, id), "")); m != "" {
-			t.Errorf("%s: %s has no link", id, m)
+	for _, m := range regexp.MustCompile(`<div class="sub" id="([^"]+)">`).FindAllStringSubmatch(guidetest.All(t), -1) {
+		s := guidetest.Section(t, m[1])
+		if named := regexp.MustCompile(`\bsteps? \d`).FindString(links.ReplaceAllString(s, "")); named != "" && !strings.Contains(s, "<ol>") && !strings.Contains(s, "<b>1. ") {
+			t.Errorf("%s: it has no %s, and there is no link to it", m[1], named)
 		}
+	}
+}
+
+// A file with a secret can be read by its owner alone from the moment on that it is made.
+func TestGuideHidesSecrets(t *testing.T) {
+	made := regexp.MustCompile(`install -m (\d+)[^\n]*\S*/([a-z-]+\.(?:key|secret))\b`).FindAllStringSubmatch(guidetest.Shown(guidetest.All(t)), -1)
+	for _, m := range made {
+		if m[1] != "0600" {
+			t.Errorf("%s gets the mode %s", m[2], m[1])
+		}
+	}
+	if len(made) < 3 {
+		t.Errorf("found only %q", made)
 	}
 }
 
@@ -212,7 +226,7 @@ func TestDocsNameThePorts(t *testing.T) {
 
 func TestGuideContents(t *testing.T) {
 	pages := guidetest.Pages(t)
-	list := regexp.MustCompile(`(?s)<nav aria-label="Contents">(.*?)</nav>\n</aside>`)
+	list := regexp.MustCompile(`(?s)<nav aria-label="Contents">(.*?)</nav>\n  </details>\n</aside>`)
 	own := regexp.MustCompile(`(?s)\n      <ol>.*?</ol>`)
 	alike := func(p guidetest.Page) (header, contents string) { // what each page has as the others have it
 		header, _, _ = strings.Cut(p.Text, "</header>")
@@ -233,7 +247,7 @@ func TestGuideContents(t *testing.T) {
 		if !strings.Contains(p.Text, `<li><a href="`+p.Name+`" aria-current="page">`) {
 			t.Errorf("the contents of %s do not mark the page itself", p.Name)
 		}
-		nav, text, _ := strings.Cut(p.Text, "</nav>\n</aside>")
+		nav, text, _ := strings.Cut(p.Text, "</nav>\n  </details>\n</aside>")
 		_, nav, _ = strings.Cut(nav, `<nav aria-label="Contents">`)
 		var listed, has []string
 		for _, m := range regexp.MustCompile(`<a href="#([^"]+)">(.*?)</a>`).FindAllStringSubmatch(nav, -1) {

@@ -21,6 +21,7 @@
 
 <div class="layout" id="top">
 <aside class="toc">
+  <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li><a href="index.html">What Upkeep is</a></li>
     <li><a href="getting-started.html">Getting started</a></li>
@@ -33,6 +34,7 @@
     <li><a href="reference.html">Reference</a></li>
     <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
   </ol></nav>
+  </details>
 </aside>
 
 <main>
@@ -87,7 +89,7 @@ nginx: [emerg] unknown directive "locaton" in /etc/nginx/conf.d/status.conf:3
 app01$ sudo sed -i s/locaton/location/ /etc/nginx/conf.d/status.conf
 app01$ sudo systemctl start nginx</code></pre>
     <p id="hold-back"><b>3. Decide about the next night.</b> Once the job has succeeded on <code>app01</code>, the schedule is free, and at its next time it installs the same updates on <code>app02</code>. If you do not want that yet, pause the schedule now, before you go on: <code>upkeepctl schedule pause app-nightly --reason TEXT</code>.</p>
-    <p><b>4. Have the job go on.</b> <code>resume</code> runs the step that failed again, and then every step after it. Here the last step had failed, so that is the only one. In a group, the agent first asks every other member for the lease again, and whether it works:</p>
+    <p><b>4. Have the job go on.</b> <code>resume</code> runs the step that failed again, and then every step after it. Here the last step had failed, so that is the only one. In a group, the agent first asks every other member to confirm the lease, and runs the peer checks:</p>
 <pre><code>app01$ sudo upkeep-agent resume
 09:00:11 patch #8 started, to go on with patch #7 from step post-check, where it had stopped, asked for by ann as root
 09:00:11 it asks the other members of the group for the lease again, before it goes on. If one does not answer within 1m, the agent stays blocked
@@ -103,13 +105,8 @@ app01$ sudo systemctl start nginx</code></pre>
 09:01:12 step post-check passed in 1m1s
 09:01:12 the lease is over, and another member can have it
 patch #8 succeeded after 1m1s</code></pre>
-    <p>Now the machine works, the lease is free, and so is the schedule:</p>
-<pre><code>$ upkeepctl schedules
-revision 1, times in UTC
-app-nightly          patch          every day  in 01:00-05:00   next Wed 2026-12-30 01:00
-                     on group:app</code></pre>
-    <p><code>app02</code> gets the updates at the schedule's next time. <code>resume</code> never starts anything on another machine, and the schedule starts nothing outside its window. If you want them on <code>app02</code> at once, start the job there yourself: <code>upkeepctl run app02.infra.example.com patch --reason TEXT</code>.</p>
-    <p><b>Where <code>resume</code> begins.</b> It begins at the step that failed. If that was the step <code>patch</code>, the run goes through <code>patch</code>, <code>reboot</code> and <code>post-check</code>, so you do not have to do the rest of the job by hand. If you have done a part of it yourself, name the step to begin at. Say that you have installed the updates: then <code>sudo upkeep-agent resume --from-step reboot</code> leaves out <code>patch</code>, reboots the machine and runs <code>post-check</code>.</p>
+    <p>Now the machine works, the lease is free, and so is the schedule. <code>app02</code> gets the updates at the schedule's next time. If you want them on <code>app02</code> at once, start the job there yourself: <code>upkeepctl run app02.infra.example.com patch --reason TEXT</code>.</p>
+    <p><b>If you have done a part of the job yourself,</b> name the step to begin at. Say that you have installed the updates: then <code>sudo upkeep-agent resume --from-step reboot</code> leaves out <code>patch</code>, reboots the machine and runs <code>post-check</code>. It reboots even with <code>if_requested</code>, because you named that step. If you have rebooted it too, name <code>post-check</code>.</p>
     <p id="failed-unblocked"><b>If the job has failed without blocking the agent,</b> as when <code>pre-check</code> fails, there is nothing to resume, but the schedule is blocked all the same. Repair what failed, and run the job there again: <code>upkeepctl run app01.infra.example.com patch --reason TEXT</code>. Once it has succeeded, the schedule is free. If the job has a <a href="jobs.html#remote-limit"><code>remote_limit</code></a>, the agent may refuse that by day. Then start it on the machine, which counts just the same: <code>sudo upkeep-agent run patch</code>.</p>
     <p>If the updates are in already, that run ends as <i>nothing to do</i>, and the schedule stays blocked, because nothing has shown that they are good for <code>app02</code>. If you know that they are, free the schedule yourself: <code>upkeepctl schedule resume app-nightly --anyway --reason TEXT</code>.</p>
     <p><b>If it goes otherwise:</b></p>
@@ -117,7 +114,7 @@ app-nightly          patch          every day  in 01:00-05:00   next Wed 2026-12
       <li><b>The step fails again.</b> The agent stays blocked, and you can run <code>resume</code> again at any time.</li>
       <li><b>The check is wrong, and not the machine.</b> Repair the check in the config, restart the agent, and then resume.</li>
       <li><b>The repair takes long, or needs a reboot.</b> The agent stays blocked and keeps the lease, even over a reboot, until a resumed run has passed.</li>
-      <li><b><code>app02</code> does not answer, or does not work.</b> Then <code>resume</code> runs nothing, and the agent stays blocked. Look at <code>app02</code> first. If <code>app01</code> is well already, its step <code>post-check</code> can run all the same: <code>sudo upkeep-agent resume --from-step post-check</code>. Then nobody is asked for the lease, and nobody checks <code>app02</code>.</li>
+      <li><b><code>app02</code> does not answer, or does not work.</b> Then <code>resume</code> runs nothing, and the agent stays blocked. Look at <code>app02</code> first. If <code>app01</code> is well already, its step <code>post-check</code> can run all the same: <code>sudo upkeep-agent resume --from-step post-check</code>. That step only looks, so nobody is asked for the lease, and nobody checks <code>app02</code>. That holds for a last step with the lease that has a <code>retry</code> and is not the only one.</li>
       <li><b>The run ends as "reboot pending".</b> The updates are in, and only the <a href="jobs.html#reboots">reboot</a> is left. The run says why it did not come. The agent is not blocked any more, but the schedule still is. If it was the reboot limit, <code>sudo upkeep-agent run patch --ignore-reboot-limit</code> does the reboot at once. Once that has succeeded, the schedule is free.</li>
       <li><b><code>app01</code> never comes back.</b> Then it has to <a href="#gone-for-good">leave the group</a>.</li>
     </ul>
@@ -125,7 +122,7 @@ app-nightly          patch          every day  in 01:00-05:00   next Wed 2026-12
 
   <div class="sub" id="blocked-otherwise">
     <h3>Blocked, but no step failed</h3>
-    <p>In these cases the agent does not know how far the job had come, so <code>resume</code> names the steps with the lease. Choose the first one that is still to run: <code>sudo upkeep-agent resume --from-step STEP</code>. Look at the machine before that.</p>
+    <p>In these cases the agent does not know how far the job had come, so <code>resume</code> alone only names the steps with the lease. Look at the machine, and choose the first of these steps that still has to run: <code>sudo upkeep-agent resume --from-step STEP</code>.</p>
     <ul>
       <li><b>Another member has the lease.</b> This machine was away for long, or was restored from a backup, and the other one has gone down meanwhile. Do not take this one down before that is over: <code>sudo upkeep-agent lease</code> on the other one says what it is for.</li>
       <li><b>The agent cannot read where a run was.</b> The machine may be half changed. Find out how far the job had come.</li>
@@ -142,6 +139,7 @@ app-nightly          patch          every day  in 01:00-05:00   next Wed 2026-12
       <li><b>Somebody resumes the schedule anyway:</b> <code>upkeepctl schedule resume NAME --anyway --reason TEXT</code>. That does not end an agent's block.</li>
       <li><b>Somebody changes the schedule:</b> to go on if an agent fails, to another job, or to agents other than those.</li>
     </ul>
+    <p><b>An agent's turn in a schedule is lost</b> if the agent was away for longer than its <code>boot_timeout</code>, if its answer never came, if its run is Lost, or if somebody chose to stop waiting. That counts as a failure, so it blocks the schedule. If the run goes on all the same and ends as Succeeded, this agent does not block the schedule any more.</p>
     <p><b>If a schedule meets a blocked agent,</b> the agent refuses a job that needs the lease. That is not a failure, so the schedule goes on with the others. In a group their runs are Deferred, because the blocked member still has the lease.</p>
   </div>
 </section>
@@ -214,7 +212,7 @@ app-nightly          patch          every day  in 01:00-05:00   next Wed 2026-12
 
   <div class="sub" id="reboot-trouble">
     <h3>Trouble with a reboot</h3>
-    <p><b>A machine does not come back.</b> It answers nobody, so no other member goes down too. Once it is back, however late, the run goes on by itself. If it is gone for good, <a href="#gone-for-good">take it out of the group</a>.</p>
+    <p><b>A machine does not come back.</b> While it is away it answers no other member, so none of them gets the lease or goes down. Once it is back, however late, the run goes on by itself. If it is gone for good, <a href="#gone-for-good">take it out of the group</a>.</p>
     <p><b>A machine hangs while it shuts down.</b> systemd has stopped the agent by then, so <code>upkeep-agent status</code> says that it does not answer. Run <code>systemctl list-jobs</code>: systemd waits for the line with <code>running</code>. Once the machine has booted, the run goes on by itself.</p>
   </div>
 
@@ -232,7 +230,7 @@ app-nightly          patch          every day  in 01:00-05:00   next Wed 2026-12
   <div class="sub" id="server-down">
     <h3>The Upkeep server is down</h3>
     <p>No schedule starts a job, and no member of a group gets the lease until the Upkeep server is back, so nothing in a group is patched. A job that runs goes on to its end, even over a reboot, and the agent keeps the output until then. A run that gets to its first step with the lease now ends as Deferred. Root can still start jobs on a machine with <code>sudo upkeep-agent run JOB</code>, except those that need a group's lease.</p>
-    <p>On the server's machine, <code>systemctl status upkeep-server</code> and <code>sudo journalctl -u upkeep-server</code> say why it does not run. If the machine is lost, install another one and <a href="running.html#move-server">put your copies there</a>.</p>
+    <p>On the server's machine, <code>systemctl status upkeep-server</code> and <code>sudo journalctl -u upkeep-server</code> say why it does not run. If the machine is lost, go by <a href="running.html#move-server">Moving the server</a>, with your copies in place of the old machine.</p>
   </div>
 </section>
 
@@ -241,26 +239,26 @@ app-nightly          patch          every day  in 01:00-05:00   next Wed 2026-12
 
   <div class="sub" id="alerts">
     <h3>The alerts, and what to do</h3>
-    <p>The alerts are rules for Prometheus: <a href="running.html#metrics">Metrics and alerts</a> says how to set them up. Take the file of the release that your agents and your Upkeep server have, even after each upgrade. You can change the numbers in your copy. The name of a job is in the label <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
+    <p>The alerts are rules for Prometheus: <a href="running.html#metrics">Metrics and alerts</a> says how to set them up. Take the file of the release that your agents and your Upkeep server have, even after each upgrade. You can change the numbers in your copy. Each alert says in its own text what it has seen. The name of a job is in the label <code>upkeep_job</code>, as Prometheus keeps <code>job</code> for its own.</p>
 <div class="tw"><table>
-      <tr><th>Alert</th><th>When</th><th>Then</th></tr>
-      <tr><td><code>UpkeepServerDown</code></td><td>No agent has been connected to the Upkeep server for 10 minutes</td><td>On the server's machine: <code>systemctl status upkeep-server</code>. If it runs, <code>sudo journalctl -u upkeep-server</code> says whom it refuses and why: see <a href="#server-down">The Upkeep server is down</a></td></tr>
-      <tr><td><code>UpkeepServerStopped</code></td><td>The server has stopped writing its metrics for more than 5 minutes</td><td><code>systemctl status upkeep-server</code>. Stopped for good: <code>sudo systemctl disable --now upkeep-server-metrics.socket</code>, and take it out of Prometheus's targets</td></tr>
-      <tr><td><code>UpkeepServerListUnusable</code></td><td>For 5 minutes the server could not use <a href="running.html#machines">its list of machines</a>: the file is missing, cannot be read or has no line that counts</td><td>The page of the <em>Upkeep server</em> says what is wrong. Put the file back before the server restarts, or it knows nobody</td></tr>
-      <tr><td><code>UpkeepServerMetricsMissing</code></td><td>The server's agents say its name, but for a day it was not among the targets of Prometheus's job <code>upkeep-server</code>, or Prometheus has had no metrics of it for 14 days</td><td>Enable <code>upkeep-server-metrics.socket</code> there, and add it to that job</td></tr>
-      <tr><td><code>UpkeepAgentMetricsMissing</code></td><td>An agent is in the server's list, but for a day it was not among the targets of Prometheus's job <code>upkeep-agent</code>, or Prometheus has had no metrics of it for 14 days</td><td>Enable <code>upkeep-metrics.socket</code> there, and add it to that job. If the machine is gone for good, <a href="running.html#retire">delete its line</a> in the server's list</td></tr>
-      <tr><td><code>UpkeepNotScraped</code></td><td>Nothing of Upkeep's has answered Prometheus on a machine for 20 minutes</td><td>Refused: <code>systemctl status upkeep-metrics.socket</code> there, or the server's. No answer: the machine is off, a firewall is in the way, or <code>upkeep-metrics.service</code> cannot start. Another error, or none: another program has the port</td></tr>
-      <tr><td><code>UpkeepAgentNotConnected</code></td><td>An agent has been cut off for 10 minutes, while others are connected</td><td>On the machine: <code>sudo upkeep-agent status</code></td></tr>
-      <tr><td><code>UpkeepConnectionUnsteady</code></td><td>An agent was cut off more than 10 times in an hour</td><td>A copy of the machine may have its name and key. On the server's machine, <code>sudo journalctl -u upkeep-server</code> says where each stream comes from. If every agent alerts, the server keeps restarting</td></tr>
-      <tr><td><code>UpkeepAgentStopped</code></td><td>The agent has stopped writing its metrics for more than 5 minutes</td><td><code>systemctl status upkeep-agent</code></td></tr>
-      <tr><td><code>UpkeepStepStuck</code></td><td>A step has run 30 minutes longer than its <code>timeout</code> and <code>retry</code> allow</td><td><code>sudo upkeep-agent status</code></td></tr>
-      <tr><td><code>UpkeepBlocked</code></td><td>The agent is blocked. This stays for 3 days when the machine says nothing any more, as it may be down</td><td>Look at the machine, repair what is wrong, then <code>sudo upkeep-agent resume</code>: <a href="#recover">step by step</a></td></tr>
-      <tr><td><code>UpkeepScheduleBlocked</code></td><td>A schedule's job failed on an agent, so the schedule starts no run. One alert for each agent</td><td><code>upkeepctl schedules</code> says in which run, and why. Repair that machine, and have the job succeed there: <a href="#recover">step by step</a></td></tr>
-      <tr><td><code>UpkeepNoSuccess</code></td><td>For 14 days, no run of a job ended as Succeeded or Nothing to do. For a new job, the days count from when the agent first had it. A run that waits for a reboot does not count</td><td><code>sudo upkeep-agent status</code> says how its last run ended. For some jobs 14 days are too short: see <a href="running.html#no-success">Alerts for jobs that run rarely</a></td></tr>
-      <tr><td><code>UpkeepMembersDisagree</code></td><td>A group's members have had different group blocks, or different keys for each other, for 15 minutes</td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep-agent status</code> says when an agent does not use its new config yet</td></tr>
-      <tr><td><code>UpkeepLeaseHeldLong</code></td><td>A member has had the lease for 4 hours</td><td>If root took it: <code>sudo upkeep-agent lease release</code> once the machine is well</td></tr>
-      <tr><td><code>UpkeepLeaseNotedLong</code></td><td>A member had the lease, and the others have waited 4 hours to hear that it is over. That member no longer says that it has it. One alert for each lease</td><td>Nobody else gets the lease meanwhile. <code>sudo upkeep-agent lease</code> on that member. If it is gone for good, <a href="#gone-for-good">take it out of the group</a></td></tr>
-      <tr><td><code>UpkeepCertificateExpires</code></td><td>The certificate in <a href="access.html#browser-certificate"><code>people.tls</code></a> expires within 14 days</td><td>Renew it. The server reads it again by itself</td></tr>
+      <tr><th>Alert</th><th>What to do</th></tr>
+      <tr><td><code>UpkeepServerDown</code></td><td>On the server's machine: <code>systemctl status upkeep-server</code>. If it runs, <code>sudo journalctl -u upkeep-server</code> says whom it refuses and why: see <a href="#server-down">The Upkeep server is down</a></td></tr>
+      <tr><td><code>UpkeepServerStopped</code></td><td><code>systemctl status upkeep-server</code>. Stopped for good: <code>sudo systemctl disable --now upkeep-server-metrics.socket</code>, and take it out of Prometheus's targets</td></tr>
+      <tr><td><code>UpkeepServerListUnusable</code></td><td>The page of the <em>Upkeep server</em> says what is wrong. Put the file back before the server restarts, or it knows nobody</td></tr>
+      <tr><td><code>UpkeepServerMetricsMissing</code></td><td>On the server's machine: <code>sudo systemctl enable --now upkeep-server-metrics.socket</code>. Add it to Prometheus's job <code>upkeep-server</code></td></tr>
+      <tr><td><code>UpkeepAgentMetricsMissing</code></td><td>On the agent's machine: <code>sudo systemctl enable --now upkeep-metrics.socket</code>. Add it to Prometheus's job <code>upkeep-agent</code>. If the machine is gone for good, <a href="running.html#retire">delete its line</a> in the server's list</td></tr>
+      <tr><td><code>UpkeepNotScraped</code></td><td>See <a href="#metrics-missing">If metrics are missing</a></td></tr>
+      <tr><td><code>UpkeepAgentNotConnected</code></td><td>On the machine: <code>sudo upkeep-agent status</code></td></tr>
+      <tr><td><code>UpkeepConnectionUnsteady</code></td><td>A copy of the machine may have its name and key. On the server's machine, <code>sudo journalctl -u upkeep-server</code> says where each stream comes from. If every agent alerts, the server keeps restarting</td></tr>
+      <tr><td><code>UpkeepAgentStopped</code></td><td><code>systemctl status upkeep-agent</code></td></tr>
+      <tr><td><code>UpkeepStepStuck</code></td><td><code>sudo upkeep-agent status</code></td></tr>
+      <tr><td><code>UpkeepBlocked</code></td><td>Repair the machine, then <code>sudo upkeep-agent resume</code> on it: <a href="#recover">step by step</a></td></tr>
+      <tr><td><code>UpkeepScheduleBlocked</code></td><td><code>upkeepctl schedules</code> says in which run, and why. Repair that machine, and have the job succeed there: <a href="#recover">step by step</a></td></tr>
+      <tr><td><code>UpkeepNoSuccess</code></td><td><code>sudo upkeep-agent status</code> says how its last run ended. For some jobs 14 days are too short: see <a href="running.html#no-success">Alerts for jobs that run rarely</a></td></tr>
+      <tr><td><code>UpkeepMembersDisagree</code></td><td>No member goes down. The alert names each member and its hash. <code>sudo upkeep-agent status</code> says when an agent does not use its new config yet</td></tr>
+      <tr><td><code>UpkeepLeaseHeldLong</code></td><td>If root took it: <code>sudo upkeep-agent lease release</code> once the machine is well</td></tr>
+      <tr><td><code>UpkeepLeaseNotedLong</code></td><td>Nobody else gets the lease meanwhile. <code>sudo upkeep-agent lease</code> on that member. If it is gone for good, <a href="#gone-for-good">take it out of the group</a></td></tr>
+      <tr><td><code>UpkeepCertificateExpires</code></td><td>Renew it. The server reads it again by itself</td></tr>
     </table></div>
     <p>A machine that you have taken out of Prometheus's targets, but not out of the server's list, fires <code>UpkeepAgentMetricsMissing</code> a day later.</p>
   </div>
@@ -274,7 +272,7 @@ app-nightly          patch          every day  in 01:00-05:00   next Wed 2026-12
       <tr><td><code>upkeep_agent_up 0</code>, and nothing else</td><td>The agent has not written them for 90 seconds: it has stopped, or cannot. Old ones are never shown. For the Upkeep server it is <code>upkeep_server_up</code></td></tr>
       <tr><td>Connection refused</td><td>The machine is up, and the socket is not enabled, has another address, or failed: <code>sudo upkeep-agent status</code> says which, or on the server's machine <code>sudo upkeep-server check-config</code></td></tr>
       <tr><td>No answer</td><td>The machine is off, a firewall is in the way, or what answers cannot start: then the same two commands say so</td></tr>
-      <tr><td>Something else</td><td>Another program has the port. Give the socket another number, as in step 1</td></tr>
+      <tr><td>Something else</td><td>Another program has the port. Give the socket another number, as under <a href="running.html#metrics">Metrics and alerts</a></td></tr>
     </table></div>
   </div>
 </section>
@@ -318,16 +316,16 @@ upkeep01$ sudo upkeep-server restore /var/backups/upkeep.db</code></pre>
     <ol>
       <li><b>Read what <code>restore</code> says,</b> above all on who is quarantined. A restore keeps each quarantine and each pause of the database that it replaces. If that database cannot be read, <code>restore</code> says so. The server then lets in an agent that was quarantined after the copy was made, and a key that was refused since. If somebody else may have such a key, take its line out of <a href="running.html#machines"><code>/etc/upkeep/machines</code></a> now, before the server starts. A restore does not change that file.</li>
       <li><b>Start the server:</b> <code>sudo systemctl enable --now upkeep-server</code>.</li>
-      <li><b>Do the changes of the schedules again</b> that were made after the copy, as they are lost. The server's journal has them, if the machine still has it: <code>sudo journalctl -u upkeep-server --since TIME</code>. <code>restore</code> names the last run in the copy: take its time.</li>
+      <li><b>Repeat the changes of the schedules</b> that were made after the copy, because the copy does not have them. The server's journal has them, if the machine still has it: <code>sudo journalctl -u upkeep-server --since TIME</code>. <code>restore</code> names the last run in the copy: take its time.</li>
       <li><b><a href="using.html#freezes">Freeze</a> the days again</b> that were frozen after the copy was made. <code>restore</code> names them, if it could read what was there.</li>
       <li><b>Look at each schedule, and resume it,</b> in the web interface or with <code>upkeepctl schedule resume NAME --reason TEXT</code>. A restore pauses every one, even one whose pause had an end. The reason of the pause says if a failure had blocked it.</li>
     </ol>
     <p><b>What else <code>restore</code> does:</b></p>
     <ul>
       <li><b>If it cannot understand what the old database says of an agent,</b> it quarantines that agent, to be safe, and names it.</li>
-      <li><b>A start that somebody had skipped</b> is still skipped. A run that somebody had asked for at a time is not made. <code>restore</code> names both, and says if somebody had undone the skip after the copy was made.</li>
-      <li><b>All else that happened after the copy</b> is gone from the server. The agents still have their runs, for 30 days.</li>
-      <li><b>What was there before is kept,</b> as <code>upkeep.db.old-DATE-TIME</code> beside it, whose whole name <code>restore</code> says. To put it back, stop the server and run <code>sudo upkeep-server restore</code> with that name. If you put back the wrong copy first, the oldest one is what the server had. Each has a year of output too, and nothing else deletes it, so delete them once you do not need them any more.</li>
+      <li><b>A start that somebody had skipped</b> is still skipped. A single run that was planned with <code>--at</code> is dropped. <code>restore</code> names both, and says if somebody had undone the skip after the copy was made.</li>
+      <li><b>All else that happened after the copy</b> is gone from the server. The agents still have their runs, for 30 days. If a run was going on when the copy was made, its agent sends it again.</li>
+      <li><b>What was there before is kept,</b> as <code>upkeep.db.old-DATE-TIME</code> beside it, whose whole name <code>restore</code> says. To put it back, stop the server and run <code>sudo upkeep-server restore</code> with that name. If you put back the wrong copy first, the oldest one is what the server had. Each is as large as the database was, with a year of output, and nothing else deletes it. So delete them once you do not need them any more.</li>
     </ul>
     <p><b>If the server does not start, and says that its database is empty or is not there,</b> the database was lost. It does not make a new one by itself, because that would know of nobody who is quarantined. Put a copy back as above. To start over without one, move what is left in <code>/var/lib/upkeep-server</code> somewhere else. If nothing at all is left there, it starts as a new server, and only its log says so. Then stop it, and put a copy back.</p>
   </div>

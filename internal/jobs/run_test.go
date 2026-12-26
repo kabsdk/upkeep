@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/guidetest"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -380,6 +381,12 @@ func TestChanged(t *testing.T) {
 				t.Errorf("%s: %s, %v; want %s, %v (%s)", r.Result, r.reason(), *e.Changed, tc.want, tc.is, strings.Join(s.trace, " "))
 			}
 		})
+	}
+	for _, says := range []string{"A run counts once a step with lease: true has started a command and did not end with exit code 11, nothing to do.",
+		"The last step with the lease does not count, as it is the check, unless it is the only one."} {
+		if !slices.Contains(guidetest.List(t, "last-change"), says) {
+			t.Errorf("the guide does not say %q", says)
+		}
 	}
 	// The last step with the lease alone changes nothing, also in a resumed run.
 	r := newResume(runner.RunID{Job: "patch", Number: 16}, runner.RunID{Job: "patch", Number: 15}, testConfig(t).Jobs["patch"], 3, "", "root", "a boot", start)

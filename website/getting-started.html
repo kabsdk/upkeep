@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Getting started – Upkeep</title>
-<meta name="description" content="From two empty machines to web servers that Upkeep patches every night, one at a time.">
+<meta name="description" content="From three empty machines to two web servers that Upkeep patches every night, one at a time.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="guide.css">
 <script src="guide.js" defer></script>
@@ -21,6 +21,7 @@
 
 <div class="layout" id="top">
 <aside class="toc">
+  <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li><a href="index.html">What Upkeep is</a></li>
     <li><a href="getting-started.html" aria-current="page">Getting started</a>
@@ -33,6 +34,7 @@
     <li><a href="reference.html">Reference</a></li>
     <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
   </ol></nav>
+  </details>
 </aside>
 
 <main>
@@ -52,8 +54,8 @@
       <tr><td><code>app01.infra.example.com</code></td><td>A web server that needs maintenance. It gets an agent</td></tr>
       <tr><td><code>app02.infra.example.com</code></td><td>The second web server. You need it only for <a href="#pair">the last part</a></td></tr>
     </table></div>
-    <p>Put your own names in place of these, everywhere. Use full names, in small letters. To try only the first part, one machine is enough: put its name in place of all, and do everything there.</p>
-    <p>Have <code>app01</code> and <code>app02</code> up for two hours before you come to the example. The agent does not reboot a machine that was booted less than two hours ago, so that a broken job cannot reboot it again and again.</p>
+    <p>Put your own names in place of these, everywhere. Use full names, in small letters. To try only the first part, one machine is enough: use its name for both <code>upkeep01</code> and <code>app01</code>, and do everything there.</p>
+    <p>Start <code>app01</code> and <code>app02</code> at least two hours before you come to the example, because the agent does not reboot a machine that was booted less than two hours ago. That limit keeps a broken job from rebooting a machine again and again.</p>
     <p>The agents connect to <code>upkeep01</code> by its name, on port 8443. So open that port on <code>upkeep01</code>, for the other two.</p>
     <p>In the commands of this guide, the word before the <code>$</code> says on which machine to run a command. Do not type it. A <code>$</code> alone means your own computer. The first command shows whether <code>app01</code> knows the server's name:</p>
 <pre><code>app01$ getent hosts upkeep01.infra.example.com
@@ -72,7 +74,7 @@ app01$ sudo dnf install ./upkeep-agent-*.rpm</code></pre>
 
   <div class="sub" id="first-server-config">
     <h3 id="first-ca">3. Start the server</h3>
-    <p><b>Write its config.</b> It needs only the Upkeep server's name:</p>
+    <p><b>Write the config of the Upkeep server.</b> It needs only the server's name:</p>
 <pre><code>upkeep01$ sudo install -m 0644 /dev/stdin /etc/upkeep/server.yaml &lt;&lt;'EOF'
 version: 1
 name: upkeep01.infra.example.com
@@ -164,13 +166,13 @@ app01.infra.example.com started hello-1
 <pre><code>upkeep01$ sudo upkeepctl runs app01.infra.example.com
 hello-1                  2026-12-26 06:15:22  succeeded
 upkeep01$ sudo upkeepctl watch app01.infra.example.com hello-1</code></pre>
-    <p>All parts work together now. What follows is a real job.</p>
+    <p>All parts work together now. If you stop here, do first what is under <a href="#first-next">What comes next</a>: keep a copy of the server's key, and its journal on disk. What follows is a real job.</p>
   </div>
 </section>
 
 <section class="chapter" id="example">
   <h2>An example: patching a web server</h2>
-  <p>This part builds a job that you could use every night. It is only an example, because Upkeep has no job for patching of its own: all that knows packages and web servers is in three short scripts, and you can write others for whatever your machines need.</p>
+  <p>This part builds a job that you could use every night. Patching is only the example, because Upkeep itself knows nothing of packages or web servers. All of that is in three short scripts, and you can write others for whatever your machines need.</p>
 
   <div class="sub" id="example-plan">
     <h3>What the job has to do</h3>
@@ -193,7 +195,7 @@ EOF</code></pre>
 <pre><code>app01$ /usr/libexec/upkeep/checks/web-answers http://localhost/
 http://localhost/ answers with 200</code></pre>
     <p>If it answers with 301, the website sends you to another address. <code>curl --head http://localhost/</code> shows it, in the row <code>Location</code>. Then give the script an address that this machine itself answers with 200, here and in the job.</p>
-    <p>For a website of your own, choose an address that needs what the website needs, such as its database. It has to lead to this machine itself, or another one could answer for it. Everybody who can sign in to the web interface sees the address too, so put no password in it.</p>
+    <p>For a website of your own, choose an address that answers only if everything behind the website works, such as its database. The address has to lead to this machine itself, because otherwise another machine could answer in its place. Everybody who can sign in to the web interface sees the address too, so put no password in it.</p>
   </div>
 
   <div class="sub" id="example-patch">
@@ -236,7 +238,7 @@ EOF</code></pre>
       <tr><td>12</td><td>Not now: nothing was changed</td><td>Ends the run as deferred</td></tr>
     </table></div>
     <p>Only a step before the lease can end the run with 11 or 12. Once the machine may be half changed, the run has to get to its end. That is why the download is a step of its own, before <code>patch</code>. All codes are under <a href="jobs.html#exit-codes">Exit codes</a>.</p>
-    <p>A script never reboots the machine itself. The agent does it, so that it can go on after the boot.</p>
+    <p>A script never reboots the machine itself. The agent does it, so that it can go on after the boot. For a system without dnf, see <a href="jobs.html#other-system">Another package manager</a>.</p>
   </div>
 
   <div class="sub" id="example-job">
@@ -328,7 +330,7 @@ app01.infra.example.com started patch-1
 
 <section class="chapter" id="pair">
   <h2>Two web servers that take turns</h2>
-  <p><code>app02</code> serves the same website as <code>app01</code>. In this part it gets an agent too, the two become a group, and a schedule patches them every night. The two are never down for it at the same time.</p>
+  <p><code>app02</code> serves the same website as <code>app01</code>. In this part it gets an agent too, and the two become a group, so that no job takes both down at once. Then a schedule patches them every night.</p>
 
   <div class="sub" id="second-machine">
     <h3>1. The second machine</h3>
@@ -340,7 +342,7 @@ app02$ sudo systemctl enable --now nginx</code></pre>
 
   <div class="sub" id="first-group">
     <h3>2. The group</h3>
-    <p>Each member has the group in its config. Add this block to <code>/etc/upkeep/agent.yaml</code> on <code>app01</code>, above the line <code>jobs:</code></p>
+    <p>Each member has the group in its config. While no job runs on either, add this block to <code>/etc/upkeep/agent.yaml</code> on <code>app01</code>, above the line <code>jobs:</code></p>
 <pre><code>group:
   name: app
   members:
@@ -424,7 +426,7 @@ upkeep01$ sudo upkeepctl schedule runs app-nightly          <span class="c"># ab
     <h3>Before you rely on it</h3>
     <ul>
       <li><b>Let nothing else install updates,</b> such as <code>dnf-automatic</code> or <code>unattended-upgrades</code>. Two members of a group could do it at once.</li>
-      <li><b>A program that runs keeps the old version of a library,</b> such as openssl, until it is restarted. For most libraries the script does not ask for a reboot. <code>dnf needs-restarting --services</code> names the services that still use an old one. Restart those that matter in a step of their own with <code>lease: true</code>, between <code>patch</code> and <code>post-check</code>. Or write <code>reboot: always</code>.</li>
+      <li><b>Restart what still uses an old library.</b> A running program keeps the old version of a library, such as openssl, until it is restarted, and for most libraries <code>dnf-patch</code> does not ask for a reboot. <code>dnf needs-restarting --services</code> names the services that need it. Restart them in a step with <code>lease: true</code> between <code>patch</code> and <code>post-check</code>, or write <code>reboot: always</code>.</li>
       <li><b>If the updates cannot be fetched, or one has a wrong signature,</b> each run is deferred, and nothing is blocked. That can go on for weeks: the <a href="running.html#metrics">alert</a> <code>UpkeepNoSuccess</code> tells you after two. The run's output says what <code>dnf</code> did not like.</li>
       <li><b>Say at what hours the Upkeep server may start the job,</b> with <a href="jobs.html#remote-limit"><code>remote_limit</code></a>. Without that it can start the job at any time, and so can whoever breaks into the server.</li>
     </ul>

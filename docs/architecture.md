@@ -1739,7 +1739,9 @@ sign-in. Root has the role admin, needs a reason as everybody does, and has the 
 hides other users' processes from the server. Without that header the answer is a 400. The record has "ann as root on the server's machine", or "root on the server's machine" without a
 login. If the server cannot make the socket, it says so in its log and runs without it.
 
-The API is JSON:
+### The API
+
+It is JSON:
 
 | Request | What it does | Role |
 |---|---|---|

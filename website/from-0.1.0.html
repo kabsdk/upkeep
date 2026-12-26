@@ -21,6 +21,7 @@
 
 <div class="layout" id="top">
 <aside class="toc">
+  <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li><a href="index.html">What Upkeep is</a></li>
     <li><a href="getting-started.html">Getting started</a></li>
@@ -33,6 +34,7 @@
     <li><a href="from-0.1.0.html" aria-current="page">Upgrading from 0.1.0</a>
       <ol><li class="ch"><a href="#upgrade">From 0.1.0 to this version</a></li><li><a href="#from-0-1-0">What has changed, and the steps</a></li></ol></li>
   </ol></nav>
+  </details>
 </aside>
 
 <main>
@@ -52,7 +54,7 @@
           <li>Before the upgrade, add rules of <code>sudo</code> for the new name. Name each command in them, such as <code>/usr/bin/upkeep-agent status</code>. After it, delete the old ones. A rule for all of <code>/usr/bin/upkeep-agent</code> now also lets its user start jobs, and decide whom the machine believes.</li>
           <li>Right after the upgrade of a machine, change the name in your scripts, even in those of your jobs, and in a job of <code>agent.yaml</code> that runs it. The agent cannot use such a config.</li>
         </ul></li>
-      <li><b>People reach the server on port 9443,</b> and no longer on <a href="access.html#port-443">443</a>, unless <code>people.listen</code> says which.
+      <li><b>People reach the server on port 9443,</b> and no longer on <a href="access.html#port-443">443</a>, unless <code>people.listen</code> names another port.
         <ul>
           <li>See that nothing else listens on 9443, or the server does not start. After the upgrade open that port, and close the old one if nothing else uses it. Change the address of the web interface in <code>people.sign_in.url</code>, at your provider and for <code>upkeepctl</code>. With a proxy in front, only the port that it leads to changes.</li>
           <li><b>To keep 443,</b> write <code>listen: ":443"</code> below <code>people:</code> before the upgrade. The package then leaves the server <a href="access.html#port-443">its right to that port</a>.</li>

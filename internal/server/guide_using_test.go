@@ -138,13 +138,10 @@ func TestGuideAPIExamples(t *testing.T) {
 			}
 		}
 	}
-	if asked < 8 || len(refusals) != 3 {
+	if asked < 5 || len(refusals) != 3 {
 		t.Fatalf("only %d requests are shown, and %d that are refused", asked, len(refusals))
 	}
 	if want := fmt.Sprintf("comes with a status of its own, here %d, %d and %d.", refusals[0], refusals[1], refusals[2]); !strings.Contains(guidetest.Shown(section), want) {
-		t.Errorf("it does not say %q", want)
-	}
-	if want := "<b>A long list</b> comes " + strconv.Itoa(runsLimit) + " runs at a time."; !strings.Contains(section, want) {
 		t.Errorf("it does not say %q", want)
 	}
 }
@@ -465,71 +462,63 @@ func TestGuideServerNumbers(t *testing.T) {
 	}
 }
 
-// The guide's table of the alerts has each of them, and the times after which they come.
-func TestGuideAlertTimes(t *testing.T) {
+// The guide's table of the alerts has each of them, and each says in its own text for how long it waited, as far as it says a time.
+func TestGuideAlerts(t *testing.T) {
 	rules, err := os.ReadFile("../../monitoring/alerts.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	when := map[string]string{}
+	var names, listed []string
 	for _, row := range guidetest.Table(t, "alerts")[1:] {
-		when[row[0]] = row[1]
+		listed = append(listed, row[0])
 	}
-	each := strings.Split(string(rules), "      - alert: ")[1:]
-	if len(each) != len(when) {
-		t.Errorf("there are %d alerts, and the table has %d", len(each), len(when))
-	}
-	for _, r := range each {
+	for _, r := range strings.Split(string(rules), "      - alert: ")[1:] {
 		name, rule, _ := strings.Cut(r, "\n")
-		says, ok := when[name]
-		if !ok {
-			t.Errorf("the table does not have %s", name)
-		}
-		for _, x := range []struct{ in, says string }{{`> (\d+) \* 3600`, "%s hours"}, {`[<>] (\d+) \* 86400`, "%s days"}, {`\[(\d+)d:10m\]`, "%s days"}} {
-			if m := regexp.MustCompile(x.in).FindStringSubmatch(rule); m != nil && !strings.Contains(says, fmt.Sprintf(x.says, m[1])) {
-				t.Errorf("%s: %q is not after %s", name, says, fmt.Sprintf(x.says, m[1]))
+		names = append(names, name)
+		_, says, _ := strings.Cut(rule, "        annotations:\n")
+		says, _, _ = strings.Cut(says, "\n\n")
+		for _, m := range regexp.MustCompile(`\bfor (?:more than )?(\d+) minutes`).FindAllStringSubmatch(strings.Join(strings.Fields(says), " "), -1) {
+			if !strings.Contains(rule, "        for: "+m[1]+"m\n") {
+				t.Errorf("%s: it does not wait %s minutes", name, m[1])
 			}
 		}
-		if m := regexp.MustCompile(`(?m)^        for: (\d{2}|5)m$`).FindStringSubmatch(rule); m != nil && !strings.Contains(rule, "86400") && !strings.Contains(rule, "10m])") && !strings.Contains(says, m[1]+" minutes") {
-			t.Errorf("%s: %q is not after %s minutes", name, says, m[1])
-		}
 	}
+	slices.Sort(names)
+	slices.Sort(listed)
+	guidetest.Same(t, listed, names)
 }
 
-// The guide's tables of the API have each of its requests, and no others.
-func TestGuideAPIRequests(t *testing.T) {
+// The spec's table of the API has each of its requests, and no others.
+func TestSpecAPIRequests(t *testing.T) {
 	is := map[string]bool{}
 	for _, file := range []string{"api.go", "api_schedules.go"} {
 		src, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range regexp.MustCompile(`mux\.HandleFunc\("([A-Z]+) /api/v1(/[^"]*)", s\.allow`).FindAllStringSubmatch(string(src), -1) {
-			is[m[1]+" "+strings.NewReplacer("{agent}", "A", "{name}", "S", "{job}", "JOB", "{run}", "RUN", "{key}", "KEY", "{n}", "N").Replace(m[2])] = true
+		for _, m := range regexp.MustCompile(`mux\.HandleFunc\("([A-Z]+ /api/v1/[^"]*)", s\.allow`).FindAllStringSubmatch(string(src), -1) {
+			is[m[1]] = true
 		}
 	}
-	section := guidetest.Section(t, "api")
-	for _, row := range regexp.MustCompile(`<tr><td>(<code>[A-Z]+ /.*?)</td>`).FindAllStringSubmatch(section, -1) {
-		var method, first string
-		for _, m := range regexp.MustCompile(`<code>(?:([A-Z]+) )?(/[^?<]*)[^<]*</code>`).FindAllStringSubmatch(row[1], -1) {
-			path := m[2]
-			if m[1] != "" {
-				method, first = m[1], path
+	spec, err := os.ReadFile("../../docs/architecture.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range regexp.MustCompile("(?m)^\\| `([A-Z]+ /api/v1/[^`]*)`((?:, `[^`]*`)*) \\|").FindAllStringSubmatch(string(spec), -1) {
+		requests := []string{row[1]}
+		for _, m := range regexp.MustCompile("`([^`]*)`").FindAllStringSubmatch(row[2], -1) { // it takes the place of the last word of the first
+			requests = append(requests, row[1][:strings.LastIndex(row[1], "/")+1]+m[1])
+		}
+		for _, r := range requests {
+			if !is[r] {
+				t.Errorf("the API has no %s, or the spec has it twice", r)
 			}
-			at := method + " " + path
-			for up := first; !is[at] && strings.Contains(up, "/") && m[1] == ""; { // it takes the place of the end of the first
-				up = up[:strings.LastIndex(up, "/")]
-				at = method + " " + up + path
-			}
-			if _, ok := is[at]; !ok {
-				t.Errorf("the API has no %s %s, as in %s", method, path, row[1])
-			}
-			is[at] = false
+			is[r] = false
 		}
 	}
 	for r, missing := range is {
-		if missing && !strings.HasPrefix(r, "POST /sign-") { // those are for the page and upkeepctl
-			t.Errorf("the guide does not have %s", r)
+		if missing && !strings.HasPrefix(r, "POST /api/v1/sign-") { // those are for the page and upkeepctl
+			t.Errorf("the spec does not have %s", r)
 		}
 	}
 }

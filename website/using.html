@@ -21,6 +21,7 @@
 
 <div class="layout" id="top">
 <aside class="toc">
+  <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li><a href="index.html">What Upkeep is</a></li>
     <li><a href="getting-started.html">Getting started</a></li>
@@ -33,6 +34,7 @@
     <li><a href="reference.html">Reference</a></li>
     <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
   </ol></nav>
+  </details>
 </aside>
 
 <main>
@@ -65,24 +67,21 @@
 
   <div class="sub" id="page-agents">
     <h3>Agents</h3>
-    <p>The numbers above the list are filters, such as <a href="demo/#/agents?f=needs">those that need attention</a>. You can also type a name, a group, a status or <a href="#find-by-fact">a fact</a>. The title of a column sorts by it, and filters by what is in it.</p>
-    <p><b>To see which machines nobody has patched for long,</b> choose the job above the list: <a href="demo/#/agents?job=patch&amp;sort=-success"><code>patch</code> on all agents</a>. The column <em>Last success</em> sorts by age, and filters by <em>more than 30 days ago</em> and <em>never</em>. A run that ended as <i>reboot pending</i> is no success, even if somebody has rebooted the machine since. Above the list stands who does not have the job.</p>
-    <p><b><a href="demo/#/agents/backup01.infra.example.com">One agent's page</a></b> has what is wrong at the top, with what to do about it. Below are its jobs, with <em>Run…</em> to start one now, and the tabs <em>Activity</em>, <em>Connection</em> and <a href="demo/#/agents/backup01.infra.example.com?tab=config"><em>Config</em></a>. If a schedule skipped the agent, that is on the schedule's page.</p>
+    <p><b>To see which machines nobody has patched for long,</b> choose the job above the list: <a href="demo/#/agents?job=patch&amp;sort=-success"><code>patch</code> on all agents</a>. The column <em>Last success</em> sorts by age, and filters by <em>more than 30 days ago</em> and <em>never</em>. A run that ended as <i>reboot pending</i> is no success, even if somebody has rebooted the machine since. The agents that do not have the job are named above the list.</p>
+    <p><b><a href="demo/#/agents/backup01.infra.example.com">One agent's page</a></b> has what is wrong at the top, with what to do about it. If a schedule skipped the agent, that is on the schedule's page.</p>
   </div>
 
   <div class="sub" id="page-runs">
     <h3>Jobs and runs</h3>
-    <p><b><a href="demo/#/agents/app01.infra.example.com/jobs/patch">A job on one agent</a></b> has its runs. Find one by its result, its day, or who started it. The tab <a href="demo/#/agents/app01.infra.example.com/jobs/patch?view=facts"><em>Facts</em></a> has what the job last <a href="jobs.html#facts">reported</a>. Choose a key there, and you get its value in each run.</p>
-    <p><b><a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?step=post-check">A run</a></b> has its steps at the left, and the output of the one that you choose beside them, live while it runs. If a step was tried many times with the same output, you see the first and the last try.</p>
-    <p><b>A long output is cut.</b> The Upkeep server gets the first 5 MB of a run, or as much as <code>runs.max_output</code> in <a href="reference.html#config">the agent's config</a> says. The run's page says where that ends. The rest is in the run's folder <a href="running.html#kept">on the machine</a>.</p>
-    <p><b>Did somebody change the config?</b> The tab <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a> of a run has the config that it began with, and what is different since. For a run that did not pass, it also shows what had changed since the last one that did. If something had, <em>changed</em> stands beside the tab.</p>
+    <p>If a step of <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?step=post-check">a run</a> was tried many times with the same output, you see the first and the last try.</p>
+    <p><b>A long output is cut.</b> The Upkeep server gets the first 5 MB of a run, or as much as <code>runs.max_output</code> in <a href="reference.html#config">the agent's config</a> says. The run's page says where that ends. The end of the output is in the run's folder <a href="running.html#kept">on the machine</a>.</p>
+    <p><b>Did somebody change the config?</b> The tab <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a> of a run has the config that it began with, and what is different since. For a run that did not pass, the tab also shows what had changed since the last run that passed. If there was anything, the word <em>changed</em> stands beside the tab.</p>
   </div>
 
   <div class="sub" id="page-others">
     <h3>Groups, schedules and activity</h3>
-    <p><b><a href="demo/#/groups/db">One group's page</a></b> has its past runs as time lines, what its members check on each other, and when each had the lease. If their configs differ, it says who says what.</p>
-    <p><b><a href="demo/#/schedules/lb-ldap">One schedule's page</a></b> has how its last runs went on each agent. Each leads to the agent's run, or to why it had none. Choose the number of a night to see <a href="demo/#/schedules/apps/runs/11">all of it</a>: who had which turn, how long each step took, and a log of it all. While it goes on, you can stop it there. <em>Run now…</em> first says on which agents the schedule would run, and why not on the others.</p>
-    <p><b><a href="demo/#/activity">Activity</a></b> has <a href="demo/#/activity?kind=person"><em>People</em></a>, <em>Runs</em>, <em>Connections</em> and <em>Alerts</em>. A schedule's run is one line there, which leads to its agents' runs. Those that passed have no line of their own, except in the agent's own <em>Activity</em>.</p>
+    <p><a href="demo/#/groups/db">One group's page</a> has its past runs as time lines, and <a href="demo/#/schedules/lb-ldap">one schedule's page</a> has how its last runs went on each agent. Choose the number of a night there to see <a href="demo/#/schedules/apps/runs/11">all of it</a>, or to stop it while it goes on.</p>
+    <p>In <a href="demo/#/activity">Activity</a>, a schedule's run is one line, which leads to its agents' runs. Those that passed have no line of their own, except in the agent's own <em>Activity</em>.</p>
   </div>
 
   <div class="sub" id="find-by-fact">
@@ -111,7 +110,7 @@
       <li><b>The last step with the lease does not count,</b> as it is the check, unless it is the only one.</li>
     </ul>
     <p>So the column can say last night, though there was nothing to install: <a href="getting-started.html#example-patch"><code>dnf-patch</code></a> ends with 0 all the same. With a step like <code>dnf-download</code> before it, the run ends there instead, and does not count. To see what is still to install, use a <a href="jobs.html#facts">fact</a>, such as <code>updates.pending</code>.</p>
-    <p>In the place of a run it can say <b>never</b>, if no run counts as a change, <b>none</b>, if no step of the agent's jobs has <code>lease: true</code>, and <b>unknown</b>, if the Upkeep server does not know the jobs or cannot read the runs.</p>
+    <p>It says <b>never</b> if no run counts as a change, and <b>none</b> if no step of the agent's jobs has <code>lease: true</code>. It says <b>unknown</b> if the Upkeep server does not know the jobs, or cannot read the runs.</p>
   </div>
 
   <div class="sub" id="roles">
@@ -136,7 +135,7 @@
     <p>A schedule runs one job on a list of groups and agents, on the days that you choose. It takes one agent after the other. It starts at one of these:</p>
     <ul>
       <li><b>An exact time,</b> such as every night at 01:00. The schedule goes on until every agent has had its turn, however late that gets, even into the day. Only a failure, a <a href="#freezes">freeze</a>, a restart of the Upkeep server or a person ends it sooner.</li>
-      <li><b>A time window,</b> such as 01:00 to 05:00. It starts when the window opens. Once the window has closed, no other agent starts. A job that runs by then goes on to its end.</li>
+      <li><b>A time window,</b> such as 01:00 to 05:00. It starts when the window opens. Once the window has closed, no other agent starts. A job that runs by then goes on to its end. A machine can have <a href="jobs.html#three-windows">windows of its own</a>, which count too.</li>
     </ul>
     <p>If the Upkeep server is down at an exact time, that start is <a href="#coming-up">missed</a>. With a window the schedule still starts, if the server is back before the window closes.</p>
     <p id="good-night"><b>If the job fails on an agent, the schedule stops.</b> The other agents are skipped, and the schedule is <b>blocked</b>. It starts nothing more until the job has succeeded on that agent, or somebody resumes the schedule anyway. So a bad update gets to one machine only. This is such a night, and what follows it. <code>app-nightly</code> runs <code>patch</code> on the group <code>app</code>, in the window 01:00-05:00, and waits 10 minutes between two agents:</p>
@@ -150,7 +149,7 @@
       <tr><td>01:10</td><td></td><td><code>patch</code> starts</td><td>Running</td></tr>
     </table></div>
     <p><code>resume</code> does not start the job on <code>app02</code>. It frees the schedule, which starts at its next time. So <code>app02</code> goes down only in the window that you chose, however late you repair <code>app01</code>. The commands for that morning are under <a href="trouble.html#recover">From a failure back to normal</a>.</p>
-    <p>A machine that is not back from its reboot in time counts as a failure too. Each schedule has a switch for stopping after a failure. If no step of the job has <code>lease: true</code>, such as in a backup, it is off by default: a backup that fails on one machine should not stop those of the others.</p>
+    <p>A machine that is not back from its reboot in time counts as a failure too. <a href="reference.html#results">Results</a> has what a schedule does after each other result. Each schedule has a switch for stopping after a failure. If no step of the job has <code>lease: true</code>, such as in a backup, it is off by default: a backup that fails on one machine should not stop those of the others.</p>
   </div>
 
   <div class="sub" id="new-schedule">
@@ -159,7 +158,7 @@
     <ul>
       <li><b>Leave <em>Agents at a time</em> at 1,</b> and let the schedule wait ten minutes between two agents. Then you can still stop it while only one machine has the update.</li>
       <li><b>See that <em>Stop, and block the schedule</em> is on</b> for each job that changes something.</li>
-      <li><b>Do not start in the very minute</b> in which a <a href="jobs.html#remote-limit"><code>remote_limit</code></a> opens. The Upkeep server starts on the second, and an agent whose clock is a moment behind refuses.</li>
+      <li><b>Let the schedule begin some minutes after the job's <a href="jobs.html#remote-limit"><code>remote_limit</code></a> opens.</b> The Upkeep server asks on the second, and an agent whose clock is a moment behind would refuse.</li>
     </ul>
     <p>The form warns of what an agent will likely refuse, such as a time outside the job's <code>remote_limit</code>, and saves the change all the same. A change never resumes a paused schedule.</p>
   </div>
@@ -174,14 +173,15 @@
       <tr><td>One start at a time of your own</td><td><em>Run now…</em>, and choose <em>Once, at another time…</em>. <em>Undo</em> until then</td><td><code>run NAME --at "2026-12-30 23:00"</code>, also with <code>--undo</code></td></tr>
       <tr><td>No start of any schedule on some days, such as over Christmas</td><td><em>Freeze…</em> on <em>Schedules</em>, with the first and the last day, and <em>Remove…</em></td><td><a href="#freezes">In the document</a> of the schedules</td></tr>
     </table></div>
-    <p>You give all times by the Upkeep server's clock. If yours is another one, the web interface shows them by yours, with <em>your time</em> after them.</p>
-    <p><b>A pause</b> makes nothing up: the first start is the one at its end or after it. It does not end a block, so a schedule that a failure has blocked stays blocked. You can also pause one agent. Then every schedule skips it until the pause is over. If a schedule is running at that moment, the agent still has its turn.</p>
-    <p><b>A start at a time of your own</b> comes even outside the days and the window, and while the schedule is paused or blocked, as with <em>Run now…</em>. It is not made if things have changed since you asked: somebody has paused the schedule over that time, frozen that day or given it another job, or the job has failed. Nor is it made if at that time a run of the schedule still goes on, or the server is down. The schedule's page and <em>Activity</em> say so then.</p>
+    <p>You give all times by the Upkeep server's clock. If your browser is in another time zone, the web interface shows them in yours, and says <em>your time</em> beside them.</p>
+    <p><b>A pause</b> drops the starts that fall into it: the next one is at its end, or the first after it. It does not end a block, so a schedule that a failure has blocked stays blocked. You can also pause one agent. Then every schedule skips it until the pause is over. If the pause ends while a schedule is running, the agent still gets its turn, if that comes later.</p>
+    <p><b>A start at a time of your own</b> comes even outside the days and the window, and while the schedule is paused or blocked, as with <em>Run now…</em>. But something new cancels it: if, after you asked, the job fails, or somebody pauses the schedule over that time, freezes that day or gives the schedule another job. It is not made either if a run of the schedule still goes on at that time, or the server is down. The schedule's page and <em>Activity</em> say so then.</p>
     <p id="freezes"><b>A freeze</b> is for all schedules, and for whole days: the first and the last are in it. In the document it stands beside <code>schedules</code>:</p>
 <pre><code>  "freezes": [
     {"from": "2026-12-23", "to": "2027-01-03", "reason": "Christmas"}
   ]</code></pre>
     <ul>
+      <li><b>To have other days frozen,</b> freeze those first, and then remove the old freeze. The dialog says which days stay frozen.</li>
       <li><b>No start in it is made up.</b> A schedule that runs when the freeze begins finishes on the agents where it has started, and skips those that wait. If you freeze today, the dialog names them.</li>
       <li><b>What a person starts on a frozen day runs all the same.</b> The dialog says that there is a freeze. Only a start that was asked for before the freeze was made is left out.</li>
       <li><b>To end all of them in the document,</b> write an empty list. While there is a freeze, a document without <code>freezes</code> is refused, as it may come from an old <code>upkeepctl</code>. A freeze that is over goes by itself.</li>
@@ -196,9 +196,9 @@
       <li><b>May be too long:</b> the window may close, or a freeze begin, before the last agents get their turn.</li>
       <li><b>May be missed:</b> the last run of the same schedule may still go on.</li>
     </ul>
-    <p>Nothing of that is made up later. So move a schedule, or make its window longer.</p>
+    <p>A start or a turn that is lost in one of these ways is not made up later. So move one of the schedules, or make the window longer.</p>
     <p><b>A start is missed</b> if the schedule is blocked, or its last run still goes on, because a schedule has one run at a time. It is also missed if the Upkeep server is down for more than a minute after an exact time, or until the window has closed. The schedule begins again at its next start. <code>upkeepctl schedules</code> shows the last start that was missed, and why. One in a pause or a <a href="#freezes">freeze</a> does not count as missed.</p>
-    <p><b>An agent is skipped</b> if, at its turn, it is not connected, somebody has paused it, the window has closed, a freeze has begun, or its group does not agree who is in it. The run says who says what. A change of a schedule that names such a group is refused.</p>
+    <p><b>An agent is skipped</b> if, at its turn, it is not connected, somebody has paused it, the window has closed, a freeze has begun, or its group does not agree who is in it. If the group does not agree, the schedule's run shows what each member says. Until they agree, a change of a schedule that names this group is refused.</p>
     <p><b>An agent is lost,</b> which counts as a failure, if it is away for longer than its <code>boot_timeout</code> while its job runs. The server cannot know whether it did not come back from its reboot, or the network is cut, and it stops waiting by itself. If the agent is connected but its job never ends, the schedule waits. Stop the schedule's run then, and run <code>upkeepctl schedule stop-waiting NAME RUN --reason TEXT</code>, which counts as a failure too.</p>
     <p><b>An agent that says it is in a group,</b> but that no member names, is left out and shown as <i>config differs</i>. If two such agents name each other, quarantine one of them.</p>
   </div>
@@ -244,7 +244,7 @@ revision 8:
     <h3>The time zone of schedules</h3>
     <p>All schedules go by the Upkeep server's time zone. It is that of its machine, or <code>TZ</code> if the service's unit sets that. The page of the <em>Upkeep server</em> shows it. The server reads it when it starts. To change it:</p>
     <ol>
-      <li>Wait until no schedule runs, and until the night's windows and start times are over in the old and in the new zone. Or a schedule may run twice that night.</li>
+      <li>Wait until no schedule runs, and until the night's windows and start times are over in the old and in the new zone. Otherwise a schedule may run twice that night.</li>
       <li>Change it, such as with <code>sudo timedatectl set-timezone</code>.</li>
       <li><a href="running.html#apply-server">Restart the server</a>.</li>
     </ol>
@@ -261,7 +261,7 @@ revision 8:
     <p><b>On your own computer,</b> set it up once:</p>
     <ol>
       <li>Install the package <code>upkeepctl</code>.</li>
-      <li id="first-upkeepctl">Make the directory <code>~/.config/upkeep</code>, and in it a file <code>server</code> with one line. If the web interface has <a href="access.html#browser-certificate">a certificate of its own</a>, by <code>people.tls</code>, the line is just its address, such as <code>https://upkeep.example.com:9443</code>. If not, write the hash of the server's key behind it, which <code>sudo upkeep-server key</code> prints on the server's machine. With it, <code>upkeepctl</code> sends nothing to a server with another key:
+      <li id="first-upkeepctl">Make the directory <code>~/.config/upkeep</code>, and in it a file with the name <code>server</code> and one line. If the web interface has <a href="access.html#browser-certificate">a certificate of its own</a>, by <code>people.tls</code>, the line is just its address, such as <code>https://upkeep.example.com:9443</code>. If not, the line has the server's own name and the port, and behind them the hash of its key, which <code>sudo upkeep-server key</code> prints on the server's machine. Then <code>upkeepctl</code> sends nothing to a server that has another key:
         <code>https://upkeep01.infra.example.com:9443 sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=</code></li>
       <li>Sign in: run <code>upkeepctl sign-in</code>. In the web interface, choose <b>Command line</b>. It shows a code. Type that where <code>upkeepctl</code> asks for it.</li>
     </ol>
@@ -294,7 +294,7 @@ $ upkeepctl runs app01.infra.example.com --job patch --result failed,blocked \
 10:30:07 the shared check: command 02, /usr/libexec/upkeep/checks/web-answers http://app.infra.example.com/
   http://app.infra.example.com/ answers with 200
 lease #3 the machine has the lease, and no other member goes down for a job until it is over. …</code></pre>
-    <p>The agent refuses it if another member has the lease or does not answer, or if a peer check or the shared check fails. Until you give the lease back, the agent refuses each job on this machine that needs it, and such a job on another member ends as Deferred, and says who has the lease and why.</p>
+    <p>The machine does not get the lease if another member has it or does not answer, or if a peer check or the shared check fails. Until you give the lease back, the agent refuses each job on this machine that needs it, and such a job on another member ends as Deferred, and says who has the lease and why.</p>
     <p>That holds back only Upkeep's jobs, and only those that need the lease. A colleague who works on <code>app02</code> by hand has to take the lease too.</p>
     <p><b>Before you give it back, run the checks of the job yourself.</b> The release only runs the shared checks. They may pass because <code>app02</code> works, and not this machine:</p>
 <pre><code>app01$ /usr/libexec/upkeep/checks/web-answers http://localhost/

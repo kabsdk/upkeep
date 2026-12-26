@@ -21,9 +21,10 @@
 
 <div class="layout" id="top">
 <aside class="toc">
+  <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li><a href="index.html" aria-current="page">What Upkeep is</a>
-      <ol><li class="ch"><a href="#introduction">Introduction</a></li><li><a href="#why">The problem it solves</a></li><li><a href="#fit">Is it for you?</a></li><li><a href="#begin">Where to begin</a></li><li class="ch"><a href="#concepts">How it works</a></li><li><a href="#parts">The server and the agents</a></li><li><a href="#a-job">Jobs and steps</a></li><li><a href="#a-group">Groups and the lease</a></li><li><a href="#a-failure">When something goes wrong</a></li><li><a href="#a-schedule">Schedules</a></li><li><a href="#who">Where you do what</a></li><li><a href="#wont">What Upkeep does not do</a></li><li class="ch"><a href="#status">Status</a></li></ol></li>
+      <ol><li class="ch"><a href="#introduction">Introduction</a></li><li><a href="#why">The problem it solves</a></li><li><a href="#fit">Is it for you?</a></li><li><a href="#begin">Where to begin</a></li><li class="ch"><a href="#concepts">How it works</a></li><li><a href="#parts">The server and the agents</a></li><li><a href="#a-job">Jobs and steps</a></li><li><a href="#a-group">Groups and the lease</a></li><li><a href="#a-failure">What a failure does</a></li><li><a href="#a-schedule">Schedules</a></li><li><a href="#who">Where you do what</a></li><li><a href="#wont">What Upkeep does not do</a></li><li class="ch"><a href="#status">Status</a></li></ol></li>
     <li><a href="getting-started.html">Getting started</a></li>
     <li><a href="jobs.html">Jobs and groups</a></li>
     <li><a href="using.html">Using Upkeep</a></li>
@@ -33,10 +34,11 @@
     <li><a href="reference.html">Reference</a></li>
     <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
   </ol></nav>
+  </details>
 </aside>
 
 <main>
-<h1>Upkeep</h1>
+<h1>What Upkeep is</h1>
 
 <section class="chapter" id="introduction">
   <h2>Introduction</h2>
@@ -64,7 +66,7 @@
     <p>Go on with <a href="#concepts">How it works</a> first. It explains the few words that everything else here uses, and you install nothing yet. Then go where you need to:</p>
     <div class="tw wrap"><table>
       <tr><th>You want to</th><th>Read</th></tr>
-      <tr><td>Set up Upkeep, from two empty machines to web servers that are patched every night</td><td><a href="getting-started.html">Getting started</a></td></tr>
+      <tr><td>Set up Upkeep, from three empty machines to two web servers that are patched every night, one at a time</td><td><a href="getting-started.html">Getting started</a></td></tr>
       <tr><td>Write a job of your own, or have machines take turns</td><td><a href="jobs.html">Jobs and groups</a></td></tr>
       <tr><td>Follow jobs, start one, or change a schedule</td><td><a href="using.html">Using Upkeep</a></td></tr>
       <tr><td>Add machines, set up alerts and backups, or upgrade</td><td><a href="running.html">Running Upkeep</a></td></tr>
@@ -84,7 +86,7 @@
     <p>Upkeep has two parts:</p>
     <ul>
       <li>An <b>agent</b> is a program on each machine that needs maintenance. It does the work there.</li>
-      <li>One <b>Upkeep server</b> tells the agents when to start, and keeps the results. It is a program too, and the computer that it runs on is the <b>server's machine</b>. It has a <b>web interface</b>, where you see what goes on and start work by hand.</li>
+      <li>One <b>Upkeep server</b> tells the agents when to start, and keeps the results. It has a <b>web interface</b>, where you see what goes on and start work by hand. The server is a program too, and the computer that it runs on is called the <b>server's machine</b>.</li>
     </ul>
     <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="The parts of Upkeep, as a picture">
@@ -193,14 +195,14 @@
 <rect class="x" x="718" y="126" width="92" height="32" rx="5"/><text x="764" y="146.5" text-anchor="middle">post-check</text>
 </svg>
 </div>
-    <p>In the job, you mark each step that needs the lease with <code>lease: true</code>. Here that is <code>patch</code> and <code>reboot</code>, and also <code>post-check</code>, because until that has passed, nobody knows whether the machine works. The <code>pre-check</code> and the <code>download</code> change nothing that runs, so they can do without.</p>
+    <p>In the job, you mark each step that needs the lease with <code>lease: true</code>. Here that is <code>patch</code> and <code>reboot</code>, and also <code>post-check</code>, because until that has passed, nobody knows whether the machine works. The <code>pre-check</code> and the <code>download</code> change nothing that runs, so they do not need the lease.</p>
     <p>If another member has the lease, or a member does not answer, the job cannot go on. Its run then ends as <b>deferred</b>. That is not a failure: nothing was changed yet, and the job can run another time.</p>
     <p>The members talk to each other through the Upkeep server, so while the server is down, nobody gets the lease. The server cannot say yes in place of a member, because each message is signed by the machine that sends it.</p>
-    <p>The lease says that no other member is down for a job. It does not say that the others work. For that you give the group checks of its own: <code>app01</code> then opens the website on <code>app02</code> before it goes down, to see whether it works there. <a href="jobs.html#group-config">Setting up a group</a> has them.</p>
+    <p>The lease says that no other member is down for a job. It does not say that the others work. For that you give the group <a href="jobs.html#group-config">checks of its own</a>: before <code>app01</code> goes down, it opens the website on <code>app02</code>, to see that <code>app02</code> works.</p>
   </div>
 
   <div class="sub" id="a-failure">
-    <h3>When something goes wrong</h3>
+    <h3>What a failure does</h3>
     <p>Say that the web server on <code>app01</code> does not answer after the update. The post-check tries again for some minutes. If no try passes, it has failed, and <code>app01</code> is <b>blocked</b>:</p>
     <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="A failed check, in short, as a picture">
@@ -221,15 +223,15 @@
 </div>
     <p>A blocked <code>app01</code> keeps the lease. So no job can take <code>app02</code> down, and the broken update does not get there. The web interface shows it, and <a href="running.html#metrics">an alert</a> can tell you.</p>
     <p>You log in to <code>app01</code>, repair the web server, and run <code>sudo upkeep-agent resume</code>. The job goes on where it had stopped: it runs the step that failed again, here the post-check, and then every step after it. If all of them pass, <code>app01</code> is not blocked any more, and the lease is free. It is the same if the step <code>patch</code> fails: <code>resume</code> then runs <code>patch</code> again, and after it <code>reboot</code> and <code>post-check</code>.</p>
-    <p>If the pre-check fails, the agent is not blocked. The job had not begun its first step with <code>lease: true</code>, so it has changed nothing, and there is nothing to resume.</p>
+    <p>If the pre-check fails, the agent is not blocked. No step with <code>lease: true</code> has begun by then, so nothing was changed, and there is nothing to resume.</p>
     <p>Upkeep does not put anything back by itself. It does not know what your scripts have changed, and an attempt to revert it could break more.</p>
   </div>
 
   <div class="sub" id="a-schedule">
     <h3>Schedules</h3>
     <p>A <b>schedule</b> starts a job by itself, for example <code>patch</code> on the group of <code>app01</code> and <code>app02</code>. It takes the machines one after the other.</p>
-    <p>It starts at an <b>exact time</b>, such as every night at 01:00, or in a <b>time window</b>, such as 01:00 to 05:00. With an exact time it goes on until every machine has had its turn, however late that gets. With a window, no other machine starts once the window has closed. A job that runs by then goes on to its end.</p>
-    <p>If the job fails on one machine, the schedule stops, and the others are left out. So <code>app02</code> does not get an update that has just broken <code>app01</code>. Once you have repaired <code>app01</code> and <code>resume</code> has succeeded there, the schedule is free again, and starts at its next time, here the next night at 01:00. By then <code>app01</code> has nothing to do any more, and <code>app02</code> gets its update. <code>resume</code> itself never touches another machine, at whatever hour you run it.</p>
+    <p>It starts at an <b>exact time</b>, such as every night at 01:00, or in a <b>time window</b>, such as 01:00 to 05:00. With an exact time it goes on until every machine has had its turn, and with a window, no other machine starts once that has closed.</p>
+    <p>If the job fails on one machine, in whatever step, the schedule stops, and the others are left out. So <code>app02</code> does not get an update that has just broken <code>app01</code>. Repair <code>app01</code>, and run <code>resume</code> there. Once that has succeeded, the schedule can start again at its next time, here the next night at 01:00. Then <code>app01</code> has nothing left to do, and <code>app02</code> gets its update. <code>resume</code> itself never touches another machine, so you can run it at any hour.</p>
   </div>
 
   <div class="sub" id="who">
@@ -241,7 +243,7 @@
       <tr><td>Start or stop a job, and read its output</td><td>In the web interface or with <code>upkeepctl</code>. Root on the machine can also do it there, with the command <code>upkeep-agent</code></td></tr>
       <tr><td>Let a job go on that has failed and blocked its agent</td><td>On that machine, as root, with <code>upkeep-agent resume</code></td></tr>
     </table></div>
-    <p>The server can only ask an agent to run a job, by the job's name. It cannot send a command, or change an agent's config. <a href="access.html#safe">What keeps it safe</a> says what somebody who breaks in could do, and what not.</p>
+    <p>The server can only ask an agent to run a job, by the job's name. It cannot send a command, or change an agent's config. What somebody who breaks in could do, and what not, is under <a href="access.html#safe">What keeps it safe</a>.</p>
   </div>
 
   <div class="sub" id="wont">
@@ -252,13 +254,14 @@
       <li><b>It is no remote shell.</b> Nobody can type a command in the web interface, or give a job arguments when they start it.</li>
       <li><b>Only people and schedules start jobs.</b> An alert cannot, and neither can another machine's job.</li>
     </ul>
+    <p>Go on with <a href="getting-started.html">Getting started</a>, or choose from <a href="#begin">Where to begin</a>.</p>
   </div>
 </section>
 
 <section class="chapter" id="status">
   <h2>Status</h2>
-  <p>The first release was 0.1.0, on 23 December 2026. Everything in this guide is built, and the <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> says what is new in which release, and what to do first at each upgrade. Upkeep has patched 14 machines every night since 22 December 2026.</p>
-  <p>It is tested on AlmaLinux 9 and 10, Debian 13 and Ubuntu 24.04, with real systemd in containers: jobs, reboots, and installing, upgrading and removing the packages. The lease is also tested with a model that tries every order of events, and in a trial with machines that are killed, cut off and restored from older copies. On AlmaLinux 9 and 10, SELinux in enforcing mode denied nothing.</p>
+  <p>The first release was 0.1.0, on 23 December 2026. Everything in this guide is built. The <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> says what is new in which release, and what to do first at each upgrade. What is in no release yet stands there under <i>Unreleased</i>. Upkeep has patched 14 machines every night since 22 December 2026.</p>
+  <p>It is tested on AlmaLinux 9 and 10, Debian 13 and Ubuntu 24.04, with real systemd in containers: jobs, reboots, and installing, upgrading and removing the packages. The lease is also tested with a model that tries every order of events, and with machines that are killed, cut off and restored from older copies.</p>
   <p>What is not there yet: a review by somebody outside, and signed packages in a repository. The web interface is made for a desktop, and too large for a phone's screen.</p>
 </section>
 

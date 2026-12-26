@@ -21,6 +21,7 @@
 
 <div class="layout" id="top">
 <aside class="toc">
+  <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li><a href="index.html">What Upkeep is</a></li>
     <li><a href="getting-started.html">Getting started</a></li>
@@ -33,6 +34,7 @@
     <li><a href="reference.html">Reference</a></li>
     <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
   </ol></nav>
+  </details>
 </aside>
 
 <main>
@@ -54,7 +56,7 @@
     <p><b>2. Put the client's secret on the Upkeep server's machine,</b> in a file that only the server's user can read. An editor or <code>cp</code> would make one that everybody can read at first, but these commands make it right from the start. The second one waits for the secret: type it, and end with Enter and Ctrl-D:</p>
 <pre><code>upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server /dev/null /etc/upkeep/sign-in.secret
 upkeep01$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
-    <p><b>3. Point the name at the server's machine.</b> Take a name that only the web interface has. A browser sends the cookies of a site to every port of its name, so another site there would get them too. Open port 9443 there to everybody who is to use the web interface.</p>
+    <p><b>3. Point the name at the server's machine,</b> and open port 9443 of that machine to everybody who is to use the web interface. Take a name that no other site has, even on another port. A browser sends the cookies of a name to all of its ports, so the other site would get them too.</p>
     <p><b>4. Put <a href="#browser-certificate">the certificate for browsers</a> in place.</b></p>
     <p><b>5. Add this to <code>server.yaml</code>,</b> with your groups for each <a href="using.html#roles">role</a>. A viewer can only look, an operator can also run jobs and change schedules, and an admin can also <a href="trouble.html#machine-broken-into">quarantine</a> an agent. If the file has <code>people:</code> already, put <code>tls</code> and <code>sign_in</code> under that one:</p>
 <pre><code>people:
@@ -108,7 +110,7 @@ upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc
     </table></div>
     <p><b>What people see:</b> the first change after a sign-in sends them to the provider once more, and back to where they were. Then the web interface asks once more whether to do it. If they signed in with both factors, they are not sent at all. For <a href="using.html#first-upkeepctl"><code>upkeepctl</code></a>, the web interface asks for the second factor before it shows a code.</p>
     <p><b>How long a second factor counts</b> is set at your provider. If the provider remembers that you had two factors, it asks nothing and sends you straight back, even after you signed out of the web interface.</p>
-    <p><b>The provider has to say it</b> in the ID token: <code>mfa</code> in <code>amr</code>, or in <code>acr</code> the value that you set. The Upkeep server also asks for that value. If the provider says something else, the web interface shows what, and nothing is changed.</p>
+    <p><b>The provider's ID token has to say that there was a second factor:</b> with <code>mfa</code> in <code>amr</code>, or with the value that you set for <code>acr</code>, which the Upkeep server also asks for. If the token says something else, the web interface shows it, and nothing is changed.</p>
   </div>
 
   <div class="sub" id="port-443">
@@ -122,7 +124,7 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 EOF
 upkeep01$ sudo systemctl daemon-reload</code></pre>
-    <p>Only then write <code>listen: ":443"</code> below <code>people:</code> in <code>server.yaml</code>, and <a href="running.html#apply-server">check the config and restart the server</a>. To go back to 9443 one day, remove both that line and <code>port.conf</code>, and run <code>sudo systemctl daemon-reload</code> before you restart the server.</p>
+    <p>Only then write <code>listen: ":443"</code> below <code>people:</code> in <code>server.yaml</code>, and <a href="running.html#apply-server">check the config and restart the server</a>. It may now open any port below 1024, and nothing more. To go back to 9443 one day, remove both that line and <code>port.conf</code>, and run <code>sudo systemctl daemon-reload</code> before you restart the server.</p>
     <p><b>The second way: a proxy in front has port 443.</b> The certificate for browsers is on the proxy then, so leave <code>people.tls</code> out.</p>
     <ol>
       <li>If the proxy runs on the server's machine, write <code>listen: "127.0.0.1:9443"</code> below <code>people:</code>, so that nobody gets past it. If it runs on another machine, open port 9443 to that one alone.</li>
@@ -138,7 +140,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     proxy_buffering off;
 }</code></pre>
         Another proxy needs the same: the file as the only CA, and the server's name to check. In HAProxy that is <code>verify required</code> with <code>ca-file</code>, <code>verifyhost</code> and <code>sni</code>, in Traefik <code>rootCAs</code> and <code>serverName</code> of a <code>serversTransport</code>. The server speaks only TLS 1.3. The proxy has to pass output on as it comes, or <code>upkeepctl</code> gives up on a run after a minute.</li>
-      <li>With SELinux, nginx may connect to the server only after <code>sudo setsebool -P httpd_can_network_connect on</code>.</li>
+      <li>With SELinux, nginx may connect to the server only after <code>sudo setsebool -P httpd_can_network_connect on</code>. That lets it connect to any port of any machine.</li>
     </ol>
     <p>With a proxy, <code>upkeepctl</code> checks the proxy's certificate, <a href="#browser-certificate">as with <code>people.tls</code></a>, and the server's log has the proxy's address in the place of the browser's. After <a href="running.html#replace-ca">another key for the server</a>, write the file again, and reload nginx.</p>
   </div>
@@ -185,7 +187,7 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
       <li>If they were root on a machine, or had a rule of <code>sudo</code> for <code>upkeep-agent</code> or <code>upkeepctl</code>, end that too. Root can start jobs there without the Upkeep server, and root on the server's machine is an admin without any sign-in. Whoever can change the files of the agents, even from another machine, can do as much as root.</li>
       <li>See what they asked for that is still to come, because it starts all the same: <code>upkeepctl schedules</code> shows it as <code>runs once on</code>, with their name. To take it back, run <code>upkeepctl schedule run NAME --undo --reason TEXT</code>.</li>
     </ol>
-    <p><b>If they may have kept a key,</b> replace it. If they were root on a machine, make <a href="running.html#revoke">another one</a> there. If they were root on the server's machine, or could read a copy of its key, make <a href="running.html#replace-ca">another key for the server</a>. Root there may have its other secrets too, which are listed under <a href="trouble.html#server-broken-into">Somebody has broken into the Upkeep server</a>.</p>
+    <p><b>If they may have kept a key,</b> replace it. If they were root on a machine, make <a href="running.html#revoke">another one</a> there. If they were root on the server's machine, or could read a copy of its key or of <a href="running.html#spare-key">a spare one</a>, make <a href="running.html#replace-ca">another key for the server</a>, and another spare one. Root there may have its other secrets too, which are listed under <a href="trouble.html#server-broken-into">Somebody has broken into the Upkeep server</a>.</p>
     <p><b>If somebody only gets another role,</b> change their groups at the provider. Also take their API tokens out of <code>server.yaml</code>, or give them others: a token keeps the role that it has there. In the web interface, the new role counts from their next sign-in. That sign-in, or a second factor that they show meanwhile, ends their other sessions, even that of <code>upkeepctl</code>. To have it count at once, restart the server here too.</p>
   </div>
 </section>

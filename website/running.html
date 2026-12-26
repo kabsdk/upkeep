@@ -21,6 +21,7 @@
 
 <div class="layout" id="top">
 <aside class="toc">
+  <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li><a href="index.html">What Upkeep is</a></li>
     <li><a href="getting-started.html">Getting started</a></li>
@@ -33,6 +34,7 @@
     <li><a href="reference.html">Reference</a></li>
     <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
   </ol></nav>
+  </details>
 </aside>
 
 <main>
@@ -45,7 +47,7 @@
   <div class="sub" id="need">
     <h3>What you need</h3>
     <ul>
-      <li><b>Linux with systemd 240 or later</b> on every machine. Upkeep is tested on AlmaLinux 9 and 10, Ubuntu 24.04 and Debian 13. RHEL should work too, but nobody has tried it. SELinux can stay in enforcing mode.</li>
+      <li><b>Linux with systemd 240 or later</b> and the D-Bus system bus, on every machine. Upkeep is tested on AlmaLinux 9 and 10, Ubuntu 24.04 and Debian 13. RHEL should work too, but nobody has tried it. SELinux can stay in enforcing mode.</li>
       <li><b>One machine for the Upkeep server.</b> It can be small, and needs room for the output of a year: a run that prints 100 KB every night comes to less than 40 MB in that time. Do not take a member of a group, because no other member gets the lease while that machine reboots.</li>
       <li><b>A full name for each machine,</b> in small letters, such as <code>app01.infra.example.com</code>. The agents have to find the name of the server's machine in DNS or in <code>/etc/hosts</code>.</li>
       <li><b>Clocks that are right,</b> because schedules, tokens and the sign-in go by them.</li>
@@ -104,14 +106,7 @@ app02$ sudo upkeep-agent register --server upkeep01.infra.example.com sha256//On
       <li><b>Start the agent</b> with the last command that <code>register</code> printed. That also starts <code>upkeep-connect</code>, which keeps the connection to the server. The server needs no restart, but the agents of the other members do: see <a href="jobs.html#group-changes">Changing a group</a>.</li>
     </ol>
     <p>How to change a config later is under <a href="jobs.html#apply">Changing the config</a>.</p>
-    <p><b>What the package puts on the machine:</b></p>
-    <ul>
-      <li><b><code>/usr/bin/upkeep-agent</code></b> is the agent, and also the command for everything that you do with it on the machine. The agent runs as root.</li>
-      <li><b><code>/usr/libexec/upkeep-agent/</code></b> has two small programs that only their services run, each with a user of its own. <code>upkeep-connect</code> keeps the connection to the server, and never gets the machine's key. <code>upkeep-metrics</code> answers Prometheus, once <a href="#metrics">you enable its socket</a>.</li>
-      <li><b><code>/etc/upkeep/</code></b> is empty at first. The config, the <a href="#keys">key</a> and the list of machines go there. Its mode is 0755, and an <code>.rpm</code> sets that again on each upgrade.</li>
-      <li><b><code>/usr/share/doc/upkeep-agent/agent.yaml</code></b> is a complete config with every key explained.</li>
-      <li><b>So that updates and jobs do not cut each other off,</b> the <code>.deb</code> has a file for needrestart, which would otherwise kill a job's command after an apt install. The <code>.rpm</code> needs the package <code>rpm-plugin-systemd-inhibit</code>, without which the agent could reboot the machine in the middle of a <code>dnf upgrade</code>.</li>
-    </ul>
+    <p>The package makes the directory <code>/etc/upkeep/</code> with the mode 0755, and an <code>.rpm</code> sets that again on each upgrade. So that updates and jobs do not cut each other off, the <code>.deb</code> has a file for needrestart, which would otherwise kill a job's command after an apt install. The <code>.rpm</code> needs the package <code>rpm-plugin-systemd-inhibit</code>, without which the agent could reboot the machine in the middle of a <code>dnf upgrade</code>.</p>
   </div>
 
   <div class="sub" id="three-steps">
@@ -222,8 +217,8 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
     <p>This makes a copy that is whole, whether the server runs or not:</p>
 <pre><code>upkeep01$ sudo install -d -m 0755 /var/backups       <span class="c"># if it is not there; only root may write it</span>
 upkeep01$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
-    <p>Then have your backup take that file off the machine. Only root can read it. Keep it so, as it has everything that jobs have printed. While the copy is made, it needs the size of the database twice: once in <code>/var/lib/upkeep-server</code>, and once where the copy goes, beside the older one. To write it anywhere else, use <code>-</code>: <code>(umask 077; sudo upkeep-server backup - &gt; upkeep.db)</code>.</p>
-    <p><b>Every night by itself.</b> If <a href="#server-agent">the server's machine has an agent</a>, Upkeep can do it. It is a job like any other:</p>
+    <p>Then have your backup take that file off the machine. Only root can read it. Keep it so, as it has everything that jobs have printed. While the copy is made, it needs the size of the database twice: once in <code>/var/lib/upkeep-server</code>, and once where the copy goes, beside the older one, which is replaced only once the new one is whole. To write it anywhere else, use <code>-</code>: <code>(umask 077; sudo upkeep-server backup - &gt; upkeep.db)</code>.</p>
+    <p><b>Every night by itself.</b> If <a href="#server-agent">the server's machine has an agent</a>, Upkeep can do it. It is a job like any other. It saves only the database, so copy the other two files as the table says:</p>
 <pre><code>jobs:
   backup-upkeep:
     steps:
@@ -276,6 +271,7 @@ upkeep01$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
     </ol>
     <p>A job that runs meanwhile goes on. Whoever watches it with <code>sudo upkeep-agent run</code> is cut off, with exit code 2, and <code>sudo upkeep-agent watch</code> shows the rest. A newer agent works with an older server, except with 0.1.0, but that server may not show all of its state.</p>
     <p><b>If the new version cannot use a config,</b> the package is installed all the same, and says what is wrong, though <code>dnf -q</code> hides that. The agent shows as lost. It starts by itself once the file is repaired, or whatever else keeps it from running.</p>
+    <p><b>The metrics' ports stay open</b> during an upgrade, so that nobody else can take them. If an upgrade changes the unit of such a socket, that counts from the next boot, or after <code>sudo systemctl restart upkeep-metrics.socket</code>.</p>
     <p><b>Units that you installed by hand,</b> <code>/etc/systemd/system/upkeep-*.service</code>, are used in place of the packages', and an upgrade does not change them. Remove them, run <code>sudo systemctl daemon-reload</code>, and restart the services.</p>
   </div>
 
@@ -310,7 +306,7 @@ upkeep01$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
       <li>Remove the package <code>upkeep-agent</code>, and on the Upkeep server's machine <code>upkeep-server</code> and <code>upkeepctl</code>.</li>
       <li>Delete what the packages leave there, even after <code>apt purge</code>: <code>/etc/upkeep</code>, <code>/var/lib/upkeep</code> and <code>/var/lib/upkeep-server</code>. They hold the machine's key, whether it is blocked, and who has its group's lease. The users stay too.</li>
     </ol>
-    <p><b>If the package cannot be removed,</b> a job runs, or the machine has its group's lease, or systemd does not say whether a job's command runs. The package says what to do. If it has to go all the same, stop the agent first. While a job's command runs, that is not enough: wait for it, or run <code>sudo upkeep-agent abort</code> before you stop the agent.</p>
+    <p><b>The package refuses to be removed</b> while a job runs, while the machine has its group's lease, or if systemd does not say whether a job's command runs. It says what to do. If it has to go all the same, wait until no command of a job runs, or run <code>sudo upkeep-agent abort</code>. Then stop the agent, and remove the package.</p>
   </div>
 </section>
 
@@ -325,11 +321,12 @@ upkeep01$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
       <tr><td>A machine is gone for good</td><td>If it was in a group, <a href="trouble.html#gone-for-good">take it out there</a> first. Then <a href="#retire">take its line out</a></td></tr>
       <tr><td>A machine was rebuilt</td><td>It has <a href="#revoke">another key</a>, so the others need its new line</td></tr>
       <tr><td>A machine was stolen, or somebody may have read its key</td><td>First <a href="trouble.html#machine-broken-into">a quarantine</a>, which keeps the old key out for good. If the machine is gone, take it <a href="trouble.html#gone-for-good">out of its group</a> and <a href="#retire">its line out</a>. If not, give it <a href="#revoke">another key</a></td></tr>
+      <tr><td>Somebody has broken into one</td><td>First a quarantine, then rebuild it, and only then another key: <a href="trouble.html#machine-broken-into">the steps</a></td></tr>
       <tr><td>The Upkeep server's machine is broken</td><td>With copies of its key, its list and its database, <a href="#move-server">move the server</a>, and nothing changes on the agents</td></tr>
       <tr><td>The server's key is lost and has no copy, or somebody else may have it</td><td><a href="#replace-ca">Another key for the server</a>, and a line for every agent. After a break-in, <a href="trouble.html#server-broken-into">more than that</a></td></tr>
     </table></div>
     <p>The agent's key is <code>/etc/upkeep/agent.key</code>, which only root can read. The server's is <code>/etc/upkeep/server.key</code>, which only root and the server's own user can read. Keys do not expire, and Upkeep never sends one anywhere. A backup or a snapshot of the whole machine has the key too, so guard it as you would the key, or leave an agent's key out of it.</p>
-    <p><b>Another key needs <code>--new</code>.</b> Without it, <code>register</code> and <code>add</code> refuse another key for an agent that is in the list already. With it, <code>key</code> makes another key in the place of the old one, and <code>register</code> and <code>add</code> replace every line of that agent, or of that server. A second line for the server is the exception: it is added even without <code>--new</code>, beside the first, and the command says so.</p>
+    <p><b>To replace a key, use <code>--new</code>.</b> <code>key --new</code> makes another key in the place of the old one. <code>register --new</code> and <code>add --new</code> put the new line in the place of every line that the agent or the server had. Without <code>--new</code>, both commands refuse any other key for a name that is in the list already. If the server has two lines, as with <a href="#spare-key">a spare key</a>, giving one of them again leaves the other in place, and the command says so. So after a break-in, <code>--new</code> is needed.</p>
   </div>
 
   <div class="sub" id="machines">
@@ -351,7 +348,7 @@ agent app02.infra.example.com sha256//Q4KgAvWlrnld/LtHTD1G4920VFfEemsY1pdnAusvnZ
 
   <div class="sub" id="revoke">
     <h3>Another key for a machine</h3>
-    <p class="warn">If somebody else may have read the old key, <a href="trouble.html#machine-broken-into">quarantine the machine</a> before you begin. The Upkeep server then refuses that key for good, even if an old copy of the list is put back later.</p>
+    <p class="warn">If somebody else may have read the old key, <a href="trouble.html#machine-broken-into">quarantine the machine</a> before you begin. The Upkeep server then refuses that key for good, even if an old copy of the list is put back later. If somebody was on the machine as root, rebuild it first, or they have the new key too.</p>
     <p>Stop the agent, and make the new key:</p>
 <pre><code>app01$ sudo systemctl stop upkeep-agent
 app01$ sudo upkeep-agent key --new</code></pre>
@@ -391,7 +388,7 @@ app01$ sudo upkeep-agent key --new</code></pre>
     <h3>Another key for the server</h3>
     <ol>
       <li>Run <code>sudo upkeep-server key --new</code> on the Upkeep server's machine. It prints a command, <code>sudo upkeep-agent register --new …</code>.</li>
-      <li>Run that on every agent's machine. If you have <a href="#spare-key">a spare key</a>, this takes its line out too: write it in again by hand before the next step.</li>
+      <li>Run that on every agent's machine. If you have <a href="#spare-key">a spare key</a>, this takes its line out too. Write it in again by hand before the next step, unless somebody else may have the spare key as well: then make another one.</li>
       <li>Restart every agent.</li>
       <li>Restart the server: <code>sudo systemctl restart upkeep-server</code>. Until then it goes on with the old key, and an agent is not connected until both have been restarted.</li>
       <li>Give the new hash to each <a href="using.html#upkeepctl"><code>upkeepctl</code></a>, and the new certificates to <a href="#pem">other programs</a>.</li>

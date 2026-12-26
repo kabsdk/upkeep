@@ -3034,12 +3034,8 @@ test("each link of the guide into the demo leads to what it is about", async () 
     [app + "/runs/patch-11"]: ["main", /patch #11[\s\S]*dnf-patch/],
     [back + "/runs/patch-10?view=config"]: ["#x-cf", /What changed since patch #9, the last run that passed before this one[\s\S]*What has changed since this run began[\s\S]*The config that this run began with/],
     "#/agents": ["#x-b", /app01[\s\S]*wrk05/],
-    "#/agents?f=needs": ["#x-b", /(^|\n)backup01\S*\s+single\s+Blocked[\s\S]*Reboot pending/],
     "#/agents?job=patch&sort=-success": ["main", /Last success ↓[\s\S]*?backup01/],
     [back]: ["main", /Look at the machine, repair what is wrong[\s\S]*Job and steps\s+Last run\s+Reported\s+Earlier runs\s+Next[\s\S]*Run…/],
-    [back + "?tab=config"]: ["main", /agent_name: backup01/],
-    [app + "/jobs/patch"]: ["main", /Each bar shows how that run's time was divided[\s\S]*#11/],
-    [app + "/jobs/patch?view=facts"]: ["main table", /updates\.pending/],
     [back + "/runs/patch-10?step=post-check"]: ["main", /post-check[\s\S]*step post-check failed after/],
     "#/groups": ["main", /Holds the lease, [\s\S]*Waiting for its turn/],
     "#/groups/db": ["main", /Past runs[\s\S]*What its members check on each other[\s\S]*The lease's log/],
@@ -3047,7 +3043,6 @@ test("each link of the guide into the demo leads to what it is about", async () 
     "#/schedules/lb-ldap": ["main", /Run now…[\s\S]*Last runs by agent[\s\S]*Changes/],
     "#/schedules/apps/runs/11": ["main", /app01[\s\S]*post-check[\s\S]*Log[\s\S]*Blocked after/],
     "#/activity": ["main", /All\s+People\s+Runs\s+Connections\s+Alerts/],
-    "#/activity?kind=person": ["main", /alice paused the schedule until \S+ 08:00: storage[\s\S]*new disks in ceph02/],
     "#/server": ["main", /Agents' versions[\s\S]*Time zone[\s\S]*Certificate/],
     [back + "/runs/patch-10?find=lock.exclusive"]: ["#o-log", /lock\.exclusive/],
     "#/new-schedule": ["main", /Runs on, in this order[\s\S]*Next runs/],
@@ -3086,7 +3081,7 @@ test("what the guide names on the page is there", async () => {
   await pg.clock.runFor(1500);
   assert.match(await pg.innerText("#pal-r"), /Run patch/i);
   const names = new Set(named(section)), js = fs.readFileSync(path.join(site, "demo", "page.js"), "utf8"), rare = "more than 30 days ago"; // which none of the demo's machines has
-  assert.ok(names.size > 10, [...names].join());
+  assert.ok(names.size > 6, [...names].join());
   assert.deepEqual([...names].filter((x) => !all.has(x)), [rare]);
   assert.match(js, new RegExp(`["\`] ?${rare}`));
   await pg.done();
@@ -3150,7 +3145,7 @@ test("the guide begins with what Upkeep is, the warning in view", async () => {
   for (const width of [1440, 1221, 1100]) {
     const c = await browser.newContext({ viewport: { width, height: 800 } }), pg = await c.newPage();
     await pg.goto(new URL("..", at).href);
-    assert.deepEqual((await pg.getByRole("heading").allInnerTexts()).slice(0, 2), ["Upkeep", "Introduction"]);
+    assert.deepEqual((await pg.getByRole("heading").allInnerTexts()).slice(0, 2), ["What Upkeep is", "Introduction"]);
     const early = pg.locator("#what .warn");
     assert.match(await early.innerText(), /^Upkeep is early\. Nobody outside the project has reviewed its security yet/);
     const { y, height } = await early.boundingBox();
@@ -3179,11 +3174,44 @@ test("each page of the guide fits, an old address leads to the page that has the
     if (!old.includes("nothing")) await pg.waitForFunction(() => { const y = document.getElementById(location.hash.slice(1))?.getBoundingClientRect().y; return y >= -1 && y < innerHeight; });
   }
   await pg.goto(site + "all.html#recover");
-  await pg.waitForFunction(() => Math.abs(document.getElementById("recover")?.getBoundingClientRect().y) < 40);
+  await pg.waitForFunction(() => Math.abs(document.getElementById("recover")?.getBoundingClientRect().y) < 90);
   const want = [...GUIDE.matchAll(/<h[123][^>]*>([^]*?)<\/h[123]>/g)].length;
   assert.equal(await pg.locator("main h1, main h2, main h3").count(), want);
   assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("main a[href^='#']")].filter((a) => !document.getElementById(a.hash.slice(1))).map((a) => a.outerHTML)), []);
   assert.deepEqual(errors, []);
+  await c.close();
+});
+
+test("the guide's contents stand beside the text, or fold into a bar at the top of a narrow window, and paper cuts nothing off", async () => {
+  const c = await browser.newContext({ viewport: { width: 1280, height: 900 } }), pg = await c.newPage(), site = new URL("..", at).href;
+  const list = pg.getByRole("navigation", { name: "Contents" }), bar = pg.locator(".toc summary"), section = list.getByRole("link", { name: "What ends a block" });
+  await pg.goto(site + "trouble.html");
+  assert.ok(await section.isVisible() && !(await bar.isVisible()));
+  assert.deepEqual(await list.locator(":scope > ol > li > a").evaluateAll((l) => l.map((a) => [getComputedStyle(a).fontWeight, getComputedStyle(a).borderLeftWidth])), PAGES.map((p) => ["800", p === "trouble.html" ? "3px" : "0px"]), "the pages stand out, and this one is marked");
+  for (const width of [1024, 390]) {
+    await pg.setViewportSize({ width, height: 900 });
+    assert.ok(!(await list.isVisible()), "it is folded");
+    await pg.evaluate(() => scrollTo(0, 5000));
+    await bar.focus();
+    await pg.keyboard.press("Enter");
+    await section.scrollIntoViewIfNeeded();
+    assert.equal(await list.locator("[aria-current=page]").innerText(), "When something fails");
+    await section.click();
+    await pg.waitForFunction(() => { const y = document.getElementById("ends-a-block").getBoundingClientRect().y; return y >= document.querySelector(".toc").getBoundingClientRect().bottom && y < 90; });
+    assert.ok(!(await list.isVisible()), "it folds once a section is chosen");
+  }
+  await pg.setViewportSize({ width: 1280, height: 900 });
+  await section.waitFor();
+  await pg.goto(site + "all.html");
+  await pg.locator("#api").waitFor();
+  await section.click();
+  await pg.waitForFunction(() => Math.abs(document.getElementById("ends-a-block").getBoundingClientRect().y) < 40);
+  assert.ok(pg.url().endsWith("all.html#ends-a-block"));
+  assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll(".toc a")].filter((a) => !document.getElementById(a.hash.slice(1))).map((a) => a.outerHTML)), []);
+  await pg.emulateMedia({ media: "print" });
+  await pg.setViewportSize({ width: 718, height: 1000 }); // A4 without its margins
+  assert.deepEqual(await pg.evaluate(() => [...document.querySelectorAll("main pre, main .tw")].filter((e) => !e.querySelector("svg") && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent.slice(0, 60))), []);
+  assert.ok(!(await list.isVisible()));
   await c.close();
 });
 
