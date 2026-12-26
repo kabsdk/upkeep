@@ -127,7 +127,8 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## Every text
 
-- **What the server is called** (decision 86). `TestWordsForTheServer` finds the words that are not among these.
+- **What the server is called** (decision 86). `TestWordsForTheServer` finds most of the words that are not among these. "The server" where
+  the computer is meant is for whoever reads the change.
   - **Upkeep server:** the program `upkeep-server`. In the guide and the README each section has the full name first, and then "the server". So has each text that is read by
     itself: a line of a log, an answer of a program or of the API, an alert. The web interface says "the server".
   - **The server's machine:** the computer that it runs on. A **machine** is any computer that Upkeep maintains, and an **agent** is the program there.

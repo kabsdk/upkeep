@@ -46,10 +46,10 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **No certificates, no CA and no CRL.** Each machine makes one key, and prints one line for it, which is not secret. `sudo upkeep-agent register --server NAME HASH` lets an agent know its server, and prints the command that lets the agent in there: `sudo upkeep-server add agent NAME HASH`. With `--new`, a line takes the place of every other one of its name. The lines are in `/etc/upkeep/machines`: the server knows its agents, and an agent the server and its group. Whoever is not
   in the file is not let in or believed. Taking a line out puts a machine out within 30 seconds, without a restart of the server. An agent whose line is the only one in the file stays there, with `none` in place of the hash. No key expires.
   - **Gone:** the program and package `upkeep-ca`; `certificates` of `upkeep-agent` and `upkeep-server`; `tls` in `agent.yaml`, and `tls` and `agents` in `server.yaml`; `UPKEEP_CA` and `ca.pem` of `upkeepctl`.
-  - **`upkeepctl` elsewhere than on the server** knows the server by its hash, on the same line as the address in `~/.config/upkeep/server` or `UPKEEP_SERVER`. Without a hash, the system's CAs decide, as with `people.tls`. It stops, and sends nothing, where `UPKEEP_CA` or `ca.pem` is left and there is no hash.
+  - **`upkeepctl` elsewhere than on the server's machine** knows the server by its hash, on the same line as the address in `~/.config/upkeep/server` or `UPKEEP_SERVER`. Without a hash, the system's CAs decide, as with `people.tls`. It stops, and sends nothing, where `UPKEEP_CA` or `ca.pem` is left and there is no hash.
   - **A proxy and `curl`** trust the one file that `upkeep-server key --pem` prints. It has two certificates, as not every system can check the first.
   - **`upkeep-connect` has no key any more:** root's process signs for its connection. So whoever got into it and is thrown out has nothing left.
-  - **Somebody who is not let in is in the web interface and in the server's log,** by the name and address, and why. On the machine, `sudo upkeep-agent status` says it and prints the command for the server.
+  - **The web interface and the server's log name whoever is not let in,** with the address, and why. On the machine, `sudo upkeep-agent status` says it and prints the command for the server.
   - **Members that have different keys for one of them** give each other no lease, and the web interface names the one.
   - **For Prometheus:** `upkeep_certificate_expiry_timestamp_seconds` is gone. `upkeep_server_people_certificate_expiry_timestamp_seconds` is of `people.tls`, and `UpkeepCertificateExpires` only of that one. New are `upkeep_server_list_usable` and the alert `UpkeepServerListUnusable`: the server cannot use its list of machines, and goes on with the one that it had.
   - **`upkeep-server check-config` exits 1 also** when the server could not start again with its key or its list, or would let nobody in. A line that is not right is a warning.
@@ -183,9 +183,9 @@ of the unit. If you need one of your own, change its path right after the upgrad
 - **No contractions any more:** the programs, the web interface, the alerts and the guide write `is not` and `cannot` in full. If a script of yours looks for words in what Upkeep prints, logs or answers, look at it again.
   No name changes: not of a result, a field, a metric or an alert.
 - **One name for each part around the server:** the **Upkeep server** is the program, the **server's machine** is the computer that it runs on, and the **web interface** is what you see of it in a browser. A **page** is one view in that. Until now these were "the page", "the UI" and
-  "the server" by turns. The list of terms in the guide has them all. What the programs print, log and answer, and what the alerts say, has these words too. So look at your scripts here as well.
+  "the server" by turns. The list of terms in the guide has them all. What the programs print, log and answer, and what the alerts say, has these words too. So look at your scripts here as well: "the server" is "the Upkeep server" where a text names it first, "signed in to the page" is "signed in to the web interface", and "root on the server" is "root on the server's machine". No field, metric, setting or alert has another name.
   - **`upkeep-server check-config`** has the row `sign-in` in place of `page`.
-- **In the guide:** a schedule starts at an exact time or in a window. And why a check after the last step with the lease comes too late: the agent is not blocked when it fails, and nothing holds the other members back.
+- **In the guide:** a schedule starts at an exact time or in a window. And why a check after the last step with the lease comes too late: the agent is not blocked when it fails, and the lease does not hold the other members back.
 
 ## 0.1.0, 2026-12-23
 

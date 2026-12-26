@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -53,4 +54,59 @@ func TestGuideFailedNight(t *testing.T) {
 		w.expect("app", 2, "a nothing to do, b running")
 	})
 	guidetest.Same(t, got, want)
+}
+
+// What the guide says of the two kinds of start. TestRestartInWindow has a server that was down then, and TestFreezeInARun a freeze.
+func TestGuideTimes(t *testing.T) {
+	says := guidetest.List(t, "schedules")
+	for _, p := range []string{
+		"An exact time, such as every night at 01:00. The schedule goes on until every agent has had its turn, however late that gets, also into the day. Only a failure, a freeze or a person ends it sooner.",
+		"A time window, such as 01:00 to 05:00. It starts when the window opens. Once the window has closed, no other agent starts. A job that runs by then goes on to its end.",
+	} {
+		if !slices.Contains(says, p) {
+			t.Errorf("the guide does not say %q", p)
+		}
+	}
+	for _, at := range []Schedule{{At: "01:00"}, {Window: "01:00-05:00"}} {
+		synctest.Test(t, func(t *testing.T) {
+			f := newFleet()
+			w := newSched(t, f, NewMemoryStore())
+			at.Name, at.Job, at.Targets = "app", "patch", []string{"group:lb"}
+			w.put("kabs", at)
+			w.sleepTo("2000-01-01 01:00")
+			w.expect("app", 1, "a running, b waiting")
+			w.sleepTo("2000-01-01 05:01")
+			next := "b waiting"
+			if at.Window != "" {
+				next = "b skipped"
+			}
+			w.expect("app", 1, "a running, "+next)
+			w.sleepTo("2000-01-01 13:00")
+			f.end(t, "a.example.com", "patch-1", "succeeded")
+			if at.Window == "" {
+				next = "b running"
+			}
+			w.expect("app", 1, "a succeeded, "+next)
+		})
+	}
+}
+
+// The guide's job with its check after the last step with the lease: the agent is not blocked when that fails, and the schedule is.
+func TestGuideAfterTheLease(t *testing.T) {
+	if p := "Within one schedule, app02 still waits until the whole run on app01 has ended. If post-check fails, the schedule is blocked, and leaves app02 out. " +
+		"But that is the schedule's doing, and not the lease's."; !slices.Contains(guidetest.List(t, "closing-check"), p) {
+		t.Errorf("the guide does not say %q", p)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet()
+		w := newSched(t, f, NewMemoryStore())
+		w.put("kabs", Schedule{Name: "app", Job: "patch", Targets: []string{"group:lb"}, At: "01:00"})
+		w.sleepTo("2000-01-01 01:10")
+		w.expect("app", 1, "a running, b waiting")
+		f.end(t, "a.example.com", "patch-1", "failed")
+		w.expect("app", 1, "a failed, b skipped")
+		if w.status("app").Blocked == nil {
+			t.Error("the schedule is not blocked")
+		}
+	})
 }

@@ -29,11 +29,11 @@ it. The Upkeep server listens, on 8443 and 9443.
 
 - **Upkeep server.** The program `upkeep-server`, or the server for short: schedules, web interface, run history.
 - **Server's machine.** The computer that it runs on.
-- **Web interface.** Everything that it shows in a browser. A **page** is one view in it, such as the Schedules page.
+- **Web interface.** Everything that the Upkeep server shows in a browser. A **page** is one view in it, such as the Schedules page.
 - **Machine.** A computer that Upkeep runs jobs on.
 - **Agent.** The program `upkeep-agent` on a machine. It goes by the machine's name. Always
   shown by its full name, ldap01.infra.example.com, as in its config.
-- **Group.** Agents that must never be down at the same time, such as the two
+- **Group.** Machines that must never be down at the same time, such as the two
   LDAP servers. Any number of members. It comes from the agents' own configs. It
   is about what fails together, not about which service runs where.
 - **Single.** An agent in no group.
@@ -704,7 +704,7 @@ program, so the two are never of different versions ([decision 80](decisions.md)
 | `upkeep-agent lease forget <name>` | Forgets the lease of a member that is gone for good, which this machine said yes to: see [Changing a group](#changing-a-group). Without such a note it changes nothing, and says what it has noted |
 | `upkeep-agent check-config [file]` | Checks the config, as the agent does when it starts, also of a file that is not in place yet |
 | `upkeep-agent key` | Prints this machine's line for the lists of the others, and makes its key if there is none. With `--new` it makes another: see [Keys and the list of machines](#keys-and-the-list-of-machines) |
-| `upkeep-agent register --server <name> <hash>` | Puts the Upkeep server's line into this machine's list, makes the machine's key if there is none, and prints the command that lets the agent in on the server. With `--new` also if that server has another key here, which goes, or another server is here, whose line stays |
+| `upkeep-agent register --server <name> <hash>` | Puts the Upkeep server's line into this machine's list, makes the machine's key if there is none, and prints the command for the server's machine that lets the agent in. With `--new` also if that server has another key here, which goes, or another server is here, whose line stays |
 | `upkeep-agent add [line]` | Puts a line into this machine's list, such as that of another member of the group, or any number of them from standard input. With `--new` also one that takes the place of every other one of its name |
 
 - Ctrl+C, or a dropped connection, only stops the watching. But if that comes
@@ -1600,7 +1600,7 @@ read, and never prints them.
   others alert after 4 hours that they wait for that to end. If it is gone for good,
   forget its lease on the others, then take it out of the group: see
   [Changing a group](#changing-a-group).
-- **A machine is rebuilt.** It makes a new key, and its new line takes the place of the old one on the server and on
+- **A machine is rebuilt.** It makes a new key, and its new line takes the place of the old one on the server's machine and on
   each member of its group, whose agents are restarted. If it had the lease
   when it was lost, it is blocked within minutes after it is back, until somebody has
   looked: see [Groups and leases](#groups-and-leases). Its runs count from 1 again, and
@@ -1896,15 +1896,15 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
   only travel through the server, so nobody in its group gets the lease from then on.
 - **The list of machines is what lasts.** Once the server's list has another key for the name, or none, the old key is let in no more, and once the members of its group have the new line and are restarted, they believe nothing that is signed with the old one. No other
   machine is touched.
-- **The order:** quarantine it; rebuild it, which makes a new key; put the new line in place of the old one on the server and on each member of its group; end the quarantine. In any other order the old key stays out too, but for the case below.
+- **The order:** quarantine it; rebuild it, which makes a new key; put the new line in place of the old one on the server's machine and on each member of its group; end the quarantine. In any other order the old key stays out too, but for the case below.
 - **The server remembers which keys were put out** ([decision 83](decisions.md)). It notes each key that a name has had in its list, and a quarantine puts all of them out, also one that came into the file a moment ago: the server reads it at both ends of a quarantine. The end lets in one key at most, the one that the list has at that moment. The web interface and `upkeepctl agents` show it, with since when it is there.
   - **The key that the list had when the quarantine began** comes back only if whoever ends it says that nobody else can have it, as after a false alarm: a box to tick in the web interface, `--same-key`, `same_key`. Once that quarantine has ended without it, it never does.
   - **All others stay out for good,** also when an old list is put back. Such an agent finishes its handshake and then hears that on its stream, as one that is quarantined does, so `upkeep-agent status` says why. The log, the web interface, `upkeepctl agents`, `add` and `check-config` name the line, and if the old one took the place of a key that counts, that one: then the list is wrong, and not the machine. If the agent had left the list meanwhile, they name none, as nobody should let a retired machine in again.
   - **Under each name:** the server refuses such a key also if the list has it for another agent, as whoever may have it is the same. The answer to the quarantine names the others (`also`), and so do the log and *Activity*. The end of a false alarm lets it in for those again whose line had it when the quarantine began, unless another quarantine has put it out too. Two agents with one key are a mistake in the list: `add` refuses it, and the log and `check-config` name it.
   - **A restore** joins the keys of the copy with those of the database that it replaces, and one that either has put out stays out. The one from before a quarantine that goes on can come back only if neither says that a quarantine without it has ended.
   - **A machine that has left the list** can still be quarantined. `upkeepctl agents` and the page *Upkeep server* name those that are.
-- **Each line of the server's list that comes, goes or changes** is in its log and in Activity, with the beginning of the key, and with when it had that key before, if it did. What changed while the server was off is there once it starts, but for lines with `none`, which it does not note. An agent's *Connection* page has its key, and since when.
-- **For good:** its line goes, on the server and on each member of its group. `none` in place of the hash does the same and keeps the name in the list. If its line is the last one in the server's list, only `none` puts it out, as a list without a line that counts changes nothing.
+- **Each line of the server's list that comes, goes or changes** is in its log and in Activity, with the beginning of the key, and with when it had that key before, if it did. What changed while the server was off is there once it starts, but for lines with `none`, which it does not note. The tab *Connection* of an agent's page has its key, and since when.
+- **For good:** its line goes, on the server's machine and on each member of its group. `none` in place of the hash does the same and keeps the name in the list. If its line is the last one in the server's list, only `none` puts it out, as a list without a line that counts changes nothing.
 - **The server itself:** it is turned off, and the agents go on by themselves. A rebuilt one makes a new key. The old `server` line has to go from every agent, in one go: an agent that keeps it takes whoever has the old key for the server. With two `server` lines from the start, of which one is of a key that
   is kept elsewhere, the agents know the new server already, and only the old line has to go.
 
@@ -2048,7 +2048,7 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     `os=AlmaLinux 9.5`. With `*` for any text, `>`, `>=`, `<` and `<=` between numbers, `!=`, and `!key` for the
     agents that do not report it, or not any more. `find-updates:updates.pending=0` asks only for what that job reported. `version 0.1.0` finds the agents of that version, and not of 10.1.0. The filter on Agents finds in the same way. The
     search and Activity also find a run by its result, and by the words that the
-    page had before: "failed" finds what is blocked too, and "passed" what ended well. A run's number, as in `patch #55`, finds it however old it is.
+    web interface had before: "failed" finds what is blocked too, and "passed" what ended well. A run's number, as in `patch #55`, finds it however old it is.
   - **Agents**, the landing page: one table, sorted by name. A click on a
     column's title opens the values in that column, with how many agents have
     each, to tick and untick: "Blocked" and "Running patch" under Status, days

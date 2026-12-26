@@ -500,7 +500,7 @@ func checkConfig(path string, files agentconfig.Files, stdin io.Reader, stdout, 
 	if p := c.People; p != nil {
 		fmt.Fprintf(stdout, "  people  on %s, %s\n", p.Listen, count(len(p.Tokens), "token"))
 		if p.SignIn != nil {
-			can := "people can only look, as there is no people.sign_in.second_factor"
+			can := "whoever signs in can only look, as there is no people.sign_in.second_factor"
 			if p.SignIn.SecondFactor != nil {
 				can = "changes after a second factor"
 			}

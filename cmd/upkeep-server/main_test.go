@@ -229,7 +229,7 @@ func TestCheckConfigSignIn(t *testing.T) {
 	cfg, files := m.Config, m.Files
 	var stdout, stderr bytes.Buffer
 	if code := checkConfig(cfg, files, nil, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "  people  on :9443, 1 token\n"+
-		"  sign-in with https://auth.example.com, at https://upkeep.example.com; people can only look, as there is no people.sign_in.second_factor\n") ||
+		"  sign-in with https://auth.example.com, at https://upkeep.example.com; whoever signs in can only look, as there is no people.sign_in.second_factor\n") ||
 		!strings.Contains(stderr.String(), "people.tokens: old expired on 2001-01-01") {
 		t.Fatalf("%d\n%s%s", code, stdout.String(), stderr.String())
 	}

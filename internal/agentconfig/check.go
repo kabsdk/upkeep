@@ -483,7 +483,7 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 		r.warn(fields[to-1], msg)
 	case !j.EndsWithCheck():
 		r.warn(fields[to-1], "is the last step with the lease. After it the agent takes it that the machine is well, and in a group the next member may go down. If it is a "+
-			"check, give it retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check after it")
+			"check, give it retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check with lease: true after it")
 	}
 }
 

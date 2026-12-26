@@ -31,7 +31,7 @@ func (pp *people) calledAs(sub, called string) string {
 func TestNamesMeanOne(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	pp.srv.UseStore(openStore(t))
-	for _, called := range []string{"schedule nightly", "Schedule nightly", "root", "Root", "kabs as root", "root on the server's machine", "Kabs as root on the server's machine", "Kabs as root on the server's machine on the server's machine", "upkeep-server restore", "the Upkeep server, for kabs",
+	for _, called := range []string{"schedule nightly", "Schedule nightly", "root", "Root", "kabs as root", "root on the server's machine", "Kabs as root on the server's machine", "root on the server", "ann as root on the server", "ann as root on the server’s machine", "upkeep-server restore", "the Upkeep server, for kabs",
 		"the agent, which says: root", "ci", "CI", "ann (signed in)"} {
 		if got := pp.calledAs("u-1", called); got != called+" (signed in)" {
 			t.Errorf("somebody whose name at the provider is %q is %q in the record", called, got)

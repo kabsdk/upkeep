@@ -17,8 +17,8 @@ groups:
           summary: "No agent is connected to the Upkeep server {{ $labels.server }}"
           description: >-
             Every agent of {{ $labels.server }} has been cut off from it for 10 minutes. No job that needs a group's
-            lease starts meanwhile, as members ask each other through the server. On its machine: systemctl status
-            upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says what
+            lease starts meanwhile, as members ask each other through the server. On the server's machine: systemctl status
+            upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on another machine says what
             that one sees.
 
       - alert: UpkeepServerStopped

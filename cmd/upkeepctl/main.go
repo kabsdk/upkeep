@@ -80,7 +80,8 @@ const usage = `Usage:
                                                      start no run by itself, until then or until somebody resumes it
   upkeepctl schedule resume NAME --reason TEXT [--anyway]
                                                      end the pause; --anyway ends a block without the job's success
-  upkeepctl sign-in                                  use upkeepctl as yourself: with a code that the web interface gives you
+  upkeepctl sign-in                                  use upkeepctl as yourself: with a code that the web interface
+                                                     gives you
   upkeepctl sign-out                                 end that
   upkeepctl token NAME --role ROLE --expires DATE --out FILE
                                                      make an API token in FILE, and say what server.yaml needs
@@ -485,7 +486,7 @@ func readAddress(where, line string) (a address, err error) {
 		}
 	} else if left, away := ownCA(); left != "" {
 		return a, fmt.Errorf("%s, and upkeepctl does not go by it any more, so nothing was sent. Put the hash of the Upkeep server's key behind the address in %s: "+
-			"sudo upkeep-server key prints it on that machine. Or, if the system's CAs are to check the server, as with people.tls, %s", left, where, away)
+			"sudo upkeep-server key prints it on the server's machine. Or, if the system's CAs are to check the server, as with people.tls, %s", left, where, away)
 	}
 	a.base = base
 	return a, nil

@@ -228,7 +228,7 @@ func ParseConfig(data []byte) (*Config, error) {
 	if line := nothing(&root, "people", "sign_in", "second_factor"); line > 0 {
 		return nil, fmt.Errorf("line %d: people.sign_in.second_factor has nothing under it. Give it the client_id of the client "+
 			"that asks for a second factor, or the acr that stands for one; write second_factor: {} if everybody signs in with two "+
-			"factors anyway; or leave it out, and people can only look", line)
+			"factors anyway; or leave it out, and whoever signs in can only look", line)
 	}
 	c.defaults()
 	if problems := c.check(); len(problems) > 0 {

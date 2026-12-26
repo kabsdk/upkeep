@@ -281,5 +281,5 @@ func (s *Server) configOf(name string) (*AgentConfig, string) {
 
 // noConfig is what the server says when it has nothing of an agent's config, and why, if it knows.
 func noConfig(name, why string) string {
-	return fmt.Sprintf("the Upkeep server has nothing of %s's config: %s", name, cmp.Or(why, "it has not connected since the Upkeep server started to keep that"))
+	return fmt.Sprintf("the Upkeep server has nothing of %s's config: %s", name, cmp.Or(why, "it has not connected since the server started keeping that"))
 }

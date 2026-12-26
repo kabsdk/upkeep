@@ -79,7 +79,7 @@ func TestConfigOfARun(t *testing.T) {
 			long := strings.Repeat("#", link.MaxConfigFile+1)
 			unsaid := ConfigVersion{Why: whyUnsaid}
 			begins("old-1", nil, "succeeded", "") // the agent has not connected since
-			is("old-1", unsaid, ConfigVersion{Why: "the Upkeep server has nothing of " + a + "'s config: it has not connected since the Upkeep server started to keep that"}, nil)
+			is("old-1", unsaid, ConfigVersion{Why: "the Upkeep server has nothing of " + a + "'s config: it has not connected since the server started keeping that"}, nil)
 			has(one)
 			begins("patch-1", sumOf(one), "succeeded", "")
 			is("patch-1", ver(one), same(one), nil)

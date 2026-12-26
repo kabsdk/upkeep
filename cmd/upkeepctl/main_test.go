@@ -26,11 +26,11 @@ import (
 	"github.com/kabsdk/upkeep/internal/keys"
 )
 
-// token writes the token to a file that only its owner can read, never prints it, and prints its SHA-256.
+// token writes the token to a file that only its owner can read, never prints it, and prints its SHA-256, as the guide shows it.
 func TestToken(t *testing.T) {
 	out, soon := filepath.Join(t.TempDir(), "token"), time.Now().AddDate(0, 6, 0).Format(time.DateOnly)
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"token", "kabs", "--role", "operator", "--expires", soon, "--out", out}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"token", "first-steps", "--role", "operator", "--expires", soon, "--out", out}, &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	data, err := os.ReadFile(out)
@@ -41,6 +41,11 @@ func TestToken(t *testing.T) {
 	sum := sha256.Sum256([]byte(secret))
 	if strings.Contains(stdout.String(), secret) || !strings.Contains(stdout.String(), "sha256: "+hex.EncodeToString(sum[:])) {
 		t.Errorf("printed:\n%s", stdout.String())
+	}
+	_, shown, _ := guidetest.Console(t, "token")
+	want := strings.TrimSpace(shown["upkeepctl token first-steps --role operator --expires 2027-06-30 --out ~/.config/upkeep/token"])
+	if got := strings.NewReplacer(out, "/home/ann/.config/upkeep/token", hex.EncodeToString(sum[:]), "0f3b9c… (64 characters)", soon, "2027-06-30").Replace(strings.TrimSpace(stdout.String())); got != want {
+		t.Errorf("it prints\n%s\nand the guide shows\n%s", got, want)
 	}
 	if fi, _ := os.Stat(out); fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %o", fi.Mode().Perm())

@@ -317,7 +317,7 @@ status_says "To let this machine in" && fail "upkeep-agent status gives a comman
 on systemctl stop upkeep-agent
 on mv /root/new.key /etc/upkeep/agent.key
 out=$(on upkeep-server add --new $line 2>&1) || fail "the new line is not put back: $out"
-if grep -q "warning: the server refuses" <<<"$out"; then fail "the line that counts is said to be refused: $out"; fi
+if grep -q "warning: the Upkeep server refuses" <<<"$out"; then fail "the line that counts is said to be refused: $out"; fi
 on systemctl start upkeep-agent
 until_ok "the agent is not connected with the line that is back" 60 status_says '^Server:   connected since '
 ok "a key each, made by root alone, a list with both, and a new key for each"
@@ -586,7 +586,7 @@ for state in runs "is stopped" "has a unit of its own" "had a config that the ne
 		on sh -ec "systemctl daemon-reload; test -e /var/lib/upkeep-server.had-ports" || fail "after a boot the package does not know any more that the server had the right" ;;
 	esac
 	out=$(upgrade "$state" 2>&1) || fail "an upgrade with port 443, and the server $state: $out"
-	says "The server keeps it by $right" "$out" "an upgrade with port 443, and the server $state"
+	says "The Upkeep server keeps it by $right" "$out" "an upgrade with port 443, and the server $state"
 	! grep "people reach it" <<<"$out" || fail "an upgrade that keeps port 443 says that the page moves"
 	[ "$(on cat $right)" = "$given" ] || fail "the package gives another right than the guide: $(on cat $right)"
 	[ "$state" != "has a unit of its own" ] || on sh -ec "rm $own; systemctl daemon-reload; systemctl restart upkeep-server" # as the package says
@@ -599,7 +599,7 @@ out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "the next upg
 ! grep "upkeep-server: " <<<"$out" || fail "the next upgrade says it again"
 as_before "sed -i '/^  listen:/d' /etc/upkeep/server.yaml"
 out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "an upgrade that moves the page: $out"
-says "upkeep-server: the server has no right to a port below 1024 any more, and people reach it on :9443" "$out" "an upgrade that moves the page"
+says "upkeep-server: the Upkeep server has no right to a port below 1024 any more, and people reach it on :9443" "$out" "an upgrade that moves the page"
 on test ! -e $right || fail "the package gives a right that nothing needs"
 out=$(on "${again[@]}" "$(file upkeep-server 0.0.2)" 2>&1) || fail "the upgrade after the page moved: $out"
 ! grep "upkeep-server: " <<<"$out" || fail "the upgrade after the page moved says it again"

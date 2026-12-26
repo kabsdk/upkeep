@@ -36,8 +36,8 @@ tests:
               summary: No agent is connected to the Upkeep server b
               description: >-
                 Every agent of b has been cut off from it for 10 minutes. No job that needs a group's lease starts
-                meanwhile, as members ask each other through the server. On its machine: systemctl status
-                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says
+                meanwhile, as members ask each other through the server. On the server's machine: systemctl status
+                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on another machine says
                 what that one sees.
 
   # web01 loses its connection every 2 minutes, and web02 lost it 3 times before the test began.
@@ -310,8 +310,8 @@ tests:
               summary: No agent is connected to the Upkeep server a
               description: >-
                 Every agent of a has been cut off from it for 10 minutes. No job that needs a group's lease starts
-                meanwhile, as members ask each other through the server. On its machine: systemctl status
-                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on an agent says
+                meanwhile, as members ask each other through the server. On the server's machine: systemctl status
+                upkeep-server. If it runs, its log says whom it refuses and why, and sudo upkeep-agent status on another machine says
                 what that one sees.
 
   # The server cannot use its list for 3 minutes, and later for good. Another job's metric with that name counts for nothing.

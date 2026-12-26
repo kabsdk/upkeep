@@ -469,20 +469,35 @@ func TestGuideAfterTheLease(t *testing.T) {
 		t.Fatalf("the section has the jobs %q", jobs)
 	}
 	job := jobs[0]
-	c := parsed(t, "app01.infra.example.com", appGroup, job)
-	r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
-	var about []string
-	for what, all := range map[string][]agentconfig.Problem{"problem": r.Problems, "warning": r.Warnings} {
-		for _, p := range all {
-			if strings.HasPrefix(p.Field, "jobs") {
-				about = append(about, what+": "+p.Field+": "+p.Msg)
-			}
+	unmarked := regexp.MustCompile(`(?m)^        lease: false.*\n`).ReplaceAllString(job, "")
+	const noCheck = "[patch]: is the last step with the lease."
+	for job, want := range map[string][]string{job: {noCheck}, unmarked: {"[post-check]: runs after the lease is given back", noCheck}} {
+		c := parsed(t, "app01.infra.example.com", appGroup, job)
+		r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
+		other := func(p agentconfig.Problem) bool { return !strings.HasPrefix(p.Field, "jobs") }
+		about := slices.DeleteFunc(slices.Clone(r.Warnings), other)
+		is := func(p agentconfig.Problem, w string) bool {
+			return strings.HasPrefix(p.Field+": "+p.Msg, "jobs.patch.steps"+w)
+		}
+		if !slices.EqualFunc(about, want, is) || !slices.Equal(slices.DeleteFunc(slices.Clone(r.Problems), other), nil) {
+			t.Errorf("check-config says %+v and %+v", r.Problems, about)
 		}
 	}
-	if len(about) != 1 || !strings.HasPrefix(about[0], "warning: jobs.patch.steps[patch]: is the last step with the lease.") {
-		t.Errorf("check-config says %q", about)
+	// What the plays below show, but for the point on schedules, which internal/server has.
+	points := []string{
+		"Only the peer check can still stop app02. It runs before app02 goes down, and looks whether app01 works. If it notices what is wrong, the run on app02 is Deferred. If it does not, or the group has none, app02 goes down too.",
+		"The group's shared check does not notice it. It still runs at the end of patch. But it asks for the website as a whole, and app02 still serves that.",
+		"There is nothing to resume, as the agent on app01 is not blocked. Repair the machine, and free the schedule as for a job that has failed without blocking the agent.",
+		"check-config warns that patch does not look like a check. Without the line lease: false it also warns that post-check runs after the lease. That line says that you mean it so.",
 	}
-	const passed = "The lease is over. app02 may go down before post-check has run"
+	says := append(guidetest.List(t, "closing-check"), guidetest.List(t, "early")...)
+	for _, p := range append(points, "After the last step with the lease, the lease is over. If a step fails there, the run has failed, and the agent is not blocked: see The last step with the lease.",
+		"From the first step with the lease to the last, the machine may be half changed. If a step fails, the agent is blocked. It waits for a person, who repairs the machine and runs upkeep-agent resume.") {
+		if !slices.Contains(says, p) {
+			t.Errorf("the guide does not say %q", p)
+		}
+	}
+	const passed = "The lease is over. app02 may go down before post-check has run, if its peer check passes"
 	plays := []struct {
 		row   []string
 		fails string
@@ -492,15 +507,14 @@ func TestGuideAfterTheLease(t *testing.T) {
 	}{
 		{[]string{"patch passes", "Goes on with post-check", passed}, "", Succeeded, begins + " patch shared post-check", Succeeded},
 		{[]string{"Then post-check fails", "Failed, and not Blocked",
-			"Nothing holds app02 back. Somebody can start the job there, or another schedule can, although app01 does not work"}, "post-check", Failed, begins + " patch shared post-check=1", Succeeded},
+			"The lease does not hold app02 back, although app01 does not work. Somebody can start the job there, or another schedule can"}, "post-check", Failed, begins + " patch shared post-check=1", Succeeded},
 		{[]string{"patch fails", "Blocked, and post-check does not run", "app01 keeps the lease, so app02 stays up"}, "patch", Blocked, begins + " patch=1", Deferred},
 	}
 	rows := guidetest.Table(t, "after-the-lease")[1:]
 	if len(rows) != len(plays) {
 		t.Fatalf("%d rows, and %d are played", len(rows), len(plays))
 	}
-	// "The same as no lease at all."
-	for _, job := range []string{job, strings.Replace(job, "        lease: false\n", "", 1)} {
+	for _, job := range []string{job, unmarked} { // the mark is only for check-config
 		for i, p := range plays {
 			t.Run(p.row[0], func(t *testing.T) {
 				if !slices.Equal(rows[i], p.row) {
@@ -537,6 +551,8 @@ func TestGuideAfterTheLease(t *testing.T) {
 					}
 					patches(p.other)
 					if p.as != Blocked {
+						two.cmds.exits["peer app01"] = []int{1}
+						patches(Deferred)
 						_, err := one.Resume("ann as root", "", false, here)
 						refuses(t, err, "the agent is not blocked, so there is nothing to go on with")
 					}
