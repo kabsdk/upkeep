@@ -2693,17 +2693,24 @@ Decided by the owner, 26 December 2026.
   - "Host" or "node" for a machine. Two words for one thing.
   - The full name everywhere. In a paragraph about the server it is noise.
 
-### 87. The guide is several pages
+### 87. The guide is several pages, with a search
 
-Made by Claude, 26 December 2026, after two reviews that the owner had asked for. The owner sees it before `main`.
+Made by Claude, 26 December 2026, after two reviews that the owner had asked for. On the same day the owner missed a search and a table of contents, and asked for more reviews: six agents
+read the guide, and three looked for the answers to 28 questions. After the changes one read it afresh, three looked for the answers to 42 questions, and one looked for facts that had got lost. The owner sees it before `main`.
 
 The guide was one page of 41,000 words. How a job is written came after the whole example of a patch, and whoever looked for one thing scrolled past all others.
 
-- **A page for each kind of reader:** what Upkeep is, getting started, jobs and groups, using it, running it, people and security, when something fails, a reference, and the upgrade from 0.1.0. The first has the concepts, and nothing is installed before them.
+- **Fourteen pages in five groups,** each for one kind of question: what Upkeep is and getting started; jobs, groups, schedules and the web interface; installing, people, alerts and keys; what to do when something fails, or after a
+  break-in; the reference and the upgrade from 0.1.0. The first page has the concepts, and nothing is installed before them. A page begins with what everybody needs, and what few need is under a heading that says so.
+- **The contents beside each page have the sections of all pages,** and mark the one that is being read. Each page leads to the next.
+- **The search is in `guide.js`.** It reads the pages in the browser after the page has loaded, about 110 KB in all. So there is no index to make and to keep, and no service of
+  somebody else that learns what is looked for. `data-find` on a section has words that people look for and that the text does not use, such as "cron".
 - **Every old address still works.** `/#recover` leads to the page that has that place now, by a list in `guide.js`, which a test compares with the pages. So the web interface, the programs and the files that they write link to `/#ID`, and not to a page: they stay on machines for years, and a page may get another name.
-- **`all.html` has every page in one,** to search and to print. It reads the pages in the browser, so there is no second copy to keep.
-- **Still no generator** ([decision 60](#60-the-documentation-is-published-from-main-by-a-workflow)). Each page has the same header and the same list of pages, and a test compares them. Without JavaScript all pages can be read, and only the old addresses and `all.html` do not work.
+- **`all.html` has every page in one,** to print. It reads the pages in the browser, so there is no second copy to keep.
+- **Still no generator** ([decision 60](#60-the-documentation-is-published-from-main-by-a-workflow)). Each page has the same header and the same list of pages, and a test compares them. Without JavaScript all pages can be read, with the list of pages and their own sections beside
+  them. Only the search, the old addresses, the other pages' sections and `all.html` do not work.
 - **Rejected:**
-  - One page with a better order. Three readers want three different things first.
-  - A documentation site with a generator and versions. It is a tool to keep up to date, for nine pages.
+  - One page with a better order. Readers with different questions want different things first.
+  - A documentation site with a generator and versions. It is a tool to keep up to date, for fourteen pages.
+  - An index for the search that a program makes. It would be wrong whenever somebody forgets to make it again.
   - The example on a page of its own. It goes on from the first job, and ends with the group and the schedule that a reader came for.

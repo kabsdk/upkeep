@@ -197,7 +197,8 @@ jobs:
 - `window`: the server starts it only then, in the machine's local time. It may cross
   midnight, as the one in `reboot_limit` may.
 - `min_interval`: no sooner than this after the job's last run began, whoever started
-  it. A run counts once it has started a command, also if it was aborted or has failed.
+  it. A run counts once it has started a command, also if it was aborted or has failed,
+  and so does one that resumed a blocked run.
   Otherwise the server could start and abort a job without end, and the steps before
   the lease with it. Only a run of a job with the lease that ended as Deferred or
   Nothing to do before its first step with it does not count, so a schedule can try that
@@ -261,7 +262,7 @@ step whose last two windows do not overlap.
   as described below.
 - Scripts get `UPKEEP_RUN`, `UPKEEP_JOB`, `UPKEEP_STEP`, `UPKEEP_PEER` and
   `UPKEEP_FACTS`. Nothing the Upkeep server or a person typed ever reaches a
-  script.
+  script. It does not hear which machine is next either.
 - Each step has a timeout. At the timeout every process the script started
   gets SIGTERM, then SIGKILL after 30 seconds.
 
@@ -428,8 +429,9 @@ For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
 `reboot.required=0`. Even `reboot.required=1` asks for no reboot: exit code 10 does.
 
 - Keys match `[a-z][a-z0-9_.]{0,63}`, values are plain text of at most 256
-  bytes, and a run reports at most 128 facts. A line that breaks these rules is
-  left out, and the run says why. It does not fail the step. In a full run the last
+  bytes, and a run reports at most 128 facts, where the same key of two steps counts
+  twice. The agent reads at most 128 KiB of one command's facts. A line that breaks
+  these rules is left out, and the run says why. It does not fail the step. In a full run the last
   value of a key takes the place of its oldest.
 - The agent sends the facts with the run's events, so the server has them for
   each run. A fact belongs to the job that reported it: two jobs that report
@@ -1049,6 +1051,7 @@ nobody types: they are in `/usr/libexec/upkeep-agent/` ([decision 80](decisions.
   stopped it knows.
 - Removing one leaves `/etc/upkeep`, `/var/lib/upkeep`, `/var/lib/upkeep-server`
   and the users, also when it is purged.
+- `/etc/upkeep` has the mode 0755, and an `.rpm` sets that again on each upgrade.
 - A unit in `/etc/systemd/system` is used in place of a package's, and the
   package says so. `upkeep-agent status` watches the one that systemd uses for the
   agent, and the places that come before it.
@@ -1943,7 +1946,8 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     signs everybody out. The server asks the provider only over HTTPS, for eight sign-ins at a
     time, and each sign-in comes back once. Another site that sends the browser to
     `/sign-in` leaves the session that there is as it is. Browsers should see a
-    certificate that they can check, from `people.tls` or a proxy in front.
+    certificate that they can check, from `people.tls` or a proxy in front. One of `people.tls` that has
+    expired is shown all the same, as it must not keep the server from its agents.
   - **The second factor** ([decision 51](decisions.md)). A session **can only look**
     until the ID token of a sign-in to it says that its person used a second factor:
     `mfa` in `amr`, or the `acr` that the setting names. With `people.sign_in.second_factor`,

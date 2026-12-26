@@ -11,9 +11,6 @@
 <header class="top"><div>
   <a class="brand" href="index.html"><i aria-hidden="true"></i>Upkeep</a>
   <nav aria-label="Site">
-    <a href="getting-started.html">Getting started</a>
-    <a href="trouble.html">When something fails</a>
-    <a href="all.html">All on one page</a>
     <a href="demo/">Demo</a>
     <a href="https://github.com/kabsdk/upkeep">Source</a>
   </nav>
@@ -23,14 +20,24 @@
 <aside class="toc">
   <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
+    <li class="part">Start here</li>
     <li><a href="index.html">What Upkeep is</a></li>
     <li><a href="getting-started.html" aria-current="page">Getting started</a>
-      <ol><li class="ch"><a href="#getting-started">A server, an agent and a first job</a></li><li><a href="#first-need">1. The machines</a></li><li><a href="#first-packages">2. Install the packages</a></li><li><a href="#first-server-config">3. Start the server</a></li><li><a href="#first-agent-config">4. Write the agent's config</a></li><li><a href="#first-agent">5. Register the agent, and start it</a></li><li><a href="#first-run">6. Run the job</a></li><li class="ch"><a href="#example">An example: patching a web server</a></li><li><a href="#example-plan">What the job has to do</a></li><li><a href="#example-check">1. The script that checks</a></li><li><a href="#example-patch">2. The scripts that patch</a></li><li><a href="#example-job">3. The job</a></li><li><a href="#example-run">4. The run</a></li><li class="ch"><a href="#pair">Two web servers that take turns</a></li><li><a href="#second-machine">1. The second machine</a></li><li><a href="#first-group">2. The group</a></li><li><a href="#first-lease">3. Try it, without a patch</a></li><li><a href="#first-schedule">4. Every night by itself</a></li><li><a href="#patching">Before you rely on it</a></li><li><a href="#first-next">What comes next</a></li></ol></li>
-    <li><a href="jobs.html">Jobs and groups</a></li>
-    <li><a href="using.html">Using Upkeep</a></li>
-    <li><a href="running.html">Running Upkeep</a></li>
+      <ol><li class="ch"><a href="#getting-started">A server, an agent and a first job</a></li><li><a href="#first-need">1. The machines</a></li><li><a href="#first-packages">2. Install the packages</a></li><li><a href="#first-server-config">3. Start the server</a></li><li><a href="#first-agent-config">4. Write the agent's config</a></li><li><a href="#first-agent">5. Register the agent, and start it</a></li><li><a href="#first-run">6. Run the job</a></li><li class="ch"><a href="#example">An example: patching a web server</a></li><li><a href="#example-plan">What the job has to do</a></li><li><a href="#example-check">1. The script that checks</a></li><li><a href="#example-patch">2. The scripts that patch</a></li><li><a href="#example-job">3. The job</a></li><li><a href="#example-run">4. The run</a></li><li class="ch"><a href="#pair">Two web servers that take turns</a></li><li><a href="#second-machine">1. The second machine</a></li><li><a href="#first-group">2. The group</a></li><li><a href="#first-lease">3. Try it, without a patch</a></li><li><a href="#first-schedule">4. Every night by itself</a></li><li class="ch"><a href="#from-here">From here</a></li><li><a href="#patching">Before you rely on it</a></li><li><a href="#first-next">What comes next</a></li></ol></li>
+    <li class="part">Use it</li>
+    <li><a href="jobs.html">Jobs</a></li>
+    <li><a href="groups.html">Groups and the lease</a></li>
+    <li><a href="schedules.html">Schedules</a></li>
+    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li class="part">Look after it</li>
+    <li><a href="running.html">Installing and upgrading</a></li>
     <li><a href="access.html">People and security</a></li>
+    <li><a href="alerts.html">Alerts, backup and history</a></li>
+    <li><a href="keys.html">Keys</a></li>
+    <li class="part">When something fails</li>
     <li><a href="trouble.html">When something fails</a></li>
+    <li><a href="break-in.html">After a break-in</a></li>
+    <li class="part">Look up</li>
     <li><a href="reference.html">Reference</a></li>
     <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
   </ol></nav>
@@ -40,12 +47,12 @@
 <main>
 <h1>Getting started</h1>
 <p>Here you set up Upkeep from nothing: first a server and one agent with a job that prints a greeting, then a job that patches a web server, and in the end two web servers that are patched every night, one at a time. It uses the words that <a href="index.html#concepts">How it works</a> explains.</p>
-<p>Do the steps in their order. After most of them you can check that it worked. If you see something else than here, stop and read what was printed: it says what is wrong.</p>
+<p>Do the steps in their order. If you see something else than here, stop and read what was printed, because it says what is wrong.</p>
 
-<section class="chapter" id="getting-started">
+<section class="chapter" id="getting-started" data-find="tutorial quick start">
   <h2>A server, an agent and a first job</h2>
 
-  <div class="sub" id="first-need">
+  <div class="sub" id="first-need" data-find="prerequisites">
     <h3>1. The machines</h3>
     <p>You need x86-64 machines with AlmaLinux 9 or 10, and a user on each who may use <code>sudo</code>. Upkeep also runs on <a href="running.html#need">other systems</a>.</p>
     <div class="tw wrap"><table>
@@ -55,12 +62,11 @@
       <tr><td><code>app02.infra.example.com</code></td><td>The second web server. You need it only for <a href="#pair">the last part</a></td></tr>
     </table></div>
     <p>Put your own names in place of these, everywhere. Use full names, in small letters. To try only the first part, one machine is enough: use its name for both <code>upkeep01</code> and <code>app01</code>, and do everything there.</p>
-    <p>Start <code>app01</code> and <code>app02</code> at least two hours before you come to the example, because the agent does not reboot a machine that was booted less than two hours ago. That limit keeps a broken job from rebooting a machine again and again.</p>
-    <p>The agents connect to <code>upkeep01</code> by its name, on port 8443. So open that port on <code>upkeep01</code>, for the other two.</p>
+    <p>The agents connect to <code>upkeep01</code> by its name, on port 8443. So open that port in the firewall of <code>upkeep01</code>, for the other two.</p>
     <p>In the commands of this guide, the word before the <code>$</code> says on which machine to run a command. Do not type it. A <code>$</code> alone means your own computer. The first command shows whether <code>app01</code> knows the server's name:</p>
 <pre><code>app01$ getent hosts upkeep01.infra.example.com
 192.0.2.10      upkeep01.infra.example.com</code></pre>
-    <p>It prints the server's address. If it prints nothing, add the name to your DNS, or to <code>/etc/hosts</code> on <code>app01</code>.</p>
+    <p>If it prints nothing, add the name to your DNS, or to <code>/etc/hosts</code> on <code>app01</code>.</p>
   </div>
 
   <div class="sub" id="first-packages">
@@ -79,7 +85,7 @@ app01$ sudo dnf install ./upkeep-agent-*.rpm</code></pre>
 version: 1
 name: upkeep01.infra.example.com
 EOF</code></pre>
-    <p id="first-server"><b>Make its key.</b> With this key the server proves to the agents that it is the right one:</p>
+    <p id="first-server"><b>Make its key.</b> With this key the server proves to the agents that it is the right one. The command prints the server's <b>line</b>, which has its name and the hash of its key:</p>
 <pre><code>upkeep01$ sudo upkeep-server key
 /etc/upkeep/server.key is made, for upkeep01.infra.example.com.
 server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=
@@ -89,9 +95,9 @@ Each agent needs this line. On its machine:
 warning: /etc/upkeep/machines has no agent whose line counts, so none can connect. An agent's machine prints the command that adds it here when it registers, and later with sudo upkeep-agent key
 Then here:
   sudo upkeep-server check-config &amp;&amp; sudo systemctl enable --now upkeep-server</code></pre>
-    <p>The second row is the server's <b>line</b>: its name, and the hash of its key. Every agent needs this line, because it recognises the server by the hash. The hash is not secret.</p>
-    <p>Keep the command <code>sudo upkeep-agent register …</code> for <a href="#first-agent">step 5</a>, where it gives <code>app01</code> the line. The warning is right, as the server does not know an agent yet.</p>
-    <p><b>Start the server,</b> with the last command that was printed. Its first half checks the config, and its second half starts the service, now and after each boot:</p>
+    <p>The hash is not secret. Every agent recognises the server by it.</p>
+    <p>Keep the command <code>sudo upkeep-agent register …</code> for <a href="#first-agent">step 5</a>. The warning is right, as the server does not know an agent yet.</p>
+    <p><b>Start the server,</b> with the last command that was printed. It checks the config, and then starts the service, now and after each boot:</p>
 <pre><code>upkeep01$ sudo upkeep-server check-config &amp;&amp; sudo systemctl enable --now upkeep-server
 /etc/upkeep/server.yaml: ok
   server  upkeep01.infra.example.com, on :8443
@@ -99,12 +105,12 @@ Then here:
   metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-server-metrics.socket
 warning: /etc/upkeep/machines has no agent whose line counts, so none can connect. An agent's machine prints the command that adds it here when it registers, and later with sudo upkeep-agent key
 Created symlink '/etc/systemd/system/multi-user.target.wants/upkeep-server.service' → '/usr/lib/systemd/system/upkeep-server.service'.</code></pre>
-    <p>The row <code>people</code> says that there is no web interface yet. It comes with <a href="access.html#sign-in">sign-in</a>, and until then you use the command <code>upkeepctl</code> on the server's machine. The row <code>metrics</code> is for <a href="running.html#metrics">Prometheus</a>, and can wait.</p>
+    <p>The row <code>people</code> says that there is no web interface yet. It comes with <a href="access.html#sign-in">sign-in</a>, and until then you use the command <code>upkeepctl</code> on the server's machine. The row <code>metrics</code> is for <a href="alerts.html#metrics">Prometheus</a>, and can wait.</p>
   </div>
 
   <div class="sub" id="first-agent-config">
     <h3>4. Write the agent's config</h3>
-    <p>The config of <code>app01</code> has its name, the name of the Upkeep server, and the jobs. This one has a single job, <code>hello</code>, with a single step. It prints a greeting, with a program that every Linux has:</p>
+    <p>The config of <code>app01</code> has its name, the name of the Upkeep server, and the jobs. This one has a single job, <code>hello</code>, whose only step prints a greeting:</p>
 <pre><code>app01$ sudo install -m 0640 /dev/stdin /etc/upkeep/agent.yaml &lt;&lt;'EOF'
 version: 1
 agent_name: app01.infra.example.com
@@ -120,7 +126,7 @@ EOF</code></pre>
 
   <div class="sub" id="first-agent">
     <h3>5. Register the agent, and start it</h3>
-    <p>The agent and the Upkeep server have to know each other's keys. That takes two commands, one on each side. Each adds the other machine's line to the file <code>/etc/upkeep/machines</code>. With these lines you decide which machine is believed, so copy them over a connection that you trust, such as <code>ssh</code>.</p>
+    <p>The agent and the Upkeep server have to know each other's keys. That takes two commands, one on each side. Each adds the other machine's line to the file <code>/etc/upkeep/machines</code>. These lines decide which machines are trusted, so copy them over a safe connection, such as <code>ssh</code>.</p>
     <p><b>On <code>app01</code>,</b> run the command that <a href="#first-server-config">step 3</a> printed. It tells the agent which server to trust, and makes the agent's own key:</p>
 <pre><code>app01$ sudo upkeep-agent register --server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=
 server upkeep01.infra.example.com is added.
@@ -132,7 +138,7 @@ Then here:
 <pre><code>upkeep01$ sudo upkeep-server add agent app01.infra.example.com sha256//ZeBdPgvLr+TunYR1yY2zdeaMKvRNyG3PZd222/zMAGg=
 agent app01.infra.example.com is added.
 The Upkeep server goes by the list now.</code></pre>
-    <p><b>Back on <code>app01</code>,</b> start the agent with the second one:</p>
+    <p><b>Back on <code>app01</code>,</b> start the agent with the last command that <code>register</code> printed:</p>
 <pre><code>app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl enable --now upkeep-agent
 /etc/upkeep/agent.yaml: ok
   agent   app01.infra.example.com
@@ -161,22 +167,22 @@ app01.infra.example.com started hello-1
 06:15:22   hello from app01
 06:15:22 == step say-hello passed in 0s
 06:15:22 == succeeded after 0s</code></pre>
-    <p>The rows with <code>==</code> are from the agent, and the others are what the program printed. The first one says who asked for the run: here the user <code>ann</code>, with <code>sudo</code>. The last one says how it ended.</p>
+    <p>The rows with <code>==</code> are from the agent, and the others are what the program printed. The first one says who asked for the run, here the user <code>ann</code> with <code>sudo</code>.</p>
     <p>The server keeps each run. These commands list them, and show the first one again:</p>
 <pre><code>upkeep01$ sudo upkeepctl runs app01.infra.example.com
 hello-1                  2026-12-26 06:15:22  succeeded
 upkeep01$ sudo upkeepctl watch app01.infra.example.com hello-1</code></pre>
-    <p>All parts work together now. What follows is a real job. If you stop here, do first what is under <a href="#first-next">What comes next</a>: keep a copy of the server's key, and its journal on disk.</p>
+    <p>All parts work together now. If you stop here, do first what is under <a href="#first-next">What comes next</a>: keep a copy of the server's key, and its journal on disk.</p>
   </div>
 </section>
 
 <section class="chapter" id="example">
   <h2>An example: patching a web server</h2>
-  <p>This part builds a job that you could use every night. Patching is only the example, because Upkeep itself knows nothing of packages or web servers. All of that is in three short scripts, and you can write others for whatever your machines need.</p>
+  <p>This part builds a job that you could use every night. Patching is only the example: all that has to do with packages or web servers is in three short scripts, and you can write others for whatever your machines need.</p>
 
   <div class="sub" id="example-plan">
     <h3>What the job has to do</h3>
-    <p>The job has the five steps from <a href="index.html#a-job">How it works</a>: pre-check, download, patch, reboot and post-check. The last three have the lease, because from <code>patch</code> on the web server can be down, and only the post-check shows that it works again. You write three scripts, and then the job.</p>
+    <p>The job has the five steps from <a href="index.html#a-job">How it works</a>: pre-check, download, patch, reboot and post-check. You write three scripts, and then the job.</p>
     <p>If <code>app01</code> has no web server yet, install one to try this with:</p>
 <pre><code>app01$ sudo dnf install nginx
 app01$ sudo systemctl enable --now nginx</code></pre>
@@ -184,23 +190,23 @@ app01$ sudo systemctl enable --now nginx</code></pre>
 
   <div class="sub" id="example-check">
     <h3>1. The script that checks</h3>
-    <p>It opens an address, prints the status code that comes back, and passes only if that is 200, which means that all went well:</p>
+    <p>It opens an address, prints the status code that comes back, and passes only if that is 200:</p>
 <pre><code>app01$ sudo install -D -m 0755 /dev/stdin /usr/libexec/upkeep/checks/web-answers &lt;&lt;'EOF'
 #!/bin/bash
 code=$(curl --silent --show-error --max-time 5 --output /dev/null --write-out '%{http_code}' "$1") || exit 1
 echo "$1 answers with $code"
 [ "$code" = 200 ]
 EOF</code></pre>
-    <p>The last line decides the script's exit code: 0 if the status is 200, and 1 if not. Try it:</p>
+    <p>The last line decides the exit code: 0 if the status is 200, and 1 if not. Try it:</p>
 <pre><code>app01$ /usr/libexec/upkeep/checks/web-answers http://localhost/
 http://localhost/ answers with 200</code></pre>
     <p>If it answers with 301, the website sends you to another address. <code>curl --head http://localhost/</code> shows it, in the row <code>Location</code>. Then give the script an address that this machine itself answers with 200, here and in the job.</p>
     <p>For a website of your own, choose an address that answers only if everything behind the website works, such as its database. The address has to lead to this machine itself, because otherwise another machine could answer in its place. Everybody who can sign in to the web interface sees the address too, so put no password in it.</p>
   </div>
 
-  <div class="sub" id="example-patch">
+  <div class="sub" id="example-patch" data-find="security updates only">
     <h3>2. The scripts that patch</h3>
-    <p>Both use <code>dnf</code>, and the package <code>dnf-plugins-core</code>, which knows whether the machine needs a reboot. The first one only fetches the updates:</p>
+    <p>Both use <code>dnf</code>, and the package <code>dnf-plugins-core</code>, which knows whether the machine needs a reboot. The first one only downloads the package updates:</p>
 <pre><code>app01$ sudo dnf install dnf-plugins-core
 app01$ sudo install -D -m 0755 /dev/stdin /usr/libexec/upkeep/jobs/dnf-download &lt;&lt;'EOF'
 #!/bin/bash
@@ -229,6 +235,7 @@ dnf needs-restarting --reboothint || rc=$?
 [ "$rc" = 1 ] &amp;&amp; exit 10
 exit "$rc"
 EOF</code></pre>
+    <p>For security fixes alone, add <code>--security</code> to the three commands <code>dnf … upgrade</code> and <code>dnf … check-update</code>.</p>
     <p>With its exit code a script tells the agent what comes next. These two use four:</p>
 <div class="tw"><table>
       <tr><th>Exit code</th><th>What it says</th><th>What the agent does</th></tr>
@@ -238,7 +245,7 @@ EOF</code></pre>
       <tr><td>12</td><td>Not now: nothing was changed</td><td>Ends the run as deferred</td></tr>
     </table></div>
     <p>Only a step before the lease can end the run with 11 or 12. Once the machine may be half changed, the run has to get to its end. That is why the download is a step of its own, before <code>patch</code>. All codes are under <a href="jobs.html#exit-codes">Exit codes</a>.</p>
-    <p>A script never reboots the machine itself. The agent does it, so that it can go on after the boot. For a system without dnf, see <a href="jobs.html#other-system">Another package manager</a>.</p>
+    <p>A script never reboots the machine itself. The agent does it, so that it can go on after the boot. For a system without dnf, see <a href="jobs.html#other-system">With apt or another package manager</a>.</p>
   </div>
 
   <div class="sub" id="example-job">
@@ -285,12 +292,13 @@ EOF</code></pre>
   group   none: a single agent
   jobs    patch  pre-check, download; with the lease: patch, reboot (if requested), post-check; the Upkeep server may start it at any time, with at most 10 runs an hour on this machine
   metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-metrics.socket</code></pre>
-    <p>The row <code>jobs</code> has the steps in short. Until the first step with the lease begins, here <code>patch</code>, you can abort a run. After that nobody can: the machine may be half changed, and the run goes on to its end.</p>
+    <p>Until the first step with the lease begins, here <code>patch</code>, you can abort a run. After that nobody can: the machine may be half changed, and the run goes on to its end.</p>
   </div>
 
   <div class="sub" id="example-run">
     <h3>4. The run</h3>
-    <p class="warn">This installs all updates on <code>app01</code>, and reboots it if they need that.</p>
+    <p class="warn">This installs all package updates on <code>app01</code>, and reboots it if they need that. If <code>app01</code> was booted less than two hours ago, the reboot has to wait: see the list below the output.</p>
+    <p><b>If you use one machine for all,</b> the job reboots the Upkeep server's machine too. Keep <a href="#first-next">its journal on disk</a> first, or the reboot empties it. The reboot also ends <code>upkeepctl</code>. The run goes on all the same, and <code>upkeepctl watch</code> shows it afterwards.</p>
 <pre><code>upkeep01$ sudo upkeepctl run app01.infra.example.com patch --reason "the first patch"
 app01.infra.example.com started patch-1
 12:14:27 == started, asked for by the Upkeep server, for ann as root on the server's machine
@@ -315,16 +323,15 @@ app01.infra.example.com started patch-1
 12:16:02   http://localhost/ answers with 200
 12:16:02 == step post-check passed in 30s
 12:16:02 == succeeded after 1m35s</code></pre>
-    <p>Right after the boot the web server did not answer yet. So the post-check failed at first, and passed at the second try. In the web interface, a run has its steps at the left, and the output of each beside them: <a href="demo/#/agents/app01.infra.example.com/runs/patch-11">see one in the demo</a>.</p>
-    <p>It may go otherwise for you:</p>
+    <p>Right after the boot the web server did not answer yet, so the post-check only passed at its second try. In the web interface, a run has its steps at the left, and the output of each beside them: <a href="demo/#/agents/app01.infra.example.com/runs/patch-11">see one in the demo</a>.</p>
+    <p>Your run may end differently:</p>
     <ul>
+      <li><b>The machine was booted less than two hours ago.</b> Then the updates are installed, but the agent does not reboot, and the run ends as <i>reboot pending</i>. This <a href="jobs.html#reboots">limit</a> keeps a broken job from rebooting a machine again and again. To reboot at once all the same, run <code>sudo upkeep-agent run patch --ignore-reboot-limit</code> on <code>app01</code>. Otherwise the next run after the two hours does it.</li>
       <li><b>No update needs a reboot.</b> Then the step <code>reboot</code> says <code>not needed</code>, and the run goes on.</li>
       <li><b>There is nothing to install, and no reboot to do.</b> Then the run ends after <code>download</code>, as <i>nothing to do</i>.</li>
-      <li><b>The machine was booted less than two hours ago.</b> Then the run ends as <i>reboot pending</i>. The updates are in, and the next run does the reboot. More on that is under <a href="jobs.html#reboots">Reboots</a>.</li>
-      <li><b>The updates cannot be fetched.</b> Then the run ends after <code>download</code> too, as deferred, and nothing was changed. Repair what <code>dnf</code> says, and run the job again.</li>
-      <li><b>The step <code>patch</code> fails, or the post-check fails for ten minutes.</b> Then <code>app01</code> is blocked. The run's output says what went wrong. Repair that on <code>app01</code>, and run <code>sudo upkeep-agent resume</code> there. The run goes on with the step that failed.</li>
+      <li><b>The updates cannot be downloaded.</b> Then the run ends after <code>download</code> too, as deferred, and nothing was changed. Repair what <code>dnf</code> says, and run the job again.</li>
+      <li><b>The step <code>patch</code> fails, or the post-check fails for ten minutes.</b> Then <code>app01</code> is blocked. The run's output says what went wrong. Repair that on <code>app01</code>, and run <code>sudo upkeep-agent resume</code> there.</li>
     </ul>
-    <p><b>If you use one machine for all,</b> the job reboots the Upkeep server's machine too. Keep <a href="#first-next">its journal on disk</a> before the run, or the reboot empties it. The reboot also ends <code>upkeepctl</code>. The run goes on all the same, and <code>upkeepctl watch</code> shows it afterwards.</p>
   </div>
 </section>
 
@@ -350,8 +357,8 @@ app02$ sudo systemctl enable --now nginx</code></pre>
     - app02.infra.example.com
   peer_check:            <span class="c"># before one goes down: does the other one work?</span>
     - [/usr/libexec/upkeep/checks/web-answers, "http://{peer}/"]</code></pre>
-    <p>The agent puts the other member's name in the place of <code>{peer}</code>, and asks that machine directly. So port 80 of each has to be open to the other. If your website has an address that leads to both, such as that of a load balancer, <a href="jobs.html#group-config">a second check</a> can ask there as well.</p>
-    <p>Copy the finished file to <code>app02</code>, and change only <code>agent_name</code> there, to <code>app02.infra.example.com</code>. Now both have the job and the group, and only the keys are missing. Register <code>app02</code>, with the same command as before:</p>
+    <p>The agent puts the other member's name in the place of <code>{peer}</code>, and asks that machine directly. So open port 80 in the firewall of each, for the other one. If your website has an address that leads to both, such as that of a load balancer, <a href="groups.html#group-config">a second check</a> can ask there as well.</p>
+    <p>Copy the finished file to <code>app02</code>, and change only <code>agent_name</code> there, to <code>app02.infra.example.com</code>. Then register <code>app02</code>, with the same command as before:</p>
 <pre><code>app02$ sudo upkeep-agent register --server upkeep01.infra.example.com sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=
 server upkeep01.infra.example.com is added.
 The others need this machine's line. On upkeep01.infra.example.com:
@@ -359,7 +366,7 @@ The others need this machine's line. On upkeep01.infra.example.com:
 On app01.infra.example.com:
   sudo upkeep-agent add agent app02.infra.example.com sha256//Q4KgAvWlrnld/LtHTD1G4920VFfEemsY1pdnAusvnZY=
 …</code></pre>
-    <p>It prints one command more this time, because the members of a group have to know each other too. Run the first one on <code>upkeep01</code>, as before. Run the second one on <code>app01</code>, which prints in turn what <code>app02</code> still needs:</p>
+    <p>It prints one command more this time, because the members of a group have to know each other too. Run the first one on <code>upkeep01</code>, as before. Run the second one on <code>app01</code>. That prints in turn the command that <code>app02</code> still needs:</p>
 <pre><code>app01$ sudo upkeep-agent add agent app02.infra.example.com sha256//Q4KgAvWlrnld/LtHTD1G4920VFfEemsY1pdnAusvnZY=
 agent app02.infra.example.com is added.
 If this machine's line is not there yet, on app02.infra.example.com:
@@ -388,7 +395,7 @@ lease #1 the machine has the lease, and no other member goes down for a job unti
 app01$ sudo upkeep-agent lease release
 17:05:50 lease #2 started, to end the lease that the machine has for work by hand, asked for by ann as root
 lease #2 the lease is over, and another member can have it</code></pre>
-    <p>Do the same on <code>app02</code>. If one of them does not get the lease, it says why. Between the two commands, no job can take the other member down. So this is also what you do before you <a href="using.html#by-hand">work on a member yourself</a>.</p>
+    <p>Do the same on <code>app02</code>. If one of them does not get the lease, it says why. Do this also before you <a href="groups.html#by-hand">work on a member yourself</a>.</p>
   </div>
 
   <div class="sub" id="first-schedule">
@@ -410,6 +417,7 @@ lease #2 the lease is over, and another member can have it</code></pre>
 EOF
 revision 1:
   added app-nightly: patch on group:app, every day in 01:00-05:00, waiting 10m between two</code></pre>
+    <p>The <code>revision</code> is 0, because nobody has changed the schedules yet, and each change raises it by one.</p>
     <p>To see at once what a night will be like, start the schedule by hand. That is allowed at any hour:</p>
 <pre><code>upkeep01$ sudo upkeepctl schedule run app-nightly --reason "to see it once"
 schedule app-nightly #1 started; upkeepctl schedule runs app-nightly shows it
@@ -418,32 +426,37 @@ upkeep01$ sudo upkeepctl schedule runs app-nightly          <span class="c"># ab
        2 of 2 agents passed
        app01.infra.example.com                  nothing to do  patch-2
        app02.infra.example.com                  succeeded      patch-1</code></pre>
-    <p><code>app01</code> had its updates already, so it had nothing to do. Ten minutes later it was the turn of <code>app02</code>, which was patched and rebooted.</p>
-    <p>Later you can also make and change schedules <a href="using.html#new-schedule">in the web interface</a>.</p>
+    <p><code>app01</code> had its updates already, so it had nothing to do. Ten minutes later it was the turn of <code>app02</code>, which was patched and rebooted. If your <code>app02</code> was booted less than two hours ago, its run ends as <i>reboot pending</i>, and the same command as <a href="#example-run">on <code>app01</code></a> does the reboot.</p>
+    <p>Later you can also make and change schedules <a href="schedules.html#new-schedule">in the web interface</a>, or <a href="schedules.html#schedule-file">all of them in one file</a>.</p>
   </div>
+</section>
+
+<section class="chapter" id="from-here">
+  <h2>From here</h2>
 
   <div class="sub" id="patching">
     <h3>Before you rely on it</h3>
     <ul>
-      <li><b>Let nothing else install updates,</b> such as <code>dnf-automatic</code> or <code>unattended-upgrades</code>. Two members of a group could do it at once.</li>
+      <li><b>Let nothing else install package updates,</b> such as <code>dnf-automatic</code> or <code>unattended-upgrades</code>. Two members of a group could do it at once.</li>
       <li><b>Restart what still uses an old library.</b> A running program keeps the old version of a library, such as openssl, until it is restarted, and for most libraries <code>dnf-patch</code> does not ask for a reboot. <code>dnf needs-restarting --services</code> names the services that need it. Restart them in a step with <code>lease: true</code> between <code>patch</code> and <code>post-check</code>, or write <code>reboot: always</code>.</li>
-      <li><b>If the updates cannot be fetched, or one has a wrong signature,</b> each run is deferred, and nothing is blocked. That can go on for weeks: the <a href="running.html#metrics">alert</a> <code>UpkeepNoSuccess</code> tells you after two. The run's output says what <code>dnf</code> did not like.</li>
-      <li><b>Say at what hours the Upkeep server may start the job,</b> with <a href="jobs.html#remote-limit"><code>remote_limit</code></a>. Without that it can start the job at any time, and so can whoever breaks into the server.</li>
+      <li><b>Notice when no update comes any more.</b> If the updates cannot be downloaded, or one has a wrong signature, each run is deferred, and nothing is blocked. After two weeks of that, the <a href="alerts.html#metrics">alert</a> <code>UpkeepNoSuccess</code> tells you. The run's output has the error of <code>dnf</code>.</li>
+      <li><b>Say at what hours the Upkeep server may start the job,</b> with <a href="jobs.html#remote-limit"><code>remote_limit</code></a>. Without it, the server can start the job at any time, and so can whoever breaks into it.</li>
     </ul>
   </div>
 
-  <div class="sub" id="first-next">
+  <div class="sub" id="first-next" data-find="checklist">
     <h3>What comes next</h3>
-    <p>Do two things now, both on the Upkeep server's machine:</p>
+    <p><b>See a failure before the first real one.</b> <a href="trouble.html#recover">When an agent is blocked</a> goes through a night in which <code>app01</code> fails its post-check, with every command of the morning after. In <a href="demo/">the demo</a> you can break a machine yourself, with <b>Break something</b>, and see what Upkeep does.</p>
+    <p>Then do two things on the Upkeep server's machine:</p>
     <ul>
-      <li><b>Keep a copy of the server's key.</b> <code>sudo cat /etc/upkeep/server.key</code> prints it. Put the text where you keep your passwords, and nowhere else: whoever has it can pose as your server. If the key is ever lost, every agent has to be registered again.</li>
+      <li><b>Keep a copy of the server's key.</b> <code>sudo cat /etc/upkeep/server.key</code> prints it. Put the text where you keep your passwords, and nowhere else: whoever has it can pose as your server.</li>
       <li><b>Keep its journal on disk.</b> It says who did what. On AlmaLinux a reboot empties it, until you have run <code>sudo mkdir -p /var/log/journal &amp;&amp; sudo journalctl --flush</code>.</li>
     </ul>
-    <p>Then set up <a href="access.html#sign-in">sign-in</a>, for the web interface, and with it <a href="access.html#second-factor">a second factor</a>, without which people there can only look. After that come <a href="running.html#metrics">alerts</a>, and <a href="running.html#backup">a backup of the server</a>. For work other than patching, go on with <a href="jobs.html#jobs">Writing jobs</a>.</p>
+    <p>After that, set up <a href="access.html#sign-in">sign-in</a>, for the web interface, and with it <a href="access.html#second-factor">a second factor</a>, without which people there can only look. Next come <a href="alerts.html#metrics">alerts</a>, and <a href="alerts.html#backup">a backup of the server</a>. For work other than patching, go on with <a href="jobs.html">Jobs</a>.</p>
   </div>
 </section>
 
 <footer>Upkeep, under the Apache License 2.0. <a href="https://github.com/kabsdk/upkeep">The source</a>, with the design and its decisions in
-  <a href="https://github.com/kabsdk/upkeep/tree/main/docs">docs</a>. <a href="https://github.com/kabsdk/upkeep/blob/main/SECURITY.md">Reporting a vulnerability</a>.</footer>
+  <a href="https://github.com/kabsdk/upkeep/tree/main/docs">docs</a>. <a href="https://github.com/kabsdk/upkeep/blob/main/SECURITY.md">Reporting a vulnerability</a>. <a href="all.html">The whole guide on one page</a>, to print.</footer>
 </main>
 </div>

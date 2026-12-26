@@ -454,6 +454,8 @@ func TestGuideServerNumbers(t *testing.T) {
 		{"kept", fmt.Sprintf("at most the last %d,%03d connections", keptOfAgent/1000, keptOfAgent%1000)},
 		{"facts", fmt.Sprintf("at most %d facts of an agent", maxAgentFacts)},
 		{"audit-log", map[int]string{10: "ten a minute are written"}[perMinute]},
+		{"sign-in", fmt.Sprintf("A sign-in lasts %.0f hours", sessionFor.Hours())},
+		{"backup", map[time.Duration]string{365 * 24 * time.Hour: "a year of runs with their output"}[keepRuns]},
 	} {
 		if n.says == "" {
 			t.Errorf("section %s: the guide's words have no number for that", n.section)

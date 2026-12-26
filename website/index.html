@@ -11,9 +11,6 @@
 <header class="top"><div>
   <a class="brand" href="index.html"><i aria-hidden="true"></i>Upkeep</a>
   <nav aria-label="Site">
-    <a href="getting-started.html">Getting started</a>
-    <a href="trouble.html">When something fails</a>
-    <a href="all.html">All on one page</a>
     <a href="demo/">Demo</a>
     <a href="https://github.com/kabsdk/upkeep">Source</a>
   </nav>
@@ -23,14 +20,24 @@
 <aside class="toc">
   <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
+    <li class="part">Start here</li>
     <li><a href="index.html" aria-current="page">What Upkeep is</a>
-      <ol><li class="ch"><a href="#introduction">Introduction</a></li><li><a href="#why">The problem it solves</a></li><li><a href="#fit">Is it for you?</a></li><li><a href="#begin">Where to begin</a></li><li class="ch"><a href="#concepts">How it works</a></li><li><a href="#parts">The server and the agents</a></li><li><a href="#a-job">Jobs and steps</a></li><li><a href="#a-group">Groups and the lease</a></li><li><a href="#a-failure">What a failure does</a></li><li><a href="#a-schedule">Schedules</a></li><li><a href="#who">Where you do what</a></li><li><a href="#wont">What Upkeep does not do</a></li><li class="ch"><a href="#status">Status</a></li></ol></li>
+      <ol><li><a href="#why">The problem it solves</a></li><li><a href="#fit">Is it for you?</a></li><li><a href="#begin">Where to begin</a></li><li class="ch"><a href="#concepts">How it works</a></li><li><a href="#parts">The server and the agents</a></li><li><a href="#a-job">Jobs and steps</a></li><li><a href="#a-group">Groups and the lease</a></li><li><a href="#a-failure">What a failure does</a></li><li><a href="#a-schedule">Schedules</a></li><li><a href="#who">Where you do what</a></li><li><a href="#wont">What Upkeep does not do</a></li><li class="ch"><a href="#status">Status</a></li></ol></li>
     <li><a href="getting-started.html">Getting started</a></li>
-    <li><a href="jobs.html">Jobs and groups</a></li>
-    <li><a href="using.html">Using Upkeep</a></li>
-    <li><a href="running.html">Running Upkeep</a></li>
+    <li class="part">Use it</li>
+    <li><a href="jobs.html">Jobs</a></li>
+    <li><a href="groups.html">Groups and the lease</a></li>
+    <li><a href="schedules.html">Schedules</a></li>
+    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li class="part">Look after it</li>
+    <li><a href="running.html">Installing and upgrading</a></li>
     <li><a href="access.html">People and security</a></li>
+    <li><a href="alerts.html">Alerts, backup and history</a></li>
+    <li><a href="keys.html">Keys</a></li>
+    <li class="part">When something fails</li>
     <li><a href="trouble.html">When something fails</a></li>
+    <li><a href="break-in.html">After a break-in</a></li>
+    <li class="part">Look up</li>
     <li><a href="reference.html">Reference</a></li>
     <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
   </ol></nav>
@@ -41,40 +48,33 @@
 <h1>What Upkeep is</h1>
 
 <section class="chapter" id="introduction">
-  <h2>Introduction</h2>
 
   <div class="sub" id="what">
-    <p>Upkeep runs maintenance on Linux machines with systemd. You write scripts for the work, for example one that installs the updates. Upkeep starts them on each machine at the right time, reboots the machine if it has to, and checks that everything works afterwards.</p>
-    <p>It is made for machines that do the same work, such as two web servers for one website, and it sees to it that only one of them is down at a time.</p>
+    <p>Upkeep runs maintenance on Linux machines with systemd. You write scripts for the work, for example one that installs package updates. Upkeep starts them on each machine at the right time, reboots the machine if it has to, and checks that everything works afterwards.</p>
+    <p>Of machines that do the same work, such as the web servers of one website, Upkeep takes down only one at a time.</p>
     <p class="warn">Upkeep is early. Nobody outside the project has reviewed its security yet, and settings may change until version 1: see <a href="#status">Status</a>.</p>
   </div>
 
   <div class="sub" id="why">
     <h3>The problem it solves</h3>
-    <p>Say that <code>app01</code> and <code>app02</code> serve the same website. Both need updates, and often a reboot. If both reboot at the same time, the website is down. And if an update breaks the web server on <code>app01</code>, you do not want <code>app02</code> to get the same update.</p>
+    <p>Say that <code>app01</code> and <code>app02</code> serve the same website. Both need package updates, among them security fixes and new kernels, and often a reboot. If both reboot at the same time, the website is down. And if an update breaks the web server on <code>app01</code>, you do not want <code>app02</code> to get the same update.</p>
     <p>With Upkeep, <code>app01</code> goes first: it installs its updates, reboots, and checks that its web server answers again, while <code>app02</code> serves the website. Only once that check has passed does <code>app02</code> do the same. If the check fails, <code>app02</code> is not touched. The website stays up, and <code>app01</code> waits until somebody has looked at it.</p>
   </div>
 
-  <div class="sub" id="fit">
+  <div class="sub" id="fit" data-find="alternatives comparison">
     <h3>Is it for you?</h3>
     <p>Upkeep is for pairs and small groups of Linux machines that must not be down together: web servers, load balancers, databases, LDAP servers. For a machine on its own, <code>dnf-automatic</code> or a systemd timer does almost as well.</p>
-    <p>Everything works from the command line. The web interface needs something more, a sign-in provider that speaks OIDC, such as Authelia or Keycloak.</p>
+    <p>Everything works from the command line. For the web interface you also need a sign-in provider that speaks OpenID Connect (OIDC), such as Authelia or Keycloak.</p>
   </div>
 
   <div class="sub" id="begin">
     <h3>Where to begin</h3>
-    <p>Go on with <a href="#concepts">How it works</a> first. It explains the few words that everything else here uses, and you install nothing yet. Then go where you need to:</p>
-    <div class="tw wrap"><table>
-      <tr><th>You want to</th><th>Read</th></tr>
-      <tr><td>Set up Upkeep, from three empty machines to two web servers that are patched every night, one at a time</td><td><a href="getting-started.html">Getting started</a></td></tr>
-      <tr><td>Write a job of your own, or have machines take turns</td><td><a href="jobs.html">Jobs and groups</a></td></tr>
-      <tr><td>Follow jobs, start one, or change a schedule</td><td><a href="using.html">Using Upkeep</a></td></tr>
-      <tr><td>Add machines, set up alerts and backups, or upgrade</td><td><a href="running.html">Running Upkeep</a></td></tr>
-      <tr><td>Let colleagues sign in, or know what a break-in could do</td><td><a href="access.html">People and security</a></td></tr>
-      <tr><td>Repair something: a machine is blocked, or a job did not run</td><td><a href="trouble.html">When something fails</a></td></tr>
-      <tr><td>Look up a word, a result, a command or a setting</td><td><a href="reference.html">Reference</a></td></tr>
-    </table></div>
-    <p>To see Upkeep before you install it, open <a href="demo/">the demo</a>. It is Upkeep's own web interface, with made-up machines that you can break. Its clock starts at 02:00 UTC, and runs ten times as fast as yours.</p>
+    <ul>
+      <li><b>To understand Upkeep,</b> read on: <a href="#concepts">How it works</a> explains the few words that the rest of this guide uses.</li>
+      <li><b>To try it,</b> open <a href="demo/">the demo</a>. It is Upkeep's own web interface, with made-up machines that you can break.</li>
+      <li><b>To install it,</b> follow <a href="getting-started.html">Getting started</a>, from three empty machines to two web servers that are patched every night.</li>
+      <li><b>If something has failed,</b> go to <a href="trouble.html">When something fails</a>.</li>
+    </ul>
   </div>
 </section>
 
@@ -86,7 +86,7 @@
     <p>Upkeep has two parts:</p>
     <ul>
       <li>An <b>agent</b> is a program on each machine that needs maintenance. It does the work there.</li>
-      <li>One <b>Upkeep server</b> tells the agents when to start, and keeps the results. It has a <b>web interface</b>, where you see what goes on and start work by hand. The server is a program too, and the computer that it runs on is called the <b>server's machine</b>.</li>
+      <li>One <b>Upkeep server</b> tells the agents when to start, and keeps the results. It has a <b>web interface</b>, where you see what goes on and start work by hand. The computer that it runs on is called the <b>server's machine</b>.</li>
     </ul>
     <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="The parts of Upkeep, as a picture">
@@ -135,7 +135,8 @@
 <text x="256" y="119" text-anchor="middle">and keeps it open</text>
 </svg>
 </div>
-    <p>Each agent connects to the server, and never the other way round. So only the server needs an open port. If the server is down, nothing new starts, but a job that is running already goes on, even over a reboot.</p>
+    <p>Each agent connects to the server, and never the other way round. So at first only the server needs an open port. The <a href="#a-group">checks of a group</a> and the <a href="alerts.html#metrics">metrics</a> for Prometheus need others, and <a href="running.html#need">What you need</a> lists them all.</p>
+    <p>If the server is down, no schedule starts a job, but one that runs goes on, even over a reboot.</p>
   </div>
 
   <div class="sub" id="a-job">
@@ -144,7 +145,7 @@
 <div class="tw"><table>
       <tr><th>Step</th><th>What it does</th></tr>
       <tr><td>1. pre-check</td><td>Opens the website on this machine. If that fails already, the job ends here, and nothing was changed.</td></tr>
-      <tr><td>2. download</td><td>Fetches the updates, and installs nothing yet. If they cannot be fetched, the job ends here.</td></tr>
+      <tr><td>2. download</td><td>Downloads the package updates, and installs nothing yet. If that does not work, the job ends here.</td></tr>
       <tr><td>3. patch</td><td>Installs the updates.</td></tr>
       <tr><td>4. reboot</td><td>Reboots the machine, if the updates need that. After the boot the agent goes on with the next step.</td></tr>
       <tr><td>5. post-check</td><td>Opens the website again.</td></tr>
@@ -161,16 +162,16 @@
         lease: true     <span class="c"># this is explained below</span>
         run: [/usr/libexec/upkeep/jobs/dnf-patch]</code></pre>
     <p><code>run</code> names a program and its arguments. Here all three programs are scripts that you write yourself. A check is an ordinary step, whose script changes nothing and passes if all is well. The agent runs as root, and so does everything that it starts. So only root may be able to change those scripts and the config.</p>
-    <p>Upkeep does not know what a script does. It looks at the script's exit code: 0 means that the step has passed, and most others that it has failed. When a step fails, the steps after it do not run.</p>
+    <p>Upkeep only looks at a script's exit code: 0 means that the step has passed, and most others that it has failed. When a step fails, the steps after it do not run.</p>
     <p>Each time that a job runs is a <b>run</b>. It has a number, and Upkeep keeps its output. The seventh time that <code>patch</code> runs on <code>app01</code> is <i>patch #7</i> there, or <code>patch-7</code> in a command.</p>
   </div>
 
-  <div class="sub" id="a-group">
+  <div class="sub" id="a-group" data-find="lock">
     <h3>Groups and the lease</h3>
     <p>A <b>group</b> is a set of machines that must not be down at the same time, such as <code>app01</code> and <code>app02</code>. The machines in it are its members.</p>
     <p>Each group has one <b>lease</b>. It is the permission to go down, and only one member can have it at a time:</p>
     <ol>
-      <li>Before a step that can take the machine down, the agent asks every other member for the lease, and needs a yes from each. A member says no if it has the lease itself, or has already said yes to another member. No answer counts as no, because a member that does not answer may be down.</li>
+      <li>Before a step that can take the machine down, the agent asks every other member for the lease, and needs a yes from each. A member says no if it has the lease itself, or has already said yes to another member. If a member does not answer, that counts as a no, because it may be down.</li>
       <li>While the machine has the lease, it patches, reboots and checks itself.</li>
       <li>Once its post-check has passed, it gives the lease back, and another member can have it. A lease never runs out by itself.</li>
     </ol>
@@ -195,15 +196,15 @@
 <rect class="x" x="718" y="126" width="92" height="32" rx="5"/><text x="764" y="146.5" text-anchor="middle">post-check</text>
 </svg>
 </div>
-    <p>In the job, you mark each step that needs the lease with <code>lease: true</code>. Here that is <code>patch</code> and <code>reboot</code>, and also <code>post-check</code>, because until that has passed, nobody knows whether the machine works. The <code>pre-check</code> and the <code>download</code> change nothing that runs, so they do not need the lease.</p>
-    <p>If another member has the lease, or a member does not answer, the job cannot go on. Its run then ends as <b>deferred</b>. That is not a failure: nothing was changed yet, and the job can run another time.</p>
+    <p>In the job, you mark each step that needs the lease with <code>lease: true</code>. Here that is <code>patch</code> and <code>reboot</code>, and also <code>post-check</code>, because until that has passed, nobody knows whether the machine works. The <code>pre-check</code> and the <code>download</code> change nothing that runs, so they need no lease.</p>
+    <p>If another member has the lease, or a member does not answer, the job cannot go on. Its run then ends as <b>deferred</b>, which is no failure: nothing was changed yet, and the job can run another time.</p>
     <p>The members talk to each other through the Upkeep server, so while the server is down, nobody gets the lease. The server cannot say yes in place of a member, because each message is signed by the machine that sends it.</p>
-    <p>The lease says that no other member is down for a job. It does not say that the others work. For that you give the group <a href="jobs.html#group-config">checks of its own</a>: before <code>app01</code> goes down, it opens the website on <code>app02</code>, to see that <code>app02</code> works.</p>
+    <p>The lease does not say that the other members work. For that you give the group <a href="groups.html#group-config">checks of its own</a>: before <code>app01</code> goes down, it opens the website on <code>app02</code>.</p>
   </div>
 
-  <div class="sub" id="a-failure">
+  <div class="sub" id="a-failure" data-find="rollback undo">
     <h3>What a failure does</h3>
-    <p>Say that the web server on <code>app01</code> does not answer after the update. The post-check tries again for some minutes. If no try passes, it has failed, and <code>app01</code> is <b>blocked</b>:</p>
+    <p>Say that the web server on <code>app01</code> does not answer after the update. The post-check tries again for some minutes. If the web server still does not answer then, the step has failed, and <code>app01</code> is <b>blocked</b>:</p>
     <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="A failed check, in short, as a picture">
 <svg class="seq" role="img" width="856" height="176" viewBox="0 0 856 176">
@@ -221,17 +222,18 @@
 <rect class="x ok" x="112" y="126" width="736" height="32" rx="5"/><text x="480" y="146.5" text-anchor="middle">serves the website, and no job can take it down</text>
 </svg>
 </div>
-    <p>A blocked <code>app01</code> keeps the lease. So no job can take <code>app02</code> down, and the broken update does not get there. The web interface shows it, and <a href="running.html#metrics">an alert</a> can tell you.</p>
-    <p>You log in to <code>app01</code>, repair the web server, and run <code>sudo upkeep-agent resume</code>. The job goes on where it had stopped: it runs the step that failed again, here the post-check, and then every step after it. If all of them pass, <code>app01</code> is not blocked any more, and the lease is free. It is the same if the step <code>patch</code> fails: <code>resume</code> then runs <code>patch</code> again, and after it <code>reboot</code> and <code>post-check</code>.</p>
-    <p>If the pre-check fails, the agent is not blocked. No step with <code>lease: true</code> has begun by then, so nothing was changed, and there is nothing to resume.</p>
+    <p>A blocked <code>app01</code> keeps the lease. So no job can take <code>app02</code> down, and the broken update does not get there. The web interface shows it, and if you have Prometheus, <a href="alerts.html#metrics">an alert</a> tells you.</p>
+    <p>You log in to <code>app01</code>, repair the web server, and run <code>sudo upkeep-agent resume</code>. The agent first makes sure of the lease and of <code>app02</code>. Then a new run of the job goes on where the old one had stopped: it runs the step that failed again, here the post-check, and then every step after it. If all of them pass, <code>app01</code> is not blocked any more, and the lease is free.</p>
+    <p>If the pre-check fails, the agent is not blocked. No step with <code>lease: true</code> has begun by then, so nothing was changed, and there is nothing to resume. Repair what the check has found, and <a href="trouble.html#failed-unblocked">run the job again</a>.</p>
     <p>Upkeep does not put anything back by itself. It does not know what your scripts have changed, and an attempt to revert it could break more.</p>
   </div>
 
   <div class="sub" id="a-schedule">
     <h3>Schedules</h3>
     <p>A <b>schedule</b> starts a job by itself, for example <code>patch</code> on the group of <code>app01</code> and <code>app02</code>. It takes the machines one after the other.</p>
-    <p>It starts at an <b>exact time</b>, such as every night at 01:00, or in a <b>time window</b>, such as 01:00 to 05:00. With an exact time it goes on until every machine has had its turn, and with a window, no other machine starts once that has closed.</p>
-    <p>If the job fails on one machine, in whatever step, the schedule stops, and the others are left out. So <code>app02</code> does not get an update that has just broken <code>app01</code>. Repair <code>app01</code>, and run <code>resume</code> there. Once that has succeeded, the schedule can start again at its next time, here the next night at 01:00. Then <code>app01</code> has nothing left to do, and <code>app02</code> gets its update. <code>resume</code> itself never touches another machine, so you can run it at any hour.</p>
+    <p>It starts at an <b>exact time</b>, such as every night at 01:00, or in a <b>time window</b>, such as 01:00 to 05:00. With an exact time, it goes on until every machine has had its turn. With a window, no other machine starts once the window has closed.</p>
+    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. The schedule is <b>blocked</b> now: it starts nothing more until the job has succeeded on <code>app01</code>, for example after a <code>resume</code>, or until you <a href="trouble.html#ends-a-block">free the schedule</a> yourself.</p>
+    <p>After that the schedule starts at its next time, here the next night at 01:00, and not at once. Then <code>app01</code> has nothing left to do, and <code>app02</code> gets its updates.</p>
   </div>
 
   <div class="sub" id="who">
@@ -241,31 +243,32 @@
       <tr><td>Say what a job does, and which machines are a group</td><td>In the agent's config, a file on each machine</td></tr>
       <tr><td>Say when jobs run</td><td>In a schedule, in the Upkeep server's web interface or with the command <code>upkeepctl</code></td></tr>
       <tr><td>Start or stop a job, and read its output</td><td>In the web interface or with <code>upkeepctl</code>. Root on the machine can also do it there, with the command <code>upkeep-agent</code></td></tr>
-      <tr><td>Let a job go on that has failed and blocked its agent</td><td>On that machine, as root, with <code>upkeep-agent resume</code></td></tr>
+      <tr><td>Have a failed job go on, after it has blocked its agent</td><td>On that machine, as root, with <code>upkeep-agent resume</code></td></tr>
     </table></div>
     <p>The server can only ask an agent to run a job, by the job's name. It cannot send a command, or change an agent's config. What somebody who breaks in could do, and what not, is under <a href="access.html#safe">What keeps it safe</a>.</p>
   </div>
 
-  <div class="sub" id="wont">
+  <div class="sub" id="wont" data-find="limitations orchestration">
     <h3>What Upkeep does not do</h3>
     <ul>
       <li><b>It does not know packages, services or clusters.</b> Your scripts do that, so a job can do any kind of maintenance.</li>
-      <li><b>It does not take an update back.</b> A blocked agent waits for a person.</li>
-      <li><b>It is no remote shell.</b> Nobody can type a command in the web interface, or give a job arguments when they start it.</li>
-      <li><b>Only people and schedules start jobs.</b> An alert cannot, and neither can another machine's job.</li>
+      <li><b>It does not <a href="#a-failure">revert an update</a>.</b></li>
+      <li><b>It is not a remote shell.</b> Whoever starts a job cannot add a command or arguments.</li>
+      <li><b>It does not react to events.</b> An alert starts no job, and neither does the end of another machine's job. People, schedules and your own scripts do.</li>
+      <li><b>It sends no mail and no chat message.</b> It has <a href="alerts.html#metrics">metrics and alerts for Prometheus</a>, and an <a href="reference.html#the-api">API</a> for your scripts.</li>
     </ul>
-    <p>Go on with <a href="getting-started.html">Getting started</a>, or choose from <a href="#begin">Where to begin</a>.</p>
   </div>
 </section>
 
-<section class="chapter" id="status">
+<section class="chapter" id="status" data-find="roadmap production">
   <h2>Status</h2>
-  <p>The first release was 0.1.0, on 23 December 2026. Everything in this guide is built. The <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> says what is new in which release, and what to do first at each upgrade. What is in no release yet stands there under <i>Unreleased</i>. Upkeep has patched 14 machines every night since 22 December 2026.</p>
+  <p>The first release was 0.1.0, on 23 December 2026. Everything in this guide is built. What is not released yet is in the <a href="https://github.com/kabsdk/upkeep/blob/main/CHANGELOG.md">changelog</a> under <i>Unreleased</i>. Upkeep has patched 14 machines every night since 22 December 2026.</p>
   <p>It is tested on AlmaLinux 9 and 10, Debian 13 and Ubuntu 24.04, with real systemd in containers: jobs, reboots, and installing, upgrading and removing the packages. The lease is also tested with a model that tries every order of events, and with machines that are killed, cut off and restored from older copies.</p>
-  <p>What is not there yet: a review by somebody outside, and signed packages in a repository. The web interface is made for a desktop, and too large for a phone's screen.</p>
+  <p>Two things are still missing: a review by somebody outside the project, and signed packages in a repository. The web interface is made for a desktop, and too large for a phone's screen.</p>
+
 </section>
 
 <footer>Upkeep, under the Apache License 2.0. <a href="https://github.com/kabsdk/upkeep">The source</a>, with the design and its decisions in
-  <a href="https://github.com/kabsdk/upkeep/tree/main/docs">docs</a>. <a href="https://github.com/kabsdk/upkeep/blob/main/SECURITY.md">Reporting a vulnerability</a>.</footer>
+  <a href="https://github.com/kabsdk/upkeep/tree/main/docs">docs</a>. <a href="https://github.com/kabsdk/upkeep/blob/main/SECURITY.md">Reporting a vulnerability</a>. <a href="all.html">The whole guide on one page</a>, to print.</footer>
 </main>
 </div>

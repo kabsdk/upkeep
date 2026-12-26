@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Groups and the lease – Upkeep</title>
+<meta name="description" content="Machines that take turns: a group's config, its checks, and the exact rules of the lease.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="guide.css">
+<script src="guide.js" defer></script>
+
+<header class="top"><div>
+  <a class="brand" href="index.html"><i aria-hidden="true"></i>Upkeep</a>
+  <nav aria-label="Site">
+    <a href="demo/">Demo</a>
+    <a href="https://github.com/kabsdk/upkeep">Source</a>
+  </nav>
+</div></header>
+
+<div class="layout" id="top">
+<aside class="toc">
+  <details open><summary>Contents</summary>
+  <nav aria-label="Contents"><ol>
+    <li class="part">Start here</li>
+    <li><a href="index.html">What Upkeep is</a></li>
+    <li><a href="getting-started.html">Getting started</a></li>
+    <li class="part">Use it</li>
+    <li><a href="jobs.html">Jobs</a></li>
+    <li><a href="groups.html" aria-current="page">Groups and the lease</a>
+      <ol><li class="ch"><a href="#groups">Setting up</a></li><li><a href="#group-config">Setting up a group</a></li><li><a href="#around">What the agent does around your steps</a></li><li><a href="#group-changes">Changing a group</a></li><li class="ch"><a href="#the-lease">The lease</a></li><li><a href="#normal-night">A normal night</a></li><li><a href="#lease-rules">How the lease works</a></li><li><a href="#after-a-boot">The lease after a reboot</a></li><li><a href="#by-hand">Working on a machine by hand</a></li></ol></li>
+    <li><a href="schedules.html">Schedules</a></li>
+    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li class="part">Look after it</li>
+    <li><a href="running.html">Installing and upgrading</a></li>
+    <li><a href="access.html">People and security</a></li>
+    <li><a href="alerts.html">Alerts, backup and history</a></li>
+    <li><a href="keys.html">Keys</a></li>
+    <li class="part">When something fails</li>
+    <li><a href="trouble.html">When something fails</a></li>
+    <li><a href="break-in.html">After a break-in</a></li>
+    <li class="part">Look up</li>
+    <li><a href="reference.html">Reference</a></li>
+    <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
+  </ol></nav>
+  </details>
+</aside>
+
+<main>
+<h1>Groups and the lease</h1>
+<p>Machines that must not be down together belong in one group, whatever runs on them. Two web servers and their two databases can be two groups: then one web server and one database may be down at the same time. A machine is in one group at most. <a href="index.html#a-group">How it works</a> has the idea of a group and its lease, and <a href="getting-started.html#pair">Getting started</a> sets one up. What to do when a member fails is under <a href="trouble.html#recover">When an agent is blocked</a>.</p>
+
+<section class="chapter" id="groups">
+  <h2>Setting up</h2>
+
+  <div class="sub" id="group-config" data-find="cluster pair postgres database">
+    <h3>Setting up a group</h3>
+    <p>Each member has the same block <code>group</code> in its config, above <code>jobs</code>. The jobs themselves may differ. This is the block of <a href="getting-started.html#first-group">Getting started</a>, with one more check:</p>
+<pre><code>group:
+  name: app
+  members:
+    - app01.infra.example.com
+    - app02.infra.example.com
+  peer_check:                    <span class="c"># the other member serves</span>
+    - [/usr/libexec/upkeep/checks/web-answers, "http://{peer}/"]
+  shared_check:                  <span class="c"># so does the address that clients use</span>
+    - [/usr/libexec/upkeep/checks/web-answers, "http://app.infra.example.com/"]</code></pre>
+    <p><b><code>peer_check</code></b> asks whether the other member works, right before this one goes down. It runs once for each other member, with that member's name in the place of <code>{peer}</code>. For another service, ask what its clients need: for a database a query, and whether that member's copy of the data is up to date.</p>
+    <p><b><code>shared_check</code></b> asks for the service at the address that its clients use. It runs after the peer checks, and again together with the <a href="jobs.html#closing-check">last step with the lease</a>. If clients use each member by its own name, leave it out.</p>
+    <ul>
+      <li><b>The members ask each other directly,</b> so the port of the service has to be open between them.</li>
+      <li><b>With https,</b> each certificate has to have the name that the check asks for, so let the machine's own check ask for its full name, and not for <code>localhost</code>. The machines have to trust the CA. Never let <code>curl</code> skip that with <code>--insecure</code>, or anybody on the way could answer for a member that is down.</li>
+      <li><b>Each of the two is a list of commands,</b> even if it has only one. A command may take 2 minutes, or as long as <a href="reference.html#config"><code>check_timeout</code></a> says.</li>
+    </ul>
+    <p><code>check-config</code> prints a hash at the end of the row <code>group</code>, here <code>hash 8adee508b4e7</code>, which has to be the same on every member.</p>
+    <p class="warn"><b>Then restart the agent on every member.</b> Until its restart, an agent uses the config without the group, and patches without asking anybody.</p>
+  </div>
+
+  <div class="sub" id="around">
+    <h3>What the agent does around your steps</h3>
+    <p>The agent does this by itself, mostly for a group:</p>
+<div class="tw wrap"><table>
+      <tr><th>When</th><th>What happens</th><th>If it fails</th></tr>
+      <tr><td>Before the first step with the lease, in a group</td><td>It asks every other member for the lease. Once it has it, <a href="#group-config">the peer and shared checks</a></td><td>Deferred, and the lease is over: nothing was changed with it</td></tr>
+      <tr><td>Before a reboot</td><td>The <a href="jobs.html#reboots">reboot limit</a>, and in a group the peer checks again</td><td>Only the reboot is <a href="jobs.html#reboots">skipped</a></td></tr>
+      <tr><td>After a reboot</td><td>In a group, it first asks every member for the <a href="#after-a-boot">lease again</a>. Then it carries on with the next step</td><td>Another member has the lease, or the machine is still up <code>boot_timeout</code> after it asked for the reboot: Blocked</td></tr>
+      <tr><td>With the last step with the lease, in a group</td><td>The shared checks, after that step's own commands, and tried again together with them. Then the lease is over</td><td>Blocked</td></tr>
+      <tr><td>With <a href="trouble.html#recover"><code>upkeep-agent resume</code></a>, in a group</td><td>It has every other member confirm the lease, and runs the peer checks. Then it goes on with the step that failed</td><td>Nothing runs, and the agent stays blocked</td></tr>
+    </table></div>
+    <p>An agent runs one job at a time, and refuses another meanwhile.</p>
+  </div>
+
+  <div class="sub" id="group-changes" data-find="remove delete join third web server three servers third machine another member">
+    <h3>Changing a group</h3>
+    <p>A change has to be made on every member, in one go:</p>
+    <ol>
+      <li>Pause the group's schedules.</li>
+      <li>See that no member has the lease: <code>sudo upkeep-agent lease</code> says so on each, and so does the group's page. Only the checks can be changed while a blocked member has it.</li>
+      <li>Write the new block <code>group</code> on every member.</li>
+      <li>Check the config and <a href="jobs.html#apply">restart the agent</a>, on every member.</li>
+      <li>Resume the schedules.</li>
+    </ol>
+    <p><b>To add a member,</b> <a href="running.html#install">install its agent</a> in step 3, with the new block in its config. Still before step 4, run <code>sudo upkeep-agent key</code> on each member: it prints the command with which the others get to <a href="keys.html#keys">know its key</a>. If the new machine has an agent already, change its config while no job runs on it.</p>
+    <p><b>To take out a member,</b> also one that is broken or gone, see <a href="running.html#retire">how to take a machine out for good</a>.</p>
+    <p><b>If a member gets another name,</b> do <a href="keys.html#rename">these steps</a>.</p>
+    <p>If a member had the lease during the change after all, its agent <a href="trouble.html#blocked-otherwise">may be blocked now</a>.</p>
+  </div>
+</section>
+
+<section class="chapter" id="the-lease">
+  <h2>The lease</h2>
+
+  <div class="sub" id="normal-night">
+    <h3>A normal night</h3>
+    <p>This is what the members say to each other while <code>app01</code> is patched. In the yellow part, <code>app01</code> has the lease. A line with a dot goes through the Upkeep server, and a dashed line goes straight to the other machine.</p>
+    <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
+<div class="tw" tabindex="0" role="region" aria-label="A normal night, as a picture">
+<svg class="seq" role="img" width="856" height="856" viewBox="0 0 856 856">
+<title>A normal night, in the order in which it happens</title>
+<desc>The Upkeep server starts patch on app01. Its pre-check passes, and it downloads the updates. It asks app02 for the lease, through the server, and app02 says yes. From here on app01 has the lease. app01 checks directly that app02 serves, and then that the shared address answers. It patches, checks app02 again, and reboots. After the boot it asks app02 whether it still has the lease, and app02 says yes. The post-check and the shared check pass three times in a row. app01 tells app02 that the lease is over, and the server that patch has succeeded. Then the server starts patch on app02.</desc>
+<rect class="l" x="8" y="262" width="312" height="427" rx="6"/>
+<path class="c" d="M164 38V852"/>
+<rect class="n" x="94" y="6" width="140" height="32" rx="5"/><text class="b" x="164" y="27" text-anchor="middle">app01</text>
+<path class="c" d="M504 38V852"/>
+<rect class="n" x="434" y="6" width="140" height="32" rx="5"/><text class="b" x="504" y="27" text-anchor="middle">Upkeep server</text>
+<path class="c" d="M738 38V852"/>
+<rect class="n" x="668" y="6" width="140" height="32" rx="5"/><text class="b" x="738" y="27" text-anchor="middle">app02</text>
+<path class="m" d="M504 84H173"/>
+<path class="h" d="M164 84l9 -5v10z"/>
+<text x="412" y="76" text-anchor="middle">start patch</text>
+<rect class="x" x="18" y="102" width="292" height="32" rx="5"/>
+<text x="164" y="122.5" text-anchor="middle">pre-check passes</text>
+<rect class="x" x="18" y="144" width="292" height="32" rx="5"/>
+<text x="164" y="164.5" text-anchor="middle">download</text>
+<path class="m" d="M164 210H729"/>
+<path class="h" d="M738 210l-9 -5v10z"/>
+<circle class="h" cx="504" cy="210" r="4"/>
+<text x="412" y="202" text-anchor="middle">may I have the lease?</text>
+<path class="m" d="M738 252H173"/>
+<path class="h" d="M164 252l9 -5v10z"/>
+<circle class="h" cx="504" cy="252" r="4"/>
+<text x="621" y="244" text-anchor="middle">yes</text>
+<text class="b" x="18" y="280">has the lease</text>
+<path class="m d" d="M164 320H729"/>
+<path class="h" d="M738 320l-9 -5v10z"/>
+<text x="621" y="312" text-anchor="middle">peer check: does it serve?</text>
+<rect class="x" x="18" y="338" width="292" height="32" rx="5"/>
+<text x="164" y="358.5" text-anchor="middle">shared check passes</text>
+<rect class="x" x="18" y="380" width="292" height="32" rx="5"/>
+<text x="164" y="400.5" text-anchor="middle">patch</text>
+<path class="m d" d="M164 446H729"/>
+<path class="h" d="M738 446l-9 -5v10z"/>
+<text x="621" y="438" text-anchor="middle">peer check again</text>
+<rect class="x" x="18" y="464" width="292" height="32" rx="5"/>
+<text x="164" y="484.5" text-anchor="middle">reboot</text>
+<path class="m" d="M164 530H729"/>
+<path class="h" d="M738 530l-9 -5v10z"/>
+<circle class="h" cx="504" cy="530" r="4"/>
+<text x="412" y="522" text-anchor="middle">do I still have the lease?</text>
+<path class="m" d="M738 572H173"/>
+<path class="h" d="M164 572l9 -5v10z"/>
+<circle class="h" cx="504" cy="572" r="4"/>
+<text x="621" y="564" text-anchor="middle">yes</text>
+<rect class="x" x="18" y="590" width="292" height="51" rx="5"/>
+<text x="164" y="610.5" text-anchor="middle">post-check and shared check pass,</text>
+<text x="164" y="629.5" text-anchor="middle">three times in a row</text>
+<path class="m" d="M164 675H729"/>
+<path class="h" d="M738 675l-9 -5v10z"/>
+<circle class="h" cx="504" cy="675" r="4"/>
+<text x="412" y="667" text-anchor="middle">the lease is over</text>
+<path class="m" d="M164 725H495"/>
+<path class="h" d="M504 725l-9 -5v10z"/>
+<text x="412" y="717" text-anchor="middle">patch succeeded</text>
+<path class="m" d="M504 767H729"/>
+<path class="h" d="M738 767l-9 -5v10z"/>
+<text x="621" y="759" text-anchor="middle">start patch</text>
+<rect class="x" x="630" y="785" width="216" height="51" rx="5"/>
+<text x="738" y="805.5" text-anchor="middle">the same, with app01</text>
+<text x="738" y="824.5" text-anchor="middle">as the other member</text>
+</svg>
+</div>
+  </div>
+
+  <div class="sub" id="lease-rules" data-find="lock quorum simultaneously parallel concurrent two machines at the same time">
+    <h3>How the lease works</h3>
+    <ul>
+      <li><b>Every other member has to agree.</b> A member agrees only if it does not have the lease, does not want it itself, and knows of no other member that may still have it.</li>
+      <li><b>Only the machine that has the lease can end it,</b> once its last step with the lease has passed, or when root on it gives the lease back. No other machine can do it, nor the Upkeep server, nor a timer. So a machine that is down, or whose agent is blocked, holds up its group until somebody has looked at it. Only if it is <a href="running.html#retire">gone for good</a>, root on the others has them forget its lease.</li>
+      <li><b>The block <code>group</code> has to be the same on every member,</b> and so do the <a href="keys.html#keys">keys</a> of the members in their lists of machines. If they differ, nobody gets the lease, and <code>upkeepctl agents</code> and the group's page say so. Compare <a href="#group-config">the hash</a>, and restart each agent whose <code>upkeep-agent status</code> has a line <code>Changed:</code>.</li>
+      <li><b>An agent that no other member names</b> gets no lease either, even if its own config says that it is in the group. Name it on every member, or take the block out of its config.</li>
+    </ul>
+    <p id="one-at-a-time"><b>"One at a time" is for the steps with the lease,</b> and no setting changes that. The steps before and after them can run on two members at once. So can a whole job without <code>lease: true</code>, such as a backup, if two people or two schedules start it.</p>
+    <p><b>To see whether two members were down at once,</b> and why, go to <a href="trouble.html#both-down">Both machines of a group were down</a>.</p>
+  </div>
+
+  <div class="sub" id="after-a-boot" data-find="snapshot">
+    <h3>The lease after a reboot</h3>
+    <p>After a boot, the agent asks every other member to confirm the lease before the job goes on, because the machine may have been restored from an old backup. Nearly always, every member agrees, and the run goes on at once. If another member has the lease, the agent is <a href="trouble.html#blocked-otherwise">blocked</a>.</p>
+    <p>The other cases are rare:</p>
+<div class="tw wrap"><table>
+      <tr><th>What the agent hears</th><th>What happens</th></tr>
+      <tr><td>A member does not answer within a minute, and the machine was back within <code>boot_timeout</code></td><td>The run goes on, with a warning, because perhaps only the Upkeep server is down. If the agent hears later that another member has the lease, it starts no other command and is blocked</td></tr>
+      <tr><td>A member does not answer, and the machine was away for longer, or its clock shows a time before the reboot</td><td>The run waits for the answer, for up to <code>boot_timeout</code>. Then the agent is blocked</td></tr>
+      <tr><td>In a group of three or more, a member does not know whether the lease of a third one is over</td><td>The run waits until it is, for up to <code>boot_timeout</code>. Then the agent is blocked</td></tr>
+    </table></div>
+    <ul>
+      <li>A member whose block <code>group</code> is another one counts as one that does not answer.</li>
+      <li>After a boot that the agent did not ask for, a run that had the lease never goes on: the agent is blocked.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="by-hand" data-find="manually maintenance shutdown restart machine restart server by hand forgot to give the lease back release the lock">
+    <h3>Working on a machine by hand</h3>
+    <p>Before you reboot or repair a member of a group by hand, or stop something on it, take the lease. Then no job takes another member down meanwhile:</p>
+<pre><code>app01$ sudo upkeep-agent lease take
+…</code></pre>
+    <p>If the machine does not get the lease, the command says why. Until you give the lease back, each job that needs it is refused on this machine, and ends as Deferred on another member. A colleague who works on <code>app02</code> by hand is not held back, and has to take the lease too.</p>
+    <p><b>Before you give it back, run the checks of the job yourself.</b> The release only runs the shared checks. They may pass because <code>app02</code> works, and not this machine:</p>
+<pre><code>app01$ /usr/libexec/upkeep/checks/web-answers http://localhost/
+http://localhost/ answers with 200
+app01$ sudo upkeep-agent lease release
+10:30:08 lease #4 started, to end the lease that the machine has for work by hand, asked for by ann as root
+10:30:08 the shared check: command 01, /usr/libexec/upkeep/checks/web-answers http://app.infra.example.com/
+  http://app.infra.example.com/ answers with 200
+lease #4 the lease is over, and another member can have it</code></pre>
+    <ul>
+      <li><b>If you forget to give it back,</b> the group waits. The alert <a href="trouble.html#alerts"><code>UpkeepLeaseHeldLong</code></a> comes after four hours.</li>
+      <li><b>If a shared check fails,</b> this machine keeps the lease.</li>
+      <li><b>You can reboot the machine meanwhile,</b> or switch it off for as long as you need. After the boot, wait until <code>sudo upkeep-agent lease</code> says that it has the lease again.</li>
+      <li><b>If a job has blocked the agent as well,</b> run <code>sudo upkeep-agent resume</code> first.</li>
+    </ul>
+  </div>
+</section>
+
+<footer>Upkeep, under the Apache License 2.0. <a href="https://github.com/kabsdk/upkeep">The source</a>, with the design and its decisions in
+  <a href="https://github.com/kabsdk/upkeep/tree/main/docs">docs</a>. <a href="https://github.com/kabsdk/upkeep/blob/main/SECURITY.md">Reporting a vulnerability</a>. <a href="all.html">The whole guide on one page</a>, to print.</footer>
+</main>
+</div>
