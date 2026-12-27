@@ -2697,14 +2697,16 @@ Decided by the owner, 26 December 2026.
 ### 87. The guide is several pages, with a search
 
 Made by Claude, 26 December 2026, after two reviews that the owner had asked for. On the same day the owner missed a search and a table of contents, and asked for more reviews: six agents
-read the guide, and three looked for the answers to 28 questions. After the changes one read it afresh, three looked for the answers to 42 questions, and one looked for facts that had got lost. The owner sees it before `main`.
+read the guide, and three looked for the answers to 28 questions. After the changes one read it afresh, three looked for the answers to 42 questions, and one looked for facts that had got lost.
+On 27 December the owner asked whether it could be shorter without losing information. Three readers said yes, each with a list, and three others compared the old text with the new one.
 
 The guide was one page of 41,000 words. How a job is written came after the whole example of a patch, and whoever looked for one thing scrolled past all others.
 
 - **Fourteen pages in five groups,** each for one kind of question: what Upkeep is and getting started; jobs, groups, schedules and the web interface; installing, people, alerts and keys; what to do when something fails, or after a
   break-in; the reference and the upgrade from 0.1.0. The first page has the concepts, and nothing is installed before them. A page begins with what everybody needs, and what few need is under a heading that says so.
+- **It leaves out what the programs say themselves** when it matters: the list of all commands is in `--help`, and what to do at an alert is in the alert. What somebody has to know before that moment stays.
 - **The contents beside each page have the sections of all pages,** and mark the one that is being read. Each page leads to the next.
-- **The search is in `guide.js`.** It reads the pages in the browser after the page has loaded, about 110 KB in all. So there is no index to make and to keep, and no service of
+- **The search is in `guide.js`.** It reads the pages in the browser after the page has loaded, about 90 KB in all. So there is no index to make and to keep, and no service of
   somebody else that learns what is looked for. `data-find` on a section has words that people look for and that the text does not use, such as "cron".
 - **Every old address still works.** `/#recover` leads to the page that has that place now, by a list in `guide.js`, which a test compares with the pages. So the web interface, the programs and the files that they write link to `/#ID`, and not to a page: they stay on machines for years, and a page may get another name.
 - **`all.html` has every page in one,** to print. It reads the pages in the browser, so there is no second copy to keep.

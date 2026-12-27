@@ -80,14 +80,12 @@ app02$ sudo systemctl restart upkeep-agent</code></pre>
         No other machine has to be changed.</li>
       <li><b>Compare the hashes.</b> The web interface and <code>upkeepctl agents</code> show the beginning of the hash that the server would let in. On the machine, <code>sudo upkeep-agent key</code> prints the whole one.</li>
       <li><b>If they are the same, end the quarantine,</b> in the web interface or with this command:
-<pre><code>upkeep01$ sudo upkeepctl agent quarantine app01.infra.example.com --end --reason "rebuilt"</code></pre>
-        It does not end as long as the server's list has the old key.</li>
-      <li><b>Once it is online,</b> put it back into the group if you took it out. Then test the lease on each member, one after the other:
+<pre><code>upkeep01$ sudo upkeepctl agent quarantine app01.infra.example.com --end --reason "rebuilt"</code></pre></li>
+      <li><b>When it is online,</b> put it back into the group if you took it out. Then test the lease on each member, one after the other:
 <pre><code>app01$ sudo upkeep-agent lease take
 app01$ sudo upkeep-agent lease release</code></pre></li>
     </ol>
     <p><b>Also replace what else was on the machine,</b> such as passwords and the keys of other programs. For what may go otherwise, see <a href="#after-a-quarantine">Special cases of a quarantine</a>.</p>
-    <p><b>Why the quarantine comes first:</b> whoever has a machine's key can pose as that machine, and tell the others in its group that they may go down.</p>
   </div>
 
   <div class="sub" id="server-broken-into" data-find="hacked compromised malware">
@@ -101,7 +99,7 @@ app01$ sudo upkeep-agent lease release</code></pre></li>
 <pre><code>app01$ sudo upkeep-agent register --new --server upkeep01.infra.example.com HASH
 app01$ sudo systemctl restart upkeep-agent</code></pre>
         Until then an agent still takes whoever has the old key for the server. For many agents, <a href="keys.html#replace-ca">two commands do it for all</a>.
-        <p><b>With a spare key,</b> run the same two commands with its hash, which <code>sudo upkeep-server key</code> prints. The command that it prints has no <code>--new</code>: add it, or each agent goes on accepting the stolen key too. <code>sudo upkeep-agent check-config</code> says <code>known by 2 keys</code> as long as it does.</p></li>
+        <p><b>With a spare key,</b> run the same two commands. The one that <code>key</code> prints has no <code>--new</code> then, and without that each agent goes on accepting the stolen key too. <code>sudo upkeep-agent check-config</code> says <code>known by 2 keys</code> as long as it does.</p></li>
       <li><b>Put your copies back</b> that are older than the break-in: <code>/etc/upkeep/machines</code> and <a href="trouble.html#restore">the database</a>. Look at each line of the list, or <a href="running.html#three-steps">collect the lines again</a>. If the list has a line of the server itself, put the new one in its place:
 <pre><code>upkeep01$ sudo upkeep-server add --new server upkeep01.infra.example.com HASH</code></pre>
         If the server's machine had an agent too, somebody has that one's key. Take the key out of its line:
@@ -114,12 +112,12 @@ app01$ sudo systemctl restart upkeep-agent</code></pre>
           <li>whatever secret a job has printed, or an agent's config has.</li>
         </ul></li>
       <li><b>Check the config, and start the server:</b> <code>sudo upkeep-server check-config</code>, then <code>sudo systemctl enable --now upkeep-server</code>. If you put a copy of the database back, every schedule is paused: <a href="trouble.html#restore">look at each, and resume it</a>.</li>
-      <li><b>If the server's machine had an agent too,</b> quarantine that one by its name, and do the other steps for <a href="#machine-broken-into">a machine</a>, but without the rebuild. Never put back a list with the old line: without a copy of the database that knows the old key, only the list keeps it out.</li>
+      <li><b>If the server's machine had an agent too,</b> quarantine that one by its name, and do the other steps for <a href="#machine-broken-into">a machine</a>, but without the rebuild. Never put back a list with the old line: if the server started without a copy of its database, only the list keeps that key out.</li>
       <li><b>Give the server's new hash</b> to every place that uses its API, and only then its new token. With the old hash, a program would send the new token to whoever has the stolen key. For <code>upkeepctl</code> the hash is in <code>~/.config/upkeep/server</code>. For <code>curl</code> and a proxy it is <a href="keys.html#pem">the file with the server's certificates</a>.</li>
       <li><b>See which jobs were started.</b> Each agent has that in its own log, which the server cannot change. The names in it are what the server said, so they may be made up:
 <pre><code>app01$ sudo journalctl -t upkeep-agent _UID=0 --since 2026-12-20 --grep "asked for by the Upkeep server"</code></pre></li>
     </ol>
-    <p><b>What the intruder could do:</b> read all that the server has, and start the jobs that the agents have, but nothing else on the agents: see <a href="access.html#safe">What keeps it safe</a>. The server never had the agents' own keys, so those stay as they are.</p>
+    <p><b>What the intruder could do</b> is under <a href="access.html#safe">What keeps it safe</a>. The server never had the agents' own keys, so those stay as they are.</p>
   </div>
 
   <div class="sub" id="token-stolen" data-find="stolen token leaked token laptop stolen lost computer revoke">
@@ -130,7 +128,7 @@ app01$ sudo systemctl restart upkeep-agent</code></pre>
       <li>Take the lines of the tokens that were on the computer out of <code>server.yaml</code>.</li>
       <li><a href="running.html#apply-server">Restart the Upkeep server</a>. That ends every sign-in, also that of <code>upkeepctl</code>.</li>
       <li>See what was asked for and is still to come, because it starts all the same: <code>sudo upkeepctl schedules</code> on the server's machine shows it as <code>runs once on</code>. To take that start back, run <code>sudo upkeepctl schedule run NAME --undo --reason TEXT</code>.</li>
-      <li>Look in <a href="access.html#audit-log">the audit log</a> for the name of the token or the person. It has every change that was asked for, such as a job that was started or a schedule that is another now.</li>
+      <li>Look in <a href="access.html#audit-log">the audit log</a> for the name of the token or the person. It has every change that was asked for.</li>
       <li>If the person was root on machines from that computer, take its SSH key off them. Whoever used it may have more than Upkeep: see <a href="#machine-broken-into">Somebody has broken into a machine</a>.</li>
     </ol>
   </div>
@@ -138,11 +136,10 @@ app01$ sudo systemctl restart upkeep-agent</code></pre>
   <div class="sub" id="after-a-quarantine" data-find="unquarantine">
     <h3>Special cases of a quarantine</h3>
     <p><b>If it was a false alarm,</b> and nobody else can have the key, the machine can keep it. Tick the box for that when you end the quarantine, or add <code>--same-key</code>. If you have ended the quarantine without that, the Upkeep server refuses that key for good, and the machine needs <a href="keys.html#revoke">another one</a>.</p>
-    <p><b>If other members are blocked now,</b> whoever had the key may have told them that this machine had the lease when it did not. Look at each. If it is well, run <code>sudo upkeep-agent resume --from-step</code> there, with the job's last step with the lease, such as <code>post-check</code>. If the config has no such job, its name was made up too. Then write a job of that name with one step, a check with <code>lease: true</code>, restart the agent, resume from that step, and take the job out again.</p>
+    <p><b>If other members are blocked now,</b> the intruder may have told them that this machine had the lease when it did not. Look at each. If it is well, run <code>sudo upkeep-agent resume --from-step</code> there, with the job's last step with the lease, such as <code>post-check</code>. If the config has no such job, write one of that name with a single step, a check with <code>lease: true</code>. Restart the agent, resume from that step, and take the job out again.</p>
     <ul>
-      <li><b>If the answer says that the quarantine cannot be written down,</b> make room on the server's disk, and take the machine's line out of the server's list. Until the server's log says that the quarantine is written down, a restart forgets it, and you have to quarantine the machine again.</li>
-      <li><b>If an old copy of the server's list comes back later,</b> the server still refuses the old key. The web interface says which key belongs there. Put back the line that <code>sudo upkeep-agent key</code> prints on the machine, and see what wrote the old one. If the machine prints the old key, <a href="keys.html#revoke">give it another one</a>. If it had left the list, take the old line out.</li>
-      <li id="one-key-twice"><b>If two machines had the same key in the list,</b> by a mistake, the server refuses that key for both, and its answer names the other machine. After a false alarm, end the quarantine with <code>--same-key</code> before you change the list. If one is still refused, put in the line that <code>sudo upkeep-agent key</code> prints on it, or <a href="keys.html#revoke">give it another key</a>.</li>
+      <li><b>If an old copy of the server's list comes back later,</b> the server still refuses the old key, and the web interface says what to do. See what wrote the old list.</li>
+      <li id="one-key-twice"><b>If two machines had the same key in the list,</b> by a mistake, the server refuses that key for both, and names the other machine. After a false alarm, end the quarantine with <code>--same-key</code> before you change the list. Then put in the right line for the other machine, or <a href="keys.html#revoke">give it another key</a>.</li>
       <li><b>If the machine has left the list already,</b> quarantine it with <code>upkeepctl</code>, so that no old copy of the list brings it back. The web interface has only the machines in the list.</li>
     </ul>
   </div>

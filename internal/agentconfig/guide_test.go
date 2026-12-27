@@ -52,6 +52,5 @@ func TestGuideDefaults(t *testing.T) {
 }
 
 func TestGuideMaxOutput(t *testing.T) {
-	says := fmt.Sprintf("only the first %d MB of a run's output", defaultMaxOutput>>20)
-	guidetest.Says(t, "page-runs", "The Upkeep server gets "+says)
+	guidetest.Says(t, "kept", fmt.Sprintf("at most %d MB of output each", defaultMaxOutput>>20), fmt.Sprintf("the first %d MB of", defaultMaxOutput>>20))
 }

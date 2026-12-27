@@ -3159,18 +3159,13 @@ test("nothing is wrong in the search, or in what asks for a reason", async () =>
 
 test("each link of the guide into the demo leads to what it is about", async () => {
   const links = [...new Set([...GUIDE.matchAll(/href="demo\/(#\/[^"]+)"/g)].map((m) => m[1].replaceAll("&amp;", "&")))];
-  const app = "#/agents/app01" + M, shows = { // what the text at the link says is there
-    [app + "/runs/patch-11"]: ["main", /patch #11[\s\S]*dnf-patch/],
+  const shows = { // what the text at the link says is there
     [back + "/runs/patch-10?view=config"]: ["#x-cf", /What changed since patch #9, the last run that passed before this one[\s\S]*What has changed since this run began[\s\S]*The config that this run began with/],
     "#/agents": ["#x-b", /app01[\s\S]*wrk05/],
     "#/agents?job=patch&sort=-success": ["main", /Last success ↓[\s\S]*?backup01/],
-    [back]: ["main", /Look at the machine, repair what is wrong[\s\S]*Job and steps\s+Last run\s+Reported\s+Earlier runs\s+Next[\s\S]*Run…/],
     [back + "/runs/patch-10?step=post-check"]: ["main", /post-check[\s\S]*step post-check failed after/],
     "#/groups": ["main", /Holds the lease, [\s\S]*Waiting for its turn/],
-    "#/groups/db": ["main", /Past runs[\s\S]*What its members check on each other[\s\S]*The lease's log/],
     "#/schedules": ["main", /Last run[\s\S]*Coming up[\s\S]*Changes/],
-    "#/schedules/lb-ldap": ["main", /Run now…[\s\S]*Last runs by agent[\s\S]*Changes/],
-    "#/schedules/apps/runs/11": ["main", /app01[\s\S]*post-check[\s\S]*Log[\s\S]*Blocked after/],
     "#/activity": ["main", /All\s+People\s+Runs\s+Connections\s+Alerts/],
     "#/server": ["main", /Agents' versions[\s\S]*Time zone[\s\S]*Certificate/],
     [back + "/runs/patch-10?find=lock.exclusive"]: ["#o-log", /lock\.exclusive/],
@@ -3209,10 +3204,10 @@ test("what the guide names on the page is there", async () => {
   await pg.fill("#pal-q", "run patch");
   await pg.clock.runFor(1500);
   assert.match(await pg.innerText("#pal-r"), /Run patch/i);
-  const names = new Set(named(section)), js = fs.readFileSync(path.join(site, "demo", "page.js"), "utf8"), rare = "more than 30 days ago"; // which none of the demo's machines has
+  const names = new Set(named(section)), js = fs.readFileSync(path.join(site, "demo", "page.js"), "utf8"), rare = ["more than 30 days ago", "never"]; // which none of the demo's machines has
   assert.ok(names.size > 6, [...names].join());
-  assert.deepEqual([...names].filter((x) => !all.has(x)), [rare]);
-  assert.match(js, new RegExp(`["\`] ?${rare}`));
+  assert.deepEqual([...names].filter((x) => !all.has(x)), rare);
+  for (const x of rare) assert.ok(js.includes(`"${x}"`), x);
   await pg.done();
 });
 

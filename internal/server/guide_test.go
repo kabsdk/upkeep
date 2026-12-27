@@ -32,7 +32,7 @@ func TestGuideFailedNight(t *testing.T) {
 		if n := w.status("app").Runs; n != 1 || len(f.running()) > 0 || f.began("b.example.com") > 0 {
 			t.Errorf("a blocked schedule started: %d runs", n)
 		}
-		guidetest.Says(t, "recover", "Now the machine works, the lease is free, and so is the schedule. app02 gets the updates at the schedule's next time.")
+		guidetest.Says(t, "recover", "Now the lease is free, and so is the schedule. app02 gets the updates at the schedule's next time.")
 		w.s.succeeded("a.example.com", "patch", "patch-2") // by upkeep-agent resume
 		blocked(false)
 		time.Sleep(21 * time.Hour)
@@ -91,7 +91,7 @@ func TestGuideTimes(t *testing.T) {
 	says := guidetest.List(t, "schedules")
 	for _, p := range []string{
 		"An exact time, such as every night at 01:00. The schedule goes on until every agent has had its turn, however late that gets, even into the day. Only a failure, a freeze, a restart of the Upkeep server or a person ends it sooner.",
-		"A time window, such as 01:00 to 05:00. The schedule starts when the window opens. Once the window has closed, no other agent starts, but a job that already runs goes on to its end. A machine can have windows of its own, which count too.",
+		"A time window, such as 01:00 to 05:00. The schedule starts when the window opens. After it has closed, no other agent starts, but a job that already runs goes on to its end. A machine can have windows of its own, which count too.",
 	} {
 		if !slices.Contains(says, p) {
 			t.Errorf("the guide does not say %q", p)
@@ -145,7 +145,7 @@ func TestGuideTimes(t *testing.T) {
 
 // The guide's job with its check after the last step with the lease: the agent is not blocked when that fails, and the schedule is.
 func TestGuideAfterTheLease(t *testing.T) {
-	guidetest.Says(t, "closing-check", "and a single schedule for both, which stops after a failure.")
+	guidetest.Says(t, "closing-check", "If it fails, so does the run, and its schedule is blocked.")
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet()
 		w := newSched(t, f, NewMemoryStore())

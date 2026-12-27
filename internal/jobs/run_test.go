@@ -382,12 +382,8 @@ func TestChanged(t *testing.T) {
 			}
 		})
 	}
-	for _, says := range []string{"A run counts once a step with lease: true has started a command and did not end with exit code 11, nothing to do.",
-		"The last step with the lease does not count, as it is the check, unless it is the only one."} {
-		if !slices.Contains(guidetest.List(t, "last-change"), says) {
-			t.Errorf("the guide does not say %q", says)
-		}
-	}
+	guidetest.Says(t, "last-change", `a run counts if a step with lease: true started a command and did not end with 11, "nothing to do".`,
+		"The last of these steps does not count, because it is the check, unless the job has only that one.")
 	// The last step with the lease alone changes nothing, also in a resumed run.
 	r := newResume(runner.RunID{Job: "patch", Number: 16}, runner.RunID{Job: "patch", Number: 15}, testConfig(t).Jobs["patch"], 3, "", "root", "a boot", start)
 	(&simulation{exits: exits{}, now: start}).run(t, r)

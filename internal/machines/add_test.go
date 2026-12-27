@@ -271,9 +271,9 @@ func TestGuideAnotherKey(t *testing.T) {
 	s1, s2, s3, a1, a2 := line("server", upkeep01, "s1"), line("server", upkeep01, "s2"), line("server", upkeep01, "s3"), line("agent", app01, "a1"), line("agent", app01, "a2")
 	text := guidetest.Shown(guidetest.Section(t, "keys") + guidetest.Section(t, "spare-key"))
 	for _, c := range []struct{ says, file, add, without, with string }{
-		{"Without --new, both commands refuse any other key for a name that is in the list already.", s1 + "\n" + a1 + "\n", a2, "", s1 + "\n" + a2 + "\n"},
-		{"put the new line in the place of every line that the agent or the server had.", s1 + "\n" + s2 + "\n" + a1 + "\n", s3, "", s3 + "\n" + a1 + "\n"},
-		{"Without --new, both lines stay, and the command says so.", s1 + "\n" + s2 + "\n", s2, s1 + "\n" + s2 + "\n", s2 + "\n"},
+		{"Without --new, both refuse another key for a name that is in the list.", s1 + "\n" + a1 + "\n", a2, "", s1 + "\n" + a2 + "\n"},
+		{"register --new and add --new put its line in the place of every old one.", s1 + "\n" + s2 + "\n" + a1 + "\n", s3, "", s3 + "\n" + a1 + "\n"},
+		{"and --new takes the old line out:", s1 + "\n" + s2 + "\n", s2, s1 + "\n" + s2 + "\n", s2 + "\n"},
 	} {
 		if !strings.Contains(text, c.says) {
 			t.Errorf("the guide does not say %q", c.says)

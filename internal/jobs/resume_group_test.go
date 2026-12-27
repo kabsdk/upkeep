@@ -115,7 +115,7 @@ func TestGroupResumePeerDown(t *testing.T) {
 
 // The check that is wrong may be the group's own. It is repaired on every member while the blocked one has the lease, which nobody forgets.
 func TestGroupResumeWithARepairedSharedCheck(t *testing.T) {
-	guidetest.Says(t, "recover", "If the check is in the block group, resume only once every member has the new block. app01 keeps the lease meanwhile.")
+	guidetest.Says(t, "recover", "If the check is in the block group, resume only after every member has the new block. app01 keeps the lease meanwhile.")
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()

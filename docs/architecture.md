@@ -437,7 +437,7 @@ For example, `dnf-check` writes `updates.pending=12`, `updates.security=3` and
   each run. A fact belongs to the job that reported it: two jobs that report
   one of the same name each keep their own ([decision 57](decisions.md)). The
   web interface shows with each of an agent's jobs what it last reported, and finds agents
-  by it.
+  by it. The server keeps the latest 512 facts of an agent.
 - A run keeps its facts by the step that reported them, the last value of each
   ([decision 84](decisions.md)), and the web interface shows them under those steps. To
   see what a patch changed, run a script that reports facts in a step before it
