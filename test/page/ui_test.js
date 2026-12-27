@@ -7,7 +7,9 @@ const PAGES = [...fs.readFileSync(path.join(site, "all.html"), "utf8").matchAll(
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
 
 let browser, at;
+const held = new Set(); // the connections of /held?…, which get no answer
 const server = http.createServer((q, r) => {
+  if (q.url.startsWith("/held")) { held.add(r); return void r.on("close", () => held.delete(r)); }
   const file = path.join(site, new URL(q.url, "http://x").pathname.replace(/^\/upkeep/, "").replace(/\/$/, "/index.html"));
   fs.readFile(file, (e, data) => r.writeHead(e ? 404 : 200, { "Content-Type": TYPES[path.extname(file)] || "text/plain" }).end(data));
 });
@@ -2711,10 +2713,11 @@ test("a run that goes on with another begins at its step, says which steps were 
   // Each of the two leads to the other, and only the one that blocks the agent says what to do.
   const says = async (run) => { await go(pg, back + "/runs/" + run); return pg.innerText("#x-res"); };
   assert.match(await says("patch-10"), /It still blocks the agent\. Look at the machine, repair what is wrong[\s\S]*sudo upkeep-agent resume/);
-  const blocks = (run) => pg.evaluate((run) => { agentOf(cur.agent).blocked = run && [{ run, step: "post-check", why: "step post-check: exit code 1" }]; runDraw(); return $("x-res").innerText; }, run);
+  const blocks = (run, then) => pg.evaluate(([run, then]) => { agentOf(cur.agent).blocked = run && [{ run, step: "post-check", why: "step post-check: exit code 1", then }]; runDraw(); return $("x-res").innerText; }, [run, then]);
   assert.match(await blocks("patch-11"), /exit code 2\.\s[^]*patch #11 went on with it, and blocks the agent now\.$/);
   assert.match(await blocks("patch-10"), /It still blocks the agent\./);
   assert.match(await blocks(null), /exit code 2\.\s[^]*It does not block the agent any more\.$/);
+  assert.match(await blocks("patch-99", "Look at the machine"), /It does not block the agent any more\.$/); // that one is no run
   assert.doesNotMatch(await blocks(null), /Look at the machine|upkeep-agent resume/);
   assert.match(await pg.evaluate(() => { const at = RV.end.at; RV.end.at = Date.now(); runDraw(); const said = $("x-res").innerText; RV.end.at = at; return said; }), /and then: sudo upkeep-agent resume/); // the agent has not said yet that it is blocked
   await go(pg, back + "/runs/patch-11");
@@ -2733,10 +2736,52 @@ test("a run that goes on with another begins at its step, says which steps were 
   assert.deepEqual((await steps()).filter((s) => s.at(-1) === "left out").map(([name]) => name), ["drain", "patch", "reboot"]);
   await pg.done();
 });
+test("a run in many tabs: one that nobody sees keeps no connection, and goes on where it was when somebody looks", async () => {
+  // Each run that a tab follows on the demo has a connection to this test's server too, as it would have to an Upkeep server.
+  const c = await browser.newContext({ bypassCSP: true, timezoneId: "UTC", viewport: { width: 1280, height: 900 } }), tabs = [];
+  await c.addInitScript(() => {
+    globalThis.net = fetch.bind(globalThis);
+    let page;
+    Object.defineProperty(globalThis, "fetch", { get: () => page, set(demo) { page = (path, o) => { if (path.includes("follow=1")) net("/held?" + Math.random(), { signal: o.signal }).catch(() => {}); return demo(path, o); }; } });
+    globalThis.see = (yes) => { Object.defineProperty(document, "hidden", { configurable: true, get: () => !yes }); document.dispatchEvent(new Event("visibilitychange")); };
+  });
+  await c.clock.install({ time: Date.UTC(2026, 11, 23, 19) }); // one for all tabs
+  await c.clock.pauseAt(Date.UTC(2026, 11, 23, 20));
+  const tab = async () => {
+    const pg = await c.newPage();
+    tabs.push(pg);
+    pg.wrong = [];
+    await pg.goto(at + app + "/runs/patch-12");
+    await pg.evaluate(() => demo.pace(10)); // as open does
+    await shown(pg);
+    assert.ok(await pg.evaluate(() => RV.n > 0));
+  };
+  const holds = async (n) => { for (let i = 0; held.size !== n && i < 100; i++) await new Promise((r) => setTimeout(r, 50)); assert.equal(held.size, n); };
+  const loads = () => { const got = tabs[0].evaluate(() => net("page.css?" + Math.random(), { cache: "no-store" }).then((r) => r.ok)); return Promise.race([got, new Promise((r) => setTimeout(r, 1500, "it waits"))]); };
+  for (let i = 0; i < 6; i++) await tab();
+  await holds(6);
+  assert.equal(await loads(), "it waits"); // a browser has six connections to one server, for all tabs
+  for (const pg of tabs) await pg.evaluate(() => see(false));
+  await holds(0);
+  assert.equal(await loads(), true);
+  await tab();
+  await holds(1);
+
+  const [pg] = tabs, n = () => pg.evaluate(() => RV.n), lines = () => pg.evaluate(async () => (await (await fetch(`/api/v1/agents/${cur.agent}/runs/${cur.run}/messages`, {})).text()).trim().split("\n").length), was = await n();
+  await c.clock.runFor(5000);
+  assert.ok((await lines()) > was);
+  assert.equal(await n(), was);
+  await pg.evaluate(() => see(true));
+  await holds(2);
+  await c.clock.runFor(200);
+  assert.equal(await n(), await lines());
+  assert.equal(await pg.locator("#o-log time").count(), await lines()); // each once
+  await c.close();
+});
 test("the command that ends a block stands by itself", async () => {
   const pg = await open(back), shown = (code) => pg.evaluate((c) => { const p = h("p", {}, eval(c)); return [[...p.querySelectorAll("code")].map((x) => x.innerText), p.textContent.replaceAll("Copy", "").replace(/ +/g, " ")]; }, code);
   for (const cmd of ["sudo upkeep-agent resume", "sudo upkeep-agent resume --from-step post-check"])
-    assert.deepEqual((await shown(`withRun("Repair it, and then: ${cmd}, which goes on")`))[0], [cmd]);
+    assert.deepEqual([(await shown(`withRun("Repair it, and then: ${cmd}, which goes on")`))[0], (await shown(`withRun("Repair it, and then: ${cmd}. Then look")`))[0]], [[cmd], [cmd]]);
   assert.deepEqual(await shown(`toResumeH("patch")`), [["sudo upkeep-agent resume"], "Look at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step patch again, and every step after it."]);
   assert.deepEqual(await shown(`toResumeH("")`), [["sudo upkeep-agent resume --from-step STEP"], "Look at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume --from-step STEP Name the step to go on from."]);
   await pg.done();

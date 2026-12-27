@@ -33,7 +33,8 @@ const usage = `Usage, as root:
   upkeep-agent lease      show whether this machine has its group's lease, and which other member may have it
   upkeep-agent lease take      take it to work on the machine by hand, so that no other member goes down for a job meanwhile
   upkeep-agent lease release   give it back, once the group's shared checks pass
-  upkeep-agent lease forget NAME   forget the lease that this machine said yes to, of a member that is gone for good
+  upkeep-agent lease forget NAME   forget the lease that this machine said yes to, of a member that is gone for good; with this
+                                   machine's own name, one that it knows only from another member, if the config has no such job
 
   upkeep-agent register --server NAME HASH   have this machine's agent believe the Upkeep server of that name by its key, make the
                                     agent's own key if there is none, and print the command for the server's machine
@@ -252,8 +253,8 @@ func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 	if m := l.Mine; m != nil && m.ByHand() {
 		switch {
 		case len(blocked) > 0:
-			lines = append(lines, "the agent is blocked too, by "+blocked[0].Run.Title()+". The machine keeps the lease until you have run both, in this order: "+
-				"sudo upkeep-agent resume, and then sudo upkeep-agent lease release")
+			lines = append(lines, "the agent is blocked too, by "+blocked[0].Run.Title()+". The machine keeps the lease until you have run these, in this order: "+
+				jobs.Ends(blocked)+", and then sudo upkeep-agent lease release")
 		case !l.Held && l.Again:
 			lines = append(lines, "do not go on before this says that the machine has it. Or give it up: sudo upkeep-agent lease release")
 		case !l.Held || l.Checks == jobs.ChecksRun:
@@ -352,11 +353,18 @@ func showStatus(to io.Writer, s agent.Status, metrics string) {
 			label = "          and "
 		}
 		fmt.Fprintf(to, "%ssince %s, by %s: %s\n", label, at(b.Since), b.Run.Title(), text.Line(b.Why))
+		if b.Forget != "" {
+			fmt.Fprintln(to, "          "+text.Line(b.Then()))
+		}
 	}
-	if len(s.Blocked) > 0 && (s.Running == nil || s.Running.Resumes == nil) {
-		then := jobs.ThenResume(s.Blocked[0].Step)
-		if len(s.Blocked) > 1 {
-			then += ". This goes on with " + s.Blocked[0].Run.Title() + ", and each of the others has to be resumed after it"
+	resumed := slices.DeleteFunc(slices.Clone(s.Blocked), func(b jobs.Block) bool { return b.Forget != "" })
+	if len(resumed) > 0 && (s.Running == nil || s.Running.Resumes == nil) {
+		then := resumed[0].Then()
+		switch {
+		case len(resumed) > 1:
+			then += ". This goes on with " + resumed[0].Run.Title() + ", and each of the others has to be resumed after it"
+		case len(s.Blocked) > 1:
+			then += ". This goes on with " + resumed[0].Run.Title()
 		}
 		fmt.Fprintln(to, "          "+then)
 	}

@@ -4,10 +4,22 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+## 0.2.0, 2026-12-27
+
 ### The upgrade from 0.1.0
 
 **Upgrade all machines in one go.** There are no certificates any more. So an agent of 0.1.0 does not connect to the new server, nor a new agent to that of 0.1.0. **Back up the server's database first,** because 0.1.0 does not start
 with the newer one, and without the copy there is no way back. [Upgrading from 0.1.0](https://kabsdk.github.io/upkeep/#from-0-1-0) says what to change before, and has the steps in their order.
+
+### Security
+
+All of this is wrong in 0.1.0.
+
+- **A stranger could fill the server's memory** through the people port, with many requests on one HTTP/2 connection. The port speaks only HTTP/1.1 now, and a request ends with its connection.
+- **Somebody who had broken into a member of a group could block the others without end,** with leases for jobs that nobody has. All of these are one block now, and `sudo upkeep-agent status` has [the command that ends it](https://kabsdk.github.io/upkeep/#unknown-lease).
+- **Somebody who had broken into a machine could hold up a schedule,** with a run that ended in a word that only the server uses. The server keeps such a word as `unknown`, and the schedule goes on.
+- **A name could pass for root or for somebody else** in the log and in *Activity*, with a character that nobody sees or a letter of another script. It gave no rights. [Such a name has a mark now](https://kabsdk.github.io/upkeep/#audit-log), or the email address or the ID in its place. An agent could also name somebody who had not asked for its run. That has "the agent, which says: " before it.
+- **`upkeep-server check-config` could repeat text that somebody had put into the files of `people.tls`,** and that could change what root sees in the terminal. It repeated nothing of a real private key.
 
 ### What stops working, or has another name
 
@@ -22,6 +34,7 @@ with the newer one, and without the copy there is no way back. [Upgrading from 0
 - **`upkeepctl` of 0.1.0** has to be upgraded with the server, also on your own computer. The server refuses its changes to the schedules while there is a freeze, because they would end the freeze.
 - **`upkeepctl agent quarantine AGENT --end`** is refused while the agent has the same key as before, unless you add [`--same-key`](https://kabsdk.github.io/upkeep/#after-a-quarantine). A quarantine now puts out every key that the agent has had.
 - **Port 443** is 9443 for the web interface, the API and `upkeepctl`, unless `people.listen` names a port. The server has no right to a port below 1024 any more, but [you can give it 443](https://kabsdk.github.io/upkeep/#port-443).
+- **HTTP/2** to the web interface's port is gone. Change a proxy that is set to speak only that to the server.
 - **`metrics.textfile`** in `agent.yaml` is gone, and node_exporter is not needed any more. Prometheus reads each agent on port 9138 and the server on 9139, after you have [turned the metrics on](https://kabsdk.github.io/upkeep/#metrics). It needs the new `alerts.yml`, version 2.42 or later, and
   the job names `upkeep-agent` and `upkeep-server`.
 - **`/usr/bin/upkeep-connect`** is `/usr/libexec/upkeep-agent/upkeep-connect`. With the old path in a unit of your own, the agent does not connect.
@@ -190,7 +203,7 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
 - **Nobody can push the record of who did what out of the log.** What was asked for and done is written each time. What an agent, a token,
   a person or a stranger can cause without end is written ten times a minute, and then counted: every 30 seconds a line says how many more
   there were, and of whom. The agent takes 60 job requests from the server at once and then 20 a minute, and as many aborts.
-- **The people port has limits,** so that somebody who only reaches it cannot keep people out: 256 connections, of which the oldest that has
+- **The people port has limits,** so that somebody who only reaches it cannot keep out whoever has a token or is signed in: 256 connections, of which the oldest that has
   shown no token and no session goes first, ten seconds for a request's body, and for one token or person 32 connections that keep their place,
   64 open requests, 300 changes at once and then 120 a minute, and 20 runs and aborts on one agent at once and then 10 a minute.
 - **A job that is asked for is no longer lost when the agent has too many requests at that moment.** The server asks again after 10 seconds.

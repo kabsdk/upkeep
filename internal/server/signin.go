@@ -63,8 +63,8 @@ type signIn struct {
 	client *http.Client // to the provider
 	key    []byte       // for the HMACs of sign-ins on their way; made when the server starts
 
-	finding  sync.Mutex // held while the discovery document is read, so that one reads it at a time
 	mu       sync.Mutex
+	finding  chan struct{}  // while the discovery document is read: closed when that is over
 	provider *oidc.Provider // once its discovery document has been read
 	failed   error          // why it could not be read, the last time
 	failedAt time.Time
@@ -106,6 +106,7 @@ func (in *signIn) first(o onTheWay) bool {
 		delete(in.back, in.order[0].state)
 		in.order = in.order[1:]
 	}
+	o = onTheWay{state: strings.Clone(o.state), until: o.until} // or the whole line of cookies that it was cut from stays too
 	in.back[o.state] = true
 	in.order = append(in.order, o)
 	return true
@@ -140,26 +141,43 @@ func (in *signIn) http() *http.Client {
 }
 
 // discover reads the provider's discovery document the first time it is needed, so that the server starts, and serves
-// agents, while the provider is down. One reads it at a time, and the others wait for what it found; a failure stands for
-// providerAgain, so that visitors cannot make the server ask the provider again and again. It goes on when its caller
-// leaves: the client has a timeout of its own, and one visitor's leaving should not fail it for all.
+// agents, while the provider is down. It is read once for all who wait for it; a failure stands for providerAgain, so that visitors cannot
+// make the server ask the provider again and again. The reading goes on when they leave: the client has a timeout of its own, and one
+// visitor's leaving should not fail it for all.
 func (in *signIn) discover(ctx context.Context) (*oidc.Provider, error) {
-	if p, failed := in.known(); p != nil || failed != nil {
-		return p, failed
+	in.mu.Lock()
+	if in.provider != nil || in.failed != nil && in.now().Sub(in.failedAt) < providerAgain {
+		defer in.mu.Unlock()
+		return in.provider, in.failed
 	}
-	in.finding.Lock()
-	defer in.finding.Unlock()
-	if p, failed := in.known(); p != nil || failed != nil { // found while this one waited
-		return p, failed
+	if in.finding == nil {
+		in.finding = make(chan struct{})
+		go in.find()
 	}
+	found := in.finding
+	in.mu.Unlock()
+	select {
+	case <-found:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.provider, in.failed
+}
+
+// find reads the discovery document for discover.
+func (in *signIn) find() {
 	// The key set that the provider keeps uses the client of this context, and not its end.
-	p, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), in.http()), in.cfg.Issuer)
+	p, err := oidc.NewProvider(oidc.ClientContext(context.Background(), in.http()), in.cfg.Issuer)
 	plain := ""
 	if err == nil {
 		plain = withoutTLS(p)
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
+	close(in.finding)
+	in.finding = nil
 	if err != nil {
 		if mis := (*oidc.IssuerMismatchError)(nil); errors.As(err, &mis) {
 			err = fmt.Errorf("people.sign_in.issuer is %s, and the provider names itself %s: they must be the same, to the last slash",
@@ -174,10 +192,9 @@ func (in *signIn) discover(ctx context.Context) (*oidc.Provider, error) {
 	}
 	if err != nil {
 		in.failed, in.failedAt = err, in.now()
-		return nil, err
+		return
 	}
 	in.provider, in.failed = p, nil
-	return p, nil
 }
 
 // withoutTLS is the first address that the provider's discovery document names and that is not https, if there is one: where the
@@ -197,16 +214,6 @@ func withoutTLS(p *oidc.Provider) string {
 		}
 	}
 	return ""
-}
-
-// known is the provider, once its discovery document has been read, or why it could not be, while that stands.
-func (in *signIn) known() (*oidc.Provider, error) {
-	in.mu.Lock()
-	defer in.mu.Unlock()
-	if in.provider == nil && in.failed != nil && in.now().Sub(in.failedAt) < providerAgain {
-		return nil, in.failed
-	}
-	return in.provider, nil
 }
 
 // look reads the provider's discovery document once when the server starts, and says in its log whether it could,
@@ -337,6 +344,9 @@ func (in *signIn) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, err := in.discover(r.Context())
+	if r.Context().Err() != nil { // nobody is there to be told
+		return
+	}
 	if err != nil {
 		if in.few() {
 			in.log.Warn("cannot sign anybody in: "+err.Error(), "issuer", in.cfg.Issuer)
@@ -420,6 +430,9 @@ func (in *signIn) done(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-in.asking }()
 		return in.exchange(r.Context(), q.Get("code"), o)
 	}()
+	if err != nil && r.Context().Err() != nil {
+		return
+	}
 	if err != nil {
 		refuse("%v", err)
 		return
@@ -662,7 +675,7 @@ func (in *signIn) exchange(ctx context.Context, code string, o onTheWay) (signed
 			}
 		}
 	}
-	if !named(id.Subject, 255) {
+	if !named(id.Subject, 255) || strings.ContainsFunc(id.Subject, unseen) {
 		return signedIn{}, errors.New("the ID token's subject is not printable text of at most 255 bytes")
 	}
 	who := signedIn{sub: id.Subject, name: nameOf(claims), strong: strong, not: not}
@@ -679,7 +692,11 @@ func (in *signIn) exchange(ctx context.Context, code string, o onTheWay) (signed
 			"groups at the provider, or set people.sign_in.groups_claim", who.name, in.cfg.GroupsClaim, strings.Join(names, ", "), client.ClientID)
 	}
 	for _, g := range groups {
-		who.groups = append(who.groups, short(g))
+		says := short(g)
+		if doubtful(says) { // or it looks like one that server.yaml names, and gives no role
+			says = strconv.QuoteToASCII(says)
+		}
+		who.groups = append(who.groups, says)
 	}
 	for _, r := range []struct {
 		role   string
@@ -701,7 +718,7 @@ var signedWith = []string{oidc.RS256, oidc.RS384, oidc.RS512, oidc.ES256, oidc.E
 // nameOf is somebody's name as the audit log says it: their user name at the provider, or their email address.
 func nameOf(claims map[string]any) string {
 	for _, k := range []string{"preferred_username", "email"} {
-		if s, ok := claims[k].(string); ok && named(s, 255) {
+		if s, ok := claims[k].(string); ok && named(s, 255) && !strings.ContainsFunc(s, unseen) {
 			if s = strings.Join(strings.Fields(s), " "); s != "" { // nobody sees a space at the end, or two of them
 				return short(s)
 			}

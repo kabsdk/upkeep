@@ -400,10 +400,10 @@ function status(a) {
 }
 const stepNow = (r) => (r.steps || []).at(-1);
 const holds = (a) => !!(a.lease && a.lease.held);
-// What a status leads to: the run that brought it, for one of the connection the tab that has its events, or the page that says why.
+// What a status leads to: the run that brought it, for one of the connection the tab that has its events, or the page that says why. A block with then has no run.
 const statusHref = (a) => {
-  const run = { blocked: a.blocked?.[0], running: a.running, down: a.running, "reboot pending": a.reboot }[a.status]?.run;
-  return run ? runHref(a.name, run) : ["lost", "quarantined", "down"].includes(a.status) ? agentHref(a.name) + "?tab=connection" : ["state unknown", "runs unknown"].includes(a.status) ? agentHref(a.name) : null;
+  const [b] = a.blocked || [], run = { blocked: !b?.then && b, running: a.running, down: a.running, "reboot pending": a.reboot }[a.status]?.run;
+  return run ? runHref(a.name, run) : ["lost", "quarantined", "down"].includes(a.status) ? agentHref(a.name) + "?tab=connection" : ["blocked", "state unknown", "runs unknown"].includes(a.status) ? agentHref(a.name) : null;
 };
 const linkH = (href, ...kids) => (href ? h("a", { href }, kids) : kids);
 // links is for wherever the status is not in a link itself, as in the search.
@@ -604,8 +604,13 @@ const COPIES = !!globalThis.navigator?.clipboard;
 const toRunH = (cmd) => [h("code", {}, cmd), COPIES ? [" ", h("button", { type: "button", class: "btn sm", "data-act": "copy", "data-v": cmd, "aria-label": "Copy " + cmd }, "Copy")] : null];
 // An agent's sentence, and in it the command that ends a block.
 const withRun = (text) => text.split(/(sudo upkeep-agent resume(?: --from-step [\w-]+)?)/).map((x, i) => (i % 2 ? toRunH(x) : x));
-// What to do about a block, as jobs.ThenResume has it. The agent resumes the first job that blocked it before the others.
-const resumeH = (a, b) => (b === a.blocked[0] ? toResumeH(b.step) : ["First resume ", runT(a.blocked[0].run), ". After that, the same command goes on with this one."]);
+// What to do about a block, as jobs.ThenResume has it. The agent resumes the first job that blocked it before the others. If there is none to
+// resume, the agent says what to do. The command in that has a button only if it is about this machine: with another's name it lets go of a
+// lease that may be in use.
+const resumeH = (a, b) => {
+  const [first] = a.blocked.filter((x) => !x.then), end = "sudo upkeep-agent lease forget " + a.name;
+  return b.then ? (b.then.endsWith(" " + end) ? [b.then.slice(0, -end.length), toRunH(end)] : b.then) : b === first ? toResumeH(b.step) : ["First resume ", runT(first.run), ". After that, the same command goes on with this one."];
+};
 const toResumeH = (step) => ["Look at the machine, repair what is wrong, and then run there: ", toRunH("sudo upkeep-agent resume" + (step ? "" : " --from-step STEP")), step ? [" It runs step ", h("b", {}, step), " again, and every step after it."] : " Name the step to go on from."];
 const note = (c, ...kids) => h("div", { class: ("note " + c).trim() }, h("div", {}, kids));
 const noteWith = (button, ...of) => { const n = note(...of); if (button) n.append(button); return n; };
@@ -813,8 +818,9 @@ function notesOf(a, c, said = []) {
   else if (a.refused) out.push(note(a.connected ? "warn" : "bad", h("b", {}, "The server refused ", a.connected ? "" : "it, or ", "somebody with its name"), " ", agoH(a.refused.at), `, from ${a.refused.from}: ${a.refused.why}.`, guideA("keys", "When a key has to change")));
   if (a.status === "down") out.push(note("bad", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
   if (a.said_at && (a.blocked || a.reboot || a.lease)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
-  for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), run(b.run), ": ", withRun(b.why), " ",
-    h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), resumeH(a, b), guideA("recover", "When an agent is blocked")));
+  for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), b.then ? runT(b.run) : run(b.run), ": ", withRun(b.why), " ",
+    b.then ? null : h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), resumeH(a, b),
+    b.then ? guideA("unknown-lease", "No job in the config can have had the lease") : guideA("recover", "When an agent is blocked")));
   if (a.more_blocked) out.push(note("bad", plural(a.more_blocked, "more run") + " blocked it"));
   if (a.outside) out.push(note("bad", h("b", {}, "It says that it is in group ", groupA(a.differs_in), ", and none of that group's members names it."), " It gets no lease there, and the group's schedules leave it out.", guideA("lease-rules", "How the lease works")));
   else if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), ` have ${differsT(a.differs_in)}.`), " None of them can take the lease until they are the same.", guideA("lease-rules", "How the lease works")));
@@ -1190,19 +1196,29 @@ async function follow(p) {
   const v = RV, stop = new AbortController();
   cur.stops.push(() => { stop.abort(); if (RV === v) RV = null; });
   // The server ends it after hours, or when the session gets a new cookie in another tab, and a connection can break. Then
-  // it is asked for again, from where it was.
+  // it is asked for again, from where it was. A browser has about six connections to one server for all its tabs, and this takes one for as long
+  // as the run goes on: with some tabs more nothing would load any more. So a tab that nobody sees lets go of it.
   for (let wait = 0; RV === v && !v.end; ) {
     if (wait) await new Promise((r) => setTimeout(r, wait));
+    while (document.hidden) await new Promise((go) => document.addEventListener("visibilitychange", go, { once: true }));
     if (RV !== v) return;
-    const had = v.n;
+    const had = v.n, unseen = new AbortController(), hide = () => { if (document.hidden) unseen.abort(); };
+    document.addEventListener("visibilitychange", hide);
     try {
-      await stream(`/agents/${enc(p.agent)}/runs/${enc(p.run)}/messages?follow=1&from=${v.n + 1}`, (batch) => { if (RV === v) runAdd(batch); }, stop.signal);
+      await stream(`/agents/${enc(p.agent)}/runs/${enc(p.run)}/messages?follow=1&from=${v.n + 1}`, (batch) => { if (RV === v) runAdd(batch); }, AbortSignal.any([stop.signal, unseen.signal]));
       v.cut = null;
     } catch (e) {
-      if (e.name === "AbortError" || RV !== v) return;
+      if (RV !== v) return;
+      if (unseen.signal.aborted) {
+        wait = 0;
+        continue;
+      }
+      if (e.name === "AbortError") return;
       if (e instanceof SignedOut) return signIn(e.canSignIn);
       if (!v.first && e.status) return cannot(e);
       v.cut = e.message;
+    } finally {
+      document.removeEventListener("visibilitychange", hide);
     }
     wait = v.n > had ? 0 : Math.min(2 * wait || 1000, 15000);
     if (RV === v) runDraw();
@@ -1341,7 +1357,7 @@ function runDraw() {
   put($("x-acts"), byHand(cur.job) ? null : end ? runBtn(a, v.c, cur.job, "Run again…") : v.first ? btn(asked && !late ? "Aborting…" : "Abort", "abort", { a: a.name, r: cur.run },
     barred() || (late && "The change has started, so stopping now could leave the machine half done") || (!a.connected && "It is not connected") || (asked && "It was asked to"), "red") : null);
   // The agent says that a run blocks it right after that run's end. Until then, that end itself says what to do.
-  const here = end && blockOf(a.name, cur.run), past = !here && end?.result === "blocked" && Date.now() - end.at > MIN, now = past && (a.blocked || []).find((b) => jobOf(b.run) === cur.job), said = failed?.said;
+  const here = end && blockOf(a.name, cur.run), past = !here && end?.result === "blocked" && Date.now() - end.at > MIN, now = past && (a.blocked || []).find((b) => !b.then && jobOf(b.run) === cur.job), said = failed?.said;
   const why = end && (here || past ? stoppedOf(end.text) : whyOf(end.text));
   const same = cur.run.replace(/\.\d+$/, ""), taken = same !== cur.run, lost = taken && gone; // whose name another took: patch-1.1
   put($("x-res"),

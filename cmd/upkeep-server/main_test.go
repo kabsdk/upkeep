@@ -137,6 +137,51 @@ func TestCheckConfigFiles(t *testing.T) {
 	}
 }
 
+// The files of people.tls may be the server's user's, and root reads what check-config says in a terminal: so it says which file has nothing
+// that the server can use, and repeats nothing of it.
+func TestCheckConfigRepeatsNoKeyFile(t *testing.T) {
+	dir, m := newServer(t, "people: {tls: {cert: DIR/page.pem, key: DIR/page.key}}\n")
+	k, err := keys.New(keys.Server, "upkeep.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, err := k.Certificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: shown.Certificate[0]}))
+	block := func(kind string) string { return "-----BEGIN " + kind + "-----\nAAAA\n-----END " + kind + "-----\n" }
+	odd := block("\x1b[2J\x1b[1;1Hserver.yaml: ok")
+	cert, key := filepath.Join(dir, "page.pem"), filepath.Join(dir, "page.key")
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noCert, noKey := "people.tls.cert: "+cert+" has no certificate ", "people.tls.key: "+key+" has no private key "
+	for _, c := range []struct{ name, cert, key, want string }{
+		{"another block than a key", good, odd, noKey},
+		{"another block than a certificate", odd, block("PRIVATE KEY"), noCert},
+		{"a key of a type that is none", good, block("\x1b[2J PRIVATE KEY"), noKey},
+		{"a certificate for a key", good, good, noKey},
+		{"no PEM at all", good, "s3cret\n", noKey},
+		{"a certificate that is none", block("CERTIFICATE"), odd, noCert},
+		{"another one's key", good, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), "people.tls.cert: " + cert + " is not the certificate of the key in " + key + "\n"},
+	} {
+		os.WriteFile(cert, []byte(c.cert), 0o600)
+		os.WriteFile(key, []byte(c.key), 0o600)
+		var stdout, stderr bytes.Buffer
+		code := checkConfig(m.Config, m.Files, nil, &stdout, &stderr)
+		said := stdout.String() + stderr.String()
+		if code != 1 || !strings.Contains(said, "\n  "+c.want) || strings.ContainsAny(said, "\x1b") || strings.Contains(said, "server.yaml: ok") || strings.Contains(said, "s3cret") {
+			t.Errorf("%s: %d\n%q\nwant %s", c.name, code, said, c.want)
+		}
+	}
+}
+
 // Getting started shows what check-config says of the server's config, before there is an agent. A token's lines go where the guide has them.
 func TestGuideCheckConfig(t *testing.T) {
 	dir, m := newServer(t, "")
@@ -316,8 +361,8 @@ func TestPortsForThePackage(t *testing.T) {
 		os.WriteFile(cfg, []byte("version: 1\nname: upkeep.example.com\n"+c.more), 0o600)
 		mayBind = func() (bool, error) { return c.may, c.err }
 		if said := (&bytes.Buffer{}); strings.Contains(c.more, key) {
-			if installed = cfg; checkConfig(cfg, files, nil, said, said) != 1 || !strings.Contains(said.String(), "has no right to open") {
-				t.Errorf("check-config does not repeat what is in the key's file, so this shows nothing: %s", said)
+			if installed = cfg; checkConfig(cfg, files, nil, said, said) != 1 || strings.Contains(said.String(), "has no right to open") {
+				t.Errorf("check-config: %s", said)
 			}
 		}
 		if got := ports(cfg, files); got != c.want {

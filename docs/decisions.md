@@ -67,7 +67,8 @@ run and the time they came from.
 When a step with the lease fails, the agent is **blocked**. It keeps the
 lease, alerts, and takes no more jobs that need it until root on the machine
 has the job go on with `upkeep-agent resume`, and it has got past its last step with the
-lease ([decision 85](#85-a-blocked-run-is-resumed-and-nothing-is-reverted)).
+lease ([decision 85](#85-a-blocked-run-is-resumed-and-nothing-is-reverted)). A lease that belongs to no
+job here is the one exception ([decision 88](#88-a-lease-that-nobody-here-knows-blocks-the-agent-once-and-roots-word-ends-it)).
 
 - **Why:** a real rollback is not available on these machines. `dnf history
   undo` fails once the mirrors drop old versions, scriptlets and data
@@ -1437,9 +1438,12 @@ with its output, live while it runs. It changes nothing yet.
   organisation's certificate, that trusts the server's own as a file (decision 82), does as well.
 - **The people port has limits.** Added on 22 December 2026, after the security review: it had none, and both ports are one process, so
   whoever only reached it could take what the agents' port needs.
-  - **256 connections. At most half have not shown a good token or session yet, and half of those are from one address.** One too many
+  - **256 connections. At most half have not shown a good token or session yet, and half of those are from one address.** Each has one
+    request at a time ([decision 90](#90-the-people-port-offers-no-http2)). One too many
     is not refused and does not wait: the oldest that has shown nothing goes. An honest one shows who it is at once, so the old ones are those
-    that only sit there. A plain limit would have let strangers keep people off the page, which they never could.
+    that only sit there. A plain limit would have let strangers keep everybody off the page.
+    Now they cannot keep off whoever has a good token or a session. From two addresses or more they can keep others from signing in, for as long
+    as they go on.
   - **A stranger has ten seconds for a request's body and a minute for the answer.** Both end once the server knows the caller, as a run
     is followed for hours. `http.Server`'s own time limits would end that too.
   - **One token or person keeps 32 connections.** The others give their place to whoever comes, as a viewer's token could otherwise take all 256
@@ -2119,13 +2123,13 @@ one, and where somebody may be called `root`. And who asked for a run was only w
 - **A name is one person's for good.** The first who signs in with it and has a role gets it, and the database keeps the provider's ID, `sub`,
   with it, which a copy of the database has too. It opens nothing. Another person with that name is "ann (2222aaaa)", with the beginning of their
   ID. Names that look the same count as the same: capital letters, spaces, and the other characters that Unicode has for a letter make no
-  difference. Letters of two alphabets that look alike do.
+  difference. Letters of two alphabets that look alike did, until [decision 89](#89-a-name-does-not-pass-for-another-by-its-letters).
 - **A name that means something else gets " (signed in)":** an API token's, `root`, "… as root", "schedule …" and what the server says of itself.
   So does one that ends in a bracket, or somebody could take the name that another was given. A token cannot be called `root`.
 - **The server notes whom it asked for,** with the run that came of it: by the agent's answer, or by the run's first message if the answer was lost.
   Where an agent says that a run came through the server and it did not, the page says "the agent, which says: …". The note goes for the run
   that began at that moment: a machine that is rebuilt or restored may give the name to another one.
-- **What root started on the machine is the agent's to say,** as before: `root`, or "kabs as root".
+- **What root started on the machine is the agent's to say,** as before: `root`, or "kabs as root", with a login name before it ([decision 89](#89-a-name-does-not-pass-for-another-by-its-letters)).
 - **What is not noted is shown as the agent's word,** never as the server's: a run that the server asked for after the copy that was put back, or
   while its answer was lost and the server restarted. The runs from before this version keep what they had.
 - **When the names cannot be read,** somebody signs in all the same, as "ann" with their whole ID.
@@ -2663,7 +2667,7 @@ Decided by the owner, 26 December 2026, after three reviews of the design.
 - **An agent that finds an unfinished run of 0.1.0 at a step that reverted something, or at its last check, is blocked,** without a step to go on from. `run.json` has the form of 0.1.0 still ([decision 76](#76-a-run-says-which-config-it-began-with-by-the-files-hash)), and the server still knows the mark of a run that only unblocked an agent of 0.1.0, and does not count it.
 - **A config with `undo` is refused,** and `check-config` says what to do. An agent that restarts with one does not start, keeps what it wrote down of its lease and its block, and nobody else gets the lease meanwhile.
 - **Rejected:**
-  - `resume` beside `unblock`. Two commands for one moment, and the wrong one leaves a machine half patched and in service.
+  - `resume` beside `unblock`. Two commands for one moment, and the wrong one leaves a machine half patched and in service. The command of [decision 88](#88-a-lease-that-nobody-here-knows-blocks-the-agent-once-and-roots-word-ends-it) is for another moment: it ends no block that can be resumed.
   - Going back to a state from before the run, with one step or with several. It is almost never one step, and it is not safe when something is broken.
   - A mark in the config for the steps that only check. Upkeep cannot tell whether it is true, and the steps' order says enough.
   - A choice with `resume` that keeps the schedule blocked. `upkeepctl schedule pause` does that, and says who and why.
@@ -2717,3 +2721,58 @@ The guide was one page of 41,000 words. How a job is written came after the whol
   - A documentation site with a generator and versions. It is a tool to keep up to date, for fourteen pages.
   - An index for the search that a program makes. It would be wrong whenever somebody forgets to make it again.
   - The example on a page of its own. It goes on from the first job, and ends with the group and the schedule that a reader came for.
+
+### 88. A lease that nobody here knows blocks the agent once, and root's word ends it
+
+Made by Claude, 26 December 2026, on a finding of a security review.
+
+A member that is told of a lease that it does not know blocks, and keeps the lease ([decision 31](#31-the-lease-is-every-other-members-yes)). That is right: it may have been rebuilt while it was half changed. But somebody who has broken into a member, and is root there, can tell the others of leases that never were. Each with another job's name was a block of its own, 500 messages were 500 blocks, and no command ended one: `resume` wanted the job back in the config, once for each name.
+
+- **All such leases together are one block.** "Such" means that the config has no job of that name with a step that needs the lease, so no run can go on with it. The first stays, and the block also names the last one that each member told of, five at most: one of them may be real, and whoever makes them up must not hide it. The block says how many times the machine was told of others, and the log has each. A job that the config has can be blocked once, as before, so a liar gets no more blocks than there are jobs, and one.
+- **A real one is worth as much as before.** The agent cannot tell a made-up name from that of a job that has left the config. So it blocks for both, takes the lease and keeps it over every boot, until root has looked.
+- **`sudo upkeep-agent lease forget` with the machine's own name ends it.** That command is root's word that a lease is over, about another member ([decision 43](#43-a-member-taken-out-while-this-machine-noted-its-lease-refused-until-it-is-over-or-forgotten)); here it is about this one. `resume` says that a job goes on, and here is none. It ends no other block, and nothing while a job runs. The lease ends first and then the block, so a full disk leaves no lease without its block. If the machine is told of one more just then, the block stays.
+- **The agent says who told it, if somebody did, and the whole command, with the machine to run it on,** in its status and in the web interface. On another member the same command does something else. The text begins with looking at the machine, and speaks of a break-in only if a member told of the lease, or if there were several.
+- **It goes by the config that the agent has now.** Whoever puts the job back can resume it. An `agent.json` of before, with hundreds of blocks, has one after the agent's next start. The form of the file is the same. Such a block does not know who told of it, and the text says so. As a real one can be anywhere among them, it also says to look in the log.
+- **As long as that member is connected, it can say so again,** and this machine blocks again. A signed message of a member counts, and the way out is to quarantine that member, as the messages go through the Upkeep server. Not blocking for the second one would let a real one through.
+- **What is left:** an honest member can be named too. It has said yes to a lease that never was, as this machine had to ask for it, and says so later. And whoever has broken into a member can push out of the block what that member said before: then only the log has it.
+- **Rejected:**
+  - Dropping a lease of a job that the config does not have. A job is renamed, the machine is restored, and nobody would look at it.
+  - A limit on how many messages a member can send. One is enough to block.
+  - A new command. The one there is says what it does.
+
+### 89. A name does not pass for another by its letters
+
+Made by Claude, 26 December 2026, on a finding of a security review.
+
+[Decision 59](#59-a-name-in-the-record-means-one-person-and-the-server-knows-whom-it-asked-for) has a name in the record mean one person. But somebody who chooses their own name at the sign-in provider could be called "root" with a character behind it that nobody sees, "root" with two Cyrillic letters, or "ann as root.", and the record showed that as it was. It gave no rights, and the log has the provider's ID of each sign-in. But a reader took one person for another.
+
+- **A character that nobody sees is not in a name.** Unicode calls them default-ignorable, and a few are blank. Such a name is not taken, as one with a control character never was: the email address stands there, or the ID. In the name of a group the server writes "?" for it.
+- **If the letters are of two scripts, the person's ID stands behind the name,** as with a name that somebody else has. So it does if there are symbols, or letters that hardly anybody writes a name with today: the scripts that Unicode's annex 31 does not recommend, and the Latin letters of phonetics. The letters of the Far East count as one script. A group's name of that kind is shown with the letters' numbers.
+- **A name of one script stays as it is, in any of the usual scripts.** Letters that most fonts draw as a Latin one count as that one, also 1, 0 and a capital I. So a name wholly in Cyrillic that looks like that of somebody else, or like a token's, has the ID or " (signed in)" behind it, and any other has nothing.
+- **For the words of the record only letters and numbers count,** without accents and marks. Anything else is a sign, and each sign is read in two ways: as a gap between two words, as in "root|" or "schedule: nightly", and as the letter that it looks like, as in "r⓪ot". Some letters are signs here, as they look like an apostrophe, a comma or a line: the modifier letters, and Latin letters without a case. A name with brackets gets " (signed in)", wherever they are.
+- **"ann as root" from an agent counts only with a login name before it,** or with a user ID. Anything that ended in " as root" did, so an agent that somebody had broken into could say that a run was for "The Upkeep server, for ann as root". That has "the agent, which says: " before it now.
+- **Nobody is refused for their name.** The names are marked, and the rest of the sign-in is as before. An ID with a character that nobody sees is refused: no provider makes one.
+- **Whoever had a name before keeps it.** An older server's database has each in one form, and gets the other when it is opened. If two people had names that look alike, both keep theirs.
+- **What is left:** two letters that look like one, such as "rn", and accents and strokes that are easy to miss, as in "røot". And after the upgrade a name that looks like one with a capital I, until its person signs in, as the database has all in lower case. The log has the ID with each sign-in.
+- **Rejected:**
+  - All 6,000 pairs of Unicode's list of letters that look alike. It would have to be kept up to date, and nearly all are of scripts that get the ID anyway.
+  - Taking the characters out, and saying nothing. The record would have a name that the provider does not know.
+  - Refusing such a sign-in. Some people do write their name in two scripts.
+
+### 90. The people port offers no HTTP/2
+
+Made by Claude, 26 December 2026, on a finding of a security review.
+
+The limits of [decision 46](#46-the-page-and-how-people-sign-in-to-it-before-the-second-factor) count connections. But Go's server also spoke HTTP/2, which has up to 250 requests on one. So a stranger with 64 connections had the server at work on 16,000 requests at once. In the review that took 1.4 GB, where HTTP/1.1 took 41 MB, and the agents' lease messages go through the same process. It also filled the eight places for asking the sign-in provider.
+
+- **The port offers no HTTP/2.** One connection is one request, and the numbers of decision 46 hold as they are. Browsers, `curl` and proxies take HTTP/1.1 then by themselves, but for a proxy that is set to speak only HTTP/2 to the server. A proxy in front can still give browsers HTTP/2: how many requests a stranger has there is the proxy's to say.
+- **A request ends when its connection gives its place back.** Go ends a request when it reads that the client has left, and after one more byte from the client it does not read any more. So a stranger who sent that byte and left had the server at work on 10,000 requests that no place counted, and on 1.2 GB. Now the place ends them.
+- **Nothing waits for somebody who has left:** not for the sign-in provider, for a turn to ask it, or for an agent that answers somebody else first. The provider's discovery document is read once for all who wait, and that goes on without them.
+- **What the server remembers of a stranger's request is a copy.** For ten minutes it remembers which sign-ins came back, 10,000 at most. A piece of text that is cut out of a line of cookies keeps the whole line in memory, and a stranger could send 15 KB in it.
+- **A tab that nobody sees does not follow its run.** A browser has about six connections to one server, for all its tabs, and following a run takes one until the run ends. We tried it: with six tabs that each followed a run, nothing of the server loaded any more, in no tab. So a hidden tab closes its stream, and goes on where it was when somebody looks at it. It asks for nothing else meanwhile, as before.
+- **What is left:** six windows side by side, each with a run that goes on. The next one waits until one of the runs has ended or a window is hidden. Whoever needs that puts a proxy with HTTP/2 in front, or uses `upkeepctl watch`.
+- **The agents' port stays with HTTP/2,** which its protocol needs. It takes two streams on a connection, and only from a key in the list.
+- **Rejected:**
+  - Fewer requests on an HTTP/2 connection. With 16 the review still filled the memory, as Go keeps a closed HTTP/2 connection for up to two minutes, and the places do not count those.
+  - A count of all requests at once, beside the places. Strangers could then use it up, and keep people out: the places make room by closing the oldest connection, and a request cannot be closed like that.
+  - One stream for all tabs, through a shared worker. It is much code for a case that a closed stream solves.

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -412,6 +413,31 @@ func TestCameBackIsForgotten(t *testing.T) {
 	if len(in.back) != 1 || len(in.order) != 1 {
 		t.Errorf("%d and %d are remembered after %s", len(in.back), len(in.order), pendingFor)
 	}
+}
+
+// Of a sign-in that came back the server remembers what the browser sent for it, and not the line of cookies that it stood in.
+func TestCameBackKeepsLittle(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	in, gone := pp.srv.in, func() context.Context { ctx, cancel := context.WithCancel(t.Context()); cancel(); return ctx }()
+	inUse := func() int {
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int(m.HeapAlloc)
+	}
+	const many, line = 2000, 15 << 10
+	before := inUse()
+	for range many {
+		o := onTheWay{state: random(), until: in.now().Add(pendingFor), to: "/"}
+		r := httptest.NewRequestWithContext(gone, "GET", "/sign-in/done?code=x&state="+o.state, nil)
+		r.Header.Set("Cookie", "a="+strings.Repeat("a", line)+"; "+pendingCookie+"="+in.cookie(o))
+		in.done(httptest.NewRecorder(), r)
+	}
+	if kept := (inUse() - before) / many; len(in.order) != many || kept > line/10 {
+		t.Errorf("%d are remembered, with %d bytes for each", len(in.order), kept)
+	}
+	runtime.KeepAlive(in)
 }
 
 // Somebody whom the server knows is waited for no longer than anybody else when they announce a body and do not send it.

@@ -200,7 +200,8 @@ func TestForgetAMember(t *testing.T) {
 		two.hand(two.Take, Succeeded, handTaken)
 		two.down()
 		said, err := one.Forget(two.name, "root")
-		if err != nil || !strings.HasSuffix(said, ". app02.example.com is still a member, so nobody gets the lease while it does not answer") {
+		if err != nil || !strings.HasSuffix(said, ". app02.example.com is still a member, so nobody gets the lease while it does not answer. "+
+			"If its own agent is blocked, that has not ended: see sudo upkeep-agent status there") {
 			t.Errorf("%q, %v", said, err)
 		}
 		id := one.start("k3s")

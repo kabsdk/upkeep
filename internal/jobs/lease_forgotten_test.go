@@ -174,8 +174,8 @@ func TestRunsCountFromTheMachinesOwn(t *testing.T) {
 	})
 }
 
-// A member asks about a lease that never was, of a job that this machine's config does not have. upkeep-agent resume says to
-// put the job back, and a job of that name with a step that has the lease is the way out: nothing else has to be deleted.
+// A member asks about a lease that never was, of a job that this machine's config does not have. If the job belongs there, whoever puts it back
+// into the config goes on with it, as with any other: nothing has to be forgotten.
 func TestMadeUpLeaseOfAnUnknownJob(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -186,9 +186,10 @@ func TestMadeUpLeaseOfAnUnknownJob(t *testing.T) {
 		time.Sleep(10 * time.Second)
 		one.has("for nosuch #9007199254740992")
 		_, err := one.Resume("root", "post-check", false, here)
-		refuses(t, err, "nosuch #9007199254740992 blocked it, and the config that the agent runs with has no job nosuch any more. Put the job back in ")
+		refuses(t, err, "nosuch #9007199254740992 blocked it: the machine had the lease for it, ")
 		_, err = one.Release("root", here)
 		refuses(t, err, "the machine has the lease for nosuch #9007199254740992, and not to work on it by hand")
+		refuses(t, err, "If the agent is blocked: sudo upkeep-agent lease forget app01.example.com")
 		one.down()
 		c, err := agentconfig.Parse([]byte("version: 1\nagent_name: " + one.name + "\nupkeep_server: {name: upkeep01.example.com}" +
 			fmt.Sprintf(groupConfig, one.name+", "+two.name) + "jobs:" + testJobs +

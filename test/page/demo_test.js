@@ -1015,6 +1015,7 @@ const NEVER = [
   /^\/(server|agents)\.list_/, // and right
   /^\/agents\.agents\[\]\.key\.(also|first|of)$/, // and no two agents have one key
   /^\/(server|agents)\.also_quarantined\b/, // and nobody takes an agent's line out of it
+  /^\/agents\.agents\[\]\.blocked\[\]\.then$/, // every blocked agent has a job to resume
   /^\/find\.(cut|back_to)$/, // the server has not too much output to look through all of it
 ];
 test("the demo sends every other field, so that a new one, or one with another name, is noticed", () => {

@@ -20,6 +20,8 @@ type BlockInfo struct {
 	Step  string `json:"step,omitempty"` // that failed; none if none did, or from an older agent
 	Why   string `json:"why"`
 	Since int64  `json:"since"` // Unix milliseconds
+	// What to do about it, if there is no run that upkeep-agent resume can go on with.
+	Then string `json:"then,omitempty"`
 }
 
 // RebootInfo is the reboot that a step of a run asked for, and that has not happened.
@@ -83,14 +85,14 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 		switch which := fmt.Sprintf("blocked run %d of %d", i+1, n); {
 		case !runName.MatchString(b.GetRun()):
 			return nil, bad("%s, whose name is not a run's, such as patch-15", which)
-		case !text(b.GetWhy(), maxStatusText):
-			return nil, bad("%s, whose reason is longer than %d bytes or cannot be printed", which, maxStatusText)
+		case !text(b.GetWhy(), maxStatusText), !text(b.GetThen(), maxStatusText):
+			return nil, bad("%s, with a text that is longer than %d bytes or cannot be printed", which, maxStatusText)
 		case b.GetStep() != "" && !stepName.MatchString(b.GetStep()): // the page says it beside its own words
 			return nil, bad("%s, whose step's name is not one that a config may have", which)
 		case notime(b.GetSinceMs()):
 			return nil, bad("%s, blocked since before 1970 or after 9999", which)
 		}
-		out.blocked = append(out.blocked, BlockInfo{Run: b.GetRun(), Step: b.GetStep(), Why: b.GetWhy(), Since: b.GetSinceMs()})
+		out.blocked = append(out.blocked, BlockInfo{Run: b.GetRun(), Step: b.GetStep(), Why: b.GetWhy(), Since: b.GetSinceMs(), Then: b.GetThen()})
 	}
 	if r := st.GetReboot(); r != nil {
 		switch {

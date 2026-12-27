@@ -153,8 +153,8 @@ func TestReread(t *testing.T) {
 		t.Errorf("another user's: %v, asked %d times", err, asked)
 	}
 
-	wants, code, body = "GET "+server.KnowsPath, 200, `{"agents":["a.example.com","b\u001b[2J"],"now":true,"out":[{"agent":"a.example.com","key":"`+(keys.Hash{}).String()+`","at":5}]}`
-	if is, err := m.Knows(); err != nil || !is.Now || !slices.Equal(is.Agents, []string{"a.example.com", "b?[2J"}) || len(is.Out) != 1 || is.Out[0] != (setup.PutOut{Agent: "a.example.com", At: 5}) {
+	wants, code, body = "GET "+server.KnowsPath, 200, `{"agents":["a.example.com","b\u001b[2J"],"now":true,"out":[{"agent":"a.example.com","key":"`+(keys.Hash{}).String()+`","at":5},{"agent":"c\u001b[2J","key":"`+(keys.Hash{}).String()+`","at":5,"of":"d\u001b[2J"}]}`
+	if is, err := m.Knows(); err != nil || !is.Now || !slices.Equal(is.Agents, []string{"a.example.com", "b?[2J"}) || !slices.Equal(is.Out, []setup.PutOut{{Agent: "a.example.com", At: 5}, {Agent: "c?[2J", At: 5, Of: "d?[2J"}}) {
 		t.Errorf("what it knows: %+v, %v", is, err)
 	}
 	// If it does not say, its database does: also while systemd has it as running, as it begins again and again without its key.

@@ -52,7 +52,7 @@ var pair = Group{Members: []string{"app01.example.com", "app02.example.com"}, Bl
 
 func join(t *testing.T, path, me, boot string, g Group, p *post) (*Member, error) {
 	t.Helper()
-	return Join(path, me, boot, g, p, slog.New(slog.DiscardHandler), func(l Lease) error { p.Send(Message{Kind: "forgot", Lease: l}); return nil })
+	return Join(path, me, boot, g, p, slog.New(slog.DiscardHandler), func(l Lease, _ string) error { p.Send(Message{Kind: "forgot", Lease: l}); return nil })
 }
 
 func TestMember(t *testing.T) {
@@ -170,7 +170,7 @@ func TestMemberForgot(t *testing.T) {
 	var m *Member
 	full := errors.New("the disk is full")
 	told := 0
-	m, err = Join(path, pair.Members[0], "1", pair, p, slog.New(slog.DiscardHandler), func(l Lease) error {
+	m, err = Join(path, pair.Members[0], "1", pair, p, slog.New(slog.DiscardHandler), func(l Lease, _ string) error {
 		if _, err := os.Stat(path); err == nil || l.Run.Job != "patch" {
 			t.Errorf("%+v, and lease.json: %v", l, err)
 		}
@@ -280,7 +280,7 @@ func TestMemberSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "b.json")
-	b, err := Join(path, pair.Members[1], "1", pair, two, log, func(Lease) error { return nil })
+	b, err := Join(path, pair.Members[1], "1", pair, two, log, func(Lease, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestMemberSays(t *testing.T) {
 
 	b.Receive(ask) // it asks again
 	said.Reset()
-	b, err = Join(path, pair.Members[1], "1", Group{Members: pair.Members[1:]}, two, log, func(Lease) error { return nil })
+	b, err = Join(path, pair.Members[1], "1", Group{Members: pair.Members[1:]}, two, log, func(Lease, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

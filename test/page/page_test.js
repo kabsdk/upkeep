@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { valuesH, reportersOf, reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { boardH, valuesH, reportersOf, reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -563,7 +563,7 @@ test("the page's words have the server's limits", () => {
 test("each way to the guide leads to a place that is there, by the name that it has", () => {
   const root = __dirname + "/../../", src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), guide = fs.readdirSync(root + "website").filter((f) => f.endsWith(".html")).map((f) => fs.readFileSync(root + "website/" + f, "utf8")).join("\n");
   const ways = [...new Set([...src.matchAll(/guideA\("([^"]+)", "([^"]+)"\)/g)].map((m) => m[1] + "|" + m[2]))].map((x) => x.split("|"));
-  assert.deepEqual(ways.map(([id]) => id).sort(), ["keys", "lease-rules", "machine-broken-into", "one-key-twice", "reboots", "recover"]);
+  assert.deepEqual(ways.map(([id]) => id).sort(), ["keys", "lease-rules", "machine-broken-into", "one-key-twice", "reboots", "recover", "unknown-lease"]);
   assert.equal(new Set(ways.map(([id]) => id)).size, ways.length); // one name each
   assert.equal([...src.matchAll(/guideA\("[^"]+", "[^"]+"\)/g)].length, [...src.matchAll(/guideA\("/g)].length); // and none with words of its own
   for (const [id, name] of ways) {
@@ -632,6 +632,20 @@ test("a status says what somebody needs to know next, and its note what to do", 
   assert.match(texts[0], /sudo upkeep-agent resume --from-step STEP/);
   assert.match(texts[1], /First resume patch #13\. After that, the same command goes on with this one\./);
   assert.doesNotMatch(texts[1], /sudo/);
+  // A lease of which the agent knows nothing is not resumed: the agent says what to do. The reason of another block may have the same command.
+  const mine = "sudo upkeep-agent lease forget a.example.com", other = "it cannot get the lease. If b is gone for good: sudo upkeep-agent lease forget b.example.com";
+  const stray = { run: "gone-1", why: "it had the lease", then: "Once the machine is well, run on a.example.com, as root: " + mine, since: t };
+  const codes = (n) => n.find((x) => x.tag === "code").map((x) => x.text);
+  const three = P.notesOf(b({ status: "blocked", blocked: [stray, { run: "patch-13", why: other }, { run: "k3s-2", step: "drain", why: "y" }] })).filter((n) => n.text.startsWith("Blocked"));
+  assert.match(three[0].text, /by gone #1: it had the lease Once the machine is well, run on a\.example\.com, as root: sudo upkeep-agent lease forget a\.example\.com Guide: No job in the config can have had the lease$/);
+  assert.deepEqual(hrefs(three[0]), ["https://kabsdk.github.io/upkeep/#unknown-lease"]); // the server has no such run
+  assert.deepEqual(codes(three[0]), [mine]);
+  const leads = (...blocked) => { const x = b({ status: "blocked", blocked, group: "lb" }), n = new Node_("p"); n.append(...[P.statusH(x, true), P.boardH([x], [])].flat(Infinity).filter(Boolean)); return hrefs(n); };
+  const here = "#/agents/a.example.com", real = { run: "patch-13", why: "x" };
+  assert.deepEqual([leads(stray, real), leads(real, stray)], [[here, here], Array(2).fill(here + "/runs/patch-13")]);
+  assert.deepEqual(codes(three[1]), ["sudo upkeep-agent resume --from-step STEP"]);
+  assert.match(three[2].text, /First resume patch #13\. After that/);
+  assert.deepEqual(codes(P.notesOf(b({ status: "blocked", blocked: [{ ...stray, then: "Run " + mine + ".com" }] }))[0]), []);
   const note = P.notesOf(blocked, null, ["one", "two"])[0];
   assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step post-check again, and every step after it\. Guide: When an agent is blocked$/);
   assert.deepEqual(hrefs(note), ["#/agents/a.example.com/runs/patch-13", "#/agents/a.example.com/runs/patch-13?step=post-check", "https://kabsdk.github.io/upkeep/#recover"]);

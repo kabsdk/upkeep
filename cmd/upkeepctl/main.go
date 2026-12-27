@@ -1046,6 +1046,9 @@ func says(a server.AgentInfo) []string {
 		if more := len(b) - 1 + a.MoreBlocked; more > 0 {
 			rest += fmt.Sprintf(" (and by %d more)", more)
 		}
+		if b[0].Then != "" {
+			rest += ". " + b[0].Then
+		}
 		also("blocked", "blocked", rest)
 	}
 	if r := a.Reboot; r != nil {

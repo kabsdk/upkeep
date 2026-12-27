@@ -11,7 +11,10 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"path/filepath"
+	"runtime/pprof"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -92,8 +95,10 @@ func TestPlacesOfOneCaller(t *testing.T) {
 		return got.(*placed)
 	}
 	var one []*placed
+	var of []context.Context
 	for range 8 {
 		c := take()
+		of = append(of, c.ofIt(t.Context()))
 		c.shown("one")
 		c.shown("one") // with its next request
 		one = append(one, c)
@@ -106,12 +111,16 @@ func TestPlacesOfOneCaller(t *testing.T) {
 	for i, c := range one {
 		if out := i >= 3; c.gone != out {
 			t.Errorf("connection %d of the first: gone is %v", i, c.gone)
+		} else if ended := of[i].Err() != nil; ended != out {
+			t.Errorf("connection %d of the first: gone is %v, and its requests have ended: %v", i, out, ended)
 		}
 	}
 	if len(p.extra) != 2 || p.kept["one"] != 3 || p.kept["another"] != 3 || p.all != 8 {
 		t.Errorf("%d places taken, %d of them extra, kept: %v", p.all, len(p.extra), p.kept)
 	}
-	one[0].Close()
+	if one[0].Close(); of[0].Err() == nil {
+		t.Error("a connection has closed, and its requests go on")
+	}
 	p.extra[0].shown("another") // a place that it may keep is there for the first only
 	if one[1].shown("another"); one[1].who != "one" {
 		t.Error("a connection changed hands")
@@ -204,6 +213,139 @@ func TestNobodysBodyThatNeverComes(t *testing.T) {
 	}
 }
 
+// The places on the people port are counted in connections, so each has one request at a time: over HTTP/2 a stranger had 250 on each, and filled
+// the server's memory. Here one has 16 connections, and asks for 200 things at once on each that take the server time.
+func TestAConnectionIsOneRequest(t *testing.T) {
+	const connections, requests = 16, 200
+	pp := rolesPeople(t)
+	ctx, leave := context.WithCancel(t.Context())
+	var asking sync.WaitGroup
+	defer asking.Wait()
+	defer leave()
+	for range connections {
+		tr := pp.c.Transport.(*http.Transport).Clone()
+		tr.ForceAttemptHTTP2, tr.MaxConnsPerHost = true, 1
+		defer tr.CloseIdleConnections()
+		c := &http.Client{Transport: tr}
+		for range requests {
+			asking.Go(func() {
+				never, stop := io.Pipe() // the body that never comes
+				defer context.AfterFunc(ctx, func() { stop.Close() })()
+				req, err := http.NewRequestWithContext(ctx, "POST", pp.base+"/api/v1/sign-in", never)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				req.Host, req.ContentLength = "upkeep.example.com", 20
+				if resp, err := c.Do(req); err == nil {
+					resp.Body.Close()
+				}
+			})
+		}
+	}
+	most, until := 0, time.Now().Add(20*time.Second)
+	for seen := false; time.Now().Before(until) && most <= connections; time.Sleep(50 * time.Millisecond) {
+		if most = max(most, atWork(t, "(*Server).apiSignIn")); most == connections && !seen { // each has one: a second more shows whether one has two
+			seen, until = true, time.Now().Add(time.Second)
+		}
+	}
+	if most != connections {
+		t.Errorf("a stranger with %d connections has the server at work on %d requests at once", connections, most)
+	}
+	pp.c.Transport.(*http.Transport).ForceAttemptHTTP2 = true
+	began := time.Now()
+	if status, body := pp.ask("GET", "/api/v1/me", "", bearer("op-token-of-at-least-32-characters")); status != http.StatusOK || time.Since(began) > 5*time.Second {
+		t.Errorf("somebody with a token: %d %s, after %s", status, body, time.Since(began))
+	}
+}
+
+// silent is a provider that takes a request and never answers.
+type silent struct{}
+
+func (silent) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// A request ends when its connection's place goes to somebody else, however its client left. Go learns that a client has left by a read, and
+// one more byte ends that read, so whoever sent one left the server with a request that nobody counted any more. Here 200 leave, one after
+// the other, while the provider does not answer.
+func TestNobodysRequestOutlivesItsPlace(t *testing.T) {
+	for _, c := range []struct {
+		name, path string
+		found      bool // the discovery document was read before
+		more       string
+	}{
+		{"back from the provider", "/sign-in/done", true, ""},
+		{"back from the provider, one more byte", "/sign-in/done", true, "G"},
+		{"back, and no discovery document", "/sign-in/done", false, "G"},
+		{"no discovery document", "/sign-in", false, ""},
+		{"no discovery document, one more byte", "/sign-in", false, "G"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pp := newPeople(t, "a.example.com")
+			pp.get("GET", "/sign-in?to=/", "") // so that the server's own look at the document is over
+			in := pp.srv.in
+			in.mu.Lock()
+			in.client = &http.Client{Timeout: providerWait, Transport: silent{}}
+			if !c.found {
+				in.provider, in.failed = nil, nil
+			}
+			in.mu.Unlock()
+			for range 4 {
+				var all []*tls.Conn
+				for range 50 {
+					conn, err := tls.Dial("tcp", strings.TrimPrefix(pp.base, "https://"), &tls.Config{ServerName: serverName, RootCAs: pp.c.Transport.(*http.Transport).TLSClientConfig.RootCAs})
+					if err != nil {
+						t.Fatal(err)
+					}
+					o := onTheWay{state: random(), until: pp.clock().Add(pendingFor), to: "/"}
+					fmt.Fprintf(conn, "GET %s?to=/&code=x&state=%s HTTP/1.1\r\nHost: upkeep.example.com\r\nCookie: %s=%s\r\n\r\n", c.path, o.state, pendingCookie, in.cookie(o))
+					all = append(all, conn)
+				}
+				time.Sleep(50 * time.Millisecond) // the byte has to come after the request
+				for _, conn := range all {
+					io.WriteString(conn, c.more)
+				}
+				time.Sleep(20 * time.Millisecond)
+				for _, conn := range all {
+					conn.Close()
+				}
+			}
+			most := pp.srv.peopleMost / 4 // the places of one address
+			if c.more == "" {
+				most = 0
+			}
+			at, until := -1, time.Now().Add(3*time.Second)
+			for ; time.Now().Before(until) && (at < 0 || at > most); time.Sleep(50 * time.Millisecond) {
+				at = atWork(t, "(*signIn).start") + atWork(t, "(*signIn).done")
+			}
+			if at > most {
+				t.Errorf("200 have left, and the server is still at work for %d of them", at)
+			}
+		})
+	}
+}
+
+// atWork is how many goroutines are in a method, such as (*Server).apiSignIn.
+func atWork(t *testing.T, method string) (n int) {
+	t.Helper()
+	var b strings.Builder
+	if err := pprof.Lookup("goroutine").WriteTo(&b, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, stack := range strings.Split(b.String(), "\n\n") { // "12 @ 0x46…", and the functions below it
+		if i := strings.Index(stack, " @ "); i > 0 && strings.Contains(stack, "server."+method+"+") {
+			same, err := strconv.Atoi(stack[strings.LastIndexByte(stack[:i], '\n')+1 : i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			n += same
+		}
+	}
+	return n
+}
+
 // Whoever has shown nothing does not keep a connection of the page's own paths either, by a body that never comes.
 func TestNobodysBodyOnThePage(t *testing.T) {
 	defer func(d time.Duration) { bodyWait = d }(bodyWait)
@@ -229,14 +371,7 @@ func TestNobodysBodyOnThePage(t *testing.T) {
 func TestFollowOutlastsTheTimeLimits(t *testing.T) {
 	defer func(b, w time.Duration) { bodyWait, writeWait = b, w }(bodyWait, writeWait)
 	bodyWait, writeWait = 200*time.Millisecond, 200*time.Millisecond
-	for name, http2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2.0": true} {
-		t.Run(name, func(t *testing.T) { followOutlasts(t, name, http2) })
-	}
-}
-
-func followOutlasts(t *testing.T, name string, http2 bool) {
 	pp := newPeople(t, "a.example.com")
-	pp.c.Transport.(*http.Transport).ForceAttemptHTTP2 = http2
 	at := pp.clock().UnixMilli()
 	add := func(n uint64, text string) {
 		t.Helper()
@@ -256,9 +391,6 @@ func followOutlasts(t *testing.T, name string, http2 bool) {
 		t.Fatal(err)
 	}
 	defer follow.Body.Close()
-	if follow.Proto != name {
-		t.Fatalf("it went over %s", follow.Proto)
-	}
 	lines := bufio.NewScanner(follow.Body)
 	if !lines.Scan() || !strings.Contains(lines.Text(), "started") {
 		t.Fatalf("%d %s", follow.StatusCode, lines.Text())

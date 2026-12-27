@@ -283,7 +283,7 @@ func (s *Server) ServePeople(ctx context.Context, l net.Listener) error {
 	hs.ConnContext = func(ctx context.Context, c net.Conn) context.Context { // so that allow finds the connection's place
 		if t, ok := c.(*tls.Conn); ok {
 			if p, ok := t.NetConn().(*placed); ok {
-				return context.WithValue(ctx, placeKey{}, p)
+				return context.WithValue(p.ofIt(ctx), placeKey{}, p)
 			}
 		}
 		return ctx
@@ -331,7 +331,8 @@ const peoplesPort = "the people port"
 func (s *Server) httpServer(ctx context.Context, mux *http.ServeMux, at string) *http.Server {
 	hs := &http.Server{Handler: guard(mux), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: apiHeaders,
 		BaseContext: func(net.Listener) context.Context { return ctx },
-		ErrorLog:    log.New(httpSays{s, at}, "", 0)}
+		ErrorLog:    log.New(httpSays{s, at}, "", 0), Protocols: new(http.Protocols)}
+	hs.Protocols.SetHTTP1(true) // and not HTTP/2, which has many requests on one connection: places counts connections (decision 90)
 	context.AfterFunc(ctx, func() { hs.Close() })
 	return hs
 }
@@ -1295,7 +1296,7 @@ func (s *Server) apiMessages(w http.ResponseWriter, r *http.Request, who caller)
 		if wrote && flusher != nil {
 			limit.SetWriteDeadline(time.Now().Add(writeWait))
 			flusher.Flush()
-			limit.SetWriteDeadline(time.Time{}) // with HTTP/2 it would end the answer while there is nothing to write
+			limit.SetWriteDeadline(time.Time{}) // the answer may end much later, without another message
 		}
 		if found && (!follow || ended) {
 			done()

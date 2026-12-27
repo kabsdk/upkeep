@@ -199,4 +199,13 @@ func TestReportUnknownTime(t *testing.T) {
 	if s.Blocked[0].Since != 0 || s.Reboot.Since != 0 || s.Check() != nil {
 		t.Errorf("%+v", s)
 	}
+	// Only root can end this one, and with another command than any other. The web interface has it from here, also with the longest name.
+	name := strings.Repeat("a", 63) + "." + strings.Repeat("b", 63) + "." + strings.Repeat("c", 63) + "." + strings.Repeat("d", 61)
+	why := "the machine had the lease for it, or may have had it, and does not know how that ended: it was rebuilt, restored from a backup, or went down while it asked for the lease"
+	for _, told := range []string{". app02.example.com says so", ". Times that it was told of others: 499. Its log has each, and the last: pg #1"} {
+		s = r.build(jobs.State{Blocked: []jobs.Block{{Run: runner.RunID{Job: "gone", Number: 1}, Forget: name, Why: why + told}}})
+		if b := s.Blocked[0]; !strings.HasSuffix(b.Why, told) || !strings.HasSuffix(b.Then, "run on "+name+", as root: sudo upkeep-agent lease forget "+name) || s.Check() != nil {
+			t.Errorf("%+v, %v", b, s.Check())
+		}
+	}
 }

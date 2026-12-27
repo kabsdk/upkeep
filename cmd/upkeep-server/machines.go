@@ -41,6 +41,9 @@ var thisMachine = func() (setup.Machine, error) {
 		for i := range is.Agents {
 			is.Agents[i] = printable(is.Agents[i])
 		}
+		for i, o := range is.Out {
+			is.Out[i].Agent, is.Out[i].Of = printable(o.Agent), printable(o.Of)
+		}
 		return is, err
 	}
 	return m, nil

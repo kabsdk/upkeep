@@ -48,6 +48,8 @@ func TestCheckStatus(t *testing.T) {
 		{"a long reason", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Why += "x" }},
 		{"a reason that is not text", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Why = "a\x1b[2J" }},
 		{"a reason that is not UTF-8", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Why = "a\xff" }},
+		{"a long text on what to do", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Then = strings.Repeat("x", maxStatusText+1) }},
+		{"a text on what to do that is not text", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Then = "a\x1b[2J" }},
 		{"a blocked run before 1970", func(s *upkeepv1.AgentStatus) { s.Blocked[0].SinceMs = -1 }},
 		{"a long step of a blocked run", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Step = strings.Repeat("a", 33) }},
 		{"a sentence for a step of a blocked run", func(s *upkeepv1.AgentStatus) { s.Blocked[0].Step = "nothing: the machine is fine" }},
@@ -163,7 +165,7 @@ func TestAgentStatus(t *testing.T) {
 	web := []string{"a.example.com", "b.example.com"}
 
 	a := open("a.example.com", helloWith("a.example.com", "web", web))
-	says(a, "a.example.com", &upkeepv1.AgentStatus{Blocked: []*upkeepv1.Blocked{{Run: "patch-14", Step: "post-check", Why: "exit code 1", SinceMs: now}},
+	says(a, "a.example.com", &upkeepv1.AgentStatus{Blocked: []*upkeepv1.Blocked{{Run: "patch-14", Step: "post-check", Why: "exit code 1", SinceMs: now, Then: "look at it"}},
 		Lease: &upkeepv1.LeaseState{Run: "patch-14", Held: true, SinceMs: now - 1}})
 	bHello := helloWith("b.example.com", "web", web)
 	bHello.GetHello().Config.RebootWindow = "02:00-05:00"
@@ -178,7 +180,7 @@ func TestAgentStatus(t *testing.T) {
 	dSaid := pp.clock().UnixMilli()
 
 	got := agents()
-	if x := got["a"]; x.Status != "blocked" || len(x.Blocked) != 1 || x.Blocked[0] != (BlockInfo{"patch-14", "post-check", "exit code 1", now}) ||
+	if x := got["a"]; x.Status != "blocked" || len(x.Blocked) != 1 || x.Blocked[0] != (BlockInfo{Run: "patch-14", Step: "post-check", Why: "exit code 1", Since: now, Then: "look at it"}) ||
 		x.Lease == nil || !x.Lease.Held || x.ConnectedSince != now {
 		t.Errorf("a: %+v", x)
 	}

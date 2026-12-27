@@ -252,9 +252,13 @@ func (r Refused) Error() string { return "the agent refused: " + r.Why }
 
 // asking is what a session keeps of the job requests: one at a time.
 type asking struct {
-	sync.Mutex
-	last    uint64 // the agent's last request number, as the server knows it
+	turn    chan struct{} // has one while a request is asked
+	last    uint64        // the agent's last request number, as the server knows it
 	answers chan *upkeepv1.Answer
+}
+
+func newAsking(last uint64) asking {
+	return asking{turn: make(chan struct{}, 1), last: last, answers: make(chan *upkeepv1.Answer, 1)}
 }
 
 // Ask asks an agent to run a job, for whoever by names and why, and says which run it became, such as patch-15. The
@@ -273,9 +277,12 @@ func (s *Server) ask(ctx context.Context, agent, job, by, reason string, may fun
 	if sess == nil {
 		return "", 0, ErrNotConnected
 	}
-	sess.asking.Lock()
-	defer sess.asking.Unlock()
-	if err := ctx.Err(); err != nil { // the caller gave up while another request was asked
+	select {
+	case sess.asking.turn <- struct{}{}:
+		defer func() { <-sess.asking.turn }()
+	case <-ctx.Done(): // the caller gave up while another request was asked
+	}
+	if err := ctx.Err(); err != nil {
 		return "", 0, err
 	}
 	if sess.ctx.Err() != nil { // it is ending, as at a quarantine: nothing sent now reaches the agent
@@ -435,8 +442,11 @@ const (
 	clockAhead   = time.Minute
 )
 
-// resultWord is how a run can have ended, also in a word that only a newer agent knows.
-var resultWord = regexp.MustCompile(`^[a-z][a-z ]{0,31}$`)
+// resultWord is how a run can have ended, also in a word that only a newer agent knows, but in none of serversOwn, nor in one that only
+// looks like another, by its spaces.
+var resultWord = regexp.MustCompile(`^[a-z]+( [a-z]+)*$`)
+
+const maxResult = 32
 
 // tidy makes a message of a run one that everybody's page can show, whatever the agent sent: the page has the events of
 // all the agents together, by their times, and the last lines of a check that failed stand between other agents: so a line is one line.
@@ -459,7 +469,7 @@ func tidy(m *upkeepv1.RunMsg, now time.Time) {
 	if e.Step != "" && !stepName.MatchString(e.Step) {
 		e.Step = short(e.Step)
 	}
-	if e.Result != "" && !resultWord.MatchString(e.Result) {
+	if e.Result != "" && (len(e.Result) > maxResult || !resultWord.MatchString(e.Result) || slices.Contains(serversOwn, e.Result)) {
 		e.Result = "unknown"
 	}
 }

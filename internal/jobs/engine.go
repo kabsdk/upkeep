@@ -59,6 +59,7 @@ type Engine struct {
 	stuck string     // what keeps that run from going on, if anything does
 	// The run that has just ended, until the watcher has heard so: whoever asks how it ended hears it from there.
 	telling runner.RunID
+	heard   int // how often blockFor was called
 	// The number of the Upkeep server's request that begin starts a run for, to write down with it; 0 for none.
 	request uint64
 	// The run that begin starts is one that the Upkeep server asked for, and counts as one of its starts.
@@ -86,7 +87,7 @@ type agentState struct {
 	// and min_interval goes by it. Nothing for a job whose last run an older version of the agent started.
 	Began   map[string]time.Time `json:"began,omitempty"`
 	Current *current             `json:"current,omitempty"` // the run that is going on, or was when the agent stopped
-	Blocked []Block              `json:"blocked,omitempty"` // one for each job that blocked it; upkeep-agent resume takes the first
+	Blocked []Block              `json:"blocked,omitempty"` // one for each job that blocked it; upkeep-agent resume takes the first that is not a stray one
 	Reboot  *PendingReboot       `json:"reboot,omitempty"`
 	Request *Answered            `json:"request,omitempty"` // the Upkeep server's last job request, and its answer
 	// When the runs began that the Upkeep server started, of each job, the latest last: no more than StartsAnHour of each.
@@ -111,12 +112,20 @@ func GoingOn(data []byte) (string, error) {
 	return a.Current.Title(), nil
 }
 
-// blocked is the block that has to go first, or nil if the agent is not blocked.
+// blocked is the first block, or nil if the agent is not blocked.
 func (a *agentState) blocked() *Block {
 	if len(a.Blocked) == 0 {
 		return nil
 	}
 	return &a.Blocked[0]
+}
+
+// first is that one, as others are shown it.
+func (e *Engine) first() *Block {
+	if len(e.agent.Blocked) == 0 {
+		return nil
+	}
+	return &e.shown(e.agent.Blocked[:1])[0]
 }
 
 // current is the run that is going on.
@@ -137,6 +146,62 @@ type Block struct {
 	// The ID of the lease that blocked it, if the machine did not know how that had ended: see blockFor.
 	Lease   string  `json:"lease,omitempty"`
 	Closing *string `json:"closing,omitempty"` // only read, from 0.1.0
+	// The machine's own name if the block is a stray one, in what others are shown. It goes by the config, so agent.json does not have it.
+	Forget string `json:"forget,omitempty"`
+}
+
+// stray says whether what blocks the agent is a lease that it knows nothing of, such as one that another member told it of, and no job in the
+// config can have it. So no run can go on with that, and root ends the block with upkeep-agent lease forget. The machine has one of them at
+// most: a member that somebody has broken into can make up as many leases as it likes (decision 88). 0.1.0 wrote no ID with such a block.
+func (e *Engine) stray(b Block) bool {
+	if b.Lease == "" && (b.Step != "" || !strings.HasPrefix(b.Why, hadLease) && !strings.HasPrefix(b.Why, hadForgotten)) {
+		return false
+	}
+	return !e.leases(b.Run.Job)
+}
+
+// leases says whether the config has that job, with a step that needs the lease.
+func (e *Engine) leases(job string) bool {
+	j := e.cfg.Jobs[job]
+	if j == nil {
+		return false
+	}
+	_, end := j.LeaseSteps()
+	return end > 0
+}
+
+// shown are blocks as others are shown them.
+func (e *Engine) shown(blocks []Block) []Block {
+	all := slices.Clone(blocks)
+	for i, b := range all {
+		if e.stray(b) {
+			all[i].Forget = e.cfg.AgentName
+		}
+	}
+	return all
+}
+
+// gather makes one of all stray blocks, the first: agent.json may be from 0.1.0, or the config may have lost a job since.
+func (e *Engine) gather() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var kept []Block
+	first := -1
+	for _, b := range e.agent.Blocked {
+		switch {
+		case !e.stray(b):
+			kept = append(kept, b)
+		case first < 0:
+			first, kept = len(kept), append(kept, b)
+		default:
+			kept[first].Why = kept[first].with(b)
+			e.log.Warn(b.Run.Title()+" blocks the agent together with "+kept[first].Run.Title()+" from now on: no job in the config can have had the lease for either", "why", b.Why)
+		}
+	}
+	if len(kept) == len(e.agent.Blocked) {
+		return nil
+	}
+	return e.change(func(a *agentState) { a.Blocked = kept })
 }
 
 const agentFormat = 1
@@ -187,6 +252,9 @@ func (e *Engine) carryOn() error {
 		return err
 	}
 	e.date()
+	if err := e.gather(); err != nil {
+		return err
+	}
 	g := lease.Group{Members: []string{e.cfg.AgentName}, Keys: e.cfg.Keys} // a single is one too, so that all of this works the same there
 	if e.cfg.Group != nil {
 		g.Members, g.Block = e.cfg.Group.Members, e.cfg.GroupHash()
@@ -424,9 +492,12 @@ func (e *Engine) start(job, by string, may func(*agentconfig.Job) error, ignoreL
 		return none, refused("%s has no reboot step, so there is no reboot limit to ignore", job)
 	}
 	if _, to := j.LeaseSteps(); to > 0 {
-		if b := e.agent.blocked(); b != nil {
-			return none, refused("it is blocked since %s, and %s needs the lease. The reason is %s, %s. Look at the machine, "+
-				"then run upkeep-agent resume on it, as root", b.Since.Format(time.DateTime+" MST"), job, b.Run.Title(), b.Why)
+		if b := e.first(); b != nil {
+			then := "Look at the machine, then run upkeep-agent resume on it, as root"
+			if b.Forget != "" {
+				then = b.Then()
+			}
+			return none, refused("it is blocked since %s, and %s needs the lease. The reason is %s, %s. %s", b.Since.Format(time.DateTime+" MST"), job, b.Run.Title(), b.Why, then)
 		}
 		if l := e.lease.View().Mine; l != nil && l.ByHand() {
 			return none, refused("%s needs the lease, and root has it since %s, %s, asked for by %s. When the machine is well again: sudo upkeep-agent lease release", job,
@@ -464,8 +535,8 @@ func (e *Engine) takes(by string) error {
 
 // Resume goes on with the run that blocked the agent, for whoever by names: from the step at which that stopped, or from the one that from
 // names, to the end of the job as the config has it now. It is a run of its own. Once it has passed the last step with the lease, it does not
-// block the agent any more. If more than one job did, each needs a Resume of its own. ignoreLimit and there are as for Start. A Refused
-// error says why nothing was done.
+// block the agent any more. If more than one job did, each needs a Resume of its own; a stray block has no run to go on with, and Forget ends
+// it. ignoreLimit and there are as for Start. A Refused error says why nothing was done.
 func (e *Engine) Resume(by, from string, ignoreLimit bool, there func() bool) (runner.RunID, error) {
 	down, err := e.commands.GoingDown(e.life) // before the lock: systemd may take a while to answer
 	e.mu.Lock()
@@ -482,10 +553,15 @@ func (e *Engine) resume(by, from string, ignoreLimit, down bool, unsure error, t
 	if err := e.takes(by); err != nil {
 		return none, err
 	}
-	b := e.agent.blocked()
+	b := e.first()
 	if b == nil {
 		return none, refused("the agent is not blocked, so there is nothing to go on with. To start a job: sudo upkeep-agent run JOB")
 	}
+	i := slices.IndexFunc(e.agent.Blocked, func(b Block) bool { return !e.stray(b) })
+	if i < 0 {
+		return none, refused("%s blocked it: %s. %s", b.Run.Title(), b.Why, b.Then())
+	}
+	b = &e.agent.Blocked[i]
 	const again = "in %s, and then: sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent && sudo upkeep-agent resume"
 	job := b.Run.Job
 	j, ok := e.cfg.Jobs[job]
@@ -946,7 +1022,7 @@ func (e *Engine) outlast(ctx context.Context, id runner.RunID, as Result, why st
 				case id.Job == lease.JobByHand:
 					text += ". " + seeLease
 				case b != nil:
-					text += ". " + ThenResume(b.Step)
+					text += ". " + b.Then()
 				}
 				e.tellEnd(Event{Run: id, At: time.Now(), Bad: true, Result: as, Text: text})
 			}
@@ -1122,7 +1198,10 @@ func (e *Engine) over(ctx context.Context, r *Run) {
 			defer e.mu.Unlock()
 			return e.change(func(a *agentState) {
 				how(a)
-				left = a.blocked()
+				left = nil
+				if len(a.Blocked) > 0 {
+					left = &e.shown(a.Blocked)[0]
+				}
 			})
 		})
 	}

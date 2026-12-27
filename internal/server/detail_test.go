@@ -332,7 +332,7 @@ func TestOneAgentInTheFeed(t *testing.T) {
 func TestAskAnswers(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	sess := &session{name: "a.example.com", ctx: t.Context(), out: make(chan *upkeepv1.ServerMsg, 1)}
-	sess.asking.answers = make(chan *upkeepv1.Answer, 1)
+	sess.asking = newAsking(0)
 	pp.srv.mu.Lock()
 	pp.srv.sessions["a.example.com"] = sess
 	pp.srv.mu.Unlock()
