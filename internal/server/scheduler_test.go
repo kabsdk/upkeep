@@ -709,7 +709,7 @@ func TestStopAgain(t *testing.T) {
 		if _, err := w.s.runNow("p", "kabs", "now"); err != nil {
 			t.Errorf("the schedule is still held: %v", err)
 		}
-		guidetest.Says(t, "ends-a-block", "If an agent's turn was lost, and its run goes on all the same and ends as Succeeded, this agent does not block the schedule any more.")
+		guidetest.Says(t, "ends-a-block", "Its job ends as Succeeded on each agent on which it failed, whoever starts it.")
 		w.s.succeeded("c.example.com", "patch", "patch-1")
 		if w.status("p").Blocked != nil {
 			t.Error("c's success did not clear the block")

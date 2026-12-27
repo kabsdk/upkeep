@@ -27,7 +27,7 @@ var (
 // Where a text has one of these words, and it is right there.
 var right = map[string][]string{
 	"AGENTS.md":                       {"or the page says that they do not"},
-	"CHANGELOG.md":                    {`were "the page", "the UI" and`, `"signed in to the page"`, `"root on the server"`},
+	"CHANGELOG.md":                    {`"signed in to the page"`},
 	"docs/outside-security-review.md": {"A malicious web page"},
 }
 

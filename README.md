@@ -4,8 +4,7 @@ Upkeep runs maintenance on Linux machines with systemd. You write scripts for th
 the updates. Upkeep starts them on each machine at the right time, reboots the machine if it has to, and checks that
 everything works afterwards.
 
-It is made for machines that do the same work, such as two web servers for one website. It sees to it that only one of
-them is down at a time.
+Of machines that do the same work, such as two web servers for one website, Upkeep takes down only one at a time.
 
 ## A night with Upkeep
 
@@ -38,8 +37,8 @@ Upkeep is for pairs and small groups of machines that must not be down together,
 databases. For a machine on its own, `dnf-automatic` or a systemd timer does almost as well. For Kubernetes nodes there
 is [kured](https://kured.dev), and for whoever patches by hand an Ansible playbook with `serial: 1`.
 
-**Status:** 0.1.0, the first release: [CHANGELOG.md](CHANGELOG.md). Nobody outside the project has reviewed its security
-yet, and settings may change until version 1. What comes next: [docs/roadmap.md](docs/roadmap.md).
+**Status:** early. Nobody outside the project has reviewed its security yet, and settings may change until version 1.
+The releases are in [CHANGELOG.md](CHANGELOG.md), and what comes next is in [docs/roadmap.md](docs/roadmap.md).
 
 ## Where to find what
 

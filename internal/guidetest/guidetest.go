@@ -55,10 +55,11 @@ func All(t testing.TB) string {
 // Section is the HTML of one section of the guide.
 func Section(t testing.TB, id string) string {
 	t.Helper()
-	_, s, ok := strings.Cut(All(t), `<div class="sub" id="`+id+`">`)
+	_, s, ok := strings.Cut(All(t), `<div class="sub" id="`+id+`"`)
 	if !ok {
 		t.Fatalf("the guide has no section %s", id)
 	}
+	_, s, _ = strings.Cut(s, ">") // after a data-find
 	s, _, _ = strings.Cut(s, `<div class="sub"`)
 	s, _, _ = strings.Cut(s, "</section>")
 	return s

@@ -633,7 +633,7 @@ test("a status says what somebody needs to know next, and its note what to do", 
   assert.match(texts[1], /First resume patch #13\. After that, the same command goes on with this one\./);
   assert.doesNotMatch(texts[1], /sudo/);
   const note = P.notesOf(blocked, null, ["one", "two"])[0];
-  assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step post-check again, and every step after it\. Guide: From a failure back to normal$/);
+  assert.match(note.text, /by patch #13: step post-check, try 3: exit code 2 See the outputone\ntwoLook at the machine, repair what is wrong, and then run there: sudo upkeep-agent resume It runs step post-check again, and every step after it\. Guide: When an agent is blocked$/);
   assert.deepEqual(hrefs(note), ["#/agents/a.example.com/runs/patch-13", "#/agents/a.example.com/runs/patch-13?step=post-check", "https://kabsdk.github.io/upkeep/#recover"]);
 
   const reboot = { run: "patch-11", step: "patch", since: t }, jobs = (...L) => ({ config: { jobs: L.map((x) => ({ name: x.toLowerCase(), reboot: x !== x.toLowerCase() })) } });
@@ -654,12 +654,12 @@ test("a status says what somebody needs to know next, and its note what to do", 
 
   // Why it is not let in, and that somebody else tries with its name.
   const refused = { name: "a.example.com", from: "192.0.2.7", why: "the list of machines has another key for it", at: t, times: 3 };
-  assert.match(says(b({ status: "lost", lost_since: t, connected: false, refused })), /^No connection for \S+.*\n?The server refused it, or somebody with its name .* ago, from 192\.0\.2\.7: the list of machines has another key for it\. Guide: Keys$/s);
+  assert.match(says(b({ status: "lost", lost_since: t, connected: false, refused })), /^No connection for \S+.*\n?The server refused it, or somebody with its name .* ago, from 192\.0\.2\.7: the list of machines has another key for it\. Guide: When a key has to change$/s);
   assert.match(says(b({ status: "lost", lost_since: t, connected: false })), /Check its network/);
   assert.match(says(b({ refused })), /^The server refused somebody with its name .* from 192\.0\.2\.7: /);
   assert.equal(P.notesOf(b({ refused }))[0].className, "note warn");
-  assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true })), /The server's list of machines has no key for it, so it cannot connect\. Guide: Keys$/);
-  assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true, refused })), /so it cannot connect\. Somebody with its name was last refused .* ago, from 192\.0\.2\.7\. Guide: Keys$/);
+  assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true })), /The server's list of machines has no key for it, so it cannot connect\. Guide: When a key has to change$/);
+  assert.match(says(b({ status: "lost", never_connected: true, connected: false, no_key: true, refused })), /so it cannot connect\. Somebody with its name was last refused .* ago, from 192\.0\.2\.7\. Guide: When a key has to change$/);
 
   // Its key is out. If the list had a newer one, that is not the machine's fault.
   const out = { hash: "sha256//" + "a".repeat(43) + "=", since: t, out: t };

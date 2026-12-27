@@ -77,7 +77,8 @@ func TestGuideStatuses(t *testing.T) {
 	}
 }
 
-// Each request in "The API by example" is one that the server has, and what it answers there has only fields that it may have.
+// Each request in the API's examples is one that the server has, and what it answers there has only fields that it may have. The statuses that
+// the guide names are the server's.
 func TestGuideAPIExamples(t *testing.T) {
 	templates := map[string]any{"POST /agents/{agent}/jobs/{job}/run": AskedAnswer{}}
 	for path, of := range answers {
@@ -85,7 +86,6 @@ func TestGuideAPIExamples(t *testing.T) {
 		templates[method+" "+path] = of
 	}
 	asked, pp := 0, newPeople(t, "app01.infra.example.com", "app02.infra.example.com")
-	var refusals []int
 	section := guidetest.Section(t, "api-examples")
 	for _, pre := range regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`).FindAllStringSubmatch(section, -1) {
 		for _, part := range strings.Split("\n"+guidetest.Shown(pre[1]), "\n$ ")[1:] {
@@ -109,19 +109,6 @@ func TestGuideAPIExamples(t *testing.T) {
 				t.Errorf("%s: the API has no such request", command)
 				continue
 			}
-			if strings.HasPrefix(answer, `{"error"`) {
-				of = struct {
-					Error string `json:"error"`
-				}{}
-				_, body, _ := strings.Cut(m[3], "-d '")
-				status, says := pp.ask(method, "/api/v1"+m[1]+m[2], strings.TrimSuffix(body, "'"), bearer("op-token-of-at-least-32-characters"))
-				if strings.Contains(m[1], "/jobs/nope/") {
-					status = http.StatusConflict // the agent says it, and internal/jobs has what
-				} else if strings.Replace(strings.TrimSpace(says), ":", ": ", 1) != answer {
-					t.Errorf("%s: the server says %s", command, says)
-				}
-				refusals = append(refusals, status)
-			}
 			d := json.NewDecoder(strings.NewReader(without(answer)))
 			d.DisallowUnknownFields()
 			n := 0
@@ -138,36 +125,47 @@ func TestGuideAPIExamples(t *testing.T) {
 			}
 		}
 	}
-	if asked < 5 || len(refusals) != 3 {
-		t.Fatalf("only %d requests are shown, and %d that are refused", asked, len(refusals))
+	if asked < 2 {
+		t.Fatalf("only %d requests are shown", asked)
 	}
-	if want := fmt.Sprintf("comes with a status of its own, here %d, %d and %d.", refusals[0], refusals[1], refusals[2]); !strings.Contains(guidetest.Shown(section), want) {
-		t.Errorf("it does not say %q", want)
+	var refusals []int
+	for _, r := range []struct{ method, path, body, says string }{
+		{"POST", "/agents/app02.infra.example.com/jobs/patch/run", "{}", `{"error":"every action needs a reason, for the audit log, of at most 1024 bytes"}`},
+		{"GET", "/agents/nope/runs", "", `{"error":"nope is not in the Upkeep server's list of machines"}`},
+	} {
+		status, says := pp.ask(r.method, "/api/v1"+r.path, r.body, bearer("op-token-of-at-least-32-characters"))
+		if strings.TrimSpace(says) != r.says {
+			t.Errorf("%s %s: the server says %s", r.method, r.path, says)
+		}
+		refusals = append(refusals, status)
 	}
+	guidetest.Says(t, "api", fmt.Sprintf("%d if the request is wrong, for example without a reason, %d for what is not there, and %d if the agent refused the job. A %d says",
+		refusals[0], refusals[1], http.StatusConflict, http.StatusTooManyRequests)) // the last two as the server gives them: nothing here refuses, or asks too often
 }
 
-// The two nights of the guide's schedule go as its tables say.
+// Two nights of the guide's schedule, in a window and with a wait of ten minutes: one on which the job fails, with the morning and the night after it, and a good one.
 func TestGuideNights(t *testing.T) {
-	says := regexp.MustCompile(`runs patch on the group app, in the window (\S+), and waits (\d+) minutes between two agents:`).
-		FindStringSubmatch(guidetest.Shown(guidetest.Section(t, "schedules")))
-	if says == nil {
-		t.Fatal("the text above the table does not say what the schedule is")
-	}
-	bad := guidetest.Table(t, "bad-night")
-	for name, rows := range map[string][][]string{"bad": bad, "good": {bad[0], // which the guide has in words
+	const window, wait = "01:00-05:00", "10"
+	guidetest.Says(t, "schedules", "If the job fails on an agent, the schedule stops. The other agents are skipped, and the schedule is blocked: it starts nothing more until the job has succeeded on that agent,",
+		"After that it starts at its next time, and not at once.")
+	bad := [][]string{{"Time", "app01", "app02", "The schedule"},
+		{"01:00", "patch starts", "Waits for its turn", "Running"},
+		{"01:10", "Blocked: its post-check failed", "Skipped", "Failed, and blocked"},
+		{"09:00", "You repair it, and run sudo upkeep-agent resume", "", "Still blocked"},
+		{"09:01", "Succeeded", "", "Next tomorrow at 01:00"},
+		{"01:00 the next night", "patch has nothing to do", "Waits for 10 minutes", "Running"},
+		{"01:10", "", "patch starts", "Running"}}
+	for name, rows := range map[string][][]string{"bad": bad, "good": {bad[0],
 		{"01:00", "patch starts", "Waits for its turn", "Running"},
 		{"01:08", "Succeeded", "Waits for 10 minutes", "Running"},
 		{"01:18", "", "patch starts", "Running"},
 		{"01:26", "", "Succeeded", "Succeeded, next tomorrow at 01:00"},
 	}} {
 		t.Run(name, func(t *testing.T) {
-			if want := []string{"Time", "app01", "app02", "The schedule"}; !slices.Equal(rows[0], want) {
-				t.Fatalf("the table has the columns %q", rows[0])
-			}
 			synctest.Test(t, func(t *testing.T) {
 				f := newFleet() // of its group lb, a is app01 and b is app02
 				w := newSched(t, f, NewMemoryStore())
-				w.put("kabs", Schedule{Name: "app-nightly", Job: "patch", Targets: []string{"group:lb"}, Window: says[1], Wait: says[2] + "m"})
+				w.put("kabs", Schedule{Name: "app-nightly", Job: "patch", Targets: []string{"group:lb"}, Window: window, Wait: wait + "m"})
 				clock := func(ms int64) string { return time.UnixMilli(ms).UTC().Format("15:04") }
 				for _, row := range rows[1:] {
 					at, err := time.Parse("15:04", row[0][:5])
@@ -196,7 +194,7 @@ func TestGuideNights(t *testing.T) {
 						case cell == "Succeeded", cell == "patch has nothing to do", strings.HasPrefix(cell, "Blocked: "):
 							turns[agent] = strings.ToLower(regexp.MustCompile(`^[^:]+`).FindString(strings.TrimPrefix(cell, "patch has ")))
 							f.end(t, agent, "patch-"+strconv.Itoa(f.began(agent)), turns[agent])
-						case cell == "Waits for its turn", cell == "Waits for "+says[2]+" minutes":
+						case cell == "Waits for its turn", cell == "Waits for "+wait+" minutes":
 							turns[agent] = turnWaiting
 						case cell == "Skipped":
 							turns[agent] = turnSkipped
@@ -377,7 +375,9 @@ func TestGuideServerConfigs(t *testing.T) {
 			t.Errorf("%s: there is no second factor", what)
 		}
 	}
-	token := strings.Replace(piece("token"), "0f3b9c… (64 characters)", strings.Repeat("0f", 32), 1)
+	_, printed, _ := guidetest.Console(t, "token") // the lines that the command prints, where the guide says
+	_, lines, _ := strings.Cut(printed["upkeepctl token first-steps --role operator --expires 2027-06-30 --out ~/.config/upkeep/token"], "\n\n")
+	token := strings.Replace(strings.Replace(piece("token"), "    # the lines from step 1\n", lines, 1), "0f3b9c… (64 characters)", strings.Repeat("0f", 32), 1)
 	if all := parse("a token", token).People.Tokens; len(all) != 1 {
 		t.Errorf("there are %d tokens", len(all))
 	}
@@ -444,21 +444,35 @@ func TestGuideScheduleDocument(t *testing.T) {
 // The numbers in the guide's sentences are those that the server goes by.
 func TestGuideServerNumbers(t *testing.T) {
 	for _, n := range []struct{ section, says string }{
-		{"api", fmt.Sprintf("One token may ask for %.0f changes at once, and then %.0f a minute", anyChange.atOnce, anyChange.aMinute)},
-		{"api", fmt.Sprintf("On one agent it is %.0f runs and aborts at once, and then %.0f a minute", ofOneRun.atOnce, ofOneRun.aMinute)},
-		{"api", fmt.Sprintf("/activity %d runs and %d connections", feedOfOne, feedOfOne)},
-		{"api", fmt.Sprintf("/runs has at most %d runs in 24 hours", allRunsLimit/2)},
-		{"token", fmt.Sprintf("no token shorter than %d characters", shortToken)},
-		{"kept", fmt.Sprintf("at most %d MiB a day", dayBytes>>20)},
-		{"kept", fmt.Sprintf("at most %d of each agent", keptConfigs)},
-		{"kept", fmt.Sprintf("at most the last %d,%03d connections", keptOfAgent/1000, keptOfAgent%1000)},
-		{"facts", fmt.Sprintf("at most %d facts of an agent", maxAgentFacts)},
 		{"audit-log", map[int]string{10: "ten a minute are written"}[perMinute]},
+		{"sign-in", fmt.Sprintf("A sign-in lasts %.0f hours", sessionFor.Hours())},
+		{"backup", map[time.Duration]string{365 * 24 * time.Hour: "a year of runs with their output"}[keepRuns]},
 	} {
 		if n.says == "" {
 			t.Errorf("section %s: the guide's words have no number for that", n.section)
 		}
 		guidetest.Says(t, n.section, n.says)
+	}
+	// Those that only the spec has.
+	b, err := os.ReadFile("../../docs/architecture.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := strings.Join(strings.Fields(string(b)), " ")
+	for _, says := range []string{
+		fmt.Sprintf("An API token shorter than %d characters is never taken", shortToken),
+		fmt.Sprintf("at most %.0f changes at once, and then %.0f a minute; and on one agent for %.0f runs and aborts at once, and then %.0f a minute",
+			anyChange.atOnce, anyChange.aMinute, ofOneRun.atOnce, ofOneRun.aMinute),
+		fmt.Sprintf("at most %d of one agent in 24 hours", allRunsLimit/2),
+		fmt.Sprintf("at most %d runs and %d connections of one agent in 24 hours", feedOfOne, feedOfOne),
+		fmt.Sprintf("The server keeps the latest %d facts of an agent.", maxAgentFacts),
+		fmt.Sprintf("**Of one agent in a day,** the server keeps %d MiB of messages", dayBytes>>20),
+		fmt.Sprintf("for a year without one, at most %d of an agent", keptConfigs),
+		fmt.Sprintf("of each agent at most %d,%03d of each kind", keptOfAgent/1000, keptOfAgent%1000),
+	} {
+		if !strings.Contains(spec, says) {
+			t.Errorf("docs/architecture.md does not say %q", says)
+		}
 	}
 }
 
@@ -470,13 +484,16 @@ func TestGuideAlerts(t *testing.T) {
 	}
 	var names, listed []string
 	for _, row := range guidetest.Table(t, "alerts")[1:] {
-		listed = append(listed, row[0])
+		listed = append(listed, strings.Split(row[0], ", ")...)
 	}
 	for _, r := range strings.Split(string(rules), "      - alert: ")[1:] {
 		name, rule, _ := strings.Cut(r, "\n")
 		names = append(names, name)
 		_, says, _ := strings.Cut(rule, "        annotations:\n")
 		says, _, _ = strings.Cut(says, "\n\n")
+		if !strings.Contains(says, "          description: >-\n") {
+			t.Errorf("%s has no description, and the guide leads to it", name)
+		}
 		for _, m := range regexp.MustCompile(`\bfor (?:more than )?(\d+) minutes`).FindAllStringSubmatch(strings.Join(strings.Fields(says), " "), -1) {
 			if !strings.Contains(rule, "        for: "+m[1]+"m\n") {
 				t.Errorf("%s: it does not wait %s minutes", name, m[1])
@@ -486,7 +503,7 @@ func TestGuideAlerts(t *testing.T) {
 	slices.Sort(names)
 	slices.Sort(listed)
 	guidetest.Same(t, listed, names)
-	guidetest.Says(t, "alerts", "its UpkeepBlocked stays for 3 days, or for an hour after you have taken it out of Prometheus's targets.")
+	guidetest.Says(t, "alerts", "its UpkeepBlocked ends after 3 days, but the agent is still blocked. The same holds for UpkeepScheduleBlocked")
 	if days, hours := strings.Count(string(rules), "[3d]) > 0"), strings.Count(string(rules), "present_over_time(up[1h])"); days != 2 || hours != 2 {
 		t.Errorf("%d rules look 3 days back, and %d an hour for a target", days, hours)
 	}

@@ -85,7 +85,8 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		server-crl server-down server-zone setup sign-in spare-key stable states status step-keys steps three-steps token top units upgrades
 		upkeepctl using waysin what who why wont words
 		access back-to-0-1-0 break-in by-alert first-group first-lease first-schedule going-on lost not-working out-of-service pair second-machine server-commands three-windows
-		settings the-api upgrade using-commands using-schedules versions watching`)
+		settings the-api upgrade using-commands using-schedules versions watching
+		abort-refused both-down changing-keys from-here history less-often more-jobs not-started stuck the-lease token-stolen whole-backup`)
 	script, err := os.ReadFile("../../website/guide.js")
 	if err != nil {
 		t.Fatal(err)
@@ -131,7 +132,7 @@ func TestGuideCountsItsSteps(t *testing.T) {
 			t.Errorf("step %s is not %s", m[2], m[1])
 		}
 	}
-	for _, m := range regexp.MustCompile(`<div class="sub" id="([^"]+)">`).FindAllStringSubmatch(guidetest.All(t), -1) {
+	for _, m := range regexp.MustCompile(`<div class="sub" id="([^"]+)"[^>]*>`).FindAllStringSubmatch(guidetest.All(t), -1) {
 		s := guidetest.Section(t, m[1])
 		if named := regexp.MustCompile(`\bsteps? \d`).FindString(links.ReplaceAllString(s, "")); named != "" && !strings.Contains(s, "<ol>") && !strings.Contains(s, "<b>1. ") {
 			t.Errorf("%s: it has no %s, and there is no link to it", m[1], named)
@@ -213,7 +214,7 @@ func TestDocsNameThePorts(t *testing.T) {
 			}
 		}
 		if file == "the guide" {
-			before, section, _ := strings.Cut(text, `<div class="sub" id="port-443">`)
+			before, section, _ := strings.Cut(text, `<div class="sub" id="port-443"`)
 			_, after, _ := strings.Cut(section, "\n  </div>\n")
 			for _, l := range regexp.MustCompile(`<(?:p|li|tr|pre)[ >]`).Split(before+after, -1) {
 				if regexp.MustCompile(`\b443\b`).MatchString(l) && !strings.Contains(l, "#port-443") {
@@ -253,7 +254,7 @@ func TestGuideContents(t *testing.T) {
 		for _, m := range regexp.MustCompile(`<a href="#([^"]+)">(.*?)</a>`).FindAllStringSubmatch(nav, -1) {
 			listed = append(listed, m[1]+": "+guidetest.Shown(m[2]))
 		}
-		for _, m := range regexp.MustCompile(`<(?:section class="chapter"|div class="sub") id="([^"]+)">\s*<h[23][^>]*>(.*?)</h[23]>`).FindAllStringSubmatch(text, -1) {
+		for _, m := range regexp.MustCompile(`<(?:section class="chapter"|div class="sub") id="([^"]+)"[^>]*>\s*<h[23][^>]*>(.*?)</h[23]>`).FindAllStringSubmatch(text, -1) {
 			has = append(has, m[1]+": "+guidetest.Shown(m[2]))
 			headings[m[1]] = guidetest.Shown(m[2])
 		}

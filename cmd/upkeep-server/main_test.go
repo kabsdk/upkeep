@@ -174,14 +174,13 @@ func TestGuideCheckConfig(t *testing.T) {
 		t.Errorf("it says\n%s\nand the guide has\n%s", says, shown)
 	}
 
-	section := guidetest.Section(t, "token")
-	_, lines, _ := strings.Cut(section, "<pre><code>people:\n")
-	lines, _, _ = strings.Cut(lines, "</code></pre>")
-	lines = "people:\n" + strings.Replace(lines, "0f3b9c… (64 characters)", strings.Repeat("0f3b9c12", 8), 1)
+	_, token, _ := guidetest.Console(t, "token")
+	_, lines, _ := strings.Cut(token["upkeepctl token first-steps --role operator --expires 2027-06-30 --out ~/.config/upkeep/token"], "\n\n")
+	lines = "people:\n  tokens:\n" + strings.Replace(lines, "0f3b9c… (64 characters)", strings.Repeat("0f3b9c12", 8), 1)
 	if err := os.WriteFile(m.Config, []byte(config.Text+lines), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if says, want := check(), "  people  on :9443, 1 token\n"; !strings.Contains(says, want) || !strings.Contains(section, strings.TrimSpace(want)) {
+	if says, want := check(), "  people  on :9443, 1 token\n"; !strings.Contains(says, want) || !strings.Contains(guidetest.Section(t, "token"), "Port 9443 listens on every address") {
 		t.Errorf("with a token it says\n%s", says)
 	}
 }

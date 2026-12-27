@@ -50,3 +50,7 @@ func TestGuideDefaults(t *testing.T) {
 		t.Errorf("a step's timeout is %s if it is not given", defaultStepTimeout)
 	}
 }
+
+func TestGuideMaxOutput(t *testing.T) {
+	guidetest.Says(t, "kept", fmt.Sprintf("at most %d MB of output each", defaultMaxOutput>>20), fmt.Sprintf("the first %d MB of", defaultMaxOutput>>20))
+}

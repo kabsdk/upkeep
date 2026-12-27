@@ -16,8 +16,11 @@ var (
 	takes    = regexp.MustCompile(`^ +--[a-z-]+ [A-Z]{2,}\b`) // a flag's line, whose flag has a value
 )
 
+// tableOf is the section with the table of a program's commands, which stand there without its name.
+var tableOf = map[string]string{"upkeepctl": "commands", "upkeep-agent": "machine", "upkeep-server": "server-commands"}
+
 // Unknown are the commands of a program in the guide that its usage does not have, or has without one of their flags, and how many commands
-// the guide has of it.
+// the guide has of it. The table of them has each one that somebody types.
 func Unknown(t testing.TB, program, usage string) (bad []string, n int) {
 	t.Helper()
 	type command struct {
@@ -44,9 +47,26 @@ func Unknown(t testing.TB, program, usage string) (bad []string, n int) {
 			last.flags, last.more = append(last.flags, flags...), last.more || takes.MatchString(l)
 		}
 	}
-	called := regexp.MustCompile(`(?m)(?:^|[\s(])(?:/usr/bin/)?` + program + ` ([^\n;&|<>)]+)`)
+	var shown []string
 	for _, c := range code.FindAllStringSubmatch(All(t), -1) {
-		for _, m := range called.FindAllStringSubmatch(Shown(c[1]), -1) {
+		shown = append(shown, Shown(c[1]))
+	}
+	table, _, _ := strings.Cut(Section(t, tableOf[program]), "</table>")
+	_, table, _ = strings.Cut(table, "<table>")
+	var listed []string
+	for _, c := range code.FindAllStringSubmatch(table, -1) {
+		listed = append(listed, Shown(c[1]))
+		shown = append(shown, program+" "+Shown(c[1]))
+	}
+	services := []string{"daemon", "metrics", "unit run", "version", "only"} // these need no row: the services run them, or a test added them to the usage
+	for _, c := range known {
+		if name := strings.Join(c.words, " "); !slices.Contains(services, name) && !slices.Contains(listed, name) {
+			t.Errorf("the guide's table of the commands of %s does not have %s", program, name)
+		}
+	}
+	called := regexp.MustCompile(`(?m)(?:^|[\s(])(?:/usr/bin/)?` + program + ` ([^\n;&|<>)]+)`)
+	for _, c := range shown {
+		for _, m := range called.FindAllStringSubmatch(c, -1) {
 			args := argument.FindAllString(m[1], -1)
 			if i := slices.IndexFunc(args, func(a string) bool { return strings.HasSuffix(a, ",") }); i >= 0 { // the sentence goes on
 				args = args[:i+1]
