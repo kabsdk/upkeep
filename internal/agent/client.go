@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// ErrNoAnswer says that the agent couldn't be asked.
-var ErrNoAnswer = errors.New("the agent doesn't answer")
+// ErrNoAnswer says that the agent could not be asked.
+var ErrNoAnswer = errors.New("the agent does not answer")
 
 // ErrCutOff says that the agent stopped answering before it was done. The run goes on when the agent is back.
 var ErrCutOff = errors.New("the agent has stopped answering")
@@ -32,7 +32,7 @@ func Ask(ctx context.Context, socket string, req Request, each func(Message)) er
 	if err := conn.SetDeadline(time.Now().Add(answerTime)); err != nil {
 		return err
 	}
-	// If that fails, the agent may have said already why it doesn't want to hear it.
+	// If that fails, the agent may have said already why it does not want to hear it.
 	asked := json.NewEncoder(conn).Encode(req)
 	from := json.NewDecoder(bufio.NewReader(conn))
 	for first := true; ; {

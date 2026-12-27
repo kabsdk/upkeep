@@ -4,12 +4,106 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
-- **The packages of a release are on GitHub,** and the guide says where.
-- **A commit gives the same packages wherever it is built,** also in a git worktree. There the programs differed in what Go notes of the commit. `version` says it, as before.
+## 0.2.0, 2026-12-27
+
+### The upgrade from 0.1.0
+
+**Upgrade all machines in one go.** There are no certificates any more. So an agent of 0.1.0 does not connect to the new server, nor a new agent to that of 0.1.0. **Back up the server's database first,** because 0.1.0 does not start
+with the newer one, and without the copy there is no way back. [Upgrading from 0.1.0](https://kabsdk.github.io/upkeep/#from-0-1-0) says what to change before, and has the steps in their order.
+
+### Security
+
+All of this is wrong in 0.1.0.
+
+- **A stranger could fill the server's memory** through the people port, with many requests on one HTTP/2 connection. The port speaks only HTTP/1.1 now, and a request ends with its connection.
+- **Somebody who had broken into a member of a group could block the others without end,** with leases for jobs that nobody has. All of these are one block now, and `sudo upkeep-agent status` has [the command that ends it](https://kabsdk.github.io/upkeep/#unknown-lease).
+- **Somebody who had broken into a machine could hold up a schedule,** with a run that ended in a word that only the server uses. The server keeps such a word as `unknown`, and the schedule goes on.
+- **A name could pass for root or for somebody else** in the log and in *Activity*, with a character that nobody sees or a letter of another script. It gave no rights. [Such a name has a mark now](https://kabsdk.github.io/upkeep/#audit-log), or the email address or the ID in its place. An agent could also name somebody who had not asked for its run. That has "the agent, which says: " before it.
+- **`upkeep-server check-config` could repeat text that somebody had put into the files of `people.tls`,** and that could change what root sees in the terminal. It repeated nothing of a real private key.
+
+### What stops working, or has another name
+
+- **`upkeep`** is [`upkeep-agent`](https://kabsdk.github.io/upkeep/#machine), also in rules of `sudo`, in scripts and in jobs. A rule that you already have for all of `/usr/bin/upkeep-agent` allows more than in 0.1.0: also to start jobs, and to decide which keys the machine trusts.
+- **`upkeep unblock`** is [`upkeep-agent resume`](https://kabsdk.github.io/upkeep/#recover). It runs the step that failed again, and then every step after it. If that succeeds, the schedule goes on at its next time, which it did not do after an `unblock`. To hold it back, pause it.
+- **`undo`** in `agent.yaml` is gone, and Upkeep reverts nothing any more, because it cannot know what a script did. After the first step with the lease has begun, nobody can abort the run. From there to the last step with the lease, a failure blocks the agent.
+- **Exit code 12** of a step with the lease is a failure, and after 11 the run goes on. Before the first such step, [both end the run](https://kabsdk.github.io/upkeep/#exit-codes), as they did.
+- **Certificates,** their CA and their CRL are gone: the program and package `upkeep-ca`, the command `certificates` of `upkeep-agent` and `upkeep-server`, `tls` in `agent.yaml`, and `tls` and `agents` in `server.yaml`. Each machine has [a key](https://kabsdk.github.io/upkeep/#keys)
+  instead, which does not expire, and the file `/etc/upkeep/machines` says whose keys count. `people.tls` stays.
+- **`UPKEEP_CA`, `ca.pem` and `crl.pem`** of `upkeepctl` are gone. It knows the server by [the hash of its key](https://kabsdk.github.io/upkeep/#first-upkeepctl), which stands behind the address. A proxy or `curl` needs [what `upkeep-server key --pem` prints](https://kabsdk.github.io/upkeep/#pem) in place of `ca.pem`.
+- **`UPKEEP_SERVER`** in a script needs `UPKEEP_TOKEN_FILE` beside it, unless it says the same as `~/.config/upkeep/server`. `upkeepctl` sends the token in `~/.config/upkeep/token` only to the server in that file. If one of the two variables is set and empty, it stops.
+- **`upkeepctl` of 0.1.0** has to be upgraded with the server, also on your own computer. The server refuses its changes to the schedules while there is a freeze, because they would end the freeze.
+- **`upkeepctl agent quarantine AGENT --end`** is refused while the agent has the same key as before, unless you add [`--same-key`](https://kabsdk.github.io/upkeep/#after-a-quarantine). A quarantine now puts out every key that the agent has had.
+- **Port 443** is 9443 for the web interface, the API and `upkeepctl`, unless `people.listen` names a port. The server has no right to a port below 1024 any more, but [you can give it 443](https://kabsdk.github.io/upkeep/#port-443).
+- **HTTP/2** to the web interface's port is gone. Change a proxy that is set to speak only that to the server.
+- **`metrics.textfile`** in `agent.yaml` is gone, and node_exporter is not needed any more. Prometheus reads each agent on port 9138 and the server on 9139, after you have [turned the metrics on](https://kabsdk.github.io/upkeep/#metrics). It needs the new `alerts.yml`, version 2.42 or later, and
+  the job names `upkeep-agent` and `upkeep-server`.
+- **`/usr/bin/upkeep-connect`** is `/usr/libexec/upkeep-agent/upkeep-connect`. With the old path in a unit of your own, the agent does not connect.
+- **The package `upkeep-server`** needs `upkeepctl` on the same machine, so whoever removes `upkeepctl` there removes the server.
+
+### What your scripts, rules, bookmarks and alerts notice
+
+| Where | 0.1.0 | Now |
+|---|---|---|
+| Metrics | `upkeep_certificate_expiry_timestamp_seconds` | `upkeep_server_people_certificate_expiry_timestamp_seconds`, only for `people.tls` |
+| Metrics | `upkeep_blocked_since_timestamp_seconds`, only while a job is blocked | 0 while it is not, so ask for `> 0` |
+| Metrics | `upkeep_schedule_blocked_since_timestamp_seconds`, only while a schedule is blocked | 0 for an hour after that, so ask for `> 0` |
+| Metrics | The last values of a program that has stopped | Only `upkeep_agent_up` or `upkeep_server_up`, which is 0 |
+| Metrics | | New: `upkeep_server_info`, `upkeep_server_agent_info`, `upkeep_server_list_usable` |
+| Alerts | `UpkeepCertificateExpires`, for every certificate | Only for that of `people.tls` |
+| Alerts | `UpkeepBlocked`, `UpkeepScheduleBlocked` | They stay for 3 days if the machine says nothing any more |
+| Alerts | | New: `UpkeepNotScraped`, `UpkeepAgentMetricsMissing`, `UpkeepServerListUnusable` |
+| Job log | `UPKEEP_UNBLOCKS` | `UPKEEP_RESUMES` |
+| Job log | `UPKEEP_RESULT=unblocked` | Gone: a resumed run ends like any other |
+| API, `/agents` | `certificate`, `expires`, the status `certificate expires` | Gone |
+| API, `/agents` | The status `online`, with `state_unknown` | The status `state unknown` |
+| API, `/agents`, `/schedules` | `next` | The first start that no pause, freeze or skip holds back. In `/agents` it can be a run that somebody asked for, which `/schedules` has as `once` |
+| API, `/schedules` | `missed`, also of a start during a pause | Not for a start during a pause |
+| API, `/agents/A/config` | `no_return` of a step | Gone |
+| API, `/agents/A/runs/R/facts` | `before` and `after` of a key | One entry for each `step`, with `key` and `value` |
+| API, `/agents/A/quarantine/end` | Lets in any key | Needs `"same_key": true` for the key from before |
+| API, `/server` | `certificates` | `people_certificate_until` |
+| API, `/activity` | Every run | Without what passed in a schedule's run that has ended, except with `?agent=` or `?result=`. `/runs` has each |
+| API, `/activity`, `/runs` | At most 50 and 150 runs of one agent | As many in 24 hours, and `left_out` says how many more |
+| API, `PUT /schedules` | `schedules` | Also `freezes`, or it is refused while there is a freeze |
+| Search, filter | `updates.pending=1` finds 10 too, and `kernel=5.14` finds `5.14.0-570` | A key with a value is exact. `5.14` alone finds both |
+| Search, filter | `pending=1` finds `updates.pending=1` | Only the whole key does |
+| Bookmarks of *Agents* | `last=passed-patch` | Only runs that may have changed the machine |
+| Bookmarks of *Agents* | `last=passed-find-updates`, of a job without the lease | Finds nothing |
+| Web interface | *Passed* | *Succeeded* or *Nothing to do*. Bookmarks and the search still take the old word |
+| Web interface | *Failed*, of a run that blocked its agent | *Blocked*, which "failed" still finds |
+| Web interface | *In service*, of a member | *Online* |
+| `upkeep-server check-config` | The row `page` | The row `sign-in` |
+| `upkeep-server check-config` | Exit code 0 | 1 also if the server could not start again with its key or its list of machines, or would let nobody in |
+
+**If a script of yours looks for words** in what Upkeep prints, logs or answers, or in an alert, look at it again. All texts have `is not` and `cannot` in full. "The server" is "the Upkeep server" where a text names it first, "signed in to the page" is "signed in to the web interface", and a
+schedule's run is "schedule apps #10". Beside what is listed here, no field, result, metric, setting or alert has another name. What is only new in the API is in [the spec](docs/architecture.md).
+
+### What is new
+
+- **Root on the server's machine** needs no token: [`sudo upkeepctl`](https://kabsdk.github.io/upkeep/#root-on-the-server) works as an admin there, also when nobody can sign in.
+- **Whoever is not let in** is named in the web interface and in the server's log, with the reason. On the machine, `sudo upkeep-agent status` prints the command that helps.
+- **[Freezes](https://kabsdk.github.io/upkeep/#freezes):** days on which no schedule starts anything, such as over Christmas.
+- **[A pause can have an end](https://kabsdk.github.io/upkeep/#pause-until),** one start of a schedule can be skipped, and a schedule can run once at a time that you choose, or be duplicated.
+- **[*Coming up*](https://kabsdk.github.io/upkeep/#coming-up)** has what starts in the next seven days, and what may be in its way. *Run now* says on which agents a schedule would run, and why not on the others.
+- **[The last change](https://kabsdk.github.io/upkeep/#last-change)** of each machine is in the list of agents, which can also be [of one job](https://kabsdk.github.io/upkeep/#page-agents).
+- **The tab *Config* of a run** has the file that it began with, and what has changed since. The server keeps the older versions, so replace a secret that was ever in one.
+- **[Facts](https://kabsdk.github.io/upkeep/#find-by-fact)** belong to the step that reported them. You can look for `updates.pending>0`, `kernel.running=5.14*` or `!updates.pending`, in one job too, and see one fact run by run.
+- **Activity goes back a year,** and every list goes on. The search finds a run by its number, such as `backup01 patch #55`, and the agents of `version 0.1.0`.
+- **`upkeepctl`** has `facts`, `config AGENT RUN`, `agents --job`, `runs` with `--job` and `--result`, `schedules coming`, `schedule now`, `schedule skip` and `schedule run --at`. A pause takes `--until`, and a long list `--before`.
+- **SELinux** in enforcing mode has been tried on AlmaLinux 9 and 10, and denied nothing.
+- **[The guide](https://kabsdk.github.io/upkeep/)** is new, with a search over all its pages, and the demo is the server's own web interface.
+
+### What was repaired
+
+- A machine without `systemd-logind` may not have rebooted at the step for it.
+- `upkeep-agent check-config` repeated what was in a file that it was given by mistake, such as a private key. If that happened, it is in the log of whatever ran it.
+- `upkeepctl` found no address and no token without `HOME`, as in a systemd unit. Behind a firewall that drops what it sends, it waited for two minutes, and now for 10 seconds.
+- `upkeepctl token` took an end that had passed. `upkeep-server check-config` warns of a token that has expired.
+- In the web interface, the column *Next* of *Schedules* was cut off in some windows. In the editor of a schedule, the click after the choice of a group or an agent could be lost, so the days or the time stayed as they were.
 
 ## 0.1.0, 2026-12-23
 
-The first release. Upkeep runs the maintenance jobs that you define on each Linux machine, one group member at a time, and doesn't let
+The first release. Upkeep runs the maintenance jobs that you define on each Linux machine, one group member at a time, and does not let
 the next one start until the last has passed its checks.
 
 - **An agent on each machine** runs jobs of steps and checks, each command in a systemd unit of its own. It reboots the machine when a step
@@ -24,9 +118,9 @@ the next one start until the last has passed its checks.
 
 - Nobody outside the project has reviewed its security.
 - Settings may change until version 1. Each release says here what to do first.
-- The packages aren't signed, and are in no repository.
+- The packages are not signed, and are in no repository.
 - The page is made for a desktop.
-- SELinux in enforcing mode hasn't been tried.
+- SELinux in enforcing mode has not been tried.
 
 ## Builds before 0.1.0
 
@@ -34,11 +128,11 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
 
 **Before you upgrade.** The server first, then the agents. For the changes since the last build they also understand each other the other way round.
 
-- **The agent refuses a few more configs, and doesn't start with one.** Check each machine first: `make build`, copy `bin/upkeep-agent` to it, and run
+- **The agent refuses a few more configs, and does not start with one.** Check each machine first: `make build`, copy `bin/upkeep-agent` to it, and run
   `sudo ./upkeep-agent check-config`. New are: `numactl`, `fakeroot`, `pkexec`, `run0`, `bash-static` and interpreters with a version, such as
   `node-20`, as a command's program (name the script itself, or put the command in a script); a YAML tag, such as `!secret`; a key that gets an
-  empty value through an alias; and a script whose `#!` line gives its interpreter a file that isn't root's.
-- **An API token can't be called `root`:** the server doesn't start with one. Rename it first.
+  empty value through an alias; and a script whose `#!` line gives its interpreter a file that is not root's.
+- **An API token cannot be called `root`:** the server does not start with one. Rename it first.
 - **API tokens shorter than 32 characters are no longer taken.** `upkeepctl token` makes longer ones. If you made one up by hand, make a new
   one before you upgrade the server. Its log says when a short one comes.
 - **If you copied the example of `server.yaml` from `docs/architecture.md`, look at its token.** Its `sha256` was that of the word `test`, so
@@ -58,9 +152,9 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
 - **Take the new `monitoring/alerts.yml`.** The alert for the CA's end comes 180 days before, and not 30, as a new CA has to go to every machine.
 - **Copy the CA's `crl.pem` to `~/.config/upkeep`,** beside `ca.pem`, so that `upkeepctl` can tell that the server's certificate was revoked.
 - **The next `upkeep-ca sign` may refuse the CA's folder,** if it was wrong already, as after a conflict in git. It says what to run.
-- **Going back to an older agent** works only while no job runs, the agent isn't blocked and the machine doesn't have the lease. Stop the agent,
+- **Going back to an older agent** works only while no job runs, the agent is not blocked and the machine does not have the lease. Stop the agent,
   delete `/var/lib/upkeep/agent.json`, install the older version and start it: it finds out the rest from its runs. Never delete `lease.json` for this.
-  An older server can't show the output of a run called `patch #1.1`.
+  An older server cannot show the output of a run called `patch #1.1`.
 
 **What changed:**
 
@@ -74,7 +168,7 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
 - **The documentation site loads nothing from elsewhere,** and is at [kabsdk.github.io/upkeep](https://kabsdk.github.io/upkeep/) (decision 60). The
   demo shows only what the page has.
 - **The agent no longer stands still for good when `upkeep-connect` connects at a bad moment.** On a machine in a group, two parts of the
-  agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` didn't answer, and the group waited if the
+  agent could wait for each other for ever: no job went on, `upkeep status` and `upkeep abort` did not answer, and the group waited if the
   machine had the lease. And whatever else may make an agent stand still: after 10 minutes systemd ends it and starts it again. A command that is
   running carries on.
 - **Two groups that become one no longer have two leases** (decision 58). A member of each could keep the lease of its old group, and both
@@ -84,43 +178,43 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   `upkeep lease take` that was aborted or too late could end it, and the next member could go down while root still worked on this one. A
   job's forgotten lease could end in a similar way when `agent.json` was deleted. That machine is blocked now, until `upkeep unblock`.
 - **The server can start at most ten runs an hour of any job** (decision 52): of the jobs with the lease together, and of each other job. Every
-  run that it started counts, also one that was Deferred and one of a job with a `min_interval`. No setting raises it. Root on the machine isn't
+  run that it started counts, also one that was Deferred and one of a job with a `min_interval`. No setting raises it. Root on the machine is not
   bound by it, and no longer uses it up. `upkeep-agent check-config` says it for each job without a `min_interval`.
 - **After `upkeep-server restore`, every schedule is paused until somebody resumes it.** The server used to start what was due as soon as it
-  ran. Whoever was quarantined or paused in the database that is replaced still is, and the restore says who, and when it can't know. One row
-  that can't be read no longer costs all of them.
+  ran. Whoever was quarantined or paused in the database that is replaced still is, and the restore says who, and when it cannot know. One row
+  that cannot be read no longer costs all of them.
 - **Each restore keeps the database that it replaces under a name of its own,** such as `upkeep.db.old-20261222-153000`. Before, the next one
   replaced `upkeep.db.old`, so the wrong copy and then the right one lost what the server had. They are large, and only you delete them:
   `restore` says which there are, how large they are and how.
-- **The server doesn't take an empty or lost database for a new server's.** It doesn't start, and says what is there and how to put a copy back. A
+- **The server does not take an empty or lost database for a new server's.** It does not start, and says what is there and how to put a copy back. A
   restore that is cut off leaves a database that works. A copy that is cut short is refused, and so is a schedule, a pause or a quarantine
-  in it that this version doesn't understand. The server and a restore never work on the database at the same time.
-- **One machine with a wrong `group` no longer stops another group's schedules.** An agent that says it is in a group whose members don't name
-  it is left out of it. It is shown as *config differs*, the group's own members aren't, and the schedules' warnings, the page and
+  in it that this version does not understand. The server and a restore never work on the database at the same time.
+- **One machine with a wrong `group` no longer stops another group's schedules.** An agent that says it is in a group whose members do not name
+  it is left out of it. It is shown as *config differs*, the group's own members are not, and the schedules' warnings, the page and
   `upkeepctl agents` say why. What a quarantined agent last said of its group counts for nobody. The API has `outside` for it. And two members
   of a group never have their turn at once in a schedule's run, also when one of them was quarantined as the run started.
 - **A role that was taken away ends sooner.** When somebody signs in again, or confirms with a second factor, and the provider gives them
   another role or none, their other sessions end, also those of `upkeepctl`. Until now those went on for up to 12 hours. A link on another site no
   longer ends your session.
-- **One agent can't keep the others out, or fill the server's disk in hours.** Connections that say nothing took every place on port 8443; now
+- **One agent cannot keep the others out, or fill the server's disk in hours.** Connections that say nothing took every place on port 8443; now
   the oldest that has shown no certificate goes. Still open that port to the agents alone. The server keeps 512 MiB of one agent's output a day,
-  and after that only how its runs end, and it takes 10,000 new runs a day. An agent with `runs.max_output` as it comes doesn't get there. The
+  and after that only how its runs end, and it takes 10,000 new runs a day. An agent with `runs.max_output` as it comes does not get there. The
   run, Activity and the server's log say when one does. One with very many runs no longer hides the others' in Activity and in the list of all runs.
 - **Nobody can push the record of who did what out of the log.** What was asked for and done is written each time. What an agent, a token,
   a person or a stranger can cause without end is written ten times a minute, and then counted: every 30 seconds a line says how many more
   there were, and of whom. The agent takes 60 job requests from the server at once and then 20 a minute, and as many aborts.
-- **The people port has limits,** so that somebody who only reaches it can't keep people out: 256 connections, of which the oldest that has
+- **The people port has limits,** so that somebody who only reaches it cannot keep out whoever has a token or is signed in: 256 connections, of which the oldest that has
   shown no token and no session goes first, ten seconds for a request's body, and for one token or person 32 connections that keep their place,
   64 open requests, 300 changes at once and then 120 a minute, and 20 runs and aborts on one agent at once and then 10 a minute.
 - **A job that is asked for is no longer lost when the agent has too many requests at that moment.** The server asks again after 10 seconds.
 - **A quarantine works on a full disk.** The agent is cut off at once, and the answer says that a restart of the server would forget it until it
-  is written down, which the server does as soon as it can. A pause that can't be written down fails, and is no longer said to be there.
+  is written down, which the server does as soon as it can. A pause that cannot be written down fails, and is no longer said to be there.
 - **A name in the log and in Activity means one person** (decision 59). Somebody whose name at the provider is another person's too is shown with the
   beginning of their ID there, and one called `root`, or like a schedule, as "root (signed in)". And who asked for a run is what the server knows: a run that
   no request of it became is by "the agent, which says: …".
-- **The page says what it doesn't know,** where it had a green mark: an agent whose runs the server can't read (*runs unknown*, also in
-  `upkeepctl agents`), a group's member that isn't in the server's list of agents, a run whose result the page doesn't know, the step in
-  which a run was lost, and a server that hasn't answered for 20 seconds.
+- **The page says what it does not know,** where it had a green mark: an agent whose runs the server cannot read (*runs unknown*, also in
+  `upkeepctl agents`), a group's member that is not in the server's list of agents, a run whose result the page does not know, the step in
+  which a run was lost, and a server that has not answered for 20 seconds.
 - **`upkeep-ca` loses no revocation when the CA's folder is wrong,** as after a conflict in git, a commit that left a file out, or a
   `crl.pem` that is missing. It used to go on and say nothing. The new `upkeep-ca crl` signs the CRL again, also from both sides of a conflict:
   leave the file as git left it. Only one `upkeep-ca` works in the folder at a time.
@@ -130,22 +224,22 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   `certificates --install` compares the two also on a machine that has lost its `ca.pem`. Before, a machine that was revoked could get in again.
   `check-config` and `certificates` say when a second CA has no CRL, and `certificates` exits 1 then. An agent looks every 30 seconds whether the
   server's certificate has expired.
-- **The services may do less.** The agent gives up what it has no need of, `upkeep-connect` can't see `/etc/upkeep` or `/var/lib/upkeep`
+- **The services may do less.** The agent gives up what it has no need of, `upkeep-connect` cannot see `/etc/upkeep` or `/var/lib/upkeep`
   and gets at most 256 MB of memory, and the server at most half of the machine's. None leaves a core dump. The commands of jobs
   have none of these limits.
 - **`check-config` warns about an argument that is a file which others than root can write or replace.** If the command's program runs that
   file, they decide what runs as root. If it only reads data from it, leave it: a warning stops nothing.
 - **Text stays text.** `upkeepctl`, `upkeep` and `upkeep-server` show what scripts, agents and people said without colours, and without anything that
   moves the cursor or changes the terminal.
-- **`upkeep-agent` can't be removed in the middle of a run,** also one that has just begun or waits between two tries, or while the machine has its
+- **`upkeep-agent` cannot be removed in the middle of a run,** also one that has just begun or waits between two tries, or while the machine has its
   group's lease, which no other member would get then. The package says what to do. An image with
   Upkeep's packages in it starts nothing at its first boot, on Debian and Ubuntu too.
-- **Smaller ones:** a change isn't done any more if its person signed out while the request was still coming. The server's log says why somebody asked
-  for a job, also when the agent didn't answer. An error no longer repeats what is written in `client_secret_file`; if yours ever refused such a
+- **Smaller ones:** a change is not done any more if its person signed out while the request was still coming. The server's log says why somebody asked
+  for a job, also when the agent did not answer. An error no longer repeats what is written in `client_secret_file`; if yours ever refused such a
   value, its log still has it. Browsers and proxies are told to keep no answer of the page or the API. A copy of a run's folder beside the runs
   no longer blocks an agent whose `agent.json` is gone. If a job's last run is gone from the machine's disk, the server waits until `min_interval` after it. The agent's clean-up deletes only
-  folders that are a run's own. The server can't have the same output sent again without end. `upkeep unblock` always has a next run number. A schedule
-  stays blocked when the runs that would end the block can't be read. A small faulty config no longer takes gigabytes of memory to refuse. `make`
+  folders that are a run's own. The server cannot have the same output sent again without end. `upkeep unblock` always has a next run number. A schedule
+  stays blocked when the runs that would end the block cannot be read. A small faulty config no longer takes gigabytes of memory to refuse. `make`
   takes no other code from a `go.work` or a `vendor` folder.
 - **The guide says more:** how to retire a machine, to change a group only while no member has the lease, how to end somebody's role at once, what to
   do when an agent stands still, and that your provider decides how long a second factor counts.
@@ -157,25 +251,25 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   the schedule's wait between two. Click a step to see its output on that member, a member for its run, or the job for all
   of it. A run's page has every step's time, a log of all of it, and a button that shows the wait to scale.
 - **Upgrade the agents of a group soon.** An independent review found ways in which two members could be down at once (decision 56).
-  Each needs a failure at a bad moment, such as a restart of the agent while systemd doesn't answer or its disk can't be read:
-  - An agent that couldn't find out whether its reboot was still to come could give back the lease before it.
+  Each needs a failure at a bad moment, such as a restart of the agent while systemd does not answer or its disk cannot be read:
+  - An agent that could not find out whether its reboot was still to come could give back the lease before it.
   - After a wait for a run's folder, a command could start without new peer checks, after an abort, or, on a machine that had just
     joined a group, without the lease.
-  - An agent that restarted during its closing check with new shared checks in its config didn't run those.
+  - An agent that restarted during its closing check with new shared checks in its config did not run those.
 - **A clock that is far ahead for a while no longer makes the agent forget when a job ran last,** which let it run again before its
   `min_interval` was over.
-- **`check-config` refuses a job name that YAML doesn't read as text,** such as `false` or `true`. Put it in quotes. With a merge
+- **`check-config` refuses a job name that YAML does not read as text,** such as `false` or `true`. Put it in quotes. With a merge
   (`<<`), such a job could be another than the one that the config seemed to have.
 - **The rest of the outside review's findings** (decision 61):
-  - After the server's clock was set, a schedule doesn't make a start twice, doesn't sleep through its window, and starts nobody outside it.
+  - After the server's clock was set, a schedule does not make a start twice, does not sleep through its window, and starts nobody outside it.
   - The `wait` of a schedule also goes for two members of one group when `at_once` is more than 1.
-  - A schedule doesn't take another run's result for its own after a restore and a rebuild. An agent's next runs show the job that a run which
+  - A schedule does not take another run's result for its own after a restore and a rebuild. An agent's next runs show the job that a run which
     goes on has, also when the schedule was changed since.
   - The agent says until the server has it that a run is lost, and how much output was cut also after a restart. With its own files lost, no
     job starts beside a command that still runs.
   - `check-config` refuses a `version` such as `1.9`, a timeout below a millisecond and a server address with spaces, and warns about a
-    step that can ask for a reboot and doesn't say whether it needs the lease, also when another one does say it.
-  - An older server doesn't start with a database that this one has written schedules to: take a copy before you upgrade.
+    step that can ask for a reboot and does not say whether it needs the lease, also when another one does say it.
+  - An older server does not start with a database that this one has written schedules to: take a copy before you upgrade.
 - **`check-config`** says when a server has no `people`, and so no page, API or `upkeepctl`; and on a machine without a group, that
   a missing lease certificate or CRL matters only once it is in one.
 - **Schedules:** a window that lies in the hour that the clocks jump over is missed, as documented, and no longer runs at another time;
@@ -186,7 +280,7 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   the job has now. In a group, `upkeep unblock` is refused as long as the job has none.
 - **Sign in to `upkeepctl` as yourself** (decision 54): choose *Command line* on the page, and type the code that it shows into
   `upkeepctl sign-in`. It can do what you can on the page, the log has your name instead of a token's, and it ends when the
-  page's sign-in does. `upkeepctl sign-out` ends it sooner. It names the page's address, also when that isn't
+  page's sign-in does. `upkeepctl sign-out` ends it sooner. It names the page's address, also when that is not
   the server's. API tokens work as before, but a sign-in is used before the token in `~/.config/upkeep/token`: a script on the
   same account should set `UPKEEP_TOKEN_FILE`.
 - `upkeepctl` no longer follows a redirect, and says where it would have gone. If the server's address answered with one, for example
@@ -195,10 +289,10 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
 - **Back up the Upkeep server** with `upkeep-server backup FILE`, also while it runs, and put a copy back with
   `upkeep-server restore FILE` (decision 53). Without a backup, the schedules, the runs and who is quarantined are lost with the
   machine. The documentation says how to do it each night, and how to move the server. **Upgrade the agents
-  too:** after a restore, an older one doesn't send the run again that was going on when the copy was made. On a machine that was
+  too:** after a restore, an older one does not send the run again that was going on when the copy was made. On a machine that was
   rebuilt, an older one also makes Activity name the old run for a request that started the new one, and if the server was put
   back as well, the old run can get the new one's success.
-- **A schedule no longer waits for ever for a run whose end the agent can't hand in,** as it stopped in the moment after the run, or
+- **A schedule no longer waits for ever for a run whose end the agent cannot hand in,** as it stopped in the moment after the run, or
   its files of the run are damaged. The first gets its true end when the agent starts. The second is *lost*, and the blocked
   schedule says so.
 - **The CA can be replaced** without a stop, as the documentation now describes. Before, `certificates --install` kept only the CA that
@@ -229,8 +323,8 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   `quarantine/end`, and `POST /api/v1/schedules/check`, which says what a change would do without making it; agents have
   the statuses `quarantined` and `paused`, and who did it. New in `upkeepctl`: `agent pause`, `agent resume` and `agent
   quarantine`. The agent tells the server which step of a job is its point of no return. **On upgrade:** the server first.
-  An agent that isn't upgraded still gets an Abort button after that point, and refuses; one that is upgraded says in the
-  run's output that it refused. An older server doesn't know of a quarantine: going back to one lets the agent in again.
+  An agent that is not upgraded still gets an Abort button after that point, and refuses; one that is upgraded says in the
+  run's output that it refused. An older server does not know of a quarantine: going back to one lets the agent in again.
 - `upkeepctl schedule stop` a second time no longer stops waiting for the agents that still run, as two people could
   do that by accident. `upkeepctl schedule stop-waiting NAME RUN` does, and in the API `.../runs/{n}/stop-waiting`.
 - `upkeepctl schedules check FILE` says what putting that file back would change, or what is wrong with it.
@@ -246,9 +340,9 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   `summary`, `lease_taken` and `lease_over`, agents with `last_out`, and an agent's config with its `file`, `peer_check` and `shared_check`. **The config
   file is now shown to everybody who may see the agent:** see that no `agent.yaml` holds a secret before you upgrade the
   agents. A group also counts as differing when its members check different things on each other. **On upgrade:** the server first. Runs from
-  before an agent's upgrade show no facts, and aren't in the lease's log.
+  before an agent's upgrade show no facts, and are not in the lease's log.
 - The page looks as the mockup does, and shows all of it that only looks (decision 49): a search from every page with
-  `/`; under each job its steps, its past runs and its next one; a run's steps, also those it hasn't come to; a group's
+  `/`; under each job its steps, its past runs and its next one; a run's steps, also those it has not come to; a group's
   members as a board, with who has the lease, and its past runs; the schedules, each with its agents against its last
   runs and a run's time line; Activity, with runs, connections, alerts and what people did; and the Upkeep server
   itself. Still nothing that changes something. The font, Manrope, is in the program, under the SIL Open Font License
@@ -256,8 +350,8 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   reboot. New in the API: `GET /api/v1/runs`, `/activity`, `/server` and `/schedules/{name}/runs/{n}`; runs come with
   who asked, how they ended and their steps, agents with their `next` runs, their `jobs` and `never_connected`, and schedules with how their `last`
   run ended; `GET /api/v1/agents/{agent}/runs` takes `?job=` and `?each=`. `upkeepctl agents` says "never connected" of an
-  agent that hasn't, and the times in an agent's messages name their zone. **On upgrade:** the server first. At its first start it makes two indexes in its database, which takes longer
-  the more output it has. An agent that isn't upgraded shows no steps under its jobs until it is.
+  agent that has not, and the times in an agent's messages name their zone. **On upgrade:** the server first. At its first start it makes two indexes in its database, which takes longer
+  the more output it has. An agent that is not upgraded shows no steps under its jobs until it is.
 - Packages, `.rpm` and `.deb` (decision 48): `upkeep-agent`, `upkeep-server`, `upkeepctl` and `upkeep-ca`, made with
   `make packages`. The first two have their systemd services and make their users. Installing starts nothing. An upgrade
   restarts what runs, and a job that is running carries on, also when it is the job that upgrades the agent. Removing
@@ -280,7 +374,7 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
 - The agent says what the server needs of its config when it connects: its group and members, and for each job whether
   the server may start it, whether it needs the lease or reboots, and its `remote_limit`; and its `boot_timeout` and
   time zone. Names and timing only. `upkeepctl config AGENT` shows it.
-- The events of a run of `upkeep unblock` say so on the wire, so that its success doesn't clear a schedule's block.
+- The events of a run of `upkeep unblock` say so on the wire, so that its success does not clear a schedule's block.
 - The Upkeep server writes its metrics for node_exporter to `/run/upkeep-server/upkeep-server.prom` (decision 45): which
   schedules are blocked, since when and on which agents, when it wrote the file, and when its certificate expires. New
   alerts: `UpkeepScheduleBlocked` at once, for each agent; `UpkeepServerStopped` when the file is 5 minutes old;
@@ -299,7 +393,7 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   (`use="people"`), and `UpkeepCertificateExpires` warns at 14 days left. `GET /api/v1/me` and `GET /api/v1/groups` are
   new, and `GET /api/v1/agents` says each agent's status (lost and since when, running or online), group, version, what
   runs now and its last run: a failed, blocked or deferred run stays the last until its job passes; an aborted run
-  doesn't end that. `upkeepctl agents`
+  does not end that. `upkeepctl agents`
   prints the same status. `check-config` says how people sign in, and whether the server's user can read the client's
   secret. The help text of `upkeep_certificate_expiry_timestamp_seconds` now says "as the program has it now", in the
   agent and the server alike: upgrade both on the server's machine together.
@@ -308,40 +402,40 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   `upkeep-connect`, and only to a server that says it takes it. `GET /api/v1/agents`, the page and `upkeepctl agents`
   now say each agent's status as the spec has it: lost, down while it reboots (until its `boot_timeout`), blocked,
   config differs, running, certificate expires (within 30 days), reboot pending or online, with the details beside
-  it; for an agent that isn't connected, as it said last. A group's page says who has the lease, and whether that
-  isn't known. A state that the server can't use is dropped with a warning, and the stream goes on; an agent whose own
-  state the server doesn't know, as one older than the server, is marked *own state unknown*.
+  it; for an agent that is not connected, as it said last. A group's page says who has the lease, and whether that
+  is not known. A state that the server cannot use is dropped with a warning, and the stream goes on; an agent whose own
+  state the server does not know, as one older than the server, is marked *own state unknown*.
   `upkeep-connect.service` now stops and restarts with the agent (`PartOf=`), which starts it (`Wants=`). **On
   upgrade:** the server first. Then on each machine the agent and `upkeep-connect` together, with the new units,
   `systemctl daemon-reload`, and a restart of `upkeep-agent`, which restarts `upkeep-connect` too: an older
   `upkeep-connect` that goes on running ends a newer agent's connection.
 - Fixed: a data race in the agent. Whether its group has other members was read without a lock, while a lease message
-  that couldn't be written down was being undone. It read the same members it was given, so nothing went wrong; it is
+  that could not be written down was being undone. It read the same members it was given, so nothing went wrong; it is
   now known once, when the agent starts. The tests run clean under Go's race detector.
 
-- Upkeep is installed from files, and doesn't know what writes them. The Ansible collection is gone; the systemd units
+- Upkeep is installed from files, and does not know what writes them. The Ansible collection is gone; the systemd units
   and the needrestart setting are in `dist/`. The website's guide says which files go where, with which owner and mode.
 - `upkeep-ca`, Upkeep's CA: `init` makes it, `sign` checks and signs what a machine asks for, for its own name and one
   use, never for a key that a revoked certificate has, and `revoke` revokes a machine by name and signs nothing more for
-  it until it has been rebuilt. Its folder isn't secret, and is kept with the deployment's files, such as in git; its
+  it until it has been rebuilt. Its folder is not secret, and is kept with the deployment's files, such as in git; its
   key is, and is refused in the folder. It follows no link in the folder. Its CRL keeps all that the one before it
   revoked, and its number counts seconds, so that a lost file takes back nothing.
 - `upkeep-agent certificates --install` and `upkeep-server certificates --install` take what `upkeep-ca sign` printed:
   the certificates, the CA and the CRL. Each certificate must be for the machine's name and its own key for that use,
   the CA the one the machine has, and the CRL must revoke all that the machine's does; if one is wrong, nothing is
-  installed. A CA or CRL on the machine that can't be used isn't replaced. When nothing changed and the agent still
+  installed. A CA or CRL on the machine that cannot be used is not replaced. When nothing changed and the agent still
   runs with older files, it says so. Without a CA, as on a new machine, `certificates --requests` asks for every
   certificate instead of refusing.
 - The agent's config and the server's refuse two TLS fields with one file. The server's `check-config` says which file
-  its own user can't read, for the mode of the file or of a directory on the way, and warns when that user isn't there;
-  the agent's warns when the user `upkeep-connect` isn't there.
+  its own user cannot read, for the mode of the file or of a directory on the way, and warns when that user is not there;
+  the agent's warns when the user `upkeep-connect` is not there.
 - The container trial installs the server and the agents from files, with `upkeep-ca`.
 
 - The Upkeep server can ask an agent for a job by name, through `upkeep-connect`, and the agent answers with the run it
   started or why not. The agent's config decides, as for `upkeep run`, with its `remote_limit`. Each request has a
   number: the same one again gets the same answer, with the job it was for, also after a restart, so a job never starts
   twice. The server can abort a run too. The journal says who asked, and why.
-- Each run's events and output go to the Upkeep server as they happen. While the server can't be reached, the agent
+- Each run's events and output go to the Upkeep server as they happen. While the server cannot be reached, the agent
   keeps them in `server.jsonl` in the run's folder, and sends them when it is back; the server acknowledges what is on
   its disk, and asks for the rest again if it has fewer. Of the output, the server gets at most `runs.max_output` a
   run, and keeps the runs in `/var/lib/upkeep-server/upkeep.db`, a SQLite database (decision 42), at most 1,048,576
@@ -351,12 +445,12 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   agents and their runs and follow a run's output as it comes. Every action needs a reason.
 - `upkeepctl`: `agents`, `runs`, `run` (which follows the run, and exits by its result), `watch`, `abort`, and `token`,
   which writes a new token to a file only its owner can read and prints what `server.yaml` needs.
-- A member taken out of the group while this machine has said yes to its lease, and hasn't heard that it is over, may be
+- A member taken out of the group while this machine has said yes to its lease, and has not heard that it is over, may be
   down in the middle of its run, so the machine no longer acts as if it were gone (decision 43). `check-config` refuses
   such a config, naming the member, since when and for what. An agent that has one all the same runs no job that needs
   the lease, also as a single, and says no to every member, until that machine says that its lease is over, or root runs
   the new `upkeep lease forget NAME`. It asks that machine every five minutes, as it asks a member, and takes its word
-  that the lease is over though it isn't a member any more. The IDs that a lease had before a boot now count as over
+  that the lease is over though it is not a member any more. The IDs that a lease had before a boot now count as over
   only when its run is, not once the machine has the lease again. A machine that says no for that reason names the
   machine whose lease it waits for. The advice to a run deferred by a silent member with the lease, the alert
   `UpkeepLeaseNotedLong` and the reboot advice of `upkeep status` say what to do. Before, the others went on at once, as
@@ -364,7 +458,7 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   an older version, and never heard that it ended, refuses jobs that need the lease after the upgrade, until that
   machine says so or root forgets it. Before upgrading, run `sudo upkeep lease` on each member: one that names a machine
   no longer in its group needs `sudo upkeep lease forget NAME` if that machine is gone for good. Upgrade the members of
-  a group together: until then, an older one shows a newer one that says no for that reason as a member that didn't
+  a group together: until then, an older one shows a newer one that says no for that reason as a member that did not
   answer.
 - `check-config` reads the agent's lease state as the agent does, and says which file is damaged and what to do. One
   that others may read is no longer refused; one that others may write still is.
@@ -380,10 +474,10 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   history. `upkeep status` shows such an unblock as the job's last run, with the run that it unblocked, and no longer
   attaches it to an older run. Found on the lab's first pair. A lease message for a run numbered outside 1 to 2^53 is
   dropped, and a job never numbers a run past that.
-- When a member that this machine knows has the lease doesn't answer, the reason the run or `upkeep lease take` was
+- When a member that this machine knows has the lease does not answer, the reason the run or `upkeep lease take` was
   refused says so, with when and for what it got the lease: it may be down in the middle of its run, which matters to
   whoever thinks of taking it out of the group. Then it says to bring that member back and look at it, and to take it
-  out of the group only if it will never come back. Before, it said only that the member didn't answer, and to take one
+  out of the group only if it will never come back. Before, it said only that the member did not answer, and to take one
   that is gone for good out of the group. Found on the lab's first pair.
 - The agent writes its metrics to `metrics.textfile`, for node_exporter's textfile collector: when it starts, after each
   event of a run, and every 30 seconds (decisions 12 and 41). Whether it is blocked and since when, when each job last
@@ -391,8 +485,8 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   machine has and those of others that it waits to hear are over, the connection to the Upkeep server, the
   certificates' expiry, and the group block's hash. It puts a new file, mode 0644, in place of the old one, never through
   a link, and writes nothing while a directory on the way may be written by others than its owner, or has a link in a
-  directory that isn't root's alone. Taking the setting out, or naming another file, removes the file that it wrote
-  before. `check-config` warns about a directory that it won't write to.
+  directory that is not root's alone. Taking the setting out, or naming another file, removes the file that it wrote
+  before. `check-config` warns about a directory that it will not write to.
 - `monitoring/alerts.yml`: Prometheus rules for the alerts in the spec, from the agents' metrics alone: the server down, an
   agent not connected or cut off again and again, an agent that stopped, a step stuck, an agent blocked, a job without a
   success for 14 days, members whose group blocks differ, a lease held or waited for 4 hours, and a certificate that
@@ -404,24 +498,24 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   systemd. Its members are killed, shut down, restored from older copies of their disks, and cut off from the server and
   from each other, and their agents and the server are killed: each case once, and then at random. A witness outside the
   machines checks after each of those that no two members were down at once, and that no machine shut down by itself
-  while it wasn't down.
+  while it was not down.
 - The server's machine can be an agent too, with the server's name: the collection's two roles on one machine. Both
   refuse its agent under another name, so that revoking the name revokes all of its certificates.
 - The collection installs the Upkeep server (the role `kabsdk.upkeep.server`), and `upkeep-connect` on every agent. A
   test installs a server and two agents of one group in containers, and checks that they take the lease in turn.
 - `upkeep-server certificates`: how it is with the server's certificate, until when it is good, and whether the CA has
   revoked it. With `--requests` it makes the server's key if there is none, owned by user `upkeep-server` and readable by
-  it alone, and prints what the CA has to sign; `--dry-run` only says what it would ask for. Run by a user who can't
+  it alone, and prints what the CA has to sign; `--dry-run` only says what it would ask for. Run by a user who cannot
   read the key, it says to run it as root, and exits 2.
 - `upkeep-server check-config FILE` checks a config other than `/etc/upkeep/server.yaml` by itself, not the directories
-  above it, and a file that isn't root's is a warning there, as with the agent. The installed config is checked as
+  above it, and a file that is not root's is a warning there, as with the agent. The installed config is checked as
   strictly as before.
 - The agent's socket for `upkeep-connect`, `/run/upkeep/connect.sock` (decision 40). It takes only user `upkeep-connect`,
   and the agent makes it only if that user and its group exist, and neither has ID 0. **`/run/upkeep` is now mode 0711,
   not 0700,** so that `upkeep-connect` can reach its socket. Root's socket in it stays 0600. The journal says who was
   refused, with the PID, for the first 10 a minute, and how many more.
 - The agent seals the lease messages it sends and opens those it gets, 20 a second at most after a burst of 100. One that
-  doesn't open is dropped, and every 30 seconds the journal says how many and why. `upkeep status` says whether the
+  does not open is dropped, and every 30 seconds the journal says how many and why. `upkeep status` says whether the
   agent is connected to the Upkeep server, and if not, why. Until `upkeep-connect` is installed, it says so, and how to
   go on.
 - `upkeep-connect` gets the connection's key only with a certificate for it, for the connection alone. Never the key for
@@ -435,23 +529,23 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   certificates for the connection, and passes lease messages from one to another (decision 39). It reads
   `/etc/upkeep/server.yaml`, and checks it and the files it names as the agent checks its own: root's, and writable by
   root only, with the key the server's user's and readable by it alone. `upkeep-server check-config` checks them too,
-  warns about a file that isn't there yet, an empty list of agents and a certificate that expires within 30 days, and
+  warns about a file that is not there yet, an empty list of agents and a certificate that expires within 30 days, and
   says until when the certificate is good. The limits are for each agent, whichever of its streams it uses: 20 lease
   messages a second after a burst of 100, and 4 connections. Every 30 seconds the journal says what was dropped.
-- `upkeep-connect`, which keeps the agent's stream to the Upkeep server and isn't root (decision 32). It gets its settings
-  from the agent on `/run/upkeep/connect.sock`, waiting for the agent when it isn't there, and tells the agent whether it
+- `upkeep-connect`, which keeps the agent's stream to the Upkeep server and is not root (decision 32). It gets its settings
+  from the agent on `/run/upkeep/connect.sock`, waiting for the agent when it is not there, and tells the agent whether it
   is connected and why not. It runs as its own service, as user `upkeep-connect`.
 - **`check-config` refuses a `connection.keepalive` shorter than 10s, and a `reconnect_min` or `reconnect_max` shorter than
   1s.** None of the three may be longer than an hour. It took any length.
 - Certificates (decision 38): each agent has two, each with its own key, made on the machine. One is for the connection to
   the Upkeep server, the other for signing lease messages. `upkeep-agent certificates` shows the CA, what it has revoked,
-  and until when the certificates are good, and exits 1 if one of them can't be used. With `--requests` it makes the keys
+  and until when the certificates are good, and exits 1 if one of them cannot be used. With `--requests` it makes the keys
   that are missing and says what the CA has to sign, and with `--dry-run` too, it only says what it would ask for.
 - `tls.lease_cert` and `tls.lease_key` in the config, `/etc/upkeep/tls/lease.pem` and `lease.key` unless it says otherwise.
 - `check-config` warns about a certificate that has expired, expires within 30 days, is for another name or use, or that the
-  CA didn't sign, and about a CA or CRL that can't be used. Each warning says what it means until it is repaired: no
+  CA did not sign, and about a CA or CRL that cannot be used. Each warning says what it means until it is repaired: no
   connection, or no lease for the group. A machine without any certificates gets one warning instead of six. It refuses
-  one file for both keys, and the lease's certificate can't be used when both files have the same key.
+  one file for both keys, and the lease's certificate cannot be used when both files have the same key.
 - A lease message is taken only as an agent writes it, and its sender's name is shown as quoted text.
 - Groups in the agent: before its first step with the lease, a run asks every other member for it, and then runs the peer and
   shared checks. The peer checks run again before a reboot. After a boot it asks for the lease again. The shared checks run
@@ -463,14 +557,14 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   also refuses a job named `lease`, as the runs of `upkeep lease` have that name. If such a job has blocked a machine, unblock
   it before the update.
 - For a reboot that is still needed, `upkeep status` says how to do it without taking down a second member of the group.
-- The agent has a new file, `/var/lib/upkeep/lease.json`, also on a single. If it can't be read, the agent doesn't start.
+- The agent has a new file, `/var/lib/upkeep/lease.json`, also on a single. If it cannot be read, the agent does not start.
 - The job log says that the machine reboots once nothing keeps it from that any more. It said so before it had looked.
 - `remote_limit` beside a job's steps is when the Upkeep server may start it: a `window`, and a `min_interval` since the job's
   last run began (decision 35). Root can start it at any time. `check-config` shows it, and says "at any time" for a job
   without one.
-- `check-config` warns when the windows for the Upkeep server and for reboots don't overlap. `peer_check: []` says that a
+- `check-config` warns when the windows for the Upkeep server and for reboots do not overlap. `peer_check: []` says that a
   group has no peer check on purpose.
-- A job without a point of no return that couldn't start its first command for 15 minutes isn't started any more. It ended
+- A job without a point of no return that could not start its first command for 15 minutes is not started any more. It ended
   up running hours later, when the disk had room again.
 - `stable` in a step's `retry` is how long the step has to go on passing (decision 36). **The closing check in a group has 1
   minute unless the config says otherwise,** so a run takes at least one more try there: a minute, or `every` if that is
@@ -481,10 +575,10 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   is no keeper and no `upkeep lease clear` any more. A machine that is restored from a backup while it has the lease no
   longer lets another one go down, also if a new member joins at the same time. After a boot, a machine that had the lease
   asks for it again. A test tries every order of events, and checks that the group never gets stuck.
-- Decided, and not built yet: the part of the agent that talks to the network isn't root (decision 32). And groups come
+- Decided, and not built yet: the part of the agent that talks to the network is not root (decision 32). And groups come
   before the UI, and have to prove themselves on one pair (decision 34).
 - `upkeep-agent check-config` names the members of the group instead of its keeper.
-- The documents no longer promise what Upkeep can't know: "proven healthy" is "has passed its checks", and a hijacked
+- The documents no longer promise what Upkeep cannot know: "proven healthy" is "has passed its checks", and a hijacked
   server can start a job at a bad moment. They say that whoever has the Ansible that writes the configs has every machine.
 - Upkeep is under the Apache License 2.0, as the Ansible collection said already.
 - The agent reboots the machine at a job's reboot step and carries on after the boot. It skipped every reboot before. It
@@ -496,15 +590,15 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
 - A machine that comes back later than `reboot_limit.boot_timeout` gives the run a warning. The spec said Blocked
   (decision 30). A machine that is still up by then, with the agent still running, blocks the agent.
 - `runs.max_output` works: a run keeps the first and the last half of that, and the last 4KB of each command. The middle is
-  cut, also while a command is still writing. A script that loops doesn't fill the disk any more. The file and the job log
+  cut, also while a command is still writing. A script that loops does not fill the disk any more. The file and the job log
   say how much is missing.
 - `runs.keep` works: once an hour and when it starts, the agent deletes older runs, but never the one that is going on, one
   that blocks the agent, or a job's last one. Less than `1d` is refused.
-- If `agent.json` was lost and a run can't be read either, the agent may be blocked by two jobs. It remembers both now,
+- If `agent.json` was lost and a run cannot be read either, the agent may be blocked by two jobs. It remembers both now,
   and each needs an unblock of its own. It remembered only one, and unblocking that let every job run again.
 - `upkeep unblock` is refused, and says what to repair, if the step that was the job's closing check when it blocked the
-  agent isn't that in the config any more. Without its `retry`, the agent was unblocked with nothing checked, or with
-  another step, such as the patch, run as the check. `agent.json` keeps the step's name, also for when the run can't be
+  agent is not that in the config any more. Without its `retry`, the agent was unblocked with nothing checked, or with
+  another step, such as the patch, run as the check. `agent.json` keeps the step's name, also for when the run cannot be
   read.
 - Exit 11 and 12 from the closing check are failed tries in every job. In one without a point of no return they ended the
   run as nothing to do or deferred.
@@ -513,15 +607,15 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   the step. Nothing said so before. The agent needs systemd 237 for that instead of 236.
 - The agent's socket is `/run/upkeep/agent.sock` on every machine. `local_socket` is gone from the config, which is
   refused if it still has it (decision 27).
-- `upkeep` gives up if the agent doesn't begin to answer within 30 seconds, and says how to restart it. A job that
-  somebody asked for and gave up on before it had started doesn't start any more. It did, whenever the agent went on or was
+- `upkeep` gives up if the agent does not begin to answer within 30 seconds, and says how to restart it. A job that
+  somebody asked for and gave up on before it had started does not start any more. It did, whenever the agent went on or was
   restarted.
 - The Ansible role no longer replaces a link at `/usr/bin/upkeep` that points to another program.
 - Decided, and not built yet: neither an unblock nor a run with nothing to do makes a blocked schedule go on (decision
   23).
 - The agent runs as a service, `upkeep-agent`, which the Ansible role installs, starts, and restarts when its program,
   config or service changed. A job that is running carries on meanwhile. A new program is checked with the new config
-  before either is put in place. If the agent can't use its config it says why in the journal, and starts by itself once
+  before either is put in place. If the agent cannot use its config it says why in the journal, and starts by itself once
   that is repaired. It waits for a disk that is mounted at `/var/lib/upkeep`.
 - `upkeep run`, `watch`, `abort`, `unblock` and `status`, for root on the machine, over a local socket (decision 26). An
   unblock is a run of its own, marked as such, and can be aborted.
@@ -534,7 +628,7 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
 - Jobs: the agent can run a whole job on a single machine, with exit codes, timeouts, tries, facts, undo steps, the
   closing check, abort and blocked as decision 21 says. After a restart it carries on where it was; an unexpected reboot
   ends the run. A run keeps the steps it started with when the config changes, and waits when the disk is full. Its result
-  says which step, try and command it was, and who asked for a reboot that hasn't happened. A job that needs a group's
+  says which step, try and command it was, and who asked for a reboot that has not happened. A job that needs a group's
   lease is refused until the agent can take one.
 - `check-config` warns about a step with `retry` whose `timeout` is so long that one try that hangs is its only one.
 - A run has one name: `patch #15` is `patch-15` in the names of its folder and units, in `UPKEEP_RUN` and in the journal.
@@ -547,20 +641,20 @@ For whoever ran a build of `dev`. Nobody else needs to read on.
   systemd 252 and 255 with `make systemd-test`.
 - The agent keeps its files in `/var/lib/upkeep` on every machine. `paths.state` and `runs.spool` are gone from its
   config, which is refused if it still has them (decision 27).
-- A step up to the point of no return whose script could never be started doesn't block the agent: what was done is put
+- A step up to the point of no return whose script could never be started does not block the agent: what was done is put
   back, and the run has failed (decision 21).
 - A run that stood still for more than 15 minutes before its point of no return, because the agent was away or the disk
-  was full, ends as Deferred instead of patching hours later. A step that missed its retry in that time doesn't block the
+  was full, ends as Deferred instead of patching hours later. A step that missed its retry in that time does not block the
   agent either (decision 28).
 - `check-config` refuses a `/root` that others can write to.
 - The Ansible role `agent` installs the D-Bus system bus on a Debian or Ubuntu without one, tells `needrestart` to leave
-  running commands alone, and refuses an agent program that can't run on the machine.
+  running commands alone, and refuses an agent program that cannot run on the machine.
 - What Upkeep is for, and what it will never do, is decision 25.
 - A job is a list of steps that its owner names, and marks with `lease: true` where the group's lease is needed
   (decision 21). A step has `undo`, `timeout` and `retry` of its own.
 - `upkeep-agent check-config` reads `/etc/upkeep/agent.yaml` strictly and checks it: unknown keys, keys with no
   value, commands written as strings, jobs that make no sense, programs that run whatever they are given, such as
-  `python3` and `env`, and programs, interpreters, directories and certificates that aren't root's and writable by
+  `python3` and `env`, and programs, interpreters, directories and certificates that are not root's and writable by
   root only are refused, each with its field and what is expected. It prints each job's steps, and which of them hold
   the lease, and warns about what looks like a forgotten `lease: true` or `retry`. `check-config -` reads the config from stdin. The agent's
   job log is the systemd journal (decision 20).

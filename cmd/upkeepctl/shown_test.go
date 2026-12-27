@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,19 +23,18 @@ func TestShownAsText(t *testing.T) {
 		"/api/v1/agents/a.example.com/config": line(map[string]any{"version": "1" + esc, "group": "app\nb.example.com", "members": []string{"a" + esc}}),
 		"/api/v1/agents": line(map[string]any{"agents": []any{map[string]any{"name": "a.example.com", "status": "paused", "connected": true,
 			"paused": map[string]any{"at": 1, "by": "kabs", "reason": "a disk" + esc + "\nb.example.com online"}}}}),
+		"/api/v1/agents/a.example.com/runs/patch-4/config": line(map[string]any{"file": "jobs:\n  patch:" + esc + "\n"}),
 		"/api/v1/agents/a.example.com/runs/patch-4/messages": line(map[string]any{"n": 1, "command": 1, "text": "Complete!" + esc}) +
 			line(map[string]any{"n": 2, "text": "failed\nsucceeded", "result": "failed"}),
 		"/api/v1/schedules/changes": line(map[string]any{"time_zone": "UTC", "changes": []any{map[string]any{"revision": 2, "by": "kabs",
 			"reason": "a window\nrevision 3 by alice" + esc, "what": []string{"changed w: at 02:00"}}}}),
 	}
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(answers[r.URL.Path])) }))
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(answers[r.URL.Path])) }))
 	defer srv.Close()
 	dir := t.TempDir()
-	ca, tok := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "token")
-	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o644)
+	tok := filepath.Join(dir, "token")
 	os.WriteFile(tok, []byte("s3cret\n"), 0o600)
-	t.Setenv("UPKEEP_SERVER", srv.URL)
-	t.Setenv("UPKEEP_CA", ca)
+	t.Setenv("UPKEEP_SERVER", srv.line)
 	t.Setenv("UPKEEP_TOKEN_FILE", tok)
 	for _, c := range []struct {
 		name  string
@@ -45,6 +42,7 @@ func TestShownAsText(t *testing.T) {
 		lines int
 	}{
 		{"config, with an agent's group", []string{"config", "a.example.com"}, 2},
+		{"config of a run", []string{"config", "a.example.com", "patch-4"}, 2},
 		{"agents, with a person's reason", []string{"agents"}, 1},
 		{"watch, with a script's output", []string{"watch", "a.example.com", "patch-4"}, 2},
 		{"schedules changes, with a person's reason", []string{"schedules", "changes"}, 2},
@@ -63,10 +61,10 @@ func TestShownAsText(t *testing.T) {
 	}
 }
 
-// The server's errors are text too, and so is what a server says of itself that isn't the right one. The lines of a list of problems
+// The server's errors are text too, and so is what a server says of itself that is not the right one. The lines of a list of problems
 // stay lines.
 func TestErrorsAreText(t *testing.T) {
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		if r.URL.Path == "/problems" {
 			w.Write([]byte(`{"problems": ["one\nand more", "two\u001b[2J"]}`))
@@ -75,14 +73,14 @@ func TestErrorsAreText(t *testing.T) {
 		w.Write([]byte(`{"error": "no\u202e\nsuch agent\u009b2J"}`))
 	}))
 	defer srv.Close()
-	c := &client{base: srv.URL, http: srv.Client()}
-	for path, want := range map[string]string{"/error": "no such agent2J", "/problems": "the schedules weren't changed:\n  one and more\n  two"} {
+	c := connect(address{srv.URL, srv.key.Hash()})
+	for path, want := range map[string]string{"/error": "no such agent2J", "/problems": "the schedules were not changed:\n  one and more\n  two"} {
 		if err := c.get(path, nil); err == nil || err.Error() != want {
 			t.Errorf("%s: got %q, not %q", path, err, want)
 		}
 	}
 	inner := x509.UnknownAuthorityError{}
-	err := c.unknownCA(fmt.Errorf("a certificate for x\x1b[2J\ny: %w", inner))
+	err := c.noAnswer(fmt.Errorf("a certificate for x\x1b[2J\ny: %w", inner))
 	if err.Error() != "a certificate for x y: "+inner.Error() || !errors.As(err, &inner) {
 		t.Errorf("got %q", err)
 	}

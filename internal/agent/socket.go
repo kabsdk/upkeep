@@ -8,11 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
-	"os"
-	"os/user"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,14 +17,16 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/jobs"
+	"github.com/kabsdk/upkeep/internal/local"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
-// Request is what root on the machine asks of the agent, as one line of JSON. Job and Member are the only things in it
-// that anybody typed: one names a job of the config, the other a machine whose lease this one noted.
+// Request is what root on the machine asks of the agent, as one line of JSON. Job, Step and Member are the only things in it
+// that anybody typed: they name a job of the config, a step of the job that blocked the agent, and a machine whose lease this one noted.
 type Request struct {
 	Do     string `json:"do"`
 	Job    string `json:"job,omitempty"`
+	Step   string `json:"step,omitempty"` // to resume from, or empty for the one that failed
 	Member string `json:"member,omitempty"`
 	// The job may reboot the machine whatever the reboot limit says, this once.
 	IgnoreLimit bool `json:"ignore_reboot_limit,omitempty"`
@@ -37,7 +36,7 @@ type Request struct {
 const (
 	DoRun     = "run"
 	DoAbort   = "abort"
-	DoUnblock = "unblock"
+	DoResume  = "resume" // the job that blocked the agent
 	DoWatch   = "watch"
 	DoStatus  = "status"
 	DoTake    = "take" // the lease, to work on the machine by hand
@@ -45,7 +44,7 @@ const (
 	DoForget  = "forget" // a lease that this machine said yes to, of a member that is gone (decision 43)
 )
 
-var verbs = []string{DoRun, DoAbort, DoUnblock, DoWatch, DoStatus, DoTake, DoRelease, DoForget}
+var verbs = []string{DoRun, DoAbort, DoResume, DoWatch, DoStatus, DoTake, DoRelease, DoForget}
 
 const (
 	maxRequest  = 4 << 10
@@ -60,7 +59,7 @@ type engine interface {
 	Start(job, by string, ignoreLimit bool, there func() bool) (runner.RunID, error)
 	Current() (runner.RunID, bool)
 	Abort(ctx context.Context, run runner.RunID, by string) error
-	Unblock(by string, there func() bool) (runner.RunID, error)
+	Resume(by, from string, ignoreLimit bool, there func() bool) (runner.RunID, error)
 	Take(by string, there func() bool) (runner.RunID, error)
 	Release(by string, there func() bool) (runner.RunID, error)
 	Forget(member, by string) (string, error)
@@ -77,6 +76,8 @@ type server struct {
 	changed func() string
 	// connection says how it is with the stream to the Upkeep server.
 	connection func() Connection
+	// noMetrics says why the agent cannot write its metrics.
+	noMetrics func() string
 }
 
 // serve takes connections until ctx ends. Then it closes the socket.
@@ -93,7 +94,7 @@ func (s *server) serve(ctx context.Context, l *net.UnixListener) error {
 			return nil
 		case err != nil:
 			// Such as too many open files. The runs go on meanwhile.
-			s.log.Error("can't take a connection on the local socket", "error", err)
+			s.log.Error("cannot take a connection on the local socket", "error", err)
 			select {
 			case <-ctx.Done():
 			case <-time.After(time.Second):
@@ -140,10 +141,14 @@ func (s *server) answer(ctx context.Context, conn *net.UnixConn) {
 			now := s.connection()
 			c = &now
 		}
-		_ = to.Encode(Message{Kind: State, At: time.Now(), Status: &Status{st, s.changed(), c}})
+		noMetrics := ""
+		if s.noMetrics != nil {
+			noMetrics = s.noMetrics()
+		}
+		_ = to.Encode(Message{Kind: State, At: time.Now(), Status: &Status{st, s.changed(), c, noMetrics}})
 		return
 	}
-	if slices.Contains([]string{DoRun, DoUnblock, DoTake, DoRelease}, req.Do) {
+	if slices.Contains([]string{DoRun, DoResume, DoTake, DoRelease}, req.Do) {
 		if c := s.changed(); c != "" {
 			_ = to.Encode(Message{Kind: Notice, Text: c})
 		}
@@ -184,8 +189,8 @@ func (s *server) do(ctx context.Context, req Request, by string, there func() bo
 	switch req.Do {
 	case DoRun:
 		return s.engine.Start(req.Job, by, req.IgnoreLimit, there)
-	case DoUnblock:
-		return s.engine.Unblock(by, there)
+	case DoResume:
+		return s.engine.Resume(by, req.Step, req.IgnoreLimit, there)
 	case DoTake:
 		return s.engine.Take(by, there)
 	case DoRelease:
@@ -210,7 +215,7 @@ func (s *server) do(ctx context.Context, req Request, by string, there func() bo
 	return run, err
 }
 
-// there says whether whoever asked hasn't closed the connection. Nothing else comes from there after the request.
+// there says whether whoever asked has not closed the connection. Nothing else comes from there after the request.
 func there(conn *net.UnixConn) bool {
 	raw, err := conn.SyscallConn()
 	if err != nil {
@@ -238,57 +243,38 @@ func readRequest(conn net.Conn) (Request, error) {
 	d := json.NewDecoder(bytes.NewReader(line))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&req); err != nil {
-		return req, fmt.Errorf("the request can't be read: %w", err)
+		return req, fmt.Errorf("the request cannot be read: %w", err)
 	}
 	if _, more := d.Token(); more != io.EOF {
-		return req, errors.New("the request can't be read: there is more after its end")
+		return req, errors.New("the request cannot be read: there is more after its end")
 	}
 	switch {
 	case !slices.Contains(verbs, req.Do):
-		return req, fmt.Errorf("the agent can't %q; it can %s", req.Do, strings.Join(verbs, ", "))
+		return req, fmt.Errorf("the agent cannot %q; it can %s", req.Do, strings.Join(verbs, ", "))
 	case (req.Do == DoRun) != (req.Job != ""):
 		return req, errors.New("run needs a job, and nothing else takes one")
 	case (req.Do == DoForget) != (req.Member != ""):
 		return req, errors.New("forget needs a member, and nothing else takes one")
-	case req.IgnoreLimit && req.Do != DoRun:
-		return req, errors.New("only run can ignore the reboot limit")
+	case req.Step != "" && req.Do != DoResume:
+		return req, errors.New("only resume takes a step")
+	case req.IgnoreLimit && req.Do != DoRun && req.Do != DoResume:
+		return req, errors.New("only run and resume can ignore the reboot limit")
 	}
 	return req, conn.SetReadDeadline(time.Time{})
 }
 
 // caller says who is at the other end. The kernel says so, and not whoever asks.
 func (s *server) caller(conn *net.UnixConn) (string, error) {
-	raw, err := conn.SyscallConn()
+	cred, err := local.Peer(conn)
 	if err != nil {
 		return "", err
-	}
-	var cred *syscall.Ucred
-	var asked error
-	if err := raw.Control(func(fd uintptr) {
-		cred, asked = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	}); err != nil || asked != nil {
-		return "", errors.Join(err, asked)
 	}
 	if cred.Uid != s.root {
 		return fmt.Sprintf("uid %d", cred.Uid), fmt.Errorf("only root may ask, and this is user ID %d", cred.Uid)
 	}
-	login, err := os.ReadFile(fmt.Sprintf("/proc/%d/loginuid", cred.Pid))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) { // not a kernel without it, or a program that has ended
-		s.log.Warn("can't tell who logged in and asks as root, so the record only says root: "+err.Error(), "error", err)
+	login, err := local.Login(strconv.Itoa(int(cred.Pid)))
+	if err != nil {
+		s.log.Warn("cannot tell who logged in and asks as root, so the record only says root", "error", err)
 	}
-	return asRoot(strings.TrimSpace(string(login))), nil
-}
-
-// asRoot names the person behind a root process: the one who logged in, also after sudo. The kernel keeps that user ID
-// with the process. Without a login, as for a service, it is the highest number.
-func asRoot(login string) string {
-	id, err := strconv.ParseUint(login, 10, 32)
-	if err != nil || id == 0 || id == 1<<32-1 {
-		return "root"
-	}
-	name := "uid " + login // such as somebody who isn't in /etc/passwd
-	if u, err := user.LookupId(login); err == nil {
-		name = u.Username
-	}
-	return name + " as root"
+	return local.AsRoot(login), nil
 }

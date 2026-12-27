@@ -34,7 +34,7 @@ func TestTrim(t *testing.T) {
 		if len(m.cmds.trims) > 0 {
 			t.Errorf("before its end: %q", m.cmds.trims)
 		}
-		// The run has ended, and the new files are there. That can't be noted before the agent restarts.
+		// The run has ended, and the new files are there. That cannot be noted before the agent restarts.
 		time.Sleep(900 * time.Millisecond)
 		room := m.full(m.runFile(id))
 		m.cmds.set(func(f *fakeCommands) { f.trims = nil })
@@ -75,7 +75,7 @@ func TestTrim(t *testing.T) {
 	})
 }
 
-// Also when the agent can't read the run, and only waits for its last command to end.
+// Also when the agent cannot read the run, and only waits for its last command to end.
 func TestTrimUnreadable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -100,7 +100,7 @@ func TestTrimUnreadable(t *testing.T) {
 	})
 }
 
-// That the output can't be cut is no reason for a run not to end.
+// That the output cannot be cut is no reason for a run not to end.
 func TestTrimFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -112,7 +112,7 @@ func TestTrimFails(t *testing.T) {
 		if r := m.read(id); r.Result != Succeeded || r.Cut != 0 {
 			t.Errorf("%s: %s", r.Result, r.Why)
 		}
-		if got := m.told(); !strings.Contains(got, "patch-1: its output couldn't be cut, and may have zeros where the middle was: no space left on device\n") ||
+		if got := m.told(); !strings.Contains(got, "patch-1: its output could not be cut, and may have zeros where the middle was: no space left on device\n") ||
 			strings.Contains(got, "cut out of the middle") || len(m.cmds.trims) != 1 {
 			t.Errorf("got\n%s%q", got, m.cmds.trims)
 		}
@@ -136,7 +136,7 @@ func TestOldRuns(t *testing.T) {
 			m.start("pg")
 			m.Wait()
 		}
-		// patch #2 blocks the agent, and #3 and #4 don't unblock it. k3s #2 can't be read,
+		// patch #2 blocks the agent, and #3 and #4, which go on with it, fail too. k3s #2 cannot be read,
 		// so nobody knows whether #1 is the last that counts.
 		m.start("patch")
 		m.Wait()
@@ -146,7 +146,7 @@ func TestOldRuns(t *testing.T) {
 		m.start("patch")
 		m.Wait()
 		for range 2 {
-			m.unblock()
+			m.goOn("")
 			m.Wait()
 		}
 		if err := os.WriteFile(m.runFile(runner.RunID{Job: "k3s", Number: 2}), []byte("{"), 0o600); err != nil {
@@ -197,24 +197,24 @@ func TestOldRuns(t *testing.T) {
 		changed(2*keep, "backup-4")
 		time.Sleep(4 * time.Hour) // nobody has to do anything for it
 		synctest.Wait()
-		const want = "backup-0 backup-4 k3s-1 k3s-2 lost+found patch-1-copy patch-2 patch-3 patch-4 pg-0 pg-2 removed-2"
+		const want = "backup-0 backup-4 k3s-1 k3s-2 lost+found patch-1-copy patch-4 pg-0 pg-2 removed-2"
 		if got := there(); got != want {
 			t.Errorf("got  %s\nwant %s", got, want)
 		}
-		if got := log.String(); strings.Count(got, `msg="deleted, as it is older than runs.keep, 10d" run=`) != 6 || !strings.Contains(got, " run=patch-1 job=patch\n") {
+		if got := log.String(); strings.Count(got, `msg="deleted, as it is older than runs.keep, 10d" run=`) != 8 || !strings.Contains(got, " run=patch-1 job=patch\n") {
 			t.Errorf("the log says %s", got)
 		}
 		if s, err := m.Status(); err != nil || *s.Jobs[slices.IndexFunc(s.Jobs, func(l LastRun) bool { return l.Job == "patch" })].Run != s.Blocked[0].Run {
 			t.Errorf("%+v, %v", s, err)
 		}
-		// Once it is unblocked and has patched again, they aren't needed any more. The agent does it when it starts, too.
+		// Once it has been resumed and has patched again, they are not needed any more. The agent does it when it starts, too.
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
-		m.unblock()
+		m.goOn("")
 		m.Wait()
 		m.start("patch")
 		m.Wait()
 		m.down()
-		changed(2*keep, "patch-2", "patch-3", "patch-4", "patch-5", "patch-6")
+		changed(2*keep, "patch-4", "patch-5", "patch-6")
 		m.up()
 		synctest.Wait()
 		defer m.down()
@@ -228,7 +228,7 @@ func TestOldRuns(t *testing.T) {
 	})
 }
 
-// A job's last run isn't always the one that matters: somebody has taken the lease out of the job that blocked the agent,
+// A job's last run is not always the one that matters: somebody has taken the lease out of the job that blocked the agent,
 // and it has run since. And a folder that somebody has made by hand may have a higher number than the run that is going on.
 func TestNeededRuns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -261,7 +261,7 @@ func TestNeededRuns(t *testing.T) {
 	})
 }
 
-// The last run that counts for min_interval stays, also if later ones that don't count have come after it: the clock was a year ahead
+// The last run that counts for min_interval stays, also if later ones that do not count have come after it: the clock was a year ahead
 // when the agent looked for old runs, and is right again.
 func TestOldRunsAfterAWrongClock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -298,7 +298,7 @@ func TestOldRunsAfterAWrongClock(t *testing.T) {
 	})
 }
 
-// Somebody kept copies of a run beside the runs. They aren't runs: they don't block the agent when agent.json is gone, and don't
+// Somebody kept copies of a run beside the runs. They are not runs: they do not block the agent when agent.json is gone, and do not
 // keep the server from starting the job.
 func TestCopiesAreNoRuns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -307,13 +307,10 @@ func TestCopiesAreNoRuns(t *testing.T) {
 		m.cmds.exits["patch"] = []int{1}
 		m.start("patch")
 		m.Wait()
-		id, err := m.Unblock("root", here)
-		if err != nil {
-			t.Fatal(err)
-		}
+		id := m.goOn("")
 		m.Wait()
 		if r := m.read(id); r.Result != Succeeded {
-			t.Fatalf("not unblocked: %s: %s", r.Result, r.reason())
+			t.Fatalf("%s: %s", r.Result, r.reason())
 		}
 		m.start("backup")
 		m.Wait()

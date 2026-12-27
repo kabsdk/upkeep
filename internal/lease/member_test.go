@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -51,7 +52,7 @@ var pair = Group{Members: []string{"app01.example.com", "app02.example.com"}, Bl
 
 func join(t *testing.T, path, me, boot string, g Group, p *post) (*Member, error) {
 	t.Helper()
-	return Join(path, me, boot, g, p, slog.New(slog.DiscardHandler), func(l Lease) error { p.Send(Message{Kind: "forgot", Lease: l}); return nil })
+	return Join(path, me, boot, g, p, slog.New(slog.DiscardHandler), func(l Lease, _ string) error { p.Send(Message{Kind: "forgot", Lease: l}); return nil })
 }
 
 func TestMember(t *testing.T) {
@@ -84,7 +85,7 @@ func TestMember(t *testing.T) {
 	default:
 		t.Error("nobody hears that something has changed")
 	}
-	if v := a.View(); v.Held || v.Waits != "app02.example.com didn't answer" || !strings.HasPrefix(v.Mine.By, "k?[1mabs?ø") || len(v.Mine.By) > maxBy || !v.Mine.sound() {
+	if v := a.View(); v.Held || v.Waits != "app02.example.com did not answer" || !strings.HasPrefix(v.Mine.By, "k?[1mabs?ø") || len(v.Mine.By) > maxBy || !v.Mine.sound() {
 		t.Errorf("%+v", v)
 	}
 	if err := a.Want(runner.RunID{Job: "other"}, "root"); err != nil || a.View().Mine.Run != patch {
@@ -96,7 +97,7 @@ func TestMember(t *testing.T) {
 		t.Errorf("%+v", v)
 	}
 
-	// The same process or another one knows the same. A file that can't be written leaves all as it was.
+	// The same process or another one knows the same. A file that cannot be written leaves all as it was.
 	if a, err = join(t, filepath.Join(dir, "a.json"), pair.Members[0], "1", pair, one); err != nil || !a.View().Held {
 		t.Errorf("%+v, %v", a.View(), err)
 	}
@@ -169,7 +170,7 @@ func TestMemberForgot(t *testing.T) {
 	var m *Member
 	full := errors.New("the disk is full")
 	told := 0
-	m, err = Join(path, pair.Members[0], "1", pair, p, slog.New(slog.DiscardHandler), func(l Lease) error {
+	m, err = Join(path, pair.Members[0], "1", pair, p, slog.New(slog.DiscardHandler), func(l Lease, _ string) error {
 		if _, err := os.Stat(path); err == nil || l.Run.Job != "patch" {
 			t.Errorf("%+v, and lease.json: %v", l, err)
 		}
@@ -211,7 +212,7 @@ func TestMemberAlone(t *testing.T) {
 	}
 }
 
-// A file that isn't as the agent wrote it stops the agent: it may have said that the machine has the lease.
+// A file that is not as the agent wrote it stops the agent: it may have said that the machine has the lease.
 func TestMemberUnreadable(t *testing.T) {
 	good := State{Format: Format, BootID: "1", Mine: &Lease{ID: "x", Run: runner.RunID{Job: "patch", Number: 1}, By: "root"}, Held: true}
 	if !good.sound() {
@@ -250,25 +251,25 @@ func TestMemberUnreadable(t *testing.T) {
 // Nothing that a State has is lost in its copy, or the file would say less than what the machine does.
 func TestClone(t *testing.T) {
 	s := State{Format: Format, BootID: "1", Mine: &Lease{ID: "x"}, Held: true, Yes: []string{"app02"}, Alone: true, Again: true, Forgot: true, Instead: []string{"a"}, Past: []string{"b"},
-		Notes: map[string]Lease{"app02": {ID: "y"}}}
+		Notes: map[string]Lease{"app02": {ID: "y"}}, Keys: map[string]keys.Hash{"app02": {1}}}
 	v := reflect.ValueOf(s)
 	for i := range v.NumField() {
 		if v.Field(i).IsZero() {
-			t.Errorf("this test doesn't know %s", v.Type().Field(i).Name)
+			t.Errorf("this test does not know %s", v.Type().Field(i).Name)
 		}
 	}
 	c := s.clone()
 	if !reflect.DeepEqual(c, s) {
 		t.Errorf("%+v", c)
 	}
-	c.Mine.ID, c.Instead[0], c.Past[0], c.Notes["app02"], c.Yes[0] = "z", "z", "z", Lease{}, "z"
-	if s.Mine.ID != "x" || s.Instead[0] != "a" || s.Past[0] != "b" || s.Notes["app02"].ID != "y" || s.Yes[0] != "app02" {
+	c.Mine.ID, c.Instead[0], c.Past[0], c.Notes["app02"], c.Yes[0], c.Keys["app02"] = "z", "z", "z", Lease{}, "z", keys.Hash{2}
+	if s.Mine.ID != "x" || s.Instead[0] != "a" || s.Past[0] != "b" || s.Notes["app02"].ID != "y" || s.Yes[0] != "app02" || s.Keys["app02"] != (keys.Hash{1}) {
 		t.Errorf("a change to the copy changes %+v", s)
 	}
 }
 
 // What a member writes in the journal of the leases that it noted: when root forgets one, not that it is over, and when one
-// that isn't a member any more says that its lease is over, that, also on a single.
+// that is not a member any more says that its lease is over, that, also on a single.
 func TestMemberSays(t *testing.T) {
 	dir := t.TempDir()
 	one, two := new(post), new(post)
@@ -279,7 +280,7 @@ func TestMemberSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "b.json")
-	b, err := Join(path, pair.Members[1], "1", pair, two, log, func(Lease) error { return nil })
+	b, err := Join(path, pair.Members[1], "1", pair, two, log, func(Lease, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,12 +298,58 @@ func TestMemberSays(t *testing.T) {
 
 	b.Receive(ask) // it asks again
 	said.Reset()
-	b, err = Join(path, pair.Members[1], "1", Group{Members: pair.Members[1:]}, two, log, func(Lease) error { return nil })
+	b, err = Join(path, pair.Members[1], "1", Group{Members: pair.Members[1:]}, two, log, func(Lease, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	b.Receive(Message{Kind: Over, Block: pair.Block, From: pair.Members[0], To: pair.Members[1], Lease: ask.Lease})
 	if s := said.String(); !strings.Contains(s, "the lease of app01.example.com for patch #1 is over") || len(b.View().Notes) > 0 {
 		t.Errorf("the journal says\n%s", s)
+	}
+}
+
+// A member that has got a key that this machine does not know is named, until a message of it can be believed again.
+func TestMemberShows(t *testing.T) {
+	one, was, is := newKey(t, "app01.example.com"), newKey(t, "app02.example.com"), newKey(t, "app02.example.com")
+	m, err := join(t, filepath.Join(t.TempDir(), "a.json"), one.Name, "1", groupOf(one, was), new(post))
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := one.Hash()
+	opens := func(k *keys.Key) error {
+		s, err := Seal(Message{Kind: Ask, Block: "b", From: k.Name, To: one.Name, ToKey: to}, k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = m.Open(s)
+		return err
+	}
+	before := m.View()
+	begin := time.Now()
+	if err := opens(is); err == nil || !strings.Contains(err.Error(), "sudo upkeep-agent add --new") {
+		t.Fatal(err)
+	}
+	select {
+	case <-before.Changed:
+	default:
+		t.Fatal("nobody hears of it")
+	}
+	v := m.View()
+	if s := v.Strange[was.Name]; len(v.Strange) != 1 || s.Key != is.Hash() || s.Mine || s.At.Before(begin) || s.At.After(time.Now()) {
+		t.Errorf("%+v", v.Strange)
+	}
+	if err := opens(was); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.View().Strange) != 0 || len(v.Strange) != 1 || len(before.Strange) != 0 {
+		t.Errorf("%+v, and before %+v", m.View().Strange, v.Strange)
+	}
+	// The member may be the one that has an old line.
+	to = is.Hash()
+	if err := opens(was); err == nil || !strings.Contains(err.Error(), "and there: sudo upkeep-agent add --new") {
+		t.Fatal(err)
+	}
+	if s := m.View().Strange[was.Name]; s.Key != to || !s.Mine {
+		t.Errorf("%+v", s)
 	}
 }

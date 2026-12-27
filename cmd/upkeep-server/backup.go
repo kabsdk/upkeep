@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,8 +20,17 @@ import (
 	"unicode"
 
 	"github.com/kabsdk/upkeep/internal/agentconfig"
+	"github.com/kabsdk/upkeep/internal/machines"
 	"github.com/kabsdk/upkeep/internal/server"
 )
+
+// lastKeys is what root runs as the server's user to hear of the agents' keys, as the database has them. It is for nobody else.
+const lastKeys = "last-keys"
+
+// lastKeysWithin is a variable for its test.
+var lastKeysWithin = 30 * time.Second
+
+const notInIt = "/etc/upkeep/server.key and " + machines.Path + " are not in it, and without them no agent can connect: keep copies of them too."
 
 // backup writes a copy of the server's database to file, or to stdout for -.
 func backup(file string, stdout, stderr io.Writer) int {
@@ -30,7 +40,7 @@ func backup(file string, stdout, stderr io.Writer) int {
 	case err != nil:
 	case file == "-":
 		if what, err = as.do("backup", "-", nil, stdout, stderr); err == nil && what != "" {
-			fmt.Fprintln(stderr, "It has", what+".")
+			fmt.Fprintln(stderr, "It has", what+". "+notInIt)
 		}
 	default:
 		instead := "(umask 077; sudo upkeep-server backup - > " + file + ")"
@@ -39,7 +49,7 @@ func backup(file string, stdout, stderr io.Writer) int {
 		}
 		if err == nil {
 			if what != "" {
-				fmt.Fprintln(stdout, "It has", what+".")
+				fmt.Fprintln(stdout, "It has", what+". "+notInIt)
 			}
 			fmt.Fprintln(stdout, "The copy is", file+".")
 		}
@@ -87,7 +97,7 @@ func done(not string, err error, stderr io.Writer) int {
 // SQLite would read as root what that user wrote. So root does all of it as that user.
 type dataUser struct {
 	uid, gid uint32
-	drop     bool // this is root, and the owner isn't
+	drop     bool // this is root, and the owner is not
 }
 
 func dataOwner() (dataUser, error) {
@@ -107,7 +117,7 @@ func dataOwner() (dataUser, error) {
 func makeDataDir() error {
 	u, err := user.Lookup(server.User)
 	if err != nil {
-		return fmt.Errorf("%s isn't there, and neither is the user %s: install the package upkeep-server first", dataDir, server.User)
+		return fmt.Errorf("%s is not there, and neither is the user %s: install the package upkeep-server first", dataDir, server.User)
 	}
 	uid, err := strconv.Atoi(u.Uid)
 	if err != nil {
@@ -124,7 +134,7 @@ func makeDataDir() error {
 }
 
 // named is the file that somebody named, as root may open or write it: in a directory that only root can write, as all above it.
-// In another one somebody could put a link in its place, and root would read out, or write over, what they can't.
+// In another one somebody could put a link in its place, and root would read out, or write over, what they cannot.
 func (as dataUser) named(file, instead string) (string, error) {
 	if !as.drop {
 		return file, nil
@@ -157,7 +167,7 @@ func (as dataUser) open(file string) (*os.File, error) {
 	}
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		f.Close()
-		return nil, errors.Join(fmt.Errorf("%s isn't a file. For what comes from another command, give -", file), err)
+		return nil, errors.Join(fmt.Errorf("%s is not a file. For what comes from another command, give -", file), err)
 	}
 	return f, nil
 }
@@ -175,6 +185,13 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 	if as.drop {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()
+		wait := time.Minute   // for what is still in the pipes, and not for whoever holds one open
+		if what == lastKeys { // another process of that user could hold up check-config, key and add for ever
+			var end context.CancelFunc
+			ctx, end = context.WithTimeout(ctx, lastKeysWithin)
+			defer end()
+			wait = time.Second
+		}
 		c := exec.CommandContext(ctx, "/proc/self/exe", what, file)
 		c.Args[0], c.Dir, c.Env = "upkeep-server", "/", []string{}
 		if tz, ok := os.LookupEnv("TZ"); ok {
@@ -186,17 +203,28 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 		says := &lines{w: stderr} // what that user says may have come from a database that somebody changed
 		defer says.end()
 		c.Stdout, c.Stderr = out, says
-		if what == "restore" { // else it is the copy itself
+		if what != "backup" { // that is the copy itself
 			does := &lines{w: out}
 			defer does.end()
 			c.Stdout = does
 		}
 		c.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: as.uid, Gid: as.gid}, Setsid: true}
-		c.WaitDelay = time.Minute // for what is still in the pipes, and not for whoever holds one open
-		return "", c.Run()
+		c.WaitDelay = wait
+		err := c.Run()
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("the database's user does not answer within %v", lastKeysWithin)
+		}
+		return "", err
 	}
-	if what == "backup" {
+	switch what {
+	case "backup":
 		return server.Backup(dataDir, out)
+	case lastKeys:
+		is, err := server.LastKnown(dataDir)
+		if err != nil {
+			return "", err
+		}
+		return "", json.NewEncoder(out).Encode(is)
 	}
 	did, err := server.Restore(dataDir, in)
 	if err != nil {
@@ -209,15 +237,15 @@ func (as dataUser) do(what, file string, in io.Reader, out, stderr io.Writer) (s
 	if did.Kept != "" {
 		files, n := sizeOf(did.Kept)
 		fmt.Fprintf(out, "What was there before is %s, %s. To put that back: sudo upkeep-server restore %[1]s\n", did.Kept, megabytes(n))
-		fmt.Fprintln(out, "Nothing else deletes it. Once you don't need it any more: sudo rm "+strings.Join(files, " "))
+		fmt.Fprintln(out, "Nothing else deletes it. Once you do not need it any more: sudo rm "+strings.Join(files, " "))
 	}
 	if len(did.Earlier) > 0 {
 		_, n := sizeOf(did.Earlier...)
 		fmt.Fprintf(out, "Earlier restores kept these, %s in all: %s\n", megabytes(n), strings.Join(did.Earlier, ", "))
 	}
-	fmt.Fprintln(out, "Then start the server: sudo systemctl start upkeep-server")
+	fmt.Fprintln(out, "Then start the Upkeep server: sudo systemctl enable --now upkeep-server")
 	if did.Schedules > 0 {
-		fmt.Fprintln(out, "Look at each schedule, and resume it on the page or with: upkeepctl schedule resume NAME --reason TEXT")
+		fmt.Fprintln(out, "Look at each schedule, and resume it in the web interface or with: upkeepctl schedule resume NAME --reason TEXT")
 	}
 	return "", nil
 }
@@ -296,11 +324,11 @@ func (w *writer) Write(p []byte) (int, error) {
 func replace(file string, write func(*os.File) (string, error)) (what string, err error) {
 	defer func() {
 		if e := (*os.PathError)(nil); errors.As(err, &e) && strings.HasPrefix(filepath.Base(e.Path), "."+filepath.Base(file)+".") {
-			err = fmt.Errorf("can't write %s: %w", file, e.Err) // and not the name that it has meanwhile
+			err = fmt.Errorf("cannot write %s: %w", file, e.Err) // and not the name that it has meanwhile
 		}
 	}()
 	if fi, err := os.Lstat(file); err == nil && !fi.Mode().IsRegular() {
-		return "", fmt.Errorf("%s is there and isn't a file, so a copy can't take its place", file)
+		return "", fmt.Errorf("%s is there and is not a file, so a copy cannot take its place", file)
 	}
 	dir := filepath.Dir(file)
 	entries, _ := os.ReadDir(dir)

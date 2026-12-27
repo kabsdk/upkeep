@@ -4,7 +4,7 @@
 # as a careful person would after the first try: ssh ends a dead connection as the lab's autopatch does, the lease names
 # its holder, and a machine must still be well a minute after its first good check.
 #
-#   ansible-playbook -i INVENTORY test/rival/patch.yml -e group=lbext [-e job=reboot]
+#   ansible-playbook -i INVENTORY test/rival/patch.yml -e group=lb [-e job=reboot]
 - name: Patch a group, one member at a time
   hosts: "{{ group }}"
   serial: 1

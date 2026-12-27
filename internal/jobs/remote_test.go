@@ -3,6 +3,8 @@ package jobs
 import (
 	"errors"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -48,20 +50,26 @@ func TestStartRemote(t *testing.T) {
 			refuses(t, err, why)
 		}
 
-		no("ours", "the config has remote: false for ours, so only root on this machine can start it: sudo upkeep run ours")
+		no("ours", "the config has remote: false for ours, so only root on this machine can start it: sudo upkeep-agent run ours")
 		m.start("ours")
 		m.Wait()
 
 		remote("at-night")
 		time.Sleep(6 * time.Hour)
-		no("at-night", "the config doesn't let the Upkeep server start at-night now: it is 06:00 by this machine's clock, and remote_limit.window is 22:00-06:00. "+
-			"Root on this machine can: sudo upkeep run at-night")
+		no("at-night", "the config does not let the Upkeep server start at-night now: it is 06:00 by this machine's clock, and remote_limit.window is 22:00-06:00. "+
+			"Root on this machine can: sudo upkeep-agent run at-night")
 		m.start("at-night")
 		m.Wait()
 		time.Sleep(16 * time.Hour)
 		remote("at-night")
 
-		// A run that said not now doesn't count, and neither does one that never ran a command.
+		// A run that said not now does not count, and neither does one that never ran a command.
+		for _, says := range []string{"A run counts once it has started a command, also if it was aborted or has failed,",
+			"Only a run of a job with the lease that ended as Deferred or Nothing to do before its first step with it does not count"} {
+			if !strings.Contains(theSpec(t), says) {
+				t.Errorf("the spec does not say %q", says)
+			}
+		}
 		m.cmds.set(func(f *fakeCommands) { f.exits["pre-check"] = []int{12} })
 		if r := m.read(remote("limited")); r.Result != Deferred {
 			t.Errorf("%s", r.Result)
@@ -90,13 +98,114 @@ func TestStartRemote(t *testing.T) {
 		time.Sleep(14 * time.Hour)
 		id = remote("limited")
 
-		// What can't be read may have changed the machine a moment ago.
+		// What cannot be read may have changed the machine a moment ago.
 		time.Sleep(48 * time.Hour)
 		if err := os.WriteFile(m.runFile(id), []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		no("limited", "the agent can't tell when the job ran last")
+		no("limited", "the agent cannot tell when the job ran last")
 		m.start("limited")
+	})
+}
+
+// What the agent says of when the server may start a job again is what its answer to a request says.
+func TestAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cfg = testConfig(t, limited+`  look:
+    steps:
+      - {name: look, run: [/look]}
+  mine:
+    remote: false
+    remote_limit: {min_interval: 16h}
+    steps:
+      - {name: look, run: [/look]}
+`)
+		m.up()
+		defer func() { m.down() }()
+		is := func(when string, want ...Again) {
+			t.Helper()
+			for range 2 { // the second time it goes by what it has read
+				if got := m.State().Again; !slices.EqualFunc(got, want, func(a, b Again) bool { return a.Job == b.Job && a.Run == b.Run && a.From.Equal(b.From) }) {
+					t.Errorf("%s: %+v, not %+v", when, got, want)
+				}
+			}
+		}
+		is("no run yet", Again{Job: "limited"})
+
+		began := time.Now()
+		id := m.start("limited")
+		m.Wait()
+		first := Again{"limited", began.Add(16 * time.Hour), id}
+		is("after a run", first)
+		_, err := m.StartRemote("limited", "ann", here)
+		refuses(t, err, "so not before "+first.From.UTC().Format(time.DateTime))
+
+		m.cmds.set(func(f *fakeCommands) { f.exits["pre-check"] = []int{11} })
+		m.start("limited")
+		m.Wait()
+		is("one that had nothing to do", first)
+		m.down()
+		m.up()
+		is("after a restart", first)
+		time.Sleep(20 * time.Hour)
+		is("once it may", first)
+
+		// The ten starts of the hour hold up each job that needs the lease, and one that does not has its own.
+		var starts []time.Time
+		for range 10 {
+			starts = append(starts, time.Now())
+			if _, err := m.StartRemote("look", "ann", here); err != nil {
+				t.Fatal(err)
+			}
+			m.Wait()
+			time.Sleep(time.Minute)
+		}
+		look := Again{Job: "look", From: starts[0].Add(time.Hour)}
+		is("ten starts", first, look)
+		for range 10 {
+			if _, err := m.StartRemote("patch", "ann", here); err != nil {
+				t.Fatal(err)
+			}
+			m.Wait()
+		}
+		got := m.State().Again
+		if len(got) != 9 || got[1].Job != "limited" || got[1].Run != (runner.RunID{}) || !got[1].From.After(first.From) || got[2].Job != "look" || !got[2].From.Equal(look.From) {
+			t.Errorf("ten starts of a job that needs the lease: %+v", got)
+		}
+		time.Sleep(time.Hour)
+		is("an hour later", first)
+
+		// One of which the agent cannot tell when it ran is not there, which says so.
+		if err := os.WriteFile(m.runFile(id), []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m.down()
+		m.up()
+		is("unreadable")
+	})
+}
+
+// A run whose files are gone counts, as it may have changed the machine.
+func TestAgainGone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newMachine(t)
+		m.cfg = testConfig(t, limited)
+		m.up()
+		defer func() { m.down() }()
+		began := time.Now()
+		id := m.start("limited")
+		m.Wait()
+		m.down()
+		if err := os.RemoveAll(m.commands.Dir(id)); err != nil {
+			t.Fatal(err)
+		}
+		m.up()
+		if got := m.State().Again; len(got) != 1 || got[0].Run != id || !got[0].From.Equal(began.Add(16*time.Hour)) {
+			t.Errorf("%+v", got)
+		}
+		_, err := m.StartRemote("limited", "ann", here)
+		refuses(t, err, "limited #1 began at "+began.UTC().Format(time.DateTime)+" UTC, and what the agent kept of it in ")
 	})
 }
 
@@ -161,8 +270,8 @@ func TestBlockedBeforeTheLimit(t *testing.T) {
 	})
 }
 
-// The closing check of a job that blocked the agent isn't a run of the job.
-func TestUnblockDoesNotCount(t *testing.T) {
+// A run that goes on with a blocked one is a run of the job like any other: min_interval counts from it.
+func TestResumeCounts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cfg = testConfig(t, limited)
@@ -172,8 +281,11 @@ func TestUnblockDoesNotCount(t *testing.T) {
 		m.start("limited")
 		m.Wait()
 		time.Sleep(20 * time.Hour)
-		m.unblock()
+		m.goOn("")
 		m.Wait()
+		_, err := m.StartRemote("limited", "the schedule nightly", here)
+		refuses(t, err, "min_interval")
+		time.Sleep(20 * time.Hour)
 		if _, err := m.StartRemote("limited", "the schedule nightly", here); err != nil {
 			t.Error(err)
 		}
@@ -198,7 +310,7 @@ func TestRemoteWindowZone(t *testing.T) {
 }
 
 // The server can start no more than ten runs an hour of the jobs that need the lease, of all of them together and also of
-// one with a min_interval. Each other job has ten of its own. Root can, and what root starts isn't counted.
+// one with a min_interval. Each other job has ten of its own. Root can, and what root starts is not counted.
 func TestTenAnHour(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -229,9 +341,9 @@ func TestTenAnHour(t *testing.T) {
 			time.Sleep(time.Minute)
 		}
 		for _, job := range []string{"patch", "by-day", "limited"} {
-			refuses(t, remote(job), job+" isn't started: the Upkeep server started 10 runs of the jobs that need the lease in the last hour, and the agent takes no more than "+
+			refuses(t, remote(job), job+" is not started: the Upkeep server started 10 runs of the jobs that need the lease in the last hour, and the agent takes no more than "+
 				"10 an hour from it, so not before "+first.Add(time.Hour).UTC().Format(time.DateTime)+" UTC by this machine's clock. No setting changes that. "+
-				"If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep run "+job)
+				"If nobody meant to start that many, the server's journal says who asked. Root on this machine can: sudo upkeep-agent run "+job)
 		}
 		if err := remote("harmless"); err != nil {
 			t.Error(err)
@@ -248,7 +360,7 @@ func TestTenAnHour(t *testing.T) {
 	})
 }
 
-// A run that can't be read doesn't keep the server from the other jobs any more: the count isn't read from the runs.
+// A run that cannot be read does not keep the server from the other jobs any more: the count is not read from the runs.
 func TestTenAnHourUnreadable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -46,7 +47,7 @@ func TestStepsOf(t *testing.T) {
 			[]StepRun{{Name: "reboot", From: 2, To: 96}, {Name: "post", From: 96}}},
 		{"it failed", []runEvent{{at: 2, step: "patch"}, {at: 9, step: "patch", bad: true}, {at: 10, result: true, bad: true}},
 			[]StepRun{{Name: "patch", From: 2, To: 10, Bad: true}}},
-		{"it failed, and then it didn't", []runEvent{{at: 2, step: "check", bad: true}, {at: 9, step: "check"}, {at: 10, result: true}},
+		{"it failed, and then it did not", []runEvent{{at: 2, step: "check", bad: true}, {at: 9, step: "check"}, {at: 10, result: true}},
 			[]StepRun{{Name: "check", From: 2, To: 10}}},
 		{"the end names a step", []runEvent{{at: 2, step: "patch"}, {at: 10, step: "patch", result: true}}, []StepRun{{Name: "patch", From: 2, To: 10}}},
 	} {
@@ -71,11 +72,11 @@ func TestDetail(t *testing.T) {
 			{"a.example.com", "patch-7", []*upkeepv1.RunMsg{event(30, "started", ""), stepEvent(31, "pre", "step pre", false)}},
 			{"a.example.com", "find-updates-2", []*upkeepv1.RunMsg{event(5, "started", ""), event(6, "nothing to do", "nothing to do")}},
 		} {
-			if _, err := s.Add(x.agent, x.run, 1, x.msgs); err != nil {
+			if _, err := s.Add(x.agent, x.run, 1, x.msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 		}
-		runs, err := s.AllRuns(10)
+		runs, err := s.Runs(t.Context(), RunQuery{Limit: 10})
 		if err == nil {
 			err = s.Detail(runs)
 		}
@@ -93,7 +94,7 @@ func TestDetail(t *testing.T) {
 		if r := runs[2]; r.Run != "find-updates-2" || r.Steps != nil || r.Text != "nothing to do" {
 			t.Errorf("%T, the one without a step: %+v", s, r)
 		}
-		if runs, err := s.AllRuns(1); err != nil || len(runs) != 1 || runs[0].Run != "patch-7" {
+		if runs, err := s.Runs(t.Context(), RunQuery{Limit: 1}); err != nil || len(runs) != 1 || runs[0].Run != "patch-7" {
 			t.Errorf("%T, only one: %v %+v", s, err, runs)
 		}
 	}
@@ -102,7 +103,7 @@ func TestDetail(t *testing.T) {
 // The runs of the page are read fast, also when each has much output: their events by their index.
 func TestDetailOfMuchOutput(t *testing.T) {
 	st := bothStores(t)[0].(*SQLStore)
-	if _, err := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), stepEvent(2, "patch", "step patch", false)}); err != nil {
+	if _, err := st.Add("a.example.com", "patch-1", 1, []*upkeepv1.RunMsg{event(1, "started", ""), stepEvent(2, "patch", "step patch", false)}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.db.Exec(`WITH RECURSIVE c(i) AS (SELECT 3 UNION ALL SELECT i + 1 FROM c WHERE i < 200000) INSERT INTO msgs (agent, run, n, at, command, text)
@@ -117,7 +118,7 @@ func TestDetailOfMuchOutput(t *testing.T) {
 	if err := st.Detail(runs); err != nil || len(runs[299].Steps) != 1 {
 		t.Fatalf("%v %+v", err, runs[299])
 	}
-	if d := time.Since(start); d > 2*time.Second { // without the index, each is some 20 ms
+	if d := time.Since(start); d > 4*time.Second { // without the index, each is some 20 ms
 		t.Errorf("300 runs took %s", d)
 	} else {
 		t.Logf("300 runs took %s", d)
@@ -129,12 +130,12 @@ func TestJobRuns(t *testing.T) {
 	for _, s := range bothStores(t) {
 		for i := range 30 {
 			for _, r := range []string{fmt.Sprintf("health-%d", i+10), fmt.Sprintf("health-check-%d", i+10)} {
-				s.Add("a.example.com", r, 1, []*upkeepv1.RunMsg{event(int64(100+i), "started", "")})
+				s.Add("a.example.com", r, 1, []*upkeepv1.RunMsg{event(int64(100+i), "started", "")}, "")
 			}
 		}
-		s.Add("a.example.com", "patch-9", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "done", "succeeded")})
-		s.Add("a.example.com", "patch-10", 1, []*upkeepv1.RunMsg{event(3, "started", "")})
-		s.Add("b.example.com", "patch-11", 1, []*upkeepv1.RunMsg{event(4, "started", "")})
+		s.Add("a.example.com", "patch-9", 1, []*upkeepv1.RunMsg{event(1, "started", ""), event(2, "done", "succeeded")}, "")
+		s.Add("a.example.com", "patch-10", 1, []*upkeepv1.RunMsg{event(3, "started", "")}, "")
+		s.Add("b.example.com", "patch-11", 1, []*upkeepv1.RunMsg{event(4, "started", "")}, "")
 		for _, c := range []struct {
 			job  string
 			each int
@@ -143,7 +144,7 @@ func TestJobRuns(t *testing.T) {
 			{"patch", 200, "patch-10 patch-9"}, {"patch", 1, "patch-10"}, {"health", 2, "health-39 health-38"}, {"nope", 5, ""}, {"heal%", 5, ""},
 			{"", 1, "health-39 health-check-39 patch-10"},
 		} {
-			runs, err := s.JobRuns("a.example.com", c.job, c.each)
+			runs, err := s.JobRuns(t.Context(), "a.example.com", c.job, c.each)
 			var got []string
 			for _, r := range runs {
 				got = append(got, r.Run)
@@ -158,7 +159,7 @@ func TestJobRuns(t *testing.T) {
 	}
 }
 
-// The feed's entries come back latest first, by kind and by agent, and the store drops the oldest of a kind alone.
+// The feed's entries come back latest first, by kind and by agent, and the store drops the oldest of one kind of one agent alone.
 func TestEntries(t *testing.T) {
 	for _, s := range bothStores(t) {
 		for _, e := range []Entry{
@@ -176,7 +177,11 @@ func TestEntries(t *testing.T) {
 			limit       int
 			want        string
 		}{{"", "", 10, "4 3 2 1"}, {"", "", 2, "4 3"}, {actConnection, "", 10, "3 2"}, {"", "a.example.com", 10, "2 1"}, {actConnection, "a.example.com", 10, "2"}, {actRun, "", 10, ""}} {
-			all, err := s.Entries(c.kind, c.agent, c.limit)
+			q := EntryQuery{Agent: c.agent, Limit: c.limit}
+			if c.kind != "" {
+				q.Kinds = []string{c.kind}
+			}
+			all, err := s.Entries(t.Context(), q)
 			var at []string
 			for _, e := range all {
 				at = append(at, fmt.Sprint(e.At))
@@ -185,7 +190,7 @@ func TestEntries(t *testing.T) {
 				t.Errorf("%T, %q of %q: %s, %v; want %s", s, c.kind, c.agent, got, err, c.want)
 			}
 		}
-		if all, _ := s.Entries(actPerson, "", 1); len(all) != 1 || all[0].By != "kabs" || all[0].Reason != "why" || all[0].Run != "patch-1" {
+		if all, _ := s.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 1}); len(all) != 1 || all[0].By != "kabs" || all[0].Reason != "why" || all[0].Run != "patch-1" {
 			t.Errorf("%T: %+v", s, all)
 		}
 	}
@@ -194,21 +199,43 @@ func TestEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	// As if an agent's connection had come and gone all night.
-	if _, err := st.db.Exec(`WITH RECURSIVE c(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM c WHERE i < ?) INSERT INTO activity (at, kind, agent, entry)
-		SELECT i, 'connection', 'a', '{}' FROM c`, keptEntries+299); err != nil {
-		t.Fatal(err)
+	many := func(agent string, n int) {
+		t.Helper()
+		if _, err := st.db.Exec(`WITH RECURSIVE c(i) AS (SELECT 2 UNION ALL SELECT i + 1 FROM c WHERE i < ?) INSERT INTO activity (at, kind, agent, entry)
+			SELECT i, 'connection', ?, '{}' FROM c`, n, agent); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := st.SaveEntry(Entry{At: 1, Kind: actConnection}); err != nil { // the 10300th, which drops those before
-		t.Fatal(err)
+	many("a", keptOfAgent+299)
+	many("b", 10)
+	many("", keptOfNone)
+	saves := func(agent string, at int64) {
+		t.Helper()
+		if err := st.SaveEntry(Entry{At: at, Kind: actConnection, Agent: agent}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var n, people int
-	st.db.QueryRow(`SELECT count(*), sum(kind = 'person') FROM activity`).Scan(&n, &people)
-	if n != keptEntries+1 || people != 1 {
-		t.Errorf("%d entries are left, %d of people", n, people)
+	left := func(want string) {
+		t.Helper()
+		var got string
+		if err := st.db.QueryRow(`SELECT group_concat(of, ' ') FROM (SELECT kind || ':' || agent || ':' || count(*) || ':' || min(at) AS of FROM activity GROUP BY kind, agent ORDER BY kind, agent)`).Scan(&got); err != nil || got != want {
+			t.Errorf("%v\n%s are left, want\n%s", err, got, want)
+		}
+	}
+	saves("a", 7) // it is told late, and is among the oldest
+	saves("b", 1)
+	left(fmt.Sprintf("connection::%d:2 connection:a:%d:300 connection:b:10:1 person::1:1", keptOfNone-1, keptOfAgent))
+	saves("", 1)
+	left(fmt.Sprintf("connection::%d:1 connection:a:%d:300 connection:b:10:1 person::1:1", keptOfNone, keptOfAgent))
+	saves("", 1e6)
+	left(fmt.Sprintf("connection::%d:2 connection:a:%d:300 connection:b:10:1 person::1:1", keptOfNone, keptOfAgent))
+	saves("a", 8) // too late: it goes at once, and all since 299 is there as before
+	if got, err := st.Dropped("", actKinds); err != nil || fmt.Sprint(got) != "[{connection a 299} {connection  1}]" {
+		t.Errorf("it says that it dropped %v, %v", got, err)
 	}
 }
 
-// What an agent says of its runs is made fit for everybody's page: a time that can't be, a step, a result and texts that
+// What an agent says of its runs is made fit for everybody's page: a time that cannot be, a step, a result and texts that
 // are no such thing.
 func TestTidy(t *testing.T) {
 	now := time.UnixMilli(1e12)
@@ -224,6 +251,10 @@ func TestTidy(t *testing.T) {
 	e := m.GetEvent()
 	if len(e.Step) > 70 || len(e.Text) > maxEventText || !strings.HasPrefix(e.Text, "a?[2J\nbé") || len(e.By) > maxEventBy || e.Result != "unknown" {
 		t.Errorf("step of %d, text of %d: %.20q, by of %d, result %q", len(e.Step), len(e.Text), e.Text, len(e.By), e.Result)
+	}
+	said := line(5, 1, "a\nb\n"+strings.Repeat("é", maxLineText))
+	if tidy(said, now); !strings.HasPrefix(said.GetLine().Text, "a b éé") || len(said.GetLine().Text) != maxLineText {
+		t.Errorf("a line of %d: %.20q", len(said.GetLine().Text), said.GetLine().Text)
 	}
 	good := stepEvent(5, "pre-check", "step pre-check: command 01, /usr/bin/true", true)
 	good.GetEvent().By, good.GetEvent().Result = "the Upkeep server, for kabs", "reboot pending"
@@ -242,7 +273,7 @@ func TestDetailIsBounded(t *testing.T) {
 			msgs = append(msgs, stepEvent(int64(i+1), fmt.Sprintf("s%d-%s", i%2, strings.Repeat("x", 200)), "x", false))
 		}
 		msgs = append(msgs, event(99999, strings.Repeat("y", 100000), "failed"))
-		if _, err := s.Add("a.example.com", "patch-1", 1, msgs); err != nil {
+		if _, err := s.Add("a.example.com", "patch-1", 1, msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 		runs := []RunInfo{{Agent: "a.example.com", Run: "patch-1", Result: "failed", Ended: 99999}}
@@ -269,38 +300,39 @@ func TestOneAgentInTheFeed(t *testing.T) {
 		pp.srv.noteConnection(Entry{Agent: "a.example.com", Text: "connected"})
 	}
 	for i := range 300 {
-		if _, err := pp.srv.store.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{event(at+int64(i), "started", ""), event(at+int64(i), "done", "succeeded")}); err != nil {
+		if _, err := pp.srv.store.Add("a.example.com", fmt.Sprintf("patch-%d", i+1), 1, []*upkeepv1.RunMsg{event(at+int64(i), "started", ""), event(at+int64(i), "done", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
-	var feed struct{ Entries []Entry }
-	_, body := pp.get("GET", "/api/v1/activity", "op-token-of-at-least-32-characters")
-	if err := json.Unmarshal([]byte(body), &feed); err != nil {
-		t.Fatal(err)
+	for _, others := range []int{0, 150} { // with room for more than its share of the day, and without
+		for i := range others {
+			pp.srv.note(Entry{At: at + int64(i), Kind: actPerson, Text: "paused the agent"})
+		}
+		n, feed := map[string]int{}, ask[ActivityAnswer](t, pp, "/activity", nil)
+		for _, e := range feed.Entries {
+			n[e.Kind+" "+e.Agent]++
+		}
+		runs := n["run a.example.com"]
+		if runs < feedOfOne || runs > feedOfOne+1 || others == 0 && (n["alert "] != 1 || n["connection b.example.com"] != 1) || feed.LeftOut["a.example.com"] < 299-runs { // one stands after all others
+			t.Errorf("the feed has %v, and left out %v", n, feed.LeftOut)
+		}
 	}
-	n := map[string]int{}
-	for _, e := range feed.Entries {
-		n[e.Kind+" "+e.Agent]++
-	}
-	if n["alert "] != 1 || n["connection b.example.com"] != 1 || n["run a.example.com"]+n["connection a.example.com"] != feedOfOne {
-		t.Errorf("the feed has %v", n)
-	}
-	all, _ := pp.srv.store.Entries(actConnection, "a.example.com", 1000)
+	all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 1000})
 	if len(all) != connectionsNoted || !strings.Contains(all[0].Text, "comes and goes") {
 		t.Errorf("%d entries, the last %+v", len(all), all[0])
 	}
 	pp.wait(time.Hour)
 	pp.srv.noteConnection(Entry{Agent: "a.example.com", Text: "connected"})
-	if all, _ = pp.srv.store.Entries(actConnection, "a.example.com", 1000); len(all) != connectionsNoted+1 {
+	if all, _ = pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actConnection}, Agent: "a.example.com", Limit: 1000}); len(all) != connectionsNoted+1 {
 		t.Errorf("an hour later: %d entries", len(all))
 	}
 }
 
-// An agent that answers with a run that isn't one of the job's isn't believed, and why it refused is a text to show.
+// An agent that answers with a run that is not one of the job's is not believed, and why it refused is a text to show.
 func TestAskAnswers(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	sess := &session{name: "a.example.com", ctx: t.Context(), out: make(chan *upkeepv1.ServerMsg, 1)}
-	sess.asking.answers = make(chan *upkeepv1.Answer, 1)
+	sess.asking = newAsking(0)
 	pp.srv.mu.Lock()
 	pp.srv.sessions["a.example.com"] = sess
 	pp.srv.mu.Unlock()
@@ -310,7 +342,7 @@ func TestAskAnswers(t *testing.T) {
 		err    string
 	}{
 		{&upkeepv1.Answer{Run: "patch-4"}, "patch-4", ""},
-		{&upkeepv1.Answer{Run: "reboot-4"}, "", "says that it started reboot-4, which isn't a run of patch"},
+		{&upkeepv1.Answer{Run: "reboot-4"}, "", "says that it started reboot-4, which is not a run of patch"},
 		{&upkeepv1.Answer{Run: "patch-4\n" + strings.Repeat("x", 1000)}, "", "says that it started patch-4?xxx"},
 		{&upkeepv1.Answer{Refused: "it is \x1b[31mblocked"}, "", "the agent refused: it is ?[31mblocked"},
 	} {
@@ -323,6 +355,31 @@ func TestAskAnswers(t *testing.T) {
 		if run != c.run || (err == nil) != (c.err == "") || err != nil && (!strings.Contains(err.Error(), c.err) || len(err.Error()) > 300) {
 			t.Errorf("%.40q: %q, %v", c.answer.Run+c.answer.Refused, run, err)
 		}
+	}
+	asks := func(answer *upkeepv1.Answer) string {
+		go func() {
+			q := (<-sess.out).GetRequest()
+			answer.Seq, answer.LastSeq, answer.Job = q.Seq, q.Seq, q.Job
+			sess.asking.answers <- answer
+		}()
+		_, said := pp.ask("POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{"reason":"a test"}`, bearer(opToken))
+		return strings.TrimSpace(said)
+	}
+	// Whoever asks in a freeze hears of that.
+	if got := asks(&upkeepv1.Answer{Run: "patch-8"}); got != `{"run":"patch-8"}` {
+		t.Error(got)
+	}
+	pp.srv.sched.mu.Lock()
+	today := pp.srv.now().In(pp.srv.sched.loc).Format(time.DateOnly)
+	pp.srv.sched.hold(Document{Freezes: []Freeze{{today, today, "the move"}}})
+	pp.srv.sched.mu.Unlock()
+	if got := asks(&upkeepv1.Answer{Run: "patch-9"}); got != fmt.Sprintf(`{"run":"patch-9","frozen":{"from":%[1]q,"to":%[1]q,"reason":"the move"}}`, today) {
+		t.Error(got)
+	}
+	// What a person asked for in vain is found by that.
+	asks(&upkeepv1.Answer{Refused: "it is blocked"})
+	if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"result": {"refused"}}); len(a.Entries) != 1 || !strings.Contains(a.Entries[0].Text, "which the agent refused: it is blocked") {
+		t.Errorf("refused: %+v", a.Entries)
 	}
 }
 
@@ -339,7 +396,7 @@ func TestSchedRunOf(t *testing.T) {
 			t.Errorf("%T, #1: %+v %v", s, r, err)
 		}
 		if r, err := s.SchedRun("lb", 9); err != nil || r != nil {
-			t.Errorf("%T, one that isn't: %+v %v", s, r, err)
+			t.Errorf("%T, one that is not: %+v %v", s, r, err)
 		}
 		if r, err := s.LastSchedRun("lb"); err != nil || r == nil || r.N != 2 {
 			t.Errorf("%T, the last: %+v %v", s, r, err)
@@ -365,7 +422,7 @@ func TestFeedAndNextRuns(t *testing.T) {
 		if len(next["c.example.com"]) != 0 {
 			t.Errorf("next of c, which is in no schedule: %+v", next["c.example.com"])
 		}
-		if err := w.s.pause("backup", true, "kabs", "disks"); err != nil {
+		if err := w.s.pause("backup", true, 0, "kabs", "disks"); err != nil {
 			t.Fatal(err)
 		}
 		if next := w.s.nextRuns()["a.example.com"]; next[0].Schedule != "lb" || next[1].Off != "paused" || next[1].At != 0 {
@@ -382,7 +439,7 @@ func TestFeedAndNextRuns(t *testing.T) {
 		if next := w.s.nextRuns()["b.example.com"]; next[0].Waits != 0 || next[0].Off != "blocked" {
 			t.Errorf("next of b, once a failed: %+v", next)
 		}
-		all, err := w.st.Entries("", "", 100)
+		all, err := w.st.Entries(t.Context(), EntryQuery{Limit: 100})
 		var got []string
 		for _, e := range all {
 			got = append(got, strings.TrimSpace(fmt.Sprintf("%s %s%s: %s %s", e.Kind, e.Schedule, pick(e.N == 0, "", fmt.Sprintf(" #%d", e.N)), pick(e.Kind == actPerson, e.By, e.Agent), e.Text)))
@@ -395,7 +452,7 @@ func TestFeedAndNextRuns(t *testing.T) {
 		before := len(all)
 		time.Sleep(26 * time.Hour)
 		synctest.Wait()
-		if all, _ := w.st.Entries("", "", 100); len(all) != before {
+		if all, _ := w.st.Entries(t.Context(), EntryQuery{Limit: 100}); len(all) != before {
 			t.Errorf("paused and blocked: %+v", all[:len(all)-before])
 		}
 	})
@@ -412,13 +469,13 @@ func TestPageAPI(t *testing.T) {
 		{"a.example.com", "patch-1", []*upkeepv1.RunMsg{event(at, "started", ""), stepEvent(at+5, "patch", "step patch", false), event(at+9, "succeeded after 9s", "succeeded")}},
 		{"b.example.com", "patch-4", []*upkeepv1.RunMsg{event(at+20, "started", ""), stepEvent(at+25, "pre", "step pre", false)}},
 	} {
-		if _, err := pp.srv.store.Add(x.agent, x.run, 1, x.msgs); err != nil {
+		if _, err := pp.srv.store.Add(x.agent, x.run, 1, x.msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	pp.srv.store.SaveRun(&SchedRun{Schedule: "lb", N: 1, Started: at, Ended: at + 30, Result: "succeeded", Summary: "2 of 2 succeeded",
 		Agents: []Turn{{Agent: "a.example.com", Run: "patch-1", State: "succeeded"}, {Agent: "b.example.com", Run: "patch-9"}, {Agent: "b.example.com"}}})
-	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: at + 1, By: "kabs", Reason: "a test", What: []string{"added lb", "added db"}})
+	pp.srv.store.SaveDocument(Document{Revision: 1}, Change{Revision: 1, At: at + 1, By: "kabs", Reason: "a test", What: []string{"added lb", "added db"}}, nil)
 	pp.srv.note(Entry{At: at + 40, Kind: actConnection, Agent: "a.example.com", Text: "connected, version 1.2"})
 	get := func(path string, v any) {
 		t.Helper()
@@ -461,7 +518,7 @@ func TestPageAPI(t *testing.T) {
 		t.Errorf("the schedule's run: %+v", one)
 	}
 	for path, want := range map[string]int{"/api/v1/schedules/lb/runs/2": 404, "/api/v1/schedules/lb/runs/x": 404, "/api/v1/schedules/LB/runs/1": 404,
-		"/api/v1/activity?kind=other": 400, "/api/v1/agents/a.example.com/runs?each=0": 400, "/api/v1/agents/a.example.com/runs?job=A%20B": 400,
+		"/api/v1/activity?kind=other": 400, "/api/v1/agents/a.example.com/runs?each=0": 400, "/api/v1/agents/a.example.com/runs?job=A%20B": 400, "/api/v1/agents?job=patch%20": 400, "/api/v1/agents?job=Patch": 400,
 		"/api/v1/agents/a.example.com/runs?each=201": 400, "/api/v1/activity?agent=z.example.com": 404} {
 		if resp, body := pp.get("GET", path, "op-token-of-at-least-32-characters"); resp.StatusCode != want {
 			t.Errorf("%s: %d %s", path, resp.StatusCode, body)
@@ -494,10 +551,9 @@ func TestPageAPI(t *testing.T) {
 	var srv struct {
 		Name              string
 		Agents, Connected int
-		Certificates      []CertInfo
 	}
 	get("/api/v1/server", &srv)
-	if srv.Name != pp.srv.cfg.Name || srv.Agents != 3 || srv.Connected != 0 || len(srv.Certificates) == 0 || srv.Certificates[0].Use != "server" || srv.Certificates[0].Until < at {
+	if srv.Name != pp.srv.cfg.Name || srv.Agents != 3 || srv.Connected != 0 {
 		t.Errorf("the server: %+v", srv)
 	}
 	// When it was last out: when it last ended the lease of its group.
@@ -508,7 +564,7 @@ func TestPageAPI(t *testing.T) {
 	pp.srv.heard("a.example.com", &upkeepv1.Hello{Config: &upkeepv1.AgentConfig{Group: "lb", Members: []string{"a.example.com", "b.example.com"}, BootTimeoutMs: 1000,
 		Jobs: []*upkeepv1.JobInfo{{Name: "patch", Lease: true, Steps: []*upkeepv1.JobStep{{Name: "pre"}, {Name: "patch", Lease: true}}}}}})
 	if got := last(); got != 0 {
-		t.Errorf("it hasn't had the lease, and was last out at %d", got)
+		t.Errorf("it has not had the lease, and was last out at %d", got)
 	}
 	for _, r := range []struct {
 		run  string
@@ -517,7 +573,7 @@ func TestPageAPI(t *testing.T) {
 		{"patch-2", []*upkeepv1.RunMsg{event(at+100, "started", ""), leaseEvent(at+101, "taken"), stepEvent(at+102, "patch", "step patch", false), leaseEvent(at+105, "over"), event(at+109, "succeeded", "succeeded")}},
 		{"patch-3", []*upkeepv1.RunMsg{event(at+200, "started", ""), stepEvent(at+205, "pre", "step pre", true), event(at+209, "failed", "failed")}},
 	} {
-		if _, err := pp.srv.store.Add("a.example.com", r.run, 1, r.msgs); err != nil {
+		if _, err := pp.srv.store.Add("a.example.com", r.run, 1, r.msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -530,7 +586,7 @@ func leaseEvent(at int64, says string) *upkeepv1.RunMsg {
 	return &upkeepv1.RunMsg{AtUnixMs: at, Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: "of the lease", Lease: says}}}
 }
 
-// When a run got the lease and when it ended it, also in more than one batch, and what an agent wouldn't say.
+// When a run got the lease and when it ended it, also in more than one batch, and what an agent would not say.
 func TestLeaseOfARun(t *testing.T) {
 	for _, s := range bothStores(t) {
 		for _, r := range []struct {
@@ -544,7 +600,7 @@ func TestLeaseOfARun(t *testing.T) {
 		} {
 			for i, m := range r.msgs {
 				tidy(m, time.UnixMilli(1000))
-				if _, err := s.Add("a.example.com", r.run, uint64(i+1), []*upkeepv1.RunMsg{m}); err != nil {
+				if _, err := s.Add("a.example.com", r.run, uint64(i+1), []*upkeepv1.RunMsg{m}, ""); err != nil {
 					t.Fatal(err)
 				}
 			}

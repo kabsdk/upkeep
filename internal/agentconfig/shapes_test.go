@@ -176,19 +176,19 @@ func TestRefusingTakesLittle(t *testing.T) {
 // A tag says that the value stands for something else than its text, and the agent goes by the text. So a config with one is
 // refused, wherever it is. !!str says what the agent does anyway, and some programs write !!merge in front of <<.
 func TestTags(t *testing.T) {
-	for run, tag := range map[string]string{
-		"[/usr/libexec/upkeep/jobs/dnf-check, !secret name]":                "!secret",
-		"[/usr/libexec/upkeep/jobs/dnf-check, !!binary aGVsbG8=]":           "!!binary",
-		"!reference [/usr/libexec/upkeep/jobs/dnf-check]":                   "!reference",
-		"[/usr/libexec/upkeep/jobs/dnf-check, !<x:%0ay> name]":              `"x:\ny"`,
-		"[/usr/libexec/upkeep/jobs/dnf-check]\n        !secret timeout: 5m": "!secret",
+	for _, run := range []string{
+		"[/usr/libexec/upkeep/jobs/dnf-check, !secret name]",
+		"[/usr/libexec/upkeep/jobs/dnf-check, !!binary aGVsbG8=]",
+		"!reference [/usr/libexec/upkeep/jobs/dnf-check]",
+		"[/usr/libexec/upkeep/jobs/dnf-check, !<x:%0ay> name]",
+		"[/usr/libexec/upkeep/jobs/dnf-check]\n        !secret timeout: 5m",
 	} {
 		_, err := Parse([]byte(strings.Replace(base, checkedRun, "run: "+run, 1)))
-		if err == nil || !strings.Contains(err.Error(), "has the tag "+tag+", and the agent acts on no tags") {
+		if err == nil || !strings.Contains(err.Error(), "has a tag, which begins with !, and the agent acts on no tags") {
 			t.Errorf("%s: got %v", run, err)
 		}
 	}
-	if _, err := Parse([]byte("checks:\n  - [/x, !secret name]\n" + base)); err == nil || !strings.Contains(err.Error(), "line 2 has the tag !secret") {
+	if _, err := Parse([]byte("checks:\n  - [/x, !secret name]\n" + base)); err == nil || !strings.Contains(err.Error(), "line 2 has a tag") {
 		t.Errorf("in a part that no job uses: got %v", err)
 	}
 	c := withRun(t, "[/usr/libexec/upkeep/jobs/dnf-check, !!str 8443]")

@@ -31,9 +31,9 @@ func TestRequested(t *testing.T) {
 			return len(n["at-night"])
 		}
 
-		want(m.Requested(2, m.boot, "at-night", "kabs"), Answer{Job: "at-night", Refused: "request 2 isn't the next one: the agent's last was 0"})
+		want(m.Requested(2, m.boot, "at-night", "kabs"), Answer{Job: "at-night", Refused: "request 2 is not the next one: the agent's last was 0"})
 		if m.LastRequest() != 0 {
-			t.Fatal("a refused number that isn't the next one was written down")
+			t.Fatal("a refused number that is not the next one was written down")
 		}
 		run := runner.RunID{Job: "at-night", Number: 1}
 		began := time.Now()
@@ -49,9 +49,9 @@ func TestRequested(t *testing.T) {
 		m.up()
 		want(m.Requested(1, m.boot, "at-night", "kabs"), Answer{Job: "at-night", Run: run, Last: 1, Started: began})
 		want(m.Requested(2, m.boot, "ours", "kabs"), Answer{Job: "ours", Last: 2,
-			Refused: "the config has remote: false for ours, so only root on this machine can start it: sudo upkeep run ours"})
+			Refused: "the config has remote: false for ours, so only root on this machine can start it: sudo upkeep-agent run ours"})
 		want(m.Requested(2, m.boot, "at-night", "kabs"), Answer{Job: "ours", Last: 2,
-			Refused: "the config has remote: false for ours, so only root on this machine can start it: sudo upkeep run ours"})
+			Refused: "the config has remote: false for ours, so only root on this machine can start it: sudo upkeep-agent run ours"})
 		want(m.Requested(3, "an older boot", "at-night", "kabs"), Answer{Job: "at-night", Last: 3, Refused: "it was asked for before the machine's last boot"})
 		want(m.Requested(4, m.boot, "at-night", "kabs"), Answer{Job: "at-night", Run: runner.RunID{Job: "at-night", Number: 2}, Last: 4, Started: time.Now()})
 		m.Wait()

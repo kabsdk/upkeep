@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -16,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +22,6 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
@@ -47,7 +45,7 @@ func (f *fakeJobs) Requested(seq uint64, _, job, _ string) jobs.Answer {
 		return a
 	}
 	if seq != f.last+1 {
-		return jobs.Answer{Job: job, Refused: fmt.Sprintf("request %d isn't the next one", seq), Last: f.last}
+		return jobs.Answer{Job: job, Refused: fmt.Sprintf("request %d is not the next one", seq), Last: f.last}
 	}
 	f.last = seq
 	f.started = append(f.started, job)
@@ -65,17 +63,17 @@ func (f *fakeJobs) lastSeq() uint64 {
 // The Upkeep server asks for a job by name through upkeep-connect, the agent answers, and the run's events and output
 // reach the server, also those that happened while upkeep-connect was cut off.
 func TestRunsOnTheWire(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	m := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	m := newMember(t, k, "a.example.com")
 	store := upkeepserver.NewMemoryStore()
-	addr, s, _ := upkeepServerToo(t, ca, store, nil, m.name)
+	addr, s, _ := upkeepServerToo(t, k, store, nil)
 	w := newWired(t, m, addr)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
 	f := &fakeJobs{answers: map[uint64]jobs.Answer{}}
-	runs := t.TempDir()
-	o := newOutbox(runs, 1<<20, slog.New(slog.DiscardHandler), w.post)
+	runs, hash := t.TempDir(), fileHash(m.config(addr))
+	o := newOutbox(runs, m.config(addr), slog.New(slog.DiscardHandler), w.post)
 	go o.run(ctx)
 	requests := make(chan *link.Request, 16)
 	go answer(ctx, f, requests, w.post, slog.New(slog.DiscardHandler))
@@ -101,7 +99,7 @@ func TestRunsOnTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Unix(1_797_000_000, 0) // before the server's clock, which it would keep a later one to
-	o.Event(jobs.Event{Run: id, At: at, Text: "started, asked for by the Upkeep server, for kabs", By: "the Upkeep server, for kabs"})
+	o.Event(jobs.Event{Run: id, At: at, Begins: true, Text: "started, asked for by the Upkeep server, for kabs", By: "the Upkeep server, for kabs"})
 	o.Output(id, 1, runner.Line{Text: "Installing 3 packages", Next: 22, At: at})
 	o.Output(id, 1, runner.Line{Text: "Installing 3 packages", Next: 22, At: at}) // again, after a restart
 	o.Output(id, 1, runner.Line{Text: "Complete!", Next: 32, At: at})
@@ -109,11 +107,15 @@ func TestRunsOnTheWire(t *testing.T) {
 		return func() bool { got, _ := store.Messages(m.name, id.String(), 1, 100); return len(got) == n }
 	}
 	eventually(t, "the server has 3 of patch-1's messages", has(3))
+	eventually(t, "the server knows its config", func() bool { is, _ := store.VersionOf(m.name, id.String()); return is == hash })
+	if file, _, err := store.Version(m.name, hash); file != m.config(addr).Text || err != nil {
+		t.Errorf("the config that it began with is %q, %v", file, err)
+	}
 
 	// upkeep-connect is cut off: the agent keeps what happens, and sends it when it is back.
 	o2.stop()
 	eventually(t, "cut off", func() bool { return w.Down() != "" })
-	o.Event(jobs.Event{Run: id, At: at, Step: "patch", Text: "step patch reported pending=0", Facts: []jobs.FactNews{{Key: "pending", Value: "0"}, {Key: "was", Value: "3", Before: true}}})
+	o.Event(jobs.Event{Run: id, At: at, Step: "patch", Text: "step patch reported pending=0", Facts: []jobs.Fact{{Key: "pending", Value: "0"}, {Key: "was", Value: "3"}}})
 	o.Event(jobs.Event{Run: id, At: at, Text: "patch #1 succeeded after 2m", Result: jobs.Succeeded})
 	time.Sleep(100 * time.Millisecond)
 	if has(5)() {
@@ -134,8 +136,7 @@ func TestRunsOnTheWire(t *testing.T) {
 		t.Errorf("message 5 = %v", got[4])
 	}
 	facts, err := store.Facts(m.name, id.String())
-	if err != nil || len(facts) != 2 || facts[0].Key != "pending" || facts[0].Before != nil || facts[0].After.Value != "0" || facts[0].After.Step != "patch" ||
-		facts[1].After != nil || facts[1].Before.Value != "3" {
+	if err != nil || fmt.Sprint(facts) != "[{patch pending 0} {patch was 3}]" {
 		t.Errorf("the facts are %+v, %v", facts, err)
 	}
 	if data, err := os.ReadFile(filepath.Join(runs, id.String(), ackedFile)); err != nil || string(data) != "5\n" {
@@ -153,7 +154,7 @@ func TestRunsOnTheWire(t *testing.T) {
 	f.mu.Unlock()
 	ask("patch", "patch-5")
 
-	// The server doesn't get the answer in time. Asked for the same job again, it asks with the same number, and gets
+	// The server does not get the answer in time. Asked for the same job again, it asks with the same number, and gets
 	// the run that the first request started.
 	f.mu.Lock()
 	f.slow = 300 * time.Millisecond
@@ -178,7 +179,7 @@ func TestRunsOnTheWire(t *testing.T) {
 	}
 }
 
-// A restarted agent finds what the server doesn't have yet of a run, and sends it; half a line at the end is cut off.
+// A restarted agent finds what the server does not have yet of a run, and sends it; half a line at the end is cut off.
 func TestOutboxLoad(t *testing.T) {
 	dir := t.TempDir()
 	run := filepath.Join(dir, "patch-7")
@@ -193,7 +194,7 @@ func TestOutboxLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sent []link.Msg
-	o := newOutbox(dir, 1<<20, slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m); return true })
+	o := newOutbox(dir, withLimit(1<<20), slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m); return true })
 	o.load()
 	o.Output(runner.RunID{Job: "patch", Number: 7}, 1, runner.Line{Text: "a", Next: 2}) // given again after the restart
 	o.Output(runner.RunID{Job: "patch", Number: 7}, 1, runner.Line{Text: "b", Next: 4})
@@ -227,7 +228,7 @@ func TestOutboxDuplicateAck(t *testing.T) {
 		t.Fatal(err)
 	}
 	sends := 0
-	o := newOutbox(dir, 1<<20, slog.New(slog.DiscardHandler), func(link.Msg) bool { sends++; return true })
+	o := newOutbox(dir, withLimit(1<<20), slog.New(slog.DiscardHandler), func(link.Msg) bool { sends++; return true })
 	for range 600 {
 		o.Event(jobs.Event{Run: id, Text: "x"})
 	}
@@ -247,7 +248,7 @@ func TestOutboxDuplicateAck(t *testing.T) {
 	}
 }
 
-// A message that can't be written is lost, and the next one that can says how many were.
+// A message that cannot be written is lost, and the next one that can says how many were.
 func TestOutboxLost(t *testing.T) {
 	dir := t.TempDir()
 	id := runner.RunID{Job: "patch", Number: 1}
@@ -256,7 +257,7 @@ func TestOutboxLost(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sent []link.RunMsg
-	o := newOutbox(dir, 1<<20, slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m.Runs.Msgs...); return true })
+	o := newOutbox(dir, withLimit(1<<20), slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m.Runs.Msgs...); return true })
 	o.Output(id, 1, runner.Line{Text: "a", Next: 2})
 	must := func(err error) {
 		t.Helper()
@@ -273,11 +274,11 @@ func TestOutboxLost(t *testing.T) {
 	o.Output(id, 1, runner.Line{Text: "d", Next: 8})
 	o.flush()
 	if len(sent) != 3 || sent[0].Text != "a" || sent[1].Text != "2 of the run's messages for the Upkeep server were lost, "+
-		"as the agent couldn't keep them; the agent's journal says why" || !sent[1].Bad || sent[2].Text != "d" {
+		"as the agent could not keep them; the agent's journal says why" || !sent[1].Bad || sent[2].Text != "d" {
 		t.Fatalf("sent %+v", sent)
 	}
 
-	// The run's end can't be written: it isn't lost, and goes once it can be.
+	// The run's end cannot be written: it is not lost, and goes once it can be.
 	must(os.Rename(file, file+".away"))
 	must(os.Mkdir(file, 0o700))
 	o.Event(jobs.Event{Run: id, Text: "patch #1 succeeded", Result: jobs.Succeeded})
@@ -295,7 +296,7 @@ func TestOutboxLost(t *testing.T) {
 	}
 }
 
-// Output over runs.max_output isn't sent, and the run's end says how much.
+// Output over runs.max_output is not sent, and the run's end says how much.
 func TestOutboxLimit(t *testing.T) {
 	dir := t.TempDir()
 	id := runner.RunID{Job: "patch", Number: 1}
@@ -307,25 +308,85 @@ func TestOutboxLimit(t *testing.T) {
 		return int64(len(b)) + 1
 	}
 	var sent []link.RunMsg
-	o := newOutbox(dir, size("12345", 10)+size("67890", 20), slog.New(slog.DiscardHandler),
+	o := newOutbox(dir, withLimit(size("12345", 10)+size("67890", 20)), slog.New(slog.DiscardHandler),
 		func(m link.Msg) bool { sent = append(sent, m.Runs.Msgs...); return true })
-	for i, text := range []string{"12345", "67890", "x", "y"} {
-		o.Output(id, 1, runner.Line{Text: text, Next: int64(i+1) * 10})
+	out := func(from int, texts ...string) {
+		for i, text := range texts {
+			o.Output(id, 1, runner.Line{Text: text, Next: int64(from+i+1) * 10})
+		}
 	}
-	o.Event(jobs.Event{Run: id, Text: "patch #1 failed", Result: jobs.Failed})
+	lines := func(command int, texts ...string) {
+		for i, text := range texts {
+			o.Output(id, command, runner.Line{Text: text, Next: int64(i+1) * 10})
+		}
+	}
+	out(0, "12345", "67890")
+	o.Event(jobs.Event{Run: id, Step: "patch", Text: "step patch: command 01, /patch"})
+	out(2, "x", "y")
 	o.flush()
-	if len(sent) != 4 || sent[2].Text != "2 lines of output weren't sent to the Upkeep server, as they were over runs.max_output; "+
-		"the run's folder on the machine keeps what it can of them" {
+	// It is told where the first line of a step is missing, and once, also if the agent restarts there.
+	says := overLimit + filepath.Join(dir, "patch-1")
+	if len(sent) != 4 || sent[3].Text != says || sent[3].Step != "patch" {
 		t.Fatalf("sent %+v", sent)
+	}
+	o = newOutbox(dir, withLimit(o.limit), o.log, o.send)
+	out(3, "y", "z")
+	if b := o.boxes[id.String()]; b.step != "patch" {
+		t.Errorf("after a restart the output is of step %q", b.step)
+	}
+	o.Event(jobs.Event{Run: id, Step: "post-check", Text: "step post-check: command 02, /check"})
+	o = newOutbox(dir, withLimit(o.limit), o.log, o.send)
+	lines(2, "p", "q")
+	// The sentence cannot be written, as on a full disk: it comes with the next line that is missing, and is not counted as lost.
+	o.Event(jobs.Event{Run: id, Step: "last", Text: "step last: command 03, /last"})
+	file := o.file("patch-1")
+	for _, err := range []error{os.Rename(file, file+".away"), os.Mkdir(file, 0o700)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines(3, "r")
+	for _, err := range []error{os.Remove(file), os.Rename(file+".away", file)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines(4, "s", "t")
+	o.Event(jobs.Event{Run: id, Text: "patch #1 failed", Result: jobs.Failed})
+	sent = nil
+	o.flush()
+	var got []string
+	for _, m := range sent[3:] {
+		got = append(got, m.Step+": "+m.Text)
+	}
+	over := "8 lines of output were not sent to the Upkeep server, as they were over runs.max_output; the run's folder on the machine keeps what it can of them"
+	if want := []string{"patch: " + says, "post-check: step post-check: command 02, /check", "post-check: " + says, "last: step last: command 03, /last",
+		"last: " + says, ": " + over, ": patch #1 failed"}; !slices.Equal(got, want) {
+		t.Fatalf("sent %q, not %q", got, want)
+	}
+	// The page folds no tries after either of the two sentences, or the one of what was lost, which it knows by their words.
+	page, err := os.ReadFile("../server/page/page.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	misses := regexp.MustCompile(`const missesIn = \(text\) => /(.*)/\.test\(text\);`).FindSubmatch(page)
+	if misses == nil {
+		t.Fatal("page.js has no missesIn")
+	}
+	for _, text := range []string{says, over, "8 lines of output weren't sent to the Upkeep server, as they were over runs.max_output", // 0.1.0
+		"2 of the run's messages for the Upkeep server were lost, as the agent could not keep them"} {
+		if ok, err := regexp.MatchString(string(misses[1]), text); !ok {
+			t.Errorf("the page does not know %q: %v", text, err)
+		}
 	}
 }
 
 // A person's program asks for a job through the people port with an API token, and follows its output while the run
-// goes on. A viewer's token can look, and can't ask; a token that the server doesn't have, or that has expired, can't
+// goes on. A viewer's token can look, and cannot ask; a token that the server does not have, or that has expired, cannot
 // do either.
 func TestPeopleOnTheWire(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	m := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	m := newMember(t, k, "a.example.com")
 	sum := func(secret string) string { h := sha256.Sum256([]byte(secret)); return hex.EncodeToString(h[:]) }
 	people := &upkeepserver.People{Tokens: []upkeepserver.Token{
 		{Name: "kabs", Role: "operator", SHA256: sum("op-secret-of-at-least-32-characters"), Expires: "2999-01-01"},
@@ -337,13 +398,13 @@ func TestPeopleOnTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	addr, _, api := upkeepServerToo(t, ca, store, people, m.name)
+	addr, _, api := upkeepServerToo(t, k, store, people)
 	w := newWired(t, m, addr)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	f := &fakeJobs{answers: map[uint64]jobs.Answer{}}
 	runs := t.TempDir()
-	o := newOutbox(runs, 1<<20, slog.New(slog.DiscardHandler), w.post)
+	o := newOutbox(runs, withLimit(1<<20), slog.New(slog.DiscardHandler), w.post)
 	go o.run(ctx)
 	requests := make(chan *link.Request, 16)
 	go answer(ctx, f, requests, w.post, slog.New(slog.DiscardHandler))
@@ -351,9 +412,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 	(&onTheWire{wired: w}).start(t)
 	eventually(t, "connected", func() bool { return w.Down() == "" })
 
-	pool := x509.NewCertPool()
-	pool.AddCert(ca.Cert)
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "upkeep.example.com"}}}
+	client := peopleOf(k)
 	call := func(secret, method, path, body string, want int) []byte {
 		t.Helper()
 		req, _ := http.NewRequest(method, "https://"+api+path, strings.NewReader(body))
@@ -369,7 +428,8 @@ func TestPeopleOnTheWire(t *testing.T) {
 		}
 		return got
 	}
-	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents", "", 200); !strings.Contains(string(got), `{"name":"a.example.com","connected":true,"status":"online"`) {
+	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents", "", 200); !strings.Contains(string(got), `{"name":"a.example.com","connected":true,"connected_since":`) ||
+		!strings.Contains(string(got), `,"status":"state unknown",`) {
 		t.Errorf("agents: %s", got)
 	}
 	call("view-secret-of-at-least-32-characters", "POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{"reason":"look"}`, 403)
@@ -411,7 +471,7 @@ func TestPeopleOnTheWire(t *testing.T) {
 		!strings.Contains(string(got), `"result":"succeeded"`) {
 		t.Errorf("runs: %s", got)
 	}
-	// From the middle; a run that the server doesn't have; a name that isn't a run's.
+	// From the middle; a run that the server does not have; a name that is not a run's.
 	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/agents/a.example.com/runs/patch-1/messages?from=3&follow=1", "", 200); string(got) !=
 		`{"n":3,"at":1797000000000,"text":"patch #1 succeeded","result":"succeeded"}`+"\n" {
 		t.Errorf("from 3: %s", got)
@@ -422,11 +482,11 @@ func TestPeopleOnTheWire(t *testing.T) {
 }
 
 // Schedules over the people port, run against an agent on the wire: what the agent's Hello said of its config, a change
-// with its revision, a run now, a failure that blocks the schedule, an unblock that doesn't end the block, and a success
-// that does.
+// with its revision, a run now, a failure that blocks the schedule, and the success of the job once
+// somebody has resumed it, which ends that.
 func TestSchedulesOnTheWire(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	m := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	m := newMember(t, k, "a.example.com")
 	sum := func(secret string) string { h := sha256.Sum256([]byte(secret)); return hex.EncodeToString(h[:]) }
 	people := &upkeepserver.People{Tokens: []upkeepserver.Token{
 		{Name: "kabs", Role: "operator", SHA256: sum("op-secret-of-at-least-32-characters"), Expires: "2999-01-01"},
@@ -437,7 +497,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	addr, _, api := upkeepServerToo(t, ca, store, people, m.name)
+	addr, _, api := upkeepServerToo(t, k, store, people)
 	w := newWired(t, m, addr)
 	w.settings.Config = &link.AgentConfig{Jobs: []link.JobInfo{{Name: "patch", Remote: true, Lease: true, Reboot: true}},
 		BootTimeout: 15 * time.Minute, TimeZone: "Europe/Copenhagen"}
@@ -445,7 +505,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	t.Cleanup(cancel)
 	f := &fakeJobs{answers: map[uint64]jobs.Answer{}}
 	runs := t.TempDir()
-	o := newOutbox(runs, 1<<20, slog.New(slog.DiscardHandler), w.post)
+	o := newOutbox(runs, withLimit(1<<20), slog.New(slog.DiscardHandler), w.post)
 	go o.run(ctx)
 	requests := make(chan *link.Request, 16)
 	go answer(ctx, f, requests, w.post, slog.New(slog.DiscardHandler))
@@ -453,9 +513,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	(&onTheWire{wired: w}).start(t)
 	eventually(t, "connected", func() bool { return w.Down() == "" })
 
-	pool := x509.NewCertPool()
-	pool.AddCert(ca.Cert)
-	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "upkeep.example.com"}}}
+	client := peopleOf(k)
 	call := func(secret, method, path, body string, want int) string {
 		t.Helper()
 		req, _ := http.NewRequest(method, "https://"+api+path, strings.NewReader(body))
@@ -480,7 +538,7 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	call("view-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", doc, 403)
 	call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", `{"revision":0,"schedules":[]}`, 400) // no reason
 	if got := call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", strings.Replace(doc, "a.example.com", "b.example.com", 1), 400); !strings.Contains(got,
-		"b.example.com, which isn't in the Upkeep server's list of agents") {
+		"b.example.com, which is not in the Upkeep server's list of machines") {
 		t.Errorf("an unknown agent: %s", got)
 	}
 	if got := call("op-secret-of-at-least-32-characters", "PUT", "/api/v1/schedules", doc, 200); got != `{"revision":1,"warnings":[],"what":["added nightly: patch on a.example.com, every day at 02:00"]}`+"\n" {
@@ -503,34 +561,57 @@ func TestSchedulesOnTheWire(t *testing.T) {
 	}
 	eventually(t, "the agent was asked for patch", func() bool { return f.lastSeq() == 1 })
 	at := time.Unix(1_797_000_000, 0) // before the server's clock, which it would keep a later one to
-	tell := func(id runner.RunID, result jobs.Result, unblocks *runner.RunID) {
+	tell := func(id runner.RunID, result jobs.Result, changed bool) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Join(runs, id.String()), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		o.Event(jobs.Event{Run: id, At: at, Text: "started", Unblocks: unblocks})
-		o.Event(jobs.Event{Run: id, At: at, Text: "ended", Result: result, Unblocks: unblocks})
+		at = at.Add(time.Second)
+		o.Event(jobs.Event{Run: id, At: at, Text: "started"})
+		o.Event(jobs.Event{Run: id, At: at, Text: "ended", Result: result, Changed: &changed})
 	}
 	status := func() string {
 		return call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules", "", 200)
 	}
-	tell(runner.RunID{Job: "patch", Number: 1}, jobs.Failed, nil)
+	tell(runner.RunID{Job: "patch", Number: 1}, jobs.Failed, true)
 	eventually(t, "the schedule is blocked", func() bool { return strings.Contains(status(), `"blocked":{`) })
-	if got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules/nightly/runs", "", 200); !strings.Contains(got, `"result":"failed"`) ||
-		!strings.Contains(got, `"agent":"a.example.com","state":"failed","run":"patch-1"`) {
-		t.Errorf("runs: %s", got)
-	}
-	// upkeep unblock's run succeeds: the schedule stays blocked. The job's own success ends it.
-	tell(runner.RunID{Job: "patch", Number: 2}, jobs.Succeeded, &runner.RunID{Job: "patch", Number: 1})
-	eventually(t, "the server has patch-2", func() bool {
-		info, ok, _ := store.Run(m.name, "patch-2")
-		return ok && info.Result != ""
+	eventually(t, "the schedule's run has failed", func() bool { // a moment after the block
+		got := call("view-secret-of-at-least-32-characters", "GET", "/api/v1/schedules/nightly/runs", "", 200)
+		return strings.Contains(got, `"result":"failed"`) && strings.Contains(got, `"agent":"a.example.com","state":"failed","run":"patch-1"`)
 	})
+	// What 0.1.0 had not handed in before the update: root had unblocked the agent, which says nothing of the job.
+	var lines string
+	for _, l := range []string{`"text":"started, to unblock the agent, which patch #1 blocked"`, `"text":"succeeded after 1s","result":"succeeded"`} {
+		lines += fmt.Sprintf(`{"at":%d,%s,"unblocks":"patch-1"}`, at.UnixMilli(), l) + "\n"
+	}
+	if err := errors.Join(os.MkdirAll(filepath.Join(runs, "patch-2"), 0o700), os.WriteFile(filepath.Join(runs, "patch-2", outboxFile), []byte(lines), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	o.load()
+	has := func(run string) {
+		t.Helper()
+		eventually(t, "the server has "+run, func() bool {
+			info, ok, _ := store.Run(m.name, run)
+			return ok && info.Result != ""
+		})
+	}
+	has("patch-2")
+	tell(runner.RunID{Job: "backup", Number: 1}, jobs.Succeeded, false)
+	has("backup-1") // so the server is done with the one before it
 	if !strings.Contains(status(), `"blocked":{`) {
 		t.Fatal("an unblock ended the schedule's block")
 	}
-	tell(runner.RunID{Job: "patch", Number: 3}, jobs.Succeeded, nil)
+	// Somebody resumes the job on the machine. While it fails again the schedule stays blocked, and once it succeeds, it starts as before.
+	tell(runner.RunID{Job: "patch", Number: 3}, jobs.Blocked, true)
+	has("patch-3")
+	if !strings.Contains(status(), `"blocked":{`) {
+		t.Fatal("a resumed run that failed ended the schedule's block")
+	}
+	tell(runner.RunID{Job: "patch", Number: 4}, jobs.Succeeded, false)
 	eventually(t, "the block is over", func() bool { return !strings.Contains(status(), `"blocked":{`) })
+	if change, idle, err := store.LastChange(m.name, []string{"patch"}); err != nil || change == nil || change.Run != "patch-3" || idle == nil || idle.Run != "patch-4" {
+		t.Errorf("the last change and the last run that had nothing to do: %+v, %+v, %v", change, idle, err)
+	}
 
 	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/schedules/nightly/pause", `{"reason":"the network is down"}`, 200)
 	call("op-secret-of-at-least-32-characters", "POST", "/api/v1/schedules/nightly/pause", `{"reason":"again"}`, 409)
@@ -548,8 +629,8 @@ func TestSchedulesOnTheWire(t *testing.T) {
 // too, and has a patch-5 and a patch-6 of its own, with as many messages as the server has of the older ones: those get none of
 // the new ones, and above all not their success.
 func TestRestoredServer(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	m := newMember(t, ca, "a.example.com")
+	k := newKnown(t)
+	m := newMember(t, k, "a.example.com")
 	store, err := upkeepserver.OpenStore(filepath.Join(t.TempDir(), "upkeep.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -564,7 +645,7 @@ func TestRestoredServer(t *testing.T) {
 		if _, err := store.Born(m.name, run, 1000, 1000, true, true); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.Add(m.name, run, 1, msgs); err != nil {
+		if _, err := store.Add(m.name, run, 1, msgs, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -578,9 +659,9 @@ func TestRestoredServer(t *testing.T) {
 		}
 	}
 
-	addr, _, _ := upkeepServerToo(t, ca, store, nil, m.name)
+	addr, _, _ := upkeepServerToo(t, k, store, nil)
 	w := newWired(t, m, addr)
-	o := newOutbox(runs, 1<<20, slog.New(slog.DiscardHandler), w.post)
+	o := newOutbox(runs, withLimit(1<<20), slog.New(slog.DiscardHandler), w.post)
 	o.end = func(id runner.RunID) (jobs.Event, bool) {
 		if id.String() == "patch-6" { // the agent stopped before it told this
 			return jobs.Event{Run: id, At: time.UnixMilli(5002), Text: "succeeded after 2s", Result: jobs.Succeeded}, true
@@ -622,7 +703,7 @@ func TestOutboxReopen(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(dir, "runs", "patch-1", ackedFile), []byte("1\n"), 0o600)
 	var sent []link.Msg
-	o := newOutbox(filepath.Join(dir, "runs"), 1<<20, slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m); return true })
+	o := newOutbox(filepath.Join(dir, "runs"), withLimit(1<<20), slog.New(slog.DiscardHandler), func(m link.Msg) bool { sent = append(sent, m); return true })
 	now := time.Unix(1_797_000_000, 0)
 	o.now = func() time.Time { return now }
 	for _, run := range []string{"../other-1", "patch", "/patch-1", "patch-1/../patch-1"} {
@@ -666,7 +747,7 @@ func TestOutboxReopen(t *testing.T) {
 	if len(o.gone) != 0 {
 		t.Errorf("left: %v", o.gone)
 	}
-	// One that can't be sent now goes later, and none is sent with the lock held: to send takes the connection's lock.
+	// One that cannot be sent now goes later, and none is sent with the lock held: to send takes the connection's lock.
 	sent, now = nil, now.Add(time.Hour)
 	busy := true
 	o.send = func(m link.Msg) bool {
@@ -691,7 +772,7 @@ func TestOutboxReopen(t *testing.T) {
 	if o.flush(); len(sent) != 1 || sent[0].Runs.First != 1 || len(sent[0].Runs.Msgs) != 1 {
 		t.Fatalf("sent %+v", sent)
 	}
-	// The run's folder doesn't become new by it, also when the server takes back what it said: runs.keep goes by that.
+	// The run's folder does not become new by it, also when the server takes back what it said: runs.keep goes by that.
 	long, old := filepath.Join(dir, "runs", "patch-2"), time.Unix(1_700_000_000, 0)
 	os.Mkdir(long, 0o700)
 	os.WriteFile(filepath.Join(long, outboxFile), append(bytes.Repeat(line, batchMsgs), `{"at":2,"text":"over","result":"succeeded"}`+"\n"...), 0o600)
@@ -716,7 +797,7 @@ func TestOutboxReopen(t *testing.T) {
 func TestOutboxWithoutEnd(t *testing.T) {
 	dir := t.TempDir()
 	line, end := `{"at":1,"text":"started"}`+"\n", `{"at":2,"text":"over","result":"succeeded"}`+"\n"
-	for run, data := range map[string]string{"patch-1": line, "patch-2": line, "unblock-1": line, "patch-3": line + end + line, "patch-4": "{\n", "patch-5": "{\n", "find-1": ""} {
+	for run, data := range map[string]string{"patch-1": line, "patch-2": line, "backup-1": line, "patch-3": line + end + line, "patch-4": "{\n", "patch-5": "{\n", "find-1": ""} {
 		os.Mkdir(filepath.Join(dir, run), 0o700)
 		if data != "" { // of find-1 only the folder is left
 			os.WriteFile(filepath.Join(dir, run, outboxFile), []byte(data), 0o600)
@@ -724,7 +805,7 @@ func TestOutboxWithoutEnd(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, run, ackedFile), []byte("1\n"), 0o600)
 	}
 	sent := map[string]*link.Runs{}
-	o := newOutbox(dir, 1<<20, slog.New(slog.DiscardHandler), func(m link.Msg) bool {
+	o := newOutbox(dir, withLimit(1<<20), slog.New(slog.DiscardHandler), func(m link.Msg) bool {
 		if sent[m.Runs.Run] != nil {
 			t.Errorf("%s was sent twice: %+v", m.Runs.Run, m.Runs)
 		}
@@ -755,9 +836,9 @@ func TestOutboxWithoutEnd(t *testing.T) {
 		}
 	}
 	check("patch-1", 2, "succeeded", "succeeded after 5s")
-	check("unblock-1", 2, resultLost, "its end isn't known")
-	check("patch-4", 2, resultLost, "its end isn't known")
-	check("find-1", 2, resultLost, "its end isn't known")
+	check("backup-1", 2, resultLost, "its end is not known")
+	check("patch-4", 2, resultLost, "its end is not known")
+	check("find-1", 2, resultLost, "its end is not known")
 	if r := sent["patch-3"]; r == nil || len(r.Msgs) != 2 || r.Msgs[1].Result != "" {
 		t.Errorf("one with an end got another: %+v", r)
 	}
@@ -769,8 +850,8 @@ func TestOutboxWithoutEnd(t *testing.T) {
 	o.finish()
 	o.acknowledged(&link.Ack{Run: "patch-2", Upto: 1, Unended: true})
 	o.flush()
-	check("patch-2", 2, resultLost, "its end isn't known")
-	check("patch-5", 2, resultLost, "its end isn't known")
+	check("patch-2", 2, resultLost, "its end is not known")
+	check("patch-5", 2, resultLost, "its end is not known")
 	for run := range maps.Clone(o.gone) {
 		o.acknowledged(&link.Ack{Run: run, Upto: 2})
 	}
@@ -789,7 +870,7 @@ func TestTakenBackWithoutEnd(t *testing.T) {
 				t.Fatal(err)
 			}
 			sends, l, now := 0, &logs{}, time.Now()
-			o := newOutbox(dir, 1<<20, slog.New(slog.NewTextHandler(l, nil)), func(link.Msg) bool { sends++; return true })
+			o := newOutbox(dir, withLimit(1<<20), slog.New(slog.NewTextHandler(l, nil)), func(link.Msg) bool { sends++; return true })
 			o.now = func() time.Time { return now }
 			for range 3 {
 				o.Event(jobs.Event{Run: id, Text: "x"})

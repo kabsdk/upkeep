@@ -50,7 +50,7 @@ func TestLostRecords(t *testing.T) {
 				m.start("backup")
 				m.Wait()
 				_, err = m.Start("patch", "root", false, here)
-				refuses(t, err, "agent.json is gone, and this run can't be read")
+				refuses(t, err, "agent.json is gone, and this run cannot be read")
 			})
 		})
 	}

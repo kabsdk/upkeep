@@ -33,7 +33,7 @@ func TestStepLimit(t *testing.T) {
 }
 
 // The agent notes when it first had each job, and when each last succeeded: also across a restart, and from the runs of
-// an older agent that didn't note it.
+// an older agent that did not note it.
 func TestDates(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -76,7 +76,7 @@ func TestDates(t *testing.T) {
 			t.Errorf("agent.json: %s, %v", b, err)
 		}
 
-		// An older agent ran patch meanwhile, and didn't note it in jobs.json.
+		// An older agent ran patch meanwhile, and did not note it in jobs.json.
 		m.down()
 		b, err := os.ReadFile(m.datesFile())
 		if err != nil {
@@ -112,7 +112,7 @@ func TestDates(t *testing.T) {
 			t.Errorf("a job that is gone: %+v", d)
 		}
 
-		// jobs.json can't be read: the runs count.
+		// jobs.json cannot be read: the runs count.
 		m.down()
 		if err := os.WriteFile(m.datesFile(), []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
@@ -124,8 +124,8 @@ func TestDates(t *testing.T) {
 	})
 }
 
-// A run that only unblocks the agent, and one that ends as reboot pending, aren't successes.
-func TestDatesNotSuccesses(t *testing.T) {
+// One that goes on with a blocked run to the job's end is a success, and one that ends as reboot pending is not.
+func TestDatesOfSuccesses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cmds.exits["post-check"] = []int{1, 1, 1, 1, 1, 1, 1, 1}
@@ -137,10 +137,11 @@ func TestDatesNotSuccesses(t *testing.T) {
 			t.Fatalf("blocked: %+v", g.Blocked)
 		}
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = nil })
-		m.unblock()
+		resumed := m.goOn("")
 		m.Wait()
-		if g := m.Gauges(); len(g.Blocked) > 0 || !g.Jobs["patch"].Succeeded.IsZero() {
-			t.Errorf("unblocked: %+v, %+v", g.Blocked, g.Jobs["patch"])
+		succeeded := m.read(resumed).Ended
+		if g := m.Gauges(); len(g.Blocked) > 0 || !g.Jobs["patch"].Succeeded.Equal(succeeded) {
+			t.Errorf("resumed: %+v, %+v", g.Blocked, g.Jobs["patch"])
 		}
 
 		// patch asks for a reboot, and the machine has been up for less than the reboot limit's min_uptime.
@@ -151,7 +152,7 @@ func TestDatesNotSuccesses(t *testing.T) {
 			t.Fatalf("%s: %s", r.Result, r.reason())
 		}
 		g := m.Gauges()
-		if d := g.Jobs["patch"]; !d.Succeeded.IsZero() {
+		if d := g.Jobs["patch"]; !d.Succeeded.Equal(succeeded) {
 			t.Errorf("after reboot pending: %+v", d)
 		}
 		if p := g.Reboot; p == nil || p.Run != id || p.Step != "patch" || !p.Since.Equal(m.read(id).Steps[1].Ended) {
@@ -173,7 +174,7 @@ func TestGaugesOfAStep(t *testing.T) {
 		began := time.Now()
 		time.Sleep(2500 * time.Millisecond) // under patch
 		want := m.read(id).Plan.Steps[1].Timeout
-		if s := m.Gauges().Step; s == nil || *s != (StepGauge{Job: "patch", Step: "patch", Since: began.Add(2 * time.Second), Limit: want}) {
+		if s := m.Gauges().Step; s == nil || s.Job != "patch" || s.Step != "patch" || !s.Since.Equal(began.Add(2*time.Second)) || s.Limit != want {
 			t.Errorf("under patch: %+v, want a limit of %s", s, want)
 		}
 		m.Wait()

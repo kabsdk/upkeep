@@ -108,7 +108,7 @@ func TestTrimNothing(t *testing.T) {
 	}
 }
 
-// A file that can't be written leaves everything as it was.
+// A file that cannot be written leaves everything as it was.
 func TestTrimFails(t *testing.T) {
 	a := strings.Repeat("a", 1000)
 	r, run := wrote(t, a, a)
@@ -179,7 +179,7 @@ func TestLimitWhileItWrites(t *testing.T) {
 	}
 }
 
-// A script that loops may write faster than the agent can read. What is in the middle by then isn't read any more.
+// A script that loops may write faster than the agent can read. What is in the middle by then is not read any more.
 func TestLimitBehind(t *testing.T) {
 	r, run := wrote(t, "start of a li")
 	o := outFile{t, r.base(run, 1) + ".out"}
@@ -199,7 +199,7 @@ func TestLimitBehind(t *testing.T) {
 	}
 }
 
-// A command may empty its own output, as with ">/dev/stdout". The disk isn't to fill up after that either.
+// A command may empty its own output, as with ">/dev/stdout". The disk is not to fill up after that either.
 func TestLimitOfAFileThatWasEmptied(t *testing.T) {
 	r, run := wrote(t, strings.Repeat("x", 10000))
 	path := r.base(run, 1) + ".out"

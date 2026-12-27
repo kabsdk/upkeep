@@ -24,12 +24,12 @@ import (
 const systemdJobs = `
 version: 1
 agent_name: app01.example.com
-upkeep_server: {name: patch01.example.com}
+upkeep_server: {name: upkeep01.example.com}
 jobs:
   patch:
     steps:
       - {name: pre-check, run: [/usr/libexec/upkeep-test/step, look]}
-      - {name: drain, lease: true, undo: uncordon, run: [/usr/libexec/upkeep-test/step, drain]}
+      - {name: drain, lease: true, run: [/usr/libexec/upkeep-test/step, drain]}
       - {name: patch, lease: true, run: [[/usr/libexec/upkeep-test/patch, patch], [/usr/libexec/upkeep-test/step, clean]]}
       - {name: uncordon, lease: true, run: [/usr/libexec/upkeep-test/step, uncordon], retry: {every: 1s, for: 1m}}
       - {name: post-check, lease: true, run: [/usr/libexec/upkeep-test/step, healthy], retry: {every: 1s, for: 1m, stable: 1s}}
@@ -87,7 +87,7 @@ type neighbour struct {
 	other *lease.Member
 	on    sync.WaitGroup // the messages on their way
 	mu    sync.Mutex
-	agent *lease.Member // of the machine that is tested; nil while it isn't there
+	agent *lease.Member // of the machine that is tested; nil while it is not there
 }
 
 func (n *neighbour) Down() string { return "" }
@@ -141,8 +141,8 @@ if [ "$1" = peer ]; then trap 'exit 0' TERM; sleep 3 & wait; fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.other, err = lease.Join(filepath.Join(dir, "lease.json"), "app02.example.com", "1", lease.Group{Members: g.Group.Members, Block: g.Group.Hash()}, n,
-		slog.New(slog.DiscardHandler), func(lease.Lease) error { return nil })
+	n.other, err = lease.Join(filepath.Join(dir, "lease.json"), "app02.example.com", "1", lease.Group{Members: g.Group.Members, Block: g.GroupHash()}, n,
+		slog.New(slog.DiscardHandler), func(lease.Lease, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ if [ "$1" = peer ]; then trap 'exit 0' TERM; sleep 3 & wait; fi
 				t.Errorf("%s: %s: ran %s\nwant %s: %s; the lease: %+v", r.Result, r.reason(), ran, c.want, c.ran, v.Mine)
 			}
 			if c.want == Aborted && time.Since(began) > 3*time.Second {
-				t.Errorf("the check wasn't stopped: it took %s", time.Since(began))
+				t.Errorf("the check was not stopped: it took %s", time.Since(began))
 			}
 		})
 	}
@@ -241,25 +241,27 @@ func TestSystemdJobs(t *testing.T) {
 		ran   string
 		want  Result
 		why   string
+		then  string // what runs once root has repaired the machine and resumed the job that blocked it
 	}{
-		{"all is well", nil, nil, all, Succeeded, ""},
-		{"a reboot is needed", map[string]string{"patch": "exit 10"}, nil, all, RebootPending, ""},
-		{"not now", map[string]string{"drain": "exit 12"}, nil, "look drain uncordon healthy healthy", Deferred, "exit code 12"},
-		{"the patch is gone", map[string]string{"drain": "mv /usr/libexec/upkeep-test/patch /usr/libexec/upkeep-test/gone", "uncordon": "mv /usr/libexec/upkeep-test/gone /usr/libexec/upkeep-test/patch"},
-			nil, "look drain uncordon healthy healthy", Failed, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: couldn't be started: /usr/libexec/upkeep-test/patch doesn't exist; the step has changed nothing"},
-		{"tries", map[string]string{"healthy": "rm /run/upkeep-test/healthy; exit 1"}, nil, all + " healthy", Succeeded, ""},
+		{"all is well", nil, nil, all, Succeeded, "", ""},
+		{"a reboot is needed", map[string]string{"patch": "exit 10"}, nil, all, RebootPending, "", ""},
+		{"not now", map[string]string{"look": "exit 12"}, nil, "look", Deferred, "exit code 12", ""},
+		{"not now, with the lease", map[string]string{"drain": "exit 12"}, nil, "look drain", Blocked, "exit code 12", "drain patch clean uncordon healthy healthy"},
+		{"the patch is gone", map[string]string{"drain": "mv /usr/libexec/upkeep-test/patch /usr/libexec/upkeep-test/gone"}, nil, "look drain", Blocked,
+			"step patch: command 03, /usr/libexec/upkeep-test/patch patch: could not be started: /usr/libexec/upkeep-test/patch does not exist", "patch clean uncordon healthy healthy"},
+		{"tries", map[string]string{"healthy": "rm /run/upkeep-test/healthy; exit 1"}, nil, all + " healthy", Succeeded, "", ""},
 		{"abort", map[string]string{"look": "trap 'exit 0' TERM; sleep 60 & wait"}, func(t *testing.T, m onMachine, id runner.RunID) onMachine {
 			waitFor(t, "look")
 			if err := m.Abort(t.Context(), id, "root"); err != nil {
 				t.Error(err)
 			}
 			return m
-		}, "look", Aborted, "aborted by root"},
+		}, "look", Aborted, "aborted by root", ""},
 		{"the agent restarts", map[string]string{"patch": "sleep 3; exit 10"}, func(t *testing.T, m onMachine, _ runner.RunID) onMachine {
 			waitFor(t, "patch")
 			m.down()
 			return up(t)
-		}, all, RebootPending, ""},
+		}, all, RebootPending, "", ""},
 		{"the disk is full for a while", map[string]string{"healthy": "rm /run/upkeep-test/healthy; exit 1"}, func(t *testing.T, m onMachine, id runner.RunID) onMachine {
 			for r := (Run{}); r.WaitUntil.IsZero(); time.Sleep(10 * time.Millisecond) { // for the second try of healthy, a second later
 				_ = durable.ReadJSON(filepath.Join(agentconfig.RunsDir, id.String(), "run.json"), &r)
@@ -276,15 +278,14 @@ func TestSystemdJobs(t *testing.T) {
 				t.Error(err)
 			}
 			return m
-		}, all + " healthy", Succeeded, ""},
-		// The last one: after it, the agent takes no more of these jobs.
+		}, all + " healthy", Succeeded, "", ""},
 		{"systemctl stops a command", map[string]string{"patch": "trap 'exit 0' TERM; sleep 60 & wait"}, func(t *testing.T, m onMachine, id runner.RunID) onMachine {
 			waitFor(t, "patch")
 			if out, err := osexec.Command("systemctl", "stop", "upkeep-"+id.String()+"-03").CombinedOutput(); err != nil {
 				t.Errorf("%v: %s", err, out)
 			}
 			return m
-		}, "look drain patch", Blocked, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: stopped before it was done"},
+		}, "look drain patch", Blocked, "step patch: command 03, /usr/libexec/upkeep-test/patch patch: stopped before it was done", "patch clean uncordon healthy healthy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := errors.Join(os.RemoveAll("/run/upkeep-test"), os.MkdirAll("/run/upkeep-test", 0o755)); err != nil {
@@ -305,25 +306,44 @@ func TestSystemdJobs(t *testing.T) {
 			}
 			m.Wait()
 			m.down()
-			var r Run
-			if err := durable.ReadJSON(filepath.Join(agentconfig.RunsDir, id.String(), "run.json"), &r); err != nil {
+			ended := func(id runner.RunID, as Result, why, steps string) {
+				t.Helper()
+				var r Run
+				if err := durable.ReadJSON(filepath.Join(agentconfig.RunsDir, id.String(), "run.json"), &r); err != nil {
+					t.Fatal(err)
+				}
+				b, _ := os.ReadFile("/run/upkeep-test/ran")
+				var ran []string
+				for line := range strings.Lines(string(b)) {
+					if f := strings.Fields(line); f[0] == id.String() {
+						ran = append(ran, f[2])
+					}
+				}
+				if r.Result != as || !strings.Contains(r.reason(), why) || strings.Join(ran, " ") != steps {
+					t.Errorf("%s: %s: ran %s\nwant %s: %s: %s", r.Result, r.reason(), ran, as, why, steps)
+				}
+				if first, _, _ := strings.Cut(steps, " "); !strings.Contains(factsText(r.Facts), first+".done=1") || r.Facts.Dropped != "" {
+					t.Errorf("facts: %+v", r.Facts)
+				}
+			}
+			ended(id, tc.want, tc.why, tc.ran)
+			if tc.want != Blocked {
+				return
+			}
+			for name := range tc.does {
+				if err := os.Remove("/run/upkeep-test/" + name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_ = os.Rename("/usr/libexec/upkeep-test/gone", "/usr/libexec/upkeep-test/patch")
+			m = up(t)
+			id, err = m.Resume("root", "", false, here)
+			if err != nil {
 				t.Fatal(err)
 			}
-			b, _ := os.ReadFile("/run/upkeep-test/ran")
-			var ran []string
-			for line := range strings.Lines(string(b)) {
-				f := strings.Fields(line)
-				if f[0] != id.String() {
-					t.Errorf("UPKEEP_RUN is %s in %s", f[0], id)
-				}
-				ran = append(ran, f[2])
-			}
-			if r.Result != tc.want || !strings.Contains(r.reason(), tc.why) || strings.Join(ran, " ") != tc.ran {
-				t.Errorf("%s: %s: ran %s\nwant %s: %s: %s", r.Result, r.reason(), ran, tc.want, tc.why, tc.ran)
-			}
-			if r.Facts.Before["look.done"].Value != "1" || r.Facts.Dropped != "" {
-				t.Errorf("facts: %+v", r.Facts)
-			}
+			m.Wait()
+			m.down()
+			ended(id, Succeeded, "", tc.then)
 		})
 	}
 }

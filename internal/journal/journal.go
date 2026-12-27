@@ -30,7 +30,7 @@ const (
 )
 
 // Logger writes to the journal if systemd started the program, and else to stderr. While the journal is stopped, systemd
-// can't connect stderr to it, and doesn't set JOURNAL_STREAM. But the journal will be back. program is the entries'
+// cannot connect stderr to it, and does not set JOURNAL_STREAM. But the journal will be back. program is the entries'
 // SYSLOG_IDENTIFIER: upkeep-agent, upkeep-connect or upkeep-server.
 func Logger(stderr io.Writer, getenv func(string) string, program string) *slog.Logger {
 	if getenv("JOURNAL_STREAM") != "" || getenv("NOTIFY_SOCKET") != "" {

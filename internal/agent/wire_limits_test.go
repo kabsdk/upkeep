@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 )
@@ -16,7 +15,7 @@ import (
 
 // askedAgent is an agent whose upkeep-connect passes on what the server asks.
 func askedAgent(t *testing.T) (*wired, *fakeConnect, *fakeJobs) {
-	w := newWired(t, newMember(t, identitytest.New("Upkeep CA"), "a.example.com"), "upkeep.example.com:8443")
+	w := newWired(t, newMember(t, newKnown(t), "a.example.com"), "upkeep.example.com:8443")
 	f := &fakeJobs{answers: map[uint64]jobs.Answer{}}
 	requests := make(chan *link.Request, 16)
 	go answer(t.Context(), f, requests, w.post, w.log)
@@ -31,11 +30,19 @@ func askedAgent(t *testing.T) (*wired, *fakeConnect, *fakeJobs) {
 func TestRequestsWithoutEnd(t *testing.T) {
 	w, c, f := askedAgent(t)
 	for range 5 * askedBurst {
-		c.send(link.Msg{Request: &link.Request{Seq: 7, Job: "patch", BootID: "b", By: "kabs", Reason: "x"}}) // 7 isn't the next one
+		c.send(link.Msg{Request: &link.Request{Seq: 7, Job: "patch", BootID: "b", By: "kabs", Reason: "x"}}) // 7 is not the next one
 	}
 	c.send(link.Msg{Request: &link.Request{Seq: 1, Job: "patch", BootID: "b", By: "kabs", Reason: "x"}})
 	for range 2 * askedBurst {
 		c.send(link.Msg{Abort: &link.Abort{Run: "patch-1", By: "kabs", Reason: "x"}})
+	}
+	c.send(link.Msg{Sign: &link.Sign{Hash: make([]byte, 32)}}) // nor that of the signatures
+	var s *link.Signed
+	for s == nil { // behind the answers
+		s = c.read().Signed
+	}
+	if s.Why != "" {
+		t.Errorf("after too many requests: %s", s.Why)
 	}
 	c.send(link.Msg{State: &link.State{Up: true}})
 	eventually(t, "all were read", func() bool { return w.Connection().Up })
@@ -51,12 +58,17 @@ func TestRequestsWithoutEnd(t *testing.T) {
 		fmt.Sprintf("dropped %d job requests from the Upkeep server; the last because the agent takes 60 of them at once, and then 20 a minute", 4*askedBurst+1),
 		fmt.Sprintf("dropped %d aborts from the Upkeep server; the last because", askedBurst)} {
 		if !strings.Contains(l, says) {
-			t.Errorf("the log doesn't say %q", says)
+			t.Errorf("the log does not say %q", says)
 		}
 	}
 	if f.lastSeq() != 0 {
 		t.Fatal("the request that was one too many was answered")
 	}
+	eventually(t, "the agent has taken all from its queue", func() bool { // a full one drops the next
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return len(w.requests) == 0
+	})
 	w.later.Store(int64(10 * time.Second)) // when the server asks again
 	c.send(link.Msg{Request: &link.Request{Seq: 1, Job: "patch", BootID: "b", By: "kabs", Reason: "x"}})
 	eventually(t, "answered, once it is asked again", func() bool { return f.lastSeq() == 1 })
@@ -78,7 +90,7 @@ func TestWireLogsOnlySoMuch(t *testing.T) {
 			}
 			f.send(link.Msg{State: &link.State{Why: "the last"}})
 			w.downSays(t, "the last")
-		}, wireChanges, ". Now this machine isn't connected to the Upkeep server: the last"},
+		}, wireChanges, ". Now this machine is not connected to the Upkeep server: the last"},
 		{"connections", func(w *wired, f *fakeConnect) {
 			for range times {
 				f = dialWire(t, w.path)
@@ -97,7 +109,7 @@ func TestWireLogsOnlySoMuch(t *testing.T) {
 			}
 			w.report()
 			if l = w.logs.String(); !strings.Contains(l, "the connection comes and goes: ") || !strings.Contains(l, c.now) {
-				t.Errorf("report doesn't say how many more, and how it is now:\n%s", l[strings.LastIndex(strings.TrimSpace(l), "\n")+1:])
+				t.Errorf("report does not say how many more, and how it is now:\n%s", l[strings.LastIndex(strings.TrimSpace(l), "\n")+1:])
 			}
 		})
 	}

@@ -66,7 +66,7 @@ func TestSocketMadeAgain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	log.Info("nobody hears this, and it doesn't hurt")
+	log.Info("nobody hears this, and it does not hurt")
 }
 
 // Without a journal, as in a terminal, the log goes to stderr. A service that started while the journal was stopped has

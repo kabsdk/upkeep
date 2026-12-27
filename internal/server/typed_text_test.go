@@ -27,8 +27,8 @@ func TestReasonIsText(t *testing.T) {
 	for why, want := range map[string]string{
 		"a disk\nof two lines": `this one has a line break after "a disk"`,
 		"a disk\r\nof two":     `this one has a line break after "a disk"`,
-		"a disk\x1b[1m":        "has a character that can't be shown, U+001B, after \"a disk\"",
-		"é disk\u202e":         "has a character that can't be shown, U+202E, after \"é disk\"",
+		"a disk\x1b[1m":        "has a character that cannot be shown, U+001B, after \"a disk\"",
+		"é disk\u202e":         "has a character that cannot be shown, U+202E, after \"é disk\"",
 		"  \n ":                "every action needs a reason",
 	} {
 		if status, said := ask("POST", "/api/v1/agents/a.example.com/pause", map[string]any{"reason": why}); status != http.StatusBadRequest || !strings.Contains(said, want) {

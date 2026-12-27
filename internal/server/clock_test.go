@@ -101,7 +101,7 @@ func TestClockBackWithinRun(t *testing.T) {
 				skew.Store(-int64(back))
 				w.f.end(t, clockA, "backup-1", "succeeded")
 				if back > 24*time.Hour {
-					if r := w.expect(sc.Name, 1, "a succeeded, b skipped"); r.Result != "incomplete" || r.Agents[1].Note != "the server's clock was set back to before the schedule's window" {
+					if r := w.expect(sc.Name, 1, "a succeeded, b skipped"); r.Result != "incomplete" || r.Agents[1].Note != "the Upkeep server's clock was set back to before the schedule's window" {
 						t.Errorf("%s: %+v", r.Result, r.Agents[1])
 					}
 					return
@@ -177,7 +177,7 @@ func TestRequestAfterWindow(t *testing.T) {
 		ctx, stop := context.WithCancel(t.Context())
 		defer stop()
 		sess := &session{name: clockA, ctx: ctx, out: make(chan *upkeepv1.ServerMsg, 1)}
-		srv := &Server{store: st, now: time.Now, log: slog.New(slog.DiscardHandler), agents: map[string]bool{clockA: true}, sessions: map[string]*session{clockA: sess}, lost: map[string]unanswered{}, asked: map[string]asked{}, statuses: map[string]*agentStatus{}}
+		srv := listed(&Server{store: st, now: time.Now, log: slog.New(slog.DiscardHandler), sessions: map[string]*session{clockA: sess}, lost: map[string]unanswered{}, asked: map[string]asked{}, statuses: map[string]*agentStatus{}}, clockA)
 		s := newScheduler(slowFleet{srv}, st, srv.log, time.Now, time.UTC)
 		if err := s.start(ctx); err != nil {
 			t.Fatal(err)
@@ -196,7 +196,7 @@ func TestRequestAfterWindow(t *testing.T) {
 	})
 }
 
-// The wait between two agents also goes for two members of one group when more than one agent may run at once. Others needn't wait for it.
+// The wait between two agents also goes for two members of one group when more than one agent may run at once. Others need not wait for it.
 func TestWaitInOneGroup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newSched(t, newFleet(), NewMemoryStore())

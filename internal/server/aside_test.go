@@ -43,7 +43,7 @@ func TestRebuiltMachine(t *testing.T) {
 			if result != "" {
 				msgs = append(msgs, event(at+2, "ended", result))
 			}
-			if n, err := s.Add(asideAgent, "patch-1", 1, msgs); err != nil || n != uint64(len(msgs)) {
+			if n, err := s.Add(asideAgent, "patch-1", 1, msgs, ""); err != nil || n != uint64(len(msgs)) {
 				t.Fatalf("%T: Add = %d, %v", s, n, err)
 			}
 		}
@@ -76,7 +76,7 @@ func TestRebuiltMachine(t *testing.T) {
 				t.Errorf("%T: %s says %q", s, run, got)
 			}
 		}
-		if runs, err := s.JobRuns(asideAgent, "patch", 10); err != nil || len(runs) != 3 || runs[0].Run != "patch-1" || runs[2].Run != "patch-1.1" {
+		if runs, err := s.JobRuns(t.Context(), asideAgent, "patch", 10); err != nil || len(runs) != 3 || runs[0].Run != "patch-1" || runs[2].Run != "patch-1.1" {
 			t.Errorf("%T: JobRuns = %+v, %v", s, runs, err)
 		}
 		if last, err := s.LastRuns(asideAgent); err != nil || len(last) != 1 || last[0].Run != "patch-1" || last[0].Result != "failed" {
@@ -97,7 +97,7 @@ func TestRebuiltMachine(t *testing.T) {
 		if f, err := s.LatestFacts(asideAgent); err != nil || len(f[asideAgent]) != 1 || f[asideAgent][0].Run != "patch-1.1" {
 			t.Errorf("the latest facts: %+v, %v", f, err)
 		}
-		if e, err := s.Entries("", "", 10); err != nil || len(e) == 0 || !slices.ContainsFunc(e, func(e Entry) bool { return e.Text == "asked for a run" && e.Run == "patch-1.1" }) {
+		if e, err := s.Entries(t.Context(), EntryQuery{Limit: 10}); err != nil || len(e) == 0 || !slices.ContainsFunc(e, func(e Entry) bool { return e.Text == "asked for a run" && e.Run == "patch-1.1" }) {
 			t.Errorf("the feed: %+v, %v", e, err)
 		}
 		if r, err := s.SchedRun("web", 7); err != nil || r.Agents[0].Run != "patch-1" || r.Agents[1].Run != "patch-1.1" {
@@ -129,13 +129,13 @@ func TestRestoredMidRun(t *testing.T) {
 		if old != "" {
 			aside = append(aside, old)
 		}
-		if n, err := st.Add(asideAgent, "patch-1", first, msgs); err != nil || n != want {
+		if n, err := st.Add(asideAgent, "patch-1", first, msgs, ""); err != nil || n != want {
 			t.Fatalf("Add(%d) = %d, %v; want %d", first, n, err, want)
 		}
 	}
 	a, b, c := event(1, "started", ""), line(2, 1, "one"), line(3, 1, "two")
 	add(1, 3, a, b, c)
-	add(3, 4, line(9, 1, "two"), line(4, 1, "three")) // sent again: its time doesn't matter
+	add(3, 4, line(9, 1, "two"), line(4, 1, "three")) // sent again: its time does not matter
 	other := event(8, "the machine restarted in the middle of it", "failed")
 	add(3, 0, other)
 	add(1, 3, a, b, other)
@@ -162,7 +162,7 @@ func TestBornBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(5, "started", "")}); err != nil {
+	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(5, "started", "")}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if old, err := st.Born(asideAgent, "patch-1", 5, 5, true, true); err != nil || old != "" {
@@ -173,7 +173,7 @@ func TestBornBefore(t *testing.T) {
 	}
 }
 
-// Through the server: the times that it corrects don't make a run another one, an answer with a new run's name moves the
+// Through the server: the times that it corrects do not make a run another one, an answer with a new run's name moves the
 // older one before anybody looks at it, and the API gives both.
 func TestRunOfTheSameName(t *testing.T) {
 	pp := newPeople(t, asideAgent)
@@ -184,7 +184,7 @@ func TestRunOfTheSameName(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	pp.srv.UseStore(st)
 	sess := &session{name: asideAgent, ctx: t.Context(), out: make(chan *upkeepv1.ServerMsg, 9)}
-	sess.asking.answers = make(chan *upkeepv1.Answer, 1)
+	sess.asking = newAsking(0)
 	pp.srv.mu.Lock()
 	pp.srv.sessions[asideAgent] = sess
 	pp.srv.mu.Unlock()
@@ -232,10 +232,10 @@ func TestRunOfTheSameName(t *testing.T) {
 		t.Errorf("the runs: %s", body)
 	}
 	if resp, body := pp.get("GET", "/api/v1/agents/"+asideAgent+"/runs/patch-1.0/messages", "op-token-of-at-least-32-characters"); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("a name that isn't one: %s %s", resp.Status, body)
+		t.Errorf("a name that is not one: %s %s", resp.Status, body)
 	}
 	if resp, body := pp.get("POST", "/api/v1/agents/"+asideAgent+"/runs/patch-1.1/abort", "op-token-of-at-least-32-characters"); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("an abort of a run whose name the agent doesn't know: %s %s", resp.Status, body)
+		t.Errorf("an abort of a run whose name the agent does not know: %s %s", resp.Status, body)
 	}
 	// A batch from the middle says by its time which run it is of. One of a run that the server has nothing of leaves nothing behind.
 	for run, began := range map[string]int64{"patch-1": ahead + 60_000, "patch-77": 5} {
@@ -255,7 +255,7 @@ func TestRunOfTheSameName(t *testing.T) {
 	if _, found, _ := st.Run(asideAgent, "patch-1.2"); found {
 		t.Error("an answer put the run that it names aside")
 	}
-	// Whoever has the agent can't replace what a run said without a word, nor without end.
+	// Whoever has the agent cannot replace what a run said without a word, nor without end.
 	for i := range asidesAnHour + 5 {
 		acked := pp.srv.stored(sess, &upkeepv1.RunMsgs{Run: "patch-1", First: 1, Msgs: []*upkeepv1.RunMsg{event(ahead+60_000, fmt.Sprint("nothing happened ", i), "")}})
 		if acked != nil {
@@ -267,7 +267,7 @@ func TestRunOfTheSameName(t *testing.T) {
 		}
 	}
 	if _, found, _ := st.Run(asideAgent, fmt.Sprintf("patch-1.%d", asidesAnHour)); !found {
-		t.Errorf("%d runs weren't put aside", asidesAnHour)
+		t.Errorf("%d runs were not put aside", asidesAnHour)
 	}
 	if _, found, _ := st.Run(asideAgent, fmt.Sprintf("patch-1.%d", asidesAnHour+1)); found {
 		t.Errorf("more than %d runs were put aside within an hour", asidesAnHour)
@@ -279,7 +279,7 @@ func TestRunOfTheSameName(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(sess.out) == 0 {
-			t.Fatalf("a new run's message %d, past the limit, isn't acknowledged: %s", n+1, pp.logs.String())
+			t.Fatalf("a new run's message %d, past the limit, is not acknowledged: %s", n+1, pp.logs.String())
 		}
 		if got := (<-sess.out).GetAck(); got.GetRun() != "find-updates-900" || got.GetUpto() != uint64(n+1) {
 			t.Errorf("a new run's message %d, past the limit: %v", n+1, got)
@@ -288,10 +288,10 @@ func TestRunOfTheSameName(t *testing.T) {
 	if err := pp.srv.born(asideAgent, "find-updates-901", ahead+80_000, false); err != nil {
 		t.Errorf("an answer that names a new run, past the limit: %v", err)
 	}
-	if log := pp.logs.String(); !strings.Contains(log, "The older run is now patch-1.2") || !strings.Contains(log, "the server takes no other one of that kind for a while") {
+	if log := pp.logs.String(); !strings.Contains(log, "The older run is now patch-1.2") || !strings.Contains(log, "the Upkeep server takes no other one of that kind for a while") {
 		t.Errorf("the log: %s", log)
 	}
-	if e, err := st.Entries("", "", 100); err != nil || !slices.ContainsFunc(e, func(e Entry) bool {
+	if e, err := st.Entries(t.Context(), EntryQuery{Limit: 100}); err != nil || !slices.ContainsFunc(e, func(e Entry) bool {
 		return e.Agent == asideAgent && e.Run == "patch-1.2" && strings.Contains(e.Text, "the older patch-1 is now patch-1.2")
 	}) {
 		t.Errorf("the feed: %+v, %v", e, err)
@@ -300,7 +300,7 @@ func TestRunOfTheSameName(t *testing.T) {
 	if n := acked(1, event(ahead+60_000, "after an hour", "")); n != 1 {
 		t.Errorf("an hour later: acknowledged %d", n)
 	}
-	// An agent can't give a run such a name.
+	// An agent cannot give a run such a name.
 	if err := pp.srv.stored(sess, &upkeepv1.RunMsgs{Run: "patch-1.1", First: 1, Msgs: []*upkeepv1.RunMsg{event(1, "x", "")}}); err == nil {
 		t.Error("an agent wrote to an older run")
 	}
@@ -321,7 +321,7 @@ func TestForget(t *testing.T) {
 		if _, err := st.Born(agent, run, at, at, true, true); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := st.Add(agent, run, 1, []*upkeepv1.RunMsg{e, event(at+1, "ended", "succeeded")}); err != nil {
+		if _, err := st.Add(agent, run, 1, []*upkeepv1.RunMsg{e, event(at+1, "ended", "succeeded")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -331,7 +331,35 @@ func TestForget(t *testing.T) {
 	add(asideAgent, "check-1", 1, &upkeepv1.Fact{Key: "kernel", Value: "one"})
 	add(asideAgent, "check-2", 2)
 	add(asideAgent, "check-3", 1000)
-	add(asideAgent, "reboot-1", 1)       // the job's only run
+	add(asideAgent, "reboot-1", 1) // the job's only run
+
+	for i, result := range []string{"succeeded", "succeeded", "blocked", "succeeded", "nothing to do", "nothing to do"} { // the third is the last that changed the machine
+		unblocks := map[int]string{3: "apps-3"}[i]
+		if _, err := st.Add(asideAgent, fmt.Sprintf("apps-%d", i+1), 1, ran(int64(i+2), result, unblocks), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, result := range []string{"succeeded", "nothing to do", "reboot pending", "failed", "failed"} { // the last success is before the last that changed the machine
+		if _, err := st.Add(asideAgent, fmt.Sprintf("web-%d", i+1), 1, ran(int64(i+20), result, ""), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, result := range []string{"nothing to do", "succeeded"} { // the first is no change, and has a later one
+		if _, err := st.Add(asideAgent, fmt.Sprintf("mail-%d", i+1), 1, ran(int64(i+30), result, ""), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, result := range []string{"succeeded", "blocked", "succeeded", "failed"} { // the third only unblocked the agent, so the first is the last success
+		unblocks := map[int]string{2: "home-2"}[i]
+		if _, err := st.Add(asideAgent, fmt.Sprintf("home-%d", i+1), 1, ran(int64(i+40), result, unblocks), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 9 { // all at one time, as an agent may say
+		if _, err := st.Add(asideAgent, fmt.Sprintf("same-%d", i+1), 1, ran(0, "succeeded", ""), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
 	add("b.example.com", "patch-1", 300) // another agent's
 	pp := newPeople(t, asideAgent)
 	pp.srv.UseStore(st)
@@ -352,8 +380,26 @@ func TestForget(t *testing.T) {
 	if _, err := st.db.Exec(`UPDATE runs SET started = 1 WHERE agent = ? AND run = 'patch-44'`, asideAgent); err != nil {
 		t.Fatal(err)
 	}
+	for i, run := range []string{"patch-1", "patch-45", ""} { // the first one's config goes with it
+		_, err := st.SaveVersion(asideAgent, fmt.Sprint(i), "x", 1)
+		if _, serr := st.db.Exec(`UPDATE runs SET config = ? WHERE agent = ? AND run = ?`, fmt.Sprint(i), asideAgent, run); err != nil || serr != nil {
+			t.Fatal(err, serr)
+		}
+	}
+	for _, at := range []int64{400, 402} {
+		if err := st.SaveEntry(Entry{At: at, Kind: actPerson, Text: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pp.srv.forget(context.Background())
-	runs, err := st.AllRuns(1000)
+	if all, err := st.Entries(t.Context(), EntryQuery{Limit: 10}); err != nil || len(all) != 1 || all[0].At != 402 {
+		t.Errorf("the entries that are left: %v, %v", all, err)
+	}
+	var configs string
+	if err := st.db.QueryRow(`SELECT group_concat(hash ORDER BY hash) FROM configs`).Scan(&configs); err != nil || configs != "1,2" {
+		t.Errorf("the configs that are left: %s, %v", configs, err)
+	}
+	runs, err := st.Runs(t.Context(), RunQuery{Limit: 1000})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +407,7 @@ func TestForget(t *testing.T) {
 	for _, r := range runs {
 		got = append(got, r.Run)
 	}
-	if want := []string{"patch-1", "check-3", "patch-45", "patch-43", "patch-42", "patch-41", "patch-1", "check-1", "patch-44", "reboot-1"}; !slices.Equal(got, want) {
+	if want := []string{"patch-1", "check-3", "patch-45", "patch-43", "patch-42", "patch-41", "patch-1", "home-4", "home-2", "home-1", "mail-2", "web-5", "web-3", "web-2", "apps-6", "apps-3", "check-1", "patch-44", "reboot-1", "same-1"}; !slices.Equal(got, want) {
 		t.Errorf("left: %v, want %v", got, want)
 	}
 	for _, table := range []string{"msgs", "facts", "leases", "born"} {
@@ -376,10 +422,10 @@ func TestForget(t *testing.T) {
 	}
 	for _, run := range []string{"patch-45", "patch-41"} {
 		if _, found, err := st.Run(asideAgent, run); err != nil || !found {
-			t.Errorf("%s, which isn't older than that, is gone: %v", run, err)
+			t.Errorf("%s, which is not older than that, is gone: %v", run, err)
 		}
 	}
-	if !strings.Contains(pp.logs.String(), "deleted 41 runs that began more than a year ago") {
+	if !strings.Contains(pp.logs.String(), "deleted 57 runs that began more than a year ago") {
 		t.Errorf("the log: %s", pp.logs)
 	}
 }
@@ -394,7 +440,7 @@ func TestAsideWithAWrongClock(t *testing.T) {
 	if _, err := st.Born(asideAgent, "patch-1", 10, 1000, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(10, "started", "")}); err != nil {
+	if _, err := st.Add(asideAgent, "patch-1", 1, []*upkeepv1.RunMsg{event(10, "started", "")}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SaveEntry(Entry{At: 1500, Kind: actPerson, Agent: asideAgent, Run: "patch-1", Text: "asked for an abort"}); err != nil {
@@ -403,7 +449,7 @@ func TestAsideWithAWrongClock(t *testing.T) {
 	if old, err := st.Born(asideAgent, "patch-1", 20, 2000, true, true); err != nil || old != "patch-1.1" { // an hour behind, say
 		t.Fatalf("Born = %q, %v", old, err)
 	}
-	if e, err := st.Entries("", "", 10); err != nil || len(e) != 1 || e[0].Run != "patch-1.1" {
+	if e, err := st.Entries(t.Context(), EntryQuery{Limit: 10}); err != nil || len(e) != 1 || e[0].Run != "patch-1.1" {
 		t.Errorf("the feed: %+v, %v", e, err)
 	}
 }
@@ -412,7 +458,7 @@ func TestAsideWithAWrongClock(t *testing.T) {
 func TestUnended(t *testing.T) {
 	for _, s := range bothStores(t) {
 		for run, msgs := range map[string][]*upkeepv1.RunMsg{"patch-1": {event(1, "started", ""), event(2, "ended", "failed")}, "patch-2": {event(3, "started", ""), line(4, 1, "one")}} {
-			if _, err := s.Add(asideAgent, run, 1, msgs); err != nil {
+			if _, err := s.Add(asideAgent, run, 1, msgs, ""); err != nil {
 				t.Fatal(err)
 			}
 		}

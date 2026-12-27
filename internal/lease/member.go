@@ -16,14 +16,15 @@ import (
 	"unicode"
 
 	"github.com/kabsdk/upkeep/internal/durable"
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
 // Wire takes messages to the other members of the group, through the Upkeep server.
 type Wire interface {
-	// Send sends a message, or doesn't: any may get lost, and is sent again. It never waits.
+	// Send sends a message, or does not: any may get lost, and is sent again. It never waits.
 	Send(Message)
-	// Down says why this machine can't send any now, or nothing if it can.
+	// Down says why this machine cannot send any now, or nothing if it can.
 	Down() string
 }
 
@@ -33,14 +34,17 @@ type Member struct {
 	path   string
 	wire   Wire
 	log    *slog.Logger
-	forgot func(Lease) error
-	alone  bool // there is nobody to ask: the group is fixed when the member joins
+	forgot func(l Lease, told string) error
+	me     string
+	group  Group // as it was when the member joined, and not to be changed
+	alone  bool  // there is nobody to ask
 
 	mu      sync.Mutex // guards what follows
 	machine Machine
 	refused string
-	unsaid  time.Time // when it was last logged that the file can't be written
-	lost    string    // why the last change couldn't be written down, or nothing if it could
+	unsaid  time.Time // when it was last logged that the file cannot be written
+	lost    string    // why the last change could not be written down, or nothing if it could
+	strange map[string]Strange
 
 	view atomic.Pointer[View]
 }
@@ -50,18 +54,27 @@ type View struct {
 	State          // not to be changed
 	Refused string // why another member says no to Mine, if that is no use waiting for
 	Waits   string // what it waits for otherwise, as long as it asks
-	// Those that haven't answered, as long as it asks.
+	// Those that have not answered, as long as it asks.
 	Mute []string
 	// Those that have noted the lease of a third one, which may have got it since this machine had it. See Machine.Third.
 	Third string
-	// Why the file can't be written, or nothing if it can. Until it can, the machine answers nobody.
+	// Why the file cannot be written, or nothing if it can. Until it can, the machine answers nobody.
 	Lost string
-	// Those whose leases this machine has noted, and that aren't members any more: see State.Dropped. Nobody gets the
+	// Those whose leases this machine has noted, and that are not members any more: see State.Dropped. Nobody gets the
 	// lease from this machine while there are any (decision 43).
-	Gone    []string
+	Gone []string
+	// The members whose last message counted for nothing, as one of the two has another key for the other, by name.
+	Strange map[string]Strange
 	Changed <-chan struct{}
 
 	changed chan struct{}
+}
+
+// Strange is such a message: see OtherKeyError.
+type Strange struct {
+	Key  keys.Hash
+	Mine bool // Key is the one that it has for this machine
+	At   time.Time
 }
 
 const (
@@ -86,7 +99,7 @@ func usable(path string, s State, err error) error {
 	}
 	if err != nil {
 		return fmt.Errorf("%w. This file says whether this machine has its group's lease, and whose it said yes to. If a newer version of "+
-			"the agent wrote it, install that one. If it is damaged, look at the machine first, and see with sudo upkeep lease on the others "+
+			"the agent wrote it, install that one. If it is damaged, look at the machine first, and see with sudo upkeep-agent lease on the others "+
 			"that none of them has the lease, also one that was taken out of the group. Then delete the file: if this machine had the lease, "+
 			"the other members tell it", err)
 	}
@@ -96,10 +109,10 @@ func usable(path string, s State, err error) error {
 // Join reads a member's State, and takes in that the agent has started. A machine in no group is the only member of its own.
 //
 // forgot is called when it turns out that the machine had a lease that it has forgotten, or may have had it, before that is
-// written down. Nothing may take the machine down then, until somebody has looked at it. It may be called at any time, and
-// mustn't call the Member.
-func Join(path, me, bootID string, g Group, w Wire, log *slog.Logger, forgot func(Lease) error) (*Member, error) {
-	m := &Member{path: path, wire: w, log: log, forgot: forgot,
+// written down. told is the member that says so, or nothing if the machine's own file does. Nothing may take the machine down
+// then, until somebody has looked at it. It may be called at any time, and must not call the Member.
+func Join(path, me, bootID string, g Group, w Wire, log *slog.Logger, forgot func(l Lease, told string) error) (*Member, error) {
+	m := &Member{path: path, wire: w, log: log, forgot: forgot, me: me, group: g,
 		machine: Machine{Me: me, BootID: bootID, Group: g, NewID: func() string { return strings.ToLower(rand.Text()) }}}
 	m.alone = len(m.machine.others()) == 0
 	s := &m.machine.State
@@ -144,7 +157,7 @@ func (m *Member) Run(ctx context.Context) {
 	}
 }
 
-// mend finds out whether the file can be written again, if it couldn't.
+// mend finds out whether the file can be written again, if it could not.
 func (m *Member) mend() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -169,7 +182,35 @@ func (m *Member) send(what func(*Machine) []Message) {
 	}
 }
 
-// Receive takes in a message from another member. If it can't be written down, it is as good as lost.
+// Open says what a sealed message says, if it is from the machine that it says it is from, and for this one.
+func (m *Member) Open(s Sealed) (Message, error) {
+	msg, err := s.open(m.me, m.group, m.View().Keys)
+	if other, ok := errors.AsType[*OtherKeyError](err); ok {
+		m.shows(other.Member, &Strange{other.Shown, other.Mine, time.Now()})
+	} else if err == nil {
+		m.shows(msg.From, nil)
+	}
+	return msg, err
+}
+
+// shows notes that a member's message could not count, as one of the two has another key for the other, or, with nil, that one did.
+func (m *Member) shows(member string, other *Strange) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, was := m.strange[member]; other == nil && !was {
+		return
+	}
+	all := map[string]Strange{}
+	maps.Copy(all, m.strange) // a View has the one before
+	delete(all, member)
+	if other != nil {
+		all[member] = *other
+	}
+	m.strange = all
+	m.publish()
+}
+
+// Receive takes in a message from another member. If it cannot be written down, it is as good as lost.
 func (m *Member) Receive(msg Message) {
 	err := m.do(func(x *Machine) Out { return x.Take(msg) })
 	if err == nil {
@@ -179,7 +220,7 @@ func (m *Member) Receive(msg Message) {
 	defer m.mu.Unlock()
 	if time.Since(m.unsaid) >= time.Minute {
 		m.unsaid = time.Now()
-		m.log.Warn("a message about the lease is lost, because it couldn't be written down", "from", msg.From, "error", err)
+		m.log.Warn("a message about the lease is lost, because it could not be written down", "from", msg.From, "error", err)
 	}
 }
 
@@ -198,6 +239,9 @@ func (m *Member) Want(run runner.RunID, by string) error {
 func (m *Member) Keep(run runner.RunID, by string, since time.Time) error {
 	return m.do(func(x *Machine) Out { return x.Keep(run, plain(by), since) })
 }
+
+// Anew asks the others again for the lease that this machine has. What they said before does not count.
+func (m *Member) Anew() error { return m.do((*Machine).Anew) }
 
 // Over ends this machine's lease if it is that one: it is known to be healthy, or has changed nothing.
 func (m *Member) Over(that func(Lease) bool) error {
@@ -235,7 +279,7 @@ func plain(by string) string {
 	return by
 }
 
-// Down says why this machine can't ask the others now, or nothing if it can, or if there are none.
+// Down says why this machine cannot ask the others now, or nothing if it can, or if there are none.
 func (m *Member) Down() string {
 	if m.Alone() {
 		return ""
@@ -244,14 +288,14 @@ func (m *Member) Down() string {
 }
 
 // Alone says whether there is nobody to ask. It takes no lock, so it reads nothing in machine: Machine.Do writes all of
-// it back when a change can't be written down.
+// it back when a change cannot be written down.
 func (m *Member) Alone() bool { return m.alone }
 
 // View is what the member knows now. It never waits.
 func (m *Member) View() View { return *m.view.Load() }
 
 func (m *Member) publish() {
-	v := &View{State: m.machine.State.clone(), Refused: m.refused, Lost: m.lost, Gone: m.machine.dropped(), changed: make(chan struct{})}
+	v := &View{State: m.machine.State.clone(), Refused: m.refused, Lost: m.lost, Gone: m.machine.dropped(), Strange: m.strange, changed: make(chan struct{})}
 	v.Changed = v.changed
 	if v.Mine != nil && !v.Held {
 		v.Waits, v.Mute, v.Third = m.machine.Waits(), m.machine.mute(), m.machine.Third()
@@ -271,7 +315,7 @@ func (m *Member) do(what func(*Machine) Out) error {
 		return out
 	}, func(s State) error {
 		if out.Forgot != nil {
-			if err := m.forgot(*out.Forgot); err != nil {
+			if err := m.forgot(*out.Forgot, out.Told); err != nil {
 				return err
 			}
 		}
@@ -321,14 +365,18 @@ func (m *Member) say(was, now State, out Out) {
 	mine := now.Mine
 	switch {
 	case out.Forgot != nil:
-		m.log.Warn("this machine had the lease "+out.Forgot.Purpose()+", or may have had it, and doesn't know how that ended. It asks for it again",
-			"lease", mine.ID, "by", out.Forgot.By)
+		says := ""
+		if out.Told != "" {
+			says = out.Told + " says so. "
+		}
+		m.log.Warn("this machine had the lease "+out.Forgot.Purpose()+", or may have had it, and does not know how that ended. "+says+"It asks for it again",
+			"lease", mine.ID, "by", out.Forgot.By, "member", out.Told)
 	case now.Held && !was.Held:
 		m.log.Info("this machine has the lease "+mine.Purpose(), "lease", mine.ID, "by", mine.By)
 	case now.Again && (was.Mine == nil || was.Mine.ID != mine.ID):
 		m.log.Info("this machine had the lease "+mine.Purpose()+", and asks for it again", "lease", mine.ID, "by", mine.By)
 	case now.Again && was.Held:
-		m.log.Warn("this machine has the lease "+mine.Purpose()+", and hasn't noted a yes to it from every member, as when a member came in, or after an upgrade of an older agent. "+
+		m.log.Warn("this machine has the lease "+mine.Purpose()+", and has not noted a yes to it from every member, as when a member came in, or after an upgrade of an older agent. "+
 			"It asks for it again",
 			"lease", mine.ID, "by", mine.By)
 	case mine == nil && (was.Held || was.Again):

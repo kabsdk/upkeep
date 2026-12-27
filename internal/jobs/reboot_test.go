@@ -34,7 +34,7 @@ func (m *machine) untilAsked(times int) {
 			return
 		}
 	}
-	m.t.Fatalf("it hasn't asked for the reboot %d times:\n%s", times, m.told())
+	m.t.Fatalf("it has not asked for the reboot %d times:\n%s", times, m.told())
 }
 
 // boots is the machine going down, and coming back after a while.
@@ -65,7 +65,7 @@ func TestReboot(t *testing.T) {
 		if r := m.read(id); !r.Running || r.Plan.Steps[r.Step].Name != "reboot" || r.BootID != "one" || !r.Held {
 			t.Errorf("it is written down as %+v", r)
 		}
-		refuses(t, m.Abort(t.Context(), id, "root"), "k3s #1 is past its point of no return, step patch")
+		refuses(t, m.Abort(t.Context(), id, "root"), "k3s #1 has begun its first step with the lease, drain")
 		m.boots(90 * time.Second)
 		m.Wait()
 		r := m.read(id)
@@ -74,7 +74,7 @@ func TestReboot(t *testing.T) {
 		}
 		_, told, _ := strings.Cut(m.told(), "step patch passed in 2s\n")
 		want := `k3s-1: step reboot: the agent asks systemd to reboot the machine, because step patch asked for it. The run goes on after the boot
-k3s-1: an abort is refused: k3s #1 is past its point of no return, step patch: the machine may be half changed, so the run goes on to its end
+k3s-1: an abort is refused: k3s #1 has begun its first step with the lease, drain: the machine may be half changed, so the run goes on to its end
 k3s-1: the agent is back after a reboot
 k3s-1: step reboot: the machine was back after 1m30s
 k3s-1: step uncordon: command 05, /uncordon
@@ -94,7 +94,7 @@ k3s-1: step uncordon: command 05, /uncordon
 	})
 }
 
-// A boot that took long is a warning. The closing check says whether the machine is well (decision 30).
+// A boot that took long is a warning. The step after it says whether the machine is well (decision 30).
 func TestSlowBoot(t *testing.T) {
 	for _, healthy := range []bool{true, false} {
 		synctest.Test(t, func(t *testing.T) {
@@ -152,7 +152,7 @@ func TestRebootAgain(t *testing.T) {
 			t.Errorf("%s: %s: %+v, %d reboots", r.Result, r.reason(), r.Steps[1], m.cmds.reboots)
 		}
 	})
-	// A machine whose boot ID never changes, such as some containers, doesn't reboot for ever.
+	// A machine whose boot ID never changes, such as some containers, does not reboot for ever.
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.up()
@@ -173,7 +173,7 @@ func TestRebootAgain(t *testing.T) {
 	})
 }
 
-// The agent comes back on a machine that hasn't rebooted, and the reboot may not begin any more.
+// The agent comes back on a machine that has not rebooted, and the reboot may not begin any more.
 func TestNoRebootAgain(t *testing.T) {
 	for _, c := range []struct {
 		name, job  string
@@ -186,8 +186,8 @@ func TestNoRebootAgain(t *testing.T) {
 			"a reboot is still needed: step patch asked for it; not rebooted: it is ", "pre-check pre-check patch=10 post-check"},
 		// Decision 28: nothing has changed yet, and the pre-check is old.
 		{"the checks are old", "reboot", 8 * time.Hour, func(m *machine) { m.cfg.RebootLimit.Window = "" }, Deferred,
-			"held up for 8h in all because the agent was away; its checks are old by now, so step reboot isn't started until the job runs again; " +
-				"a reboot is still needed: step reboot asked for it, and the run ended before its reboot step", "pre-check post-check"},
+			"held up for 8h in all because the agent was away; its checks are old by now, so step reboot is not started until the job runs again; " +
+				"a reboot is still needed: step reboot asked for it, and the run ended before its reboot step", "pre-check"},
 		{"it is in a group by now", "reboot", time.Minute, func(m *machine) {
 			m.cfg.Group = &agentconfig.Group{Name: "app", Members: []string{"app01.example.com", "app02.example.com"}}
 		}, Deferred, "step reboot needs the lease, and " + noConnection + "; ", "pre-check"},
@@ -233,7 +233,7 @@ func TestRebootedBeforeItAsked(t *testing.T) {
 
 // The agent asked for the reboot, and the machine is still up long after. It may be half shut down.
 func TestStillUp(t *testing.T) {
-	for _, unsure := range []error{nil, errors.New("systemd didn't answer")} {
+	for _, unsure := range []error{nil, errors.New("systemd did not answer")} {
 		synctest.Test(t, func(t *testing.T) {
 			m := newMachine(t)
 			m.cmds.exits["patch"] = []int{10}
@@ -258,14 +258,14 @@ func TestStillUp(t *testing.T) {
 				t.Errorf("it waited for %s", took)
 			}
 			_, waits, _ := strings.Cut(stuck, "the agent is blocked")
-			if want := map[bool]string{false: "", true: "; nobody knows whether it comes: systemd didn't answer"}[unsure != nil]; waits != want ||
+			if want := map[bool]string{false: "", true: "; nobody knows whether it comes: systemd did not answer"}[unsure != nil]; waits != want ||
 				!strings.HasPrefix(stuck, "it waits for the machine to reboot; if that is still up after 15m, ") {
 				t.Errorf("status says %q", stuck)
 			}
 			if s, err := m.Status(); err != nil || s.Running != nil || m.stuck != "" {
 				t.Errorf("it still waits: %+v, %q, %v", s.Running, m.stuck, err)
 			}
-			if told := strings.Contains(m.told(), "it waits for the reboot, though nobody knows whether it comes: systemd didn't answer"); told != (unsure != nil) {
+			if told := strings.Contains(m.told(), "it waits for the reboot, though nobody knows whether it comes: systemd did not answer"); told != (unsure != nil) {
 				t.Errorf("it told\n%s", m.told())
 			}
 			if p := m.pending(); p == nil || p.Step != "patch" {
@@ -275,7 +275,7 @@ func TestStillUp(t *testing.T) {
 	}
 }
 
-// A reboot that doesn't happen is the agent's until the machine reboots, and no later run hides it (decision 29).
+// A reboot that does not happen is the agent's until the machine reboots, and no later run hides it (decision 29).
 func TestPendingReboot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -308,12 +308,14 @@ func TestPendingReboot(t *testing.T) {
 		if r := run("patch", 0); r.Result != RebootPending || r.reason() != "a reboot is still needed: step patch of patch #1 asked for it"+limit {
 			t.Errorf("nothing new: %s: %s", r.Result, r.reason())
 		}
-		if r := run("patch", 11); r.Result != RebootPending ||
-			r.reason() != "step patch: command 03, /patch: exit code 11 (nothing to do); a reboot is still needed: step patch of patch #1 asked for it, and the run ended before its reboot step" {
-			t.Errorf("nothing to do: %s: %s", r.Result, r.reason())
-		}
-		if r := run("patch", 12); r.Result != Deferred || strings.Contains(r.reason(), "reboot") {
-			t.Errorf("not now: %s: %s", r.Result, r.reason())
+		for code, want := range map[int]string{
+			11: "reboot pending: step pre-check: command 01, /pre-check a: exit code 11 (nothing to do); a reboot is still needed: step patch of patch #1 asked for it, and the run ended before its reboot step",
+			12: "deferred: step pre-check: command 01, /pre-check a: exit code 12 (not now)",
+		} {
+			m.cmds.set(func(f *fakeCommands) { f.exits["pre-check"] = []int{code} })
+			if r := run("patch", 0); string(r.Result)+": "+r.reason() != want {
+				t.Errorf("%s: %s", r.Result, r.reason())
+			}
 		}
 		if r := run("backup", 0); r.Result != Succeeded || r.reason() != "" {
 			t.Errorf("a job without a reboot step: %s: %s", r.Result, r.reason())
@@ -352,7 +354,7 @@ func TestPendingReboot(t *testing.T) {
 	})
 }
 
-// Whoever rebooted the machine, the reboot isn't pending any more, also if nothing ran meanwhile.
+// Whoever rebooted the machine, the reboot is not pending any more, also if nothing ran meanwhile.
 func TestRebootedBySomebody(t *testing.T) {
 	for _, lost := range []bool{false, true} {
 		synctest.Test(t, func(t *testing.T) {
@@ -450,7 +452,7 @@ func TestRebootedAtTheEnd(t *testing.T) {
 	})
 }
 
-// Without agent.json, a reboot that has happened doesn't hide one that hasn't.
+// Without agent.json, a reboot that has happened does not hide one that has not.
 func TestPendingInTwoBoots(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -474,18 +476,15 @@ func TestPendingInTwoBoots(t *testing.T) {
 	})
 }
 
-// An unblock that has nothing to check doesn't say that the run ended before its reboot step.
-func TestUnblockWhileAReboot(t *testing.T) {
-	const job = `  uncheckable:
-    steps:
-      - {name: patch, lease: true, run: [/patch]}
-      - {name: reboot, lease: true, reboot: if_requested}
-`
-	c := testConfig(t, job)
-	blocked := runner.RunID{Job: "uncheckable", Number: 1}
-	r := newUnblock(runner.RunID{Job: "uncheckable", Number: 2}, blocked, c.Jobs["uncheckable"], "root", "one", start)
-	r.Pending = &PendingReboot{Run: blocked, Step: "patch", Since: start, BootID: "one"}
-	if r.next(start); r.Result != Succeeded || strings.Contains(r.reason(), "reboot") {
+// A run that goes on after the job's reboot step says that a reboot is still needed, and why it did none.
+func TestResumeAfterTheRebootStep(t *testing.T) {
+	r := newResume(runner.RunID{Job: "patch", Number: 2}, runner.RunID{Job: "patch", Number: 1}, testConfig(t).Jobs["patch"], 3, "", "root", "one", start)
+	r.Pending = &PendingReboot{Run: *r.Resumes, Step: "patch", Since: start, BootID: "one"}
+	r.next(start)
+	r.due(start)
+	r.begun = true
+	r.ended(exit(0), start)
+	if r.next(start); r.Result != RebootPending || r.reason() != "a reboot is still needed: step patch of patch #1 asked for it, and the run began after its reboot step" {
 		t.Errorf("%s: %s", r.Result, r.reason())
 	}
 }
@@ -545,7 +544,7 @@ func TestNotRebooted(t *testing.T) {
 	})
 }
 
-// The disk is full right before the reboot, which is the point of no return, for so long that the checks are old.
+// The disk is full right before the reboot, which is the first step with the lease, for so long that the checks are old.
 func TestHeldUpBeforeTheReboot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -558,7 +557,7 @@ func TestHeldUpBeforeTheReboot(t *testing.T) {
 		time.Sleep(20 * time.Minute)
 		room()
 		m.Wait()
-		if r := m.read(id); r.Result != Deferred || r.Command != 2 || m.cmds.twice || m.cmds.steps() != "pre-check post-check" || m.cmds.reboots != 0 {
+		if r := m.read(id); r.Result != Deferred || r.Command != 1 || m.cmds.twice || m.cmds.steps() != "pre-check" || m.cmds.reboots != 0 {
 			t.Errorf("%s: %s: %s, %d reboots", r.Result, r.reason(), m.cmds.steps(), m.cmds.reboots)
 		}
 	})
@@ -593,7 +592,7 @@ func TestIgnoreLimit(t *testing.T) {
 	})
 }
 
-// Since its last command the machine has come into a group, whose lease it hasn't got.
+// Since its last command the machine has come into a group, whose lease it has not got.
 func TestRebootInAGroup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -644,7 +643,7 @@ func TestLocalTime(t *testing.T) {
 	c := testConfig(t)
 	c.RebootLimit.Window = "00:00-01:00"
 	e := &Engine{cfg: c, uptime: func() (time.Duration, error) { return 100 * time.Hour, nil }, zone: file}
-	for rule, want := range map[string]string{"JST-9": "", "UTC0": "it is 15:18 by this machine's clock, and reboot_limit.window is 00:00-01:00", "half": "the agent can't tell the machine's local time: "} {
+	for rule, want := range map[string]string{"JST-9": "", "UTC0": "it is 15:18 by this machine's clock, and reboot_limit.window is 00:00-01:00", "half": "the agent cannot tell the machine's local time: "} {
 		text := tz(rule)
 		if rule == "half" {
 			text = []byte(rule)
@@ -658,7 +657,7 @@ func TestLocalTime(t *testing.T) {
 	}
 }
 
-// Whoever asks again and again to abort a run that can't be doesn't fill what is kept of it.
+// Whoever asks again and again to abort a run that cannot be does not fill what is kept of it.
 func TestRefusedAbortsAreCapped(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -666,7 +665,7 @@ func TestRefusedAbortsAreCapped(t *testing.T) {
 		m.up()
 		id := m.rebooting("k3s")
 		for range 5 * maxRefusals {
-			refuses(t, m.Abort(t.Context(), id, "root"), "past its point of no return")
+			refuses(t, m.Abort(t.Context(), id, "root"), "has begun its first step with the lease")
 		}
 		if n := strings.Count(m.told(), "an abort is refused"); n != maxRefusals {
 			t.Errorf("it told of %d", n)

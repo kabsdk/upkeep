@@ -59,7 +59,7 @@ func TestConfigCheckedIsConfigRead(t *testing.T) {
 	}
 }
 
-// The same for a certificate or a key.
+// The same for a key or the list of machines.
 func TestFileCheckedIsFileRead(t *testing.T) {
 	dir, path, others := twoFiles(t, "checked", "not checked")
 	f := Files{FS: &swapFS{FS: OS, path: path, with: others, n: 2}, Owner: uint32(os.Getuid()), Top: dir}
@@ -104,7 +104,7 @@ func TestConfigThatIsALink(t *testing.T) {
 	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r := CheckFile(pipe, f); r.NotRead == nil || !strings.Contains(r.NotRead.Error(), "isn't a regular file") {
+	if r := CheckFile(pipe, f); r.NotRead == nil || !strings.Contains(r.NotRead.Error(), "is not a regular file") {
 		t.Errorf("a named pipe: %v", r.NotRead)
 	}
 }

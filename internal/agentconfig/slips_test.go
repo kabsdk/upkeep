@@ -10,11 +10,9 @@ import (
 // Slips in a config that check-config once let through, or put in the wrong place.
 
 // Check the same bytes as check-config, with the package's in-memory web01
-// machine and matching test identity. No scripts or system services run.
+// machine. No scripts or system services run.
 func slipReport(doc string) *Report {
-	m := machineFS()
-	m.certify("web01.infra.example.com")
-	return CheckData([]byte(doc), m.files())
+	return CheckData([]byte(doc), machineFS().files())
 }
 
 func slipProblem(t *testing.T, doc, field, reason string, wantLine bool) {
@@ -86,9 +84,9 @@ func TestRebootAskedForWithoutLease(t *testing.T) {
 }
 
 func TestServerAddressWithSpaces(t *testing.T) {
-	for _, address := range []string{"patch01.infra.example.com :8443", " :8443", "patch01.infra.example.com:8443", "[::1]:8443"} {
+	for _, address := range []string{"upkeep01.infra.example.com :8443", " :8443", "upkeep01.infra.example.com:8443", "[::1]:8443"} {
 		t.Run(address, func(t *testing.T) {
-			doc := strings.Replace(base, "name: patch01.infra.example.com}", fmt.Sprintf("name: patch01.infra.example.com, address: %q}", address), 1)
+			doc := strings.Replace(base, "name: upkeep01.infra.example.com}", fmt.Sprintf("name: upkeep01.infra.example.com, address: %q}", address), 1)
 			if strings.Contains(address, " ") {
 				slipProblem(t, doc, "upkeep_server.address", "", false)
 				return
@@ -104,7 +102,7 @@ func TestUnknownAliasInComment(t *testing.T) {
 	doc := "# use *health here\n" + strings.Replace(base, dnfCheck, "        run: *health\n", 1)
 	line := 1 + strings.Count(doc[:strings.Index(doc, "run: *health")], "\n")
 	r := slipReport(doc)
-	if len(r.Problems) != 1 || r.Problems[0].Line != line || !strings.Contains(r.Problems[0].Msg, "health") {
+	if len(r.Problems) != 1 || r.Problems[0].Line != line || !strings.Contains(r.Problems[0].Msg, "names no anchor") || strings.Contains(r.Problems[0].Msg, "health") {
 		t.Errorf("expected the unresolved alias on line %d, got %v", line, r.Problems)
 	}
 }

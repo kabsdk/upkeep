@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ type fakeEngine struct {
 	start   func(job, by string) (runner.RunID, error)
 	running bool
 	abort   func(run runner.RunID, by string) error
-	unblock func(by string) (runner.RunID, error)
+	resume  func(by, from string) (runner.RunID, error)
 	hand    func(by string, there func() bool, what string) (runner.RunID, error)
 	forget  func(member, by string) (string, error)
 	status  error
@@ -46,9 +47,9 @@ func (f *fakeEngine) Current() (runner.RunID, bool) { return patch15, f.running 
 func (f *fakeEngine) Status() (jobs.Status, error) {
 	return jobs.Status{Blocked: []jobs.Block{{Run: patch15}}}, f.status
 }
-func (f *fakeEngine) Unblock(by string, there func() bool) (runner.RunID, error) {
-	f.there = there
-	return f.unblock(by)
+func (f *fakeEngine) Resume(by, from string, ignoreLimit bool, there func() bool) (runner.RunID, error) {
+	f.there, f.ignored = there, ignoreLimit
+	return f.resume(by, from)
 }
 func (f *fakeEngine) Take(by string, there func() bool) (runner.RunID, error) {
 	return f.hand(by, there, "take")
@@ -113,14 +114,19 @@ func TestAsk(t *testing.T) {
 	f := &fakeEngine{}
 	s, socket, _ := serving(t, f)
 	by := ""
+	var telling sync.WaitGroup
 	tell := func() {
 		s.hub.Output(runner.RunID{Job: "patch", Number: 14}, 4, runner.Line{Text: "of the run before"})
 		s.hub.Event(jobs.Event{Run: patch15, Text: "started"})
-		go func() {
+		telling.Go(func() {
 			s.hub.Output(patch15, 1, runner.Line{Text: "Installing <kernel>"})
 			s.hub.Event(jobs.Event{Run: patch15, Text: "succeeded after 3m", Result: jobs.Succeeded})
 			s.hub.Event(jobs.Event{Run: patch15, Text: "nothing comes after that"})
-		}()
+		})
+	}
+	asked := func(t *testing.T, socket string, req Request) []string {
+		defer telling.Wait() // or the next one hears the end of this
+		return asked(t, socket, req)
 	}
 	all := []string{"event patch #15: started", "output patch #15: Installing <kernel>", "ended patch #15: succeeded after 3m succeeded"}
 
@@ -137,11 +143,11 @@ func TestAsk(t *testing.T) {
 	}
 	is(t, asked(t, socket, Request{Do: DoRun, Job: "patch", IgnoreLimit: true}), all...)
 	if !f.ignored {
-		t.Error("it doesn't ignore the reboot limit")
+		t.Error("it does not ignore the reboot limit")
 	}
 	is(t, asked(t, socket, Request{Do: DoRun, Job: "pacth"}), "refused : refused: the config has no job pacth")
 
-	// The engine, which logs what it refuses, isn't even asked then.
+	// The engine, which logs what it refuses, is not even asked then.
 	var log bytes.Buffer
 	s.log = slog.New(slog.NewTextHandler(&log, nil))
 	is(t, asked(t, socket, Request{Do: DoAbort}), "refused : refused: no job is running")
@@ -157,16 +163,33 @@ func TestAsk(t *testing.T) {
 		return nil
 	}
 	is(t, asked(t, socket, Request{Do: DoAbort}), all...)
-	f.abort = func(runner.RunID, string) error { return jobs.Refused{Why: "it is past its point of no return"} }
-	is(t, asked(t, socket, Request{Do: DoAbort}), "refused : refused: it is past its point of no return")
-	// An abort that can't be written down goes on all the same.
-	f.abort = func(runner.RunID, string) error { defer tell(); return errors.New("the disk is full") }
-	if got := asked(t, socket, Request{Do: DoAbort}); !slices.Contains(got, "event patch #15: the disk is full") || got[len(got)-1] != all[2] {
-		t.Errorf("%q", got)
+	f.abort = func(runner.RunID, string) error { return jobs.Refused{Why: "nothing is reverted"} }
+	is(t, asked(t, socket, Request{Do: DoAbort}), "refused : refused: nothing is reverted")
+	// An abort that cannot be written down goes on all the same.
+	f.abort = func(runner.RunID, string) error { return errors.New("the disk is full") }
+	var got []string
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := Ask(ctx, socket, Request{Do: DoAbort}, func(m Message) {
+		if got = append(got, m.Text); len(got) == 1 {
+			tell() // the run ends after the abort was answered, as in the engine
+		}
+	}); err != nil {
+		t.Error(err)
 	}
+	telling.Wait()
+	is(t, got, "the disk is full", "started", "Installing <kernel>", "succeeded after 3m")
 
-	f.unblock = func(string) (runner.RunID, error) { tell(); return patch15, nil }
-	is(t, asked(t, socket, Request{Do: DoUnblock}), all...)
+	from := "nobody has asked"
+	f.resume = func(_, step string) (runner.RunID, error) { from = step; tell(); return patch15, nil }
+	is(t, asked(t, socket, Request{Do: DoResume}), all...)
+	if from != "" || f.ignored {
+		t.Errorf("resumed from %q, ignoring the reboot limit: %v", from, f.ignored)
+	}
+	is(t, asked(t, socket, Request{Do: DoResume, Step: "reboot", IgnoreLimit: true}), all...)
+	if from != "reboot" || !f.ignored {
+		t.Errorf("resumed from %q, ignoring the reboot limit: %v", from, f.ignored)
+	}
 
 	did := ""
 	f.hand = func(_ string, _ func() bool, what string) (runner.RunID, error) {
@@ -209,11 +232,11 @@ func TestNotices(t *testing.T) {
 		s.hub.Event(jobs.Event{Run: patch15, Text: "it ended", Result: ends})
 		return patch15, nil
 	}
-	f.unblock = func(by string) (runner.RunID, error) { return f.start("patch", by) }
+	f.resume = func(by, _ string) (runner.RunID, error) { return f.start("patch", by) }
 	f.abort = func(_ runner.RunID, by string) error { _, err := f.start("patch", by); return err }
 	const notice = "notice : agent.yaml has changed"
 	is(t, asked(t, socket, Request{Do: DoRun, Job: "new"}), notice, "refused : refused: the config has no such job")
-	is(t, asked(t, socket, Request{Do: DoUnblock}), notice, "ended patch #15: it ended failed")
+	is(t, asked(t, socket, Request{Do: DoResume}), notice, "ended patch #15: it ended failed")
 	is(t, asked(t, socket, Request{Do: DoAbort}), "ended patch #15: it ended failed")
 	for ends = range map[jobs.Result]bool{jobs.Failed: true, jobs.Blocked: true, jobs.Succeeded: false, jobs.Deferred: false} {
 		var last Message
@@ -229,12 +252,6 @@ func TestNotices(t *testing.T) {
 		if last := s.hub.last[len(s.hub.last)-1]; last.Reboots != reboots {
 			t.Errorf("%+v", last)
 		}
-	}
-	// It unblocked the agent from one run, and another one still blocks it.
-	var last Message
-	s.hub.Event(jobs.Event{Run: patch15, Text: "it ended", Result: jobs.Blocked, StillBlocks: &runner.RunID{Job: "k3s", Number: 3}})
-	if last = s.hub.last[len(s.hub.last)-1]; last.Folder != "/var/lib/upkeep/runs/k3s-3" {
-		t.Errorf("%+v", last)
 	}
 }
 
@@ -285,14 +302,14 @@ type lateEngine struct {
 }
 
 func (l *lateEngine) Start(_, by string, _ bool, there func() bool) (runner.RunID, error) {
-	return l.Unblock(by, there)
+	return l.Resume(by, "", false, there)
 }
-func (l *lateEngine) Unblock(_ string, there func() bool) (runner.RunID, error) {
+func (l *lateEngine) Resume(_, _ string, _ bool, there func() bool) (runner.RunID, error) {
 	l.asked <- there()
 	return patch15, jobs.Refused{}
 }
 
-// A deployment waits for the answer, so there has to be an end to it. And a job that somebody has given up on mustn't start
+// A deployment waits for the answer, so there has to be an end to it. And a job that somebody has given up on must not start
 // hours later, when the disk is back.
 func TestWithoutAnswer(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "agent.sock")
@@ -303,7 +320,7 @@ func TestWithoutAnswer(t *testing.T) {
 	defer l.Close()
 	defer func(was time.Duration) { answerTime = was }(answerTime)
 	answerTime = 50 * time.Millisecond
-	for _, req := range []Request{{Do: DoStatus}, {Do: DoRun, Job: "patch"}, {Do: DoUnblock}} {
+	for _, req := range []Request{{Do: DoStatus}, {Do: DoRun, Job: "patch"}, {Do: DoResume}} {
 		if err := Ask(t.Context(), socket, req, nil); !errors.Is(err, ErrNoAnswer) || !errors.Is(err, os.ErrDeadlineExceeded) {
 			t.Errorf("%s: err = %v", req.Do, err)
 		}
@@ -322,7 +339,7 @@ func TestWithoutAnswer(t *testing.T) {
 	}
 }
 
-// An agent that hangs may still say that it has an older config than the disk. That isn't its answer yet. Once it has begun
+// An agent that hangs may still say that it has an older config than the disk. That is not its answer yet. Once it has begun
 // to answer, a job may take hours.
 func TestAnswerTime(t *testing.T) {
 	defer func(was time.Duration) { answerTime = was }(answerTime)
@@ -385,12 +402,12 @@ func TestChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	one := sha256.Sum256([]byte("one"))
-	nothing := func() string { return "" }
+	nothing := func() []string { return nil }
 	c := changes([]file{{path: config, sum: one}}, fi, program, nothing)
 	says := func(got, want string) {
 		t.Helper()
 		if want != "" {
-			want = strings.Replace(want, ":", " changed, and the agent doesn't use that yet. To use it:", 1) + "sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
+			want = strings.Replace(want, ":", " changed, and the agent does not use that yet. To use it:", 1) + "sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
 		}
 		if got != want {
 			t.Errorf("got  %q\nwant %q", got, want)
@@ -409,41 +426,43 @@ func TestChanges(t *testing.T) {
 	}
 	says(c(), config+" and "+program+": ")
 	service := filepath.Join(dir, "upkeep-agent.service")
-	says(changes([]file{{path: config, sum: one}, {path: service, sum: one, service: true}}, fi, program, nothing)(), // it isn't there
+	says(changes([]file{{path: config, sum: one}, {path: service, sum: one, service: true}}, fi, program, nothing)(), // it is not there
 		config+" and "+service+" and "+program+": sudo systemctl daemon-reload && ")
 
-	// A certificate that wasn't there when the agent started, and is now.
+	// A key that was not there when the agent started, and is now.
 	write(config, "one")
 	if fi, err = os.Stat(program); err != nil {
 		t.Fatal(err)
 	}
-	cert := filepath.Join(dir, "agent.pem")
-	c = changes([]file{{path: config, sum: one}, asRead(cert, nil)}, fi, program, nothing)
+	key := filepath.Join(dir, "agent.key")
+	c = changes([]file{{path: config, sum: one}, asRead(key, nil)}, fi, program, nothing)
 	says(c(), "")
-	write(cert, "one")
-	says(c(), cert+": ")
+	write(key, "one")
+	says(c(), key+": ")
 	// And what else has changed, such as the user upkeep-connect.
-	says(changes([]file{{path: config, sum: one}}, fi, program, func() string { return "the user or group upkeep-connect" })(),
+	says(changes([]file{{path: config, sum: one}}, fi, program, func() []string { return []string{"the user or group upkeep-connect"} })(),
 		"the user or group upkeep-connect: ")
-	if f := asRead(cert, nil); f.absent || f.sum != one {
+	if f := asRead(key, nil); f.absent || f.sum != one {
 		t.Fatalf("%+v", f)
 	}
 }
 
-// What can't be a request is refused, and nothing is done.
+// What cannot be a request is refused, and nothing is done.
 func TestBadRequests(t *testing.T) {
 	_, socket, _ := serving(t, &fakeEngine{})
 	for req, why := range map[string]string{
 		"{\"do\": \"run\", \"job\": \"patch\", \"args\": [\"-x\"]}\n": `unknown field "args"`,
-		"{\"do\": \"run\"}\n":                                     "run needs a job",
-		"{\"do\": \"abort\", \"job\": \"patch\"}\n":               "nothing else takes one",
-		"{\"do\": \"forget\"}\n":                                  "forget needs a member",
-		"{\"do\": \"take\", \"member\": \"app02.example.com\"}\n": "nothing else takes one",
-		"{\"do\": \"reboot\"}\n":                                  `can't "reboot"`,
-		"{\"do\": \"unblock\", \"ignore_reboot_limit\": true}\n":  "only run can ignore the reboot limit",
-		"{\"do\": \"abort\"} {\"do\": \"unblock\"}\n":             "more after its end",
-		"patch\n": "can't be read",
-		"\n":      "can't be read",
+		"{\"do\": \"run\"}\n":                                          "run needs a job",
+		"{\"do\": \"abort\", \"job\": \"patch\"}\n":                    "nothing else takes one",
+		"{\"do\": \"forget\"}\n":                                       "forget needs a member",
+		"{\"do\": \"take\", \"member\": \"app02.example.com\"}\n":      "nothing else takes one",
+		"{\"do\": \"reboot\"}\n":                                       `cannot "reboot"`,
+		"{\"do\": \"abort\", \"ignore_reboot_limit\": true}\n":         "only run and resume can ignore the reboot limit",
+		"{\"do\": \"run\", \"job\": \"patch\", \"step\": \"patch\"}\n": "only resume takes a step",
+		"{\"do\": \"unblock\"}\n":                                      `cannot "unblock"`,
+		"{\"do\": \"abort\"} {\"do\": \"resume\"}\n":                   "more after its end",
+		"patch\n": "cannot be read",
+		"\n":      "cannot be read",
 		"{\"do\": \"" + strings.Repeat("x", maxRequest) + "\"}\n": "no line of at most 4096 bytes",
 	} {
 		conn, err := net.Dial("unix", socket)
@@ -474,23 +493,12 @@ func TestOtherUser(t *testing.T) {
 	}
 }
 
-func TestAsRoot(t *testing.T) {
-	for login, want := range map[string]string{
-		"": "root", "0": "root", "4294967295": "root", "nonsense": "root",
-		"4000000000": "uid 4000000000 as root",
-	} {
-		if got := asRoot(login); got != want {
-			t.Errorf("%q: %q, want %q", login, got, want)
-		}
-	}
-}
-
 func TestListen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.sock")
 	if err := os.WriteFile(path, []byte("mine"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := listen(path); err == nil || !strings.Contains(err.Error(), "isn't a socket") {
+	if _, err := listen(path); err == nil || !strings.Contains(err.Error(), "is not a socket") {
 		t.Errorf("err = %v", err)
 	}
 	if b, err := os.ReadFile(path); err != nil || string(b) != "mine" {
@@ -509,7 +517,7 @@ func TestListen(t *testing.T) {
 	}
 }
 
-// Whoever asks stops watching, the agent stops, or it isn't there at all.
+// Whoever asks stops watching, the agent stops, or it is not there at all.
 func TestCutOff(t *testing.T) {
 	f := &fakeEngine{}
 	s, socket, stop := serving(t, f)
@@ -577,7 +585,7 @@ func TestLeftOut(t *testing.T) {
 	}
 }
 
-// Somebody whose terminal stands still doesn't make the run wait, nor the agent grow. They miss output, but no event.
+// Somebody whose terminal stands still does not make the run wait, nor the agent grow. They miss output, but no event.
 func TestSlowWatcher(t *testing.T) {
 	f := &fakeEngine{}
 	s, socket, _ := serving(t, f)
@@ -654,7 +662,7 @@ func TestServiceFiles(t *testing.T) {
 	}
 	says := func(files []file, want ...string) {
 		t.Helper()
-		got := changes(files, fi, program, func() string { return "" })()
+		got := changes(files, fi, program, func() []string { return nil })()
 		if len(want) == 0 && got == "" {
 			return
 		}
@@ -667,20 +675,20 @@ func TestServiceFiles(t *testing.T) {
 	says(files)
 	put(in(2), "package, changed")
 	says(files, in(2))
-	says(serviceFiles(dirs, in(2), true, false), in(2)) // before the agent started, and systemd hasn't read it
+	says(serviceFiles(dirs, in(2), true, false), in(2)) // before the agent started, and systemd has not read it
 	files = serviceFiles(dirs, in(2), false, false)
 	put(in(1), "somebody's")
 	says(files, in(1))
 	says(serviceFiles(dirs, in(2), false, false), in(1)) // systemd still uses the package's
 	files = serviceFiles(dirs, in(1), false, false)
 	says(files)
-	put(in(2), "package, once more") // which isn't the one that is used
+	put(in(2), "package, once more") // which is not the one that is used
 	says(files)
 	if err := os.Remove(in(1)); err != nil {
 		t.Fatal(err)
 	}
 	says(files, in(1))
-	says(serviceFiles(dirs, "", false, true), in(2)) // systemd couldn't be asked
+	says(serviceFiles(dirs, "", false, true), in(2)) // systemd could not be asked
 	if got := serviceFiles(dirs, "", false, false); got != nil {
 		t.Errorf("started by hand: %+v", got)
 	}

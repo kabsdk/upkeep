@@ -21,5 +21,6 @@ happens after a crash, restart or reboot. -->
 
 - [ ] `make check` passes, and `make systemd-test` if the agent or its units changed
 - [ ] Tests for the behaviour this changes
-- [ ] `docs/architecture.md`, `docs/agent.yaml`, `website/index.html` and `CHANGELOG.md` updated where behaviour changed
+- [ ] If the web interface or the API changed: `make demo` was run, `demo.js` answers as the server does, and `make page-test` and `make ui-test` pass
+- [ ] `docs/architecture.md`, `docs/agent.yaml`, the guide in `website/` and `CHANGELOG.md` updated where behaviour changed
 - [ ] Two reviews (security, operation) and an answer to each finding, in the comments

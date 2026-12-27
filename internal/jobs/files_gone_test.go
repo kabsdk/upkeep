@@ -7,7 +7,7 @@ import (
 	"testing/synctest"
 )
 
-// A run that had the lease isn't forgotten when both agent.json and the run's folder are gone: lease.json still names it.
+// A run that had the lease is not forgotten when both agent.json and the run's folder are gone: lease.json still names it.
 func TestBothFilesGoneWithTheLease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := blocked(t)

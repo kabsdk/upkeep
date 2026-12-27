@@ -1,0 +1,7 @@
+#!/bin/sh
+# Before the files of upkeep-server are replaced: 0.1.0's unit gave every server the right to the ports below 1024, and this
+# one gives it to none (decision 78). Whether the server had it: upkeep-server.postinstall goes by this file, and removes it
+# once it has decided. It outlives a reboot, for an upgrade that is interrupted and finished later.
+[ "$(systemctl show -p AmbientCapabilities -p CapabilityBoundingSet upkeep-server.service 2>/dev/null | grep -c cap_net_bind_service)" != 2 ] ||
+	: >/var/lib/upkeep-server.had-ports
+exit 0

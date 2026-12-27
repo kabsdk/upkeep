@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
@@ -20,18 +22,27 @@ const (
 	DBFile  = "upkeep.db"
 )
 
-// dbFormat is the database's layout. A server refuses one with another.
-const dbFormat = "1"
+// dbFormat is the database's layout. A server refuses one with another, but for the older one, which it makes into this. In that one no key
+// was put out, so a server that knows only that would let those in that are.
+const (
+	dbFormat    = "2"
+	olderFormat = "1"
+)
 
 const schema = `
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS runs (
-	agent   TEXT NOT NULL,
-	run     TEXT NOT NULL,
-	n       INTEGER NOT NULL,          -- its messages that are stored, from 1
-	started INTEGER NOT NULL,          -- Unix milliseconds of its first message
-	ended   INTEGER NOT NULL DEFAULT 0,
-	result  TEXT NOT NULL DEFAULT '',
+	agent    TEXT NOT NULL,
+	run      TEXT NOT NULL,
+	n        INTEGER NOT NULL,           -- its messages that are stored, from 1
+	started  INTEGER NOT NULL,           -- Unix milliseconds of its first message
+	ended    INTEGER NOT NULL DEFAULT 0,
+	result   TEXT NOT NULL DEFAULT '',
+	unblocks INTEGER, -- once it has ended, whether it only unblocked an agent of version 0.1.0; an older server leaves it and the next out
+	changed  INTEGER, -- and whether it may have changed the machine: see hasChanged
+	config   TEXT,    -- the hash of the agent's config when it began, or NULL if the agent did not say it
+	schedule TEXT,    -- the schedule's run that it was a turn of, once that has ended
+	turn_of  INTEGER, -- and its number
+	under    INTEGER, -- 1 if it passed there, and the feed has that one's entry
 	PRIMARY KEY (agent, run)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS msgs (
@@ -57,7 +68,7 @@ type SQLStore struct {
 }
 
 // OpenStore opens the database at path. It makes one only where none has been: an empty file, or none beside what a database leaves,
-// is one that was lost, and the server doesn't go on as a new one, which knows of nobody who is quarantined (decision 53).
+// is one that was lost, and the server does not go on as a new one, which knows of nobody who is quarantined (decision 53).
 func OpenStore(path string) (*SQLStore, error) {
 	made, err := none(path)
 	if err != nil {
@@ -83,7 +94,7 @@ func OpenStore(path string) (*SQLStore, error) {
 		db.Close()
 		return nil, err
 	}
-	st.look.SetMaxOpenConns(finders)
+	st.look.SetMaxOpenConns(3*finders + 4) // so that searches in the output, and what reads runs of all agents, leave some for the pages
 	return st, nil
 }
 
@@ -95,7 +106,7 @@ func none(path string) (bool, error) {
 	case err == nil && fi.Size() > 0:
 		return false, nil
 	case err == nil:
-		return false, fmt.Errorf("the database %s is empty, 0 bytes: what it had is lost, and the server doesn't start as a new one. %s. "+
+		return false, fmt.Errorf("the database %s is empty, 0 bytes: what it had is lost, and the Upkeep server does not start as a new one. %s. "+
 			"If this server has never run before, delete the file", path, back)
 	case !errors.Is(err, fs.ErrNotExist):
 		return false, err
@@ -114,35 +125,56 @@ func none(path string) (bool, error) {
 	if len(left) == 0 {
 		return true, nil
 	}
-	return false, fmt.Errorf("the database %s isn't there, and what one leaves is: %s. So it was lost, and the server doesn't start as a new "+
+	return false, fmt.Errorf("the database %s is not there, and what one leaves is: %s. So it was lost, and the Upkeep server does not start as a new "+
 		"one. %s. One named %s.old-DATE-TIME is what a restore replaced then. For a new, empty database, move those files somewhere else",
 		path, strings.Join(left, ", "), back, DBFile)
 }
 
 func (st *SQLStore) init() error {
-	// Tables that a later version adds are made here too: an older server's database takes them, and keeps its format.
-	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema + namesSchema); err != nil {
+	format := dbFormat
+	if _, err := st.db.Exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID`); err != nil {
+		return err
+	}
+	if err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	} else if format != dbFormat && format != olderFormat { // before anything in it changes
+		return fmt.Errorf("its format is %s, and this Upkeep server knows only %s: it is from another version of the Upkeep server", short(format), dbFormat)
+	}
+	// Tables that a later version adds are made here too: an older server's database takes them.
+	if _, err := st.db.Exec(schema + scheduleSchema + activitySchema + factsSchema + leasesSchema + heldSchema + bornSchema + namesSchema + configsSchema + pairsSchema); err != nil {
 		return err
 	}
 	if err := askedOnce(st.db); err != nil {
-		return fmt.Errorf("who asked for each run can't be noted: %w", err)
+		return fmt.Errorf("who asked for each run cannot be noted: %w", err)
+	}
+	if err := alsoByLooks(st.db); err != nil {
+		return fmt.Errorf("the names of those who signed in cannot be compared: %w", err)
+	}
+	if err := factsByStep(st.db); err != nil {
+		return fmt.Errorf("the facts cannot be put by step: %w", err)
 	}
 	if err := factsPerJob(st.db); err != nil {
-		return fmt.Errorf("the facts can't be put by job: %w", err)
+		return fmt.Errorf("the facts cannot be put by job: %w", err)
 	}
-	var format string
-	err := st.db.QueryRow(`SELECT value FROM meta WHERE key = 'format'`).Scan(&format)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		_, err = st.db.Exec(`INSERT INTO meta (key, value) VALUES ('format', ?)`, dbFormat)
-		return err
-	case err != nil:
-		return err
-	case format != dbFormat:
-		return fmt.Errorf("its format is %s, and this server knows only %s: it is from another version of the Upkeep server",
-			short(format), dbFormat)
+	if err := changesNoted(st.db); err != nil {
+		return fmt.Errorf("which runs changed their machine cannot be noted: %w", err)
 	}
-	return nil
+	if err := turnsNoted(st.db); err != nil {
+		return fmt.Errorf("the runs of each schedule's runs cannot be noted: %w", err)
+	}
+	if err := droppedNoted(st.db); err != nil {
+		return fmt.Errorf("what an older server dropped of the activity cannot be noted: %w", err)
+	}
+	if err := configsNoted(st.db); err != nil {
+		return fmt.Errorf("the runs' configs cannot be noted: %w", err)
+	}
+	if err := passedPerJob(st.db); err != nil {
+		return fmt.Errorf("the last run of each job that passed cannot be noted: %w", err)
+	}
+	if _, err := st.db.Exec(`INSERT INTO meta (key, value) VALUES ('format', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, dbFormat); err != nil {
+		return err
+	}
+	return refusalsHaveResult(st.db)
 }
 
 // Close closes the database.
@@ -150,8 +182,8 @@ func (st *SQLStore) Close() error { return errors.Join(st.look.Close(), st.db.Cl
 
 // Add stores a run's messages from first on, in one transaction, and says up to which number it has all of them. Those
 // that it has already are kept as they were; after a gap, nothing is stored. Past maxRunMsgs, it keeps only the run's
-// end, and a note in place of the first message that it doesn't keep. A message that says nothing is counted, and has no row.
-func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {
+// end, and a note in place of the first message that it does not keep. A message that says nothing is counted, and has no row.
+func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, config string) (uint64, error) {
 	tx, err := st.db.Begin()
 	if err != nil {
 		return 0, err
@@ -165,6 +197,9 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 	}
 	if first > have+1 || first-1+uint64(len(msgs)) <= have {
 		return have, nil
+	}
+	if result != "" {
+		config = ""
 	}
 	if have == 0 {
 		if _, err := tx.Exec(`INSERT INTO runs (agent, run, n, started) VALUES (?, ?, 0, ?)`, agent, run, msgs[0].GetAtUnixMs()); err != nil {
@@ -183,7 +218,7 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 		n++
 		e, l := m.GetEvent(), m.GetLine()
 		if result == "" { // what comes after a run's end is kept, and changes nothing of what the run says
-			facts.add(m.GetAtUnixMs(), e)
+			facts.add(n, m.GetAtUnixMs(), e)
 			lease.add(m.GetAtUnixMs(), e.GetLease())
 		}
 		if saysNothing(m) {
@@ -202,21 +237,28 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 		}
 		if ends(result, e.GetResult()) {
 			result = e.GetResult()
-			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ? WHERE agent = ? AND run = ?`, m.GetAtUnixMs(), result, agent, run); err != nil {
+			// The first end says the last two: what blocks the agent once the run had ended does not know them.
+			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ?, unblocks = coalesce(unblocks, ?), changed = coalesce(changed, ?) WHERE agent = ? AND run = ?`,
+				m.GetAtUnixMs(), result, e.GetUnblocks() != "", hasChanged(e), agent, run); err != nil {
 				return 0, err
+			}
+			if e.GetUnblocks() == "" && slices.Contains(passes, result) {
+				if err := addPassed(tx, agent, run); err != nil {
+					return 0, err
+				}
 			}
 		}
 	}
 	if err := errors.Join(addFacts(tx, agent, run, facts), addLease(tx, agent, run, lease)); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(`UPDATE runs SET n = ? WHERE agent = ? AND run = ?`, n, agent, run); err != nil {
+	if _, err := tx.Exec(`UPDATE runs SET n = ?, config = coalesce(config, nullif(?, '')) WHERE agent = ? AND run = ?`, n, config, agent, run); err != nil {
 		return 0, err
 	}
 	return n, tx.Commit()
 }
 
-// ends says whether a message with this result ends a run that has this one so far. A run ends once. Only a machine that doesn't
+// ends says whether a message with this result ends a run that has this one so far. A run ends once. Only a machine that does not
 // know how its lease ended is blocked for a run that had ended, and that once too.
 func ends(was, result string) bool {
 	return result != "" && (was == "" || result == "blocked" && was != "blocked")
@@ -241,31 +283,18 @@ func (st *SQLStore) Unended(agent string, limit int) (map[string]uint64, error) 
 	return open, rows.Err()
 }
 
-// Runs are an agent's runs, the latest first, at most limit.
-func (st *SQLStore) Runs(agent string, limit int) ([]RunInfo, error) {
-	rows, err := st.db.Query(`SELECT run, started, ended, result FROM runs WHERE agent = ? ORDER BY started DESC, run LIMIT ?`, agent, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var all []RunInfo
-	for rows.Next() {
-		var r RunInfo
-		if err := rows.Scan(&r.Run, &r.Started, &r.Ended, &r.Result); err != nil {
-			return nil, err
-		}
-		all = append(all, r)
-	}
-	return all, rows.Err()
-}
-
 // JobRuns are the latest runs of an agent's job, or of each of its jobs if job is "", at most each of a job, the latest
 // first.
-func (st *SQLStore) JobRuns(agent, job string, each int) ([]RunInfo, error) {
-	rows, err := st.db.Query(`SELECT run, started, ended, result FROM (
+func (st *SQLStore) JobRuns(ctx context.Context, agent, job string, each int) ([]RunInfo, error) {
+	sql, args := `SELECT run, started, ended, result FROM (
 			SELECT run, started, ended, result, row_number() OVER (PARTITION BY rtrim(run, '0123456789.') ORDER BY started DESC, run) AS i
-			FROM runs WHERE agent = ?1 AND (?2 = '' OR rtrim(run, '0123456789.') = ?2 || '-'))
-		WHERE i <= ?3 ORDER BY started DESC, run`, agent, job, each)
+			FROM runs WHERE agent = ?)
+		WHERE i <= ? ORDER BY started DESC, run`, []any{agent, each}
+	if job != "" { // by the index runs_of_job, so that it takes as long for an agent with a million runs
+		sql, args = `SELECT run, started, ended, result FROM runs WHERE agent = ? AND rtrim(run, '0123456789.') = ? || '-'
+			ORDER BY started DESC, run LIMIT ?`, []any{agent, job, each}
+	}
+	rows, err := st.look.QueryContext(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +320,7 @@ func (st *SQLStore) LastRuns(agent string, results ...string) ([]RunInfo, error)
 			args = append(args, r)
 		}
 	}
-	rows, err := st.db.Query(`SELECT run, max(started), ended, result FROM runs WHERE agent = ? AND `+where+`
+	rows, err := st.look.Query(`SELECT run, max(started), ended, result FROM runs WHERE agent = ? AND `+where+`
 		GROUP BY rtrim(run, '0123456789.')`, args...)
 	if err != nil {
 		return nil, err
@@ -306,6 +335,88 @@ func (st *SQLStore) LastRuns(agent string, results ...string) ([]RunInfo, error)
 		all = append(all, r)
 	}
 	return all, rows.Err()
+}
+
+// hasChanged says whether a run that ended with e may have changed the machine: as its agent says, or for an older one by how it ended. That one
+// says "reboot pending" also of a run that had nothing to do, and then only the text tells.
+func hasChanged(e *upkeepv1.RunEvent) bool {
+	if e.Changed != nil {
+		return e.GetChanged()
+	}
+	return e.GetUnblocks() == "" && (e.GetResult() == "succeeded" || e.GetResult() == "blocked" ||
+		e.GetResult() == "reboot pending" && !strings.Contains(e.GetText(), idled))
+}
+
+const idled = "exit code 11 (nothing to do); a reboot is still needed: "
+
+// changesNoted notes unblocks and changed for the runs that an older server stored, also between two starts of this one, by what their
+// messages say.
+func changesNoted(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, column := range []string{"unblocks", "changed"} {
+		var there bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('runs') WHERE name = ?)`, column).Scan(&there); err != nil {
+			return err
+		}
+		if !there {
+			if _, err := tx.Exec(`ALTER TABLE runs ADD COLUMN ` + column + ` INTEGER`); err != nil {
+				return err
+			}
+		}
+	}
+	const says = `EXISTS (SELECT 1 FROM msgs AS m WHERE m.agent = runs.agent AND m.run = runs.run AND `
+	if _, err := tx.Exec(`UPDATE runs SET unblocks = ` + says + `m.n = 1 AND m.text LIKE 'started, to unblock the agent, %') WHERE unblocks IS NULL AND result != ''`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE runs SET changed = NOT unblocks AND (result IN ('succeeded', 'blocked') OR result = 'reboot pending' AND NOT `+
+		says+`m.result = 'reboot pending' AND instr(m.text, ?1))) WHERE changed IS NULL AND result != ''`, idled); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (st *SQLStore) LastChange(agent string, jobs []string) (change, idle *RunInfo, err error) {
+	args := []any{agent}
+	for _, j := range jobs {
+		args = append(args, j+"-")
+	}
+	for _, which := range []string{`changed = 1 OR ` + idles, `changed = 1`} {
+		r := &RunInfo{}
+		var changed bool
+		err := st.look.QueryRow(`SELECT run, started, ended, result, changed FROM runs WHERE agent = ? AND rtrim(run, '0123456789.') IN (`+marks(len(jobs))+`)
+			AND (`+which+`) ORDER BY started DESC, run LIMIT 1`, args...).Scan(&r.Run, &r.Started, &r.Ended, &r.Result, &changed)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return nil, idle, nil
+		case err != nil:
+			return nil, nil, err
+		case changed:
+			return r, idle, nil
+		}
+		idle = r
+	}
+	return nil, idle, nil
+}
+
+// idles are the runs that passed and had nothing to change.
+const idles = `changed = 0 AND unblocks = 0 AND result IN ('succeeded', 'nothing to do', 'reboot pending')`
+
+func (st *SQLStore) Newest(agent, job string, results ...string) (*RunInfo, error) {
+	as := `result != ''`
+	if len(results) > 0 {
+		as = `result IN (` + marks(len(results)) + `)`
+	}
+	r := &RunInfo{}
+	err := st.look.QueryRow(`SELECT run, started, ended, result FROM runs WHERE agent = ? AND rtrim(run, '0123456789.') = ? AND unblocks IS NOT 1 AND `+as+`
+		ORDER BY started DESC, run LIMIT 1`, slices.Concat([]any{agent, job + "-"}, anys(results))...).Scan(&r.Run, &r.Started, &r.Ended, &r.Result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return r, err
 }
 
 // Run is what the store knows of a run, and whether it has it.

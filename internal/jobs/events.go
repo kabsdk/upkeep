@@ -1,8 +1,8 @@
 package jobs
 
 import (
+	"cmp"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -18,28 +18,66 @@ type Event struct {
 	Text   string // as a person reads it, without the run's name
 	Step   string // the step it is about, if any
 	By     string // who asked for it, if somebody did
+	Begins bool   // the run's first event
 	Bad    bool   // something failed, or passed with a warning
 	Result Result // how the run ended; only its last event has one
 	// The agent has asked for the machine's reboot, so this may be the last thing it says before that.
 	Reboots bool
-	// The run that blocked the agent, if this one is to unblock it.
-	Unblocks *runner.RunID
-	// The run that blocks the agent now that this one has unblocked it from another.
-	StillBlocks *runner.RunID
+	// With Result, whether the run may have changed the machine; nil if the agent cannot tell, as from a run that it cannot read.
+	Changed *bool
+	// The run that blocked the agent, if this one goes on with it.
+	Resumes *runner.RunID
 	// The facts that the step has just reported.
-	Facts []FactNews
-	// link.LeaseTaken when the run has got the group's lease, and link.LeaseOver when the machine doesn't have it any more.
+	Facts []Fact
+	// link.LeaseTaken when the run has got the group's lease, and link.LeaseOver when the machine does not have it any more.
 	Lease string
 }
 
-// FactNews is a fact that a step has just reported, and whether it is one from before the first step that needs the lease.
-type FactNews struct {
-	Key, Value string
-	Before     bool
+// ThenResume is what to do once the agent is blocked, by a run that stopped at a step, or nobody knows where.
+func ThenResume(step string) string {
+	if step == "" {
+		return "Look at the machine, repair what is wrong, and name the step to go on from: sudo upkeep-agent resume --from-step STEP"
+	}
+	return "Look at the machine, repair what is wrong, and then: sudo upkeep-agent resume, which runs step " + step + " again and every step after it"
 }
 
-// ThenUnblock is what to do once a run has blocked the agent.
-const ThenUnblock = "Look at the machine, do what is left, and then: sudo upkeep unblock"
+// Then is what to do about a block that Status or State gave.
+func (b Block) Then() string {
+	if b.Forget == "" {
+		return ThenResume(b.Step)
+	}
+	member, log, broken := "", "", " If nobody knows such a job, somebody may have broken into "
+	_, n, last := b.others()
+	switch {
+	case b.teller() != "" || slices.ContainsFunc(last, func(x string) bool { return strings.Contains(x, toldBy) }):
+		member = broken + "the member that says so: quarantine that one first, or it can say so again."
+	case n > 0 || strings.HasPrefix(b.Why, hadForgotten): // 0.1.0 did not write down who said so
+		member = broken + "another member, and nothing here says which: find that one and quarantine it first, or it can say so again."
+	}
+	if n > len(last) {
+		log = " Its log may name a job that you know."
+	}
+	return "Look at the machine, as such a job may have left it half changed." + log + " Its config has no such job with a step that needs the lease, so there is nothing to resume." + member +
+		" Once the machine is well, run on " + b.Forget + ", as root: " + b.ends()
+}
+
+func (b Block) ends() string {
+	if b.Forget != "" {
+		return "sudo upkeep-agent lease forget " + b.Forget
+	}
+	return "sudo upkeep-agent resume"
+}
+
+// Ends are the commands that end blocks that Status or State gave, one after the other.
+func Ends(blocked []Block) string {
+	var all []string
+	for _, b := range blocked {
+		if cmd := b.ends(); !slices.Contains(all, cmd) {
+			all = append(all, cmd)
+		}
+	}
+	return strings.Join(all, ", and then ")
+}
 
 // Watcher gets what happens in the runs. Neither may take long: the run waits for it.
 type Watcher interface {
@@ -53,7 +91,7 @@ type Watcher interface {
 func (r *Run) snapshot() *Run {
 	was := *r
 	was.Steps, was.told = slices.Clone(r.Steps), nil
-	was.Facts.Before, was.Facts.After = maps.Clone(r.Facts.Before), maps.Clone(r.Facts.After)
+	was.Facts.All = slices.Clone(r.Facts.All)
 	return &was
 }
 
@@ -63,27 +101,23 @@ func (r *Run) news(now time.Time) []Event {
 	r.told = r.snapshot()
 	var all []Event
 	add := func(step string, bad bool, format string, a ...any) {
-		all = append(all, Event{Run: r.ID, At: now, Step: step, Bad: bad, Text: fmt.Sprintf(format, a...), Unblocks: r.Unblocks})
+		all = append(all, Event{Run: r.ID, At: now, Step: step, Bad: bad, Text: fmt.Sprintf(format, a...), Resumes: r.Resumes})
 	}
 	if r.AbortedBy != was.AbortedBy {
-		finishes := ""
-		if r.Running && r.Phase == Forward && r.finishes() {
-			finishes = fmt.Sprintf("; step %s finishes its try first, which can take up to %s", r.Plan.Steps[r.Step].Name,
-				show(r.Plan.Steps[r.Step].Timeout))
-		}
-		add("", false, "aborted by %s%s", r.AbortedBy, finishes)
+		add("", false, "aborted by %s", r.AbortedBy)
 		all[0].By = r.AbortedBy
 	}
 	// Before what became of the step: they are of its time.
 	for _, f := range r.Facts.since(was.Facts) {
-		if last := len(all) - 1; last < 0 || all[last].Facts == nil || all[last].Step != f.step {
-			add(f.step, false, "")
+		if last := len(all) - 1; last < 0 || all[last].Facts == nil || all[last].Step != f.Step {
+			add(f.Step, false, "")
 		}
 		e := &all[len(all)-1]
-		e.Facts = append(e.Facts, f.FactNews)
+		e.Facts = append(e.Facts, f)
 	}
 	for i, e := range all {
 		if e.Facts != nil {
+			slices.SortFunc(e.Facts, func(a, b Fact) int { return cmp.Compare(a.Key, b.Key) })
 			all[i].Text = "step " + e.Step + " reported " + showFacts(e.Facts)
 		}
 	}
@@ -109,9 +143,6 @@ func (r *Run) news(now time.Time) []Event {
 			add(name, false, "step %s passed in %s", name, show(rec.Ended.Sub(rec.Started)))
 		}
 	}
-	if r.Phase != Forward && was.Phase == Forward && r.Result == "" && r.Early != Aborted {
-		add("", r.Early == Failed, "it ends early, as %s: %s", r.Early, r.Why)
-	}
 	s := r.Plan.Steps[r.Step]
 	switch {
 	case !r.WaitUntil.IsZero() && r.Passed > 0:
@@ -125,9 +156,6 @@ func (r *Run) news(now time.Time) []Event {
 		what := "step " + s.Name
 		if r.Try > 1 {
 			what += fmt.Sprintf(", try %d", r.Try)
-		}
-		if r.Phase != Forward {
-			what += ", " + string(r.Phase)
 		}
 		add(s.Name, false, "%s: command %02d, %s", what, r.Command, ShowArgv(s.Run[r.Next]))
 	}
@@ -157,7 +185,8 @@ func WithWarning(steps []string) string {
 
 // verdict is a run's last event. left is what blocks the agent after it, if anything does.
 func (r *Run) verdict(now time.Time, left *Block) Event {
-	e := Event{Run: r.ID, At: now, Result: r.Result, Bad: r.Result == Failed || r.Result == Blocked, Unblocks: r.Unblocks}
+	changed := r.changed()
+	e := Event{Run: r.ID, At: now, Result: r.Result, Changed: &changed, Bad: r.Result == Failed || r.Result == Blocked, Resumes: r.Resumes}
 	if r.Hand != "" {
 		e.Text = r.handVerdict()
 		if r.Hand == Release && r.Result == Succeeded {
@@ -166,33 +195,15 @@ func (r *Run) verdict(now time.Time, left *Block) Event {
 		return e
 	}
 	e.Text = fmt.Sprintf("%s after %s%s", r.Result, show(r.Ended.Sub(r.Started)), WithWarning(r.warned()))
-	if r.unblocked() && left != nil { // whoever asked wants to know whether the agent takes every job again
-		e.Bad, e.Result, e.StillBlocks = true, Blocked, &left.Run
-		passed := "the closing check passed" + WithWarning(r.warned())
-		if r.Plan.Closing < 0 {
-			passed = r.reason()
-		} else if r.Needs != "" {
-			passed += " (" + r.Needs + ")"
-		}
-		e.Text = fmt.Sprintf("%s, so %s doesn't block the agent any more, but %s does: %s. %s", passed, r.Unblocks.Title(), left.Run.Title(), left.Why, ThenUnblock)
-		return e
-	}
-	if r.Unblocks != nil {
-		e.Bad = !r.unblocked()
-		switch {
-		case e.Bad:
-			e.Text = "the agent stays blocked"
-		case r.Plan.Closing < 0:
-			e.Text = "the agent takes every job again"
-		default:
-			e.Text = "the closing check passed" + WithWarning(r.warned()) + ", so the agent takes every job again"
-		}
-	}
 	if why := r.reason(); why != "" {
 		e.Text += ": " + why
 	}
-	if r.Result == Blocked || r.Unblocks != nil && e.Bad {
-		e.Text += ". " + ThenUnblock
+	other := left != nil && left.Run != r.ID && (r.Result == Blocked || r.Resumes != nil)
+	if r.Result == Blocked && (!other || left.Forget != "") { // otherwise the other one has to go first
+		e.Text += ". " + ThenResume(r.stoppedAt())
+	}
+	if other {
+		e.Text += ". " + left.Run.Title() + " still blocks the agent: " + left.Why + ". " + left.Then()
 	}
 	return e
 }

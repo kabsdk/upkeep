@@ -119,7 +119,7 @@ func TestWeeklyMissed(t *testing.T) {
 	}
 }
 
-// fullStore can't keep a new run for a while.
+// fullStore cannot keep a new run for a while.
 type fullStore struct {
 	Store
 	full atomic.Bool
@@ -132,7 +132,7 @@ func (s *fullStore) BeginRun(st *schedState, r *SchedRun) error {
 	return s.Store.BeginRun(st, r)
 }
 
-// No agent is asked for a run that the server couldn't write down. It tries again until the window closes, and the start is made
+// No agent is asked for a run that the server could not write down. It tries again until the window closes, and the start is made
 // once, also if the server restarts then.
 func TestStartIsKeptFirst(t *testing.T) {
 	for _, back := range []bool{true, false} {
@@ -152,13 +152,13 @@ func TestStartIsKeptFirst(t *testing.T) {
 			if got := w.status(sc.Name); len(f.asked) != 0 || got.Runs != 0 || got.Going != 0 {
 				t.Fatalf("%+v, asked %v", got, f.asked)
 			}
-			if n := strings.Count(w.logs.String(), "schedule night doesn't start yet: its run can't be written down: the disk is full"); n != 1 {
+			if n := strings.Count(w.logs.String(), "schedule night does not start yet: its run cannot be written down: the disk is full"); n != 1 {
 				t.Errorf("it said so %d times", n)
 			}
 			if !back {
 				time.Sleep(time.Hour)
 				synctest.Wait()
-				if got := w.status(sc.Name); got.Missed == nil || got.Missed.Why != "its run can't be written down: the disk is full" {
+				if got := w.status(sc.Name); got.Missed == nil || got.Missed.Why != "its run cannot be written down: the disk is full" {
 					t.Errorf("%+v", got)
 				}
 				w.stop()

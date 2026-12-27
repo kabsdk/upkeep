@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,20 +20,21 @@ import (
 // Store keeps the runs' messages that the agents send.
 type Store interface {
 	// Add stores an agent's run's messages, numbered from first, and says up to which number it has all of them. One that
-	// says nothing only counts.
-	Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (upto uint64, err error)
+	// says nothing only counts. config is the hash of the config that the run began with, or empty. It is noted with messages of a run that goes on, and once:
+	// an agent that somebody broke into could say it of an old run that has none.
+	Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, config string) (upto uint64, err error)
 	// Born notes when an agent's run began, by the agent's clock, and that the server hears it now. A run of its name that
-	// began at another time is another one: Born gives that one a name of its own, and returns it. If it isn't sure that the
+	// began at another time is another one: Born gives that one a name of its own, and returns it. If it is not sure that the
 	// run began then, as by an answer, one that began later is this one. If another would have to get a name and may is
 	// false, nothing changes, and the error is errAsides.
 	Born(agent, run string, at, now int64, sure, may bool) (old string, err error)
-	// Restored gives a run another name, which it returns, if these messages aren't the ones that the store has of it. If it
+	// Restored gives a run another name, which it returns, if these messages are not the ones that the store has of it. If it
 	// may not, nothing changes, and the error is errAsides. What names the run before now goes with the one that gets another name.
 	Restored(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, now int64, may bool) (old string, err error)
 	// Follow is a schedule's turn with the name that its run has now, and the run's result, "" until it has ended, also while the
 	// store has only an older run of that name.
 	Follow(t Turn) (now Turn, result string, err error)
-	// BornAt is when a run began, by the agent's clock, or 0 if the store doesn't know.
+	// BornAt is when a run began, by the agent's clock, or 0 if the store does not know.
 	BornAt(agent, run string) (int64, error)
 	// Old are at most limit runs, each an agent and its run, that the server first heard of before a time and that may go.
 	Old(before int64, limit int) ([][2]string, error)
@@ -46,17 +46,20 @@ type Store interface {
 	Run(agent, run string) (RunInfo, bool, error)
 	// Messages are at most limit of a run's messages, from number from on.
 	Messages(agent, run string, from uint64, limit int) ([]Numbered, error)
-	// Runs are an agent's runs, the latest first, at most limit.
-	Runs(agent string, limit int) ([]RunInfo, error)
+	// Runs are the runs of a query, the latest first, each with its agent.
+	Runs(ctx context.Context, q RunQuery) ([]RunInfo, error)
 	// JobRuns are the latest runs of an agent's job, or of each of its jobs if job is "", at most each of a job, the latest
 	// first.
-	JobRuns(agent, job string, each int) ([]RunInfo, error)
+	JobRuns(ctx context.Context, agent, job string, each int) ([]RunInfo, error)
 	// LastRuns are the latest run of each of an agent's jobs that ended with one of results, or that ended at all if none
 	// are given, in no order.
 	LastRuns(agent string, results ...string) ([]RunInfo, error)
-	// AllRuns are the runs of every agent, the latest first, at most limit, each with its agent. One agent has more than half
-	// of them only where the others don't have as many.
-	AllRuns(limit int) ([]RunInfo, error)
+	// LastChange is the latest run of one of these jobs of an agent that may have changed the machine, and the latest since that passed and
+	// had nothing to change: each nil if there is none. A run of version 0.1.0 that only unblocked the agent is neither.
+	LastChange(agent string, jobs []string) (change, idle *RunInfo, err error)
+	// Newest is the latest run of an agent's job that ended with one of results, or at all if none are given; nil if there is none. Not one of
+	// version 0.1.0 that only unblocked the agent: that says nothing of what the job does.
+	Newest(agent, job string, results ...string) (*RunInfo, error)
 	// Detail fills in who asked for each of the runs, how it ended, its steps and its lease. Each has its agent.
 	Detail(runs []RunInfo) error
 	// Asked notes that the server asked for an agent's run, for whoever by names, and when the run began by the agent's clock. Not for one that
@@ -72,24 +75,26 @@ type Store interface {
 	// LatestFacts are the latest values of the facts of each of an agent's jobs, or of every agent's if agent is "", by their
 	// jobs and keys.
 	LatestFacts(agent string) (map[string][]AgentFact, error)
+	// FactRuns are the runs of an agent's job that reported a fact and stand after a place, the latest first, at most limit.
+	FactRuns(ctx context.Context, agent, job, key string, after place, limit int) ([]FactRun, error)
 	// FindOutput finds the latest runs whose output has text in it, at most foundOfOne of an agent and limit in all, until
 	// ctx ends.
 	FindOutput(ctx context.Context, text string, limit int) (Search, error)
 
-	// LoadSchedules reads the latest document of schedules, each schedule's state, and the runs that hadn't ended.
+	// LoadSchedules reads the latest document of schedules, each schedule's state, and the runs that had not ended.
 	LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error)
-	// SaveDocument keeps a new revision of the schedules, and the change that made it.
-	SaveDocument(d Document, c Change) error
-	// Changes are the latest changes of the schedules, the latest first, at most limit.
-	Changes(limit int) ([]Change, error)
+	// SaveDocument keeps a new revision of the schedules, the change that made it, and what that did to the schedules' states: all or nothing.
+	SaveDocument(d Document, c Change, states map[string]*schedState) error
+	// Changes are the changes of the schedules that stand after a place, the latest first, at most limit.
+	Changes(ctx context.Context, after place, limit int) ([]Change, error)
 	// SaveState keeps a schedule's pause, block and run count.
 	SaveState(name string, s *schedState) error
 	// SaveRun keeps a schedule's run as it is now.
 	SaveRun(r *SchedRun) error
 	// BeginRun keeps a schedule's new run and the state that counts it: both, or neither.
 	BeginRun(s *schedState, r *SchedRun) error
-	// SchedRuns are a schedule's runs, the latest first, at most limit.
-	SchedRuns(name string, limit int) ([]*SchedRun, error)
+	// SchedRuns are a schedule's runs before one of them, or all if before is 0, the latest first, at most limit.
+	SchedRuns(name string, before int64, limit int) ([]*SchedRun, error)
 	// SchedRun is one of a schedule's runs, or nil.
 	SchedRun(name string, n int64) (*SchedRun, error)
 	// LastSchedRun is the latest of a schedule's runs that has ended, or nil.
@@ -98,15 +103,40 @@ type Store interface {
 	SaveConfig(agent string, c *AgentConfig) error
 	// Configs are what each agent last said of its config.
 	Configs() (map[string]*AgentConfig, error)
+	// SaveVersion keeps the config that an agent has now, by its hash, for the runs that begin with it: file is empty if the agent did not send
+	// it, and hash if the agent does not say that. The store keeps keptConfigs of an agent: those without a run go first, and dropped says that one
+	// with a run went.
+	SaveVersion(agent, hash, file string, now int64) (dropped bool, err error)
+	// VersionOf is the hash of the config that a run began with, or empty.
+	VersionOf(agent, run string) (string, error)
+	// Version is a version of an agent's config.
+	Version(agent, hash string) (file string, found bool, err error)
+	// PassedBefore is the last run of a run's job before it that passed, or empty. Not one of version 0.1.0 that only unblocked the agent, nor
+	// one that came later than sentTogether after it.
+	PassedBefore(agent, run string) (string, error)
+	// ForgetVersions deletes the versions that no run has and that were replaced before a time.
+	ForgetVersions(before int64) error
 	// SaveHeld keeps what a person decided about an agent: that it is paused, or quarantined.
-	SaveHeld(agent string, h Held) error
+	// pairs are all the keys that it has had, if they change with that.
+	SaveHeld(agent string, h Held, pairs ...Pair) error
+	// SaveKeys keeps what a change of the list of machines brings, and Pairs are the keys that every agent has had in it.
+	SaveKeys(n KeyNotes) error
+	Pairs() (map[string][]Pair, error)
 	// Held is what holds each agent back that something does.
 	Held() (map[string]Held, error)
 
 	// SaveEntry keeps an entry of the page's activity feed.
 	SaveEntry(e Entry) error
-	// Entries are the entries that SaveEntry kept, the latest first, at most limit: of one kind and of one agent, or of any.
-	Entries(kind, agent string, limit int) ([]Entry, error)
+	// Entries are the entries of a query, the latest first.
+	Entries(ctx context.Context, q EntryQuery) ([]Entry, error)
+	// TurnOf is the schedule's run of which an agent's run was a turn, once that has ended, or nil.
+	TurnOf(agent, run string) (*TurnOf, error)
+	// LastEntry is the one that was kept last, whatever the clock said then, or an empty one.
+	LastEntry() (Entry, error)
+	// Dropped says of which of these kinds the store has dropped entries, as they were too many: of one agent, or of any if it is empty.
+	Dropped(agent string, kinds []string) ([]Dropped, error)
+	// ForgetEntries deletes the entries from before a time.
+	ForgetEntries(before int64) error
 }
 
 // Numbered is one of a run's messages, and its number in the run.
@@ -125,6 +155,9 @@ var runName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}-[1-9][0-9]{0,18}$`)
 // keptName is a run's name as the server may have it: also patch-15.1, an older run whose name another took (see aside).
 var keptName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}-[1-9][0-9]{0,18}(\.[1-9][0-9]{0,8})?$`)
 
+// runNumber is the part of such a name after the job's.
+var runNumber = regexp.MustCompile(`^[1-9][0-9]{0,18}(\.[1-9][0-9]{0,8})?$`)
+
 // RunInfo is what the store knows of a run.
 type RunInfo struct {
 	Agent   string `json:"agent,omitempty"` // where one list has the runs of more agents than one
@@ -140,14 +173,17 @@ type RunInfo struct {
 	// What its scripts say of it, in the fact of that name.
 	Summary string `json:"summary,omitempty"`
 	// When it got its group's lease, and when it ended the lease, in Unix milliseconds, as the agent said it. A run that
-	// blocked its agent has no end, and the one that unblocked it has only that.
+	// blocked its agent has no end, and the one that went on with it has only that.
 	LeaseTaken int64 `json:"lease_taken,omitempty"`
 	LeaseOver  int64 `json:"lease_over,omitempty"`
 
 	n uint64 // how many messages of it the store has, as Run gives it
+	// For the store in memory: it only unblocked an agent of version 0.1.0, and it may have changed the machine.
+	unblocks, changed bool
+	under             bool // it passed in a schedule's run which has ended
 }
 
-// UseStore makes the server keep the runs' messages in st, which it does in memory if this isn't called before Serve.
+// UseStore makes the server keep the runs' messages in st, which it does in memory if this is not called before Serve.
 func (s *Server) UseStore(st Store) {
 	s.store = st
 	s.sched.st = st
@@ -157,14 +193,14 @@ func (s *Server) UseStore(st Store) {
 }
 
 // answerWithin is how long Ask waits for an agent's answer, askAgainAfter when it sends the request once more meanwhile, and askAgainWithin how long the server asks with the same
-// number again, for the same job, when it didn't get the answer: the agent then gives the same answer.
+// number again, for the same job, when it did not get the answer: the agent then gives the same answer.
 const (
 	answerWithin   = 30 * time.Second
 	askAgainAfter  = 10 * time.Second
 	askAgainWithin = 10 * time.Minute
 )
 
-// unanswered is a request whose answer the server didn't get.
+// unanswered is a request whose answer the server did not get.
 type unanswered struct {
 	seq uint64
 	job string
@@ -197,17 +233,17 @@ func (s *Server) noteAsked(agent, run, says string, at int64) {
 	}
 	for _, by := range q.by {
 		if err := s.store.Asked(agent, run, by, at, q.since); err != nil {
-			s.log.Warn(fmt.Sprintf("can't note that %s's %s was for %s, so the page says that the agent says so", agent, run, by), "agent", agent,
+			s.log.Warn(fmt.Sprintf("cannot note that %s's %s was for %s, so the web interface says that the agent says so", agent, run, by), "agent", agent,
 				"run", run, "by", by, "error", err)
 		}
 	}
 }
 
 // ErrNotConnected is an agent that has no stream to the server now.
-var ErrNotConnected = errors.New("the agent isn't connected to the Upkeep server")
+var ErrNotConnected = errors.New("the agent is not connected to the Upkeep server")
 
-// errBusy is an agent whose stream is full, so that the request wasn't sent.
-var errBusy = errors.New("doesn't take its messages fast enough")
+// errBusy is an agent whose stream is full, so that the request was not sent.
+var errBusy = errors.New("does not take its messages fast enough")
 
 // Refused is a request or an abort that the agent refused, and why.
 type Refused struct{ Why string }
@@ -216,9 +252,13 @@ func (r Refused) Error() string { return "the agent refused: " + r.Why }
 
 // asking is what a session keeps of the job requests: one at a time.
 type asking struct {
-	sync.Mutex
-	last    uint64 // the agent's last request number, as the server knows it
+	turn    chan struct{} // has one while a request is asked
+	last    uint64        // the agent's last request number, as the server knows it
 	answers chan *upkeepv1.Answer
+}
+
+func newAsking(last uint64) asking {
+	return asking{turn: make(chan struct{}, 1), last: last, answers: make(chan *upkeepv1.Answer, 1)}
 }
 
 // Ask asks an agent to run a job, for whoever by names and why, and says which run it became, such as patch-15. The
@@ -237,9 +277,12 @@ func (s *Server) ask(ctx context.Context, agent, job, by, reason string, may fun
 	if sess == nil {
 		return "", 0, ErrNotConnected
 	}
-	sess.asking.Lock()
-	defer sess.asking.Unlock()
-	if err := ctx.Err(); err != nil { // the caller gave up while another request was asked
+	select {
+	case sess.asking.turn <- struct{}{}:
+		defer func() { <-sess.asking.turn }()
+	case <-ctx.Done(): // the caller gave up while another request was asked
+	}
+	if err := ctx.Err(); err != nil {
 		return "", 0, err
 	}
 	if sess.ctx.Err() != nil { // it is ending, as at a quarantine: nothing sent now reaches the agent
@@ -272,7 +315,7 @@ func (s *Server) ask(ctx context.Context, agent, job, by, reason string, may fun
 		default:
 			return "", 0, fmt.Errorf("%s %w", agent, errBusy)
 		}
-		// Whatever comes now, this number may be taken: if it was, the next one is the one after it, and if it wasn't,
+		// Whatever comes now, this number may be taken: if it was, the next one is the one after it, and if it was not,
 		// the agent says so and the server catches up.
 		sess.asking.last = max(sess.asking.last, seq)
 		a, err := sess.answer(ctx, m)
@@ -288,17 +331,17 @@ func (s *Server) ask(ctx context.Context, agent, job, by, reason string, may fun
 		}
 		sess.asking.last = a.GetLastSeq()
 		switch {
-		case a.GetJob() != job && try == 0: // the number was taken by a request whose answer the server didn't get
+		case a.GetJob() != job && try == 0: // the number was taken by a request whose answer the server did not get
 			sess.asking.last = max(sess.asking.last, seq)
 			continue
 		case a.GetJob() != job:
 			return "", 0, fmt.Errorf("%s answered request %d for %s, not %s", agent, seq, short(a.GetJob()), job)
 		case a.GetRun() != "" && (!runName.MatchString(a.GetRun()) || jobOf(a.GetRun()) != job):
-			return "", 0, fmt.Errorf("%s says that it started %s, which isn't a run of %s", agent, short(a.GetRun()), job)
+			return "", 0, fmt.Errorf("%s says that it started %s, which is not a run of %s", agent, short(a.GetRun()), job)
 		case a.GetRun() != "":
 			if a.GetStartedMs() > 0 { // before anybody looks at the run: the server may have an older one of its name
 				if err := s.born(agent, a.GetRun(), a.GetStartedMs(), false); err != nil {
-					return "", 0, fmt.Errorf("%s started %s, and the Upkeep server can't store it: %w", agent, a.GetRun(), err)
+					return "", 0, fmt.Errorf("%s started %s, and the Upkeep server cannot store it: %w", agent, a.GetRun(), err)
 				}
 				s.noteAsked(agent, a.GetRun(), "", a.GetStartedMs()) // of an older agent, by the run's first message
 			}
@@ -319,7 +362,7 @@ func (s *Server) ask(ctx context.Context, agent, job, by, reason string, may fun
 }
 
 // unanswered says whether the agent's last request, by the number that the server knows, is one for job whose answer
-// the server didn't get, lately: then it is asked again.
+// the server did not get, lately: then it is asked again.
 func (s *Server) unanswered(agent, job string, last uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -346,7 +389,7 @@ func (sess *session) answer(ctx context.Context, m *upkeepv1.ServerMsg) (*upkeep
 			default: // it takes nothing now
 			}
 		case <-t.C:
-			return nil, fmt.Errorf("%s didn't answer within %s; it may have started the job, which its runs show", sess.name,
+			return nil, fmt.Errorf("%s did not answer within %s; it may have started the job, which its runs show", sess.name,
 				answerWithin)
 		case <-sess.ctx.Done():
 			return nil, fmt.Errorf("%s's stream ended before it answered; it may have started the job, which its runs show",
@@ -372,7 +415,7 @@ func (s *Server) AbortRun(agent, run, by, reason string) error {
 		s.log.Info(fmt.Sprintf("asked %s to abort %s, for %s", agent, run, by), "agent", agent, "run", run, "by", by, "reason", reason)
 		return nil
 	default:
-		return fmt.Errorf("%s doesn't take its messages fast enough", agent)
+		return fmt.Errorf("%s does not take its messages fast enough", agent)
 	}
 }
 
@@ -395,17 +438,24 @@ func (sess *session) answered(a *upkeepv1.Answer) {
 const (
 	maxEventText = 4 << 10
 	maxEventBy   = 2 * link.MaxBy // "the Upkeep server, for " and a name
+	maxLineText  = 16 << 10       // of a line of output, as an agent cuts it: internal/runner's maxLine
 	clockAhead   = time.Minute
 )
 
-// resultWord is how a run can have ended, also in a word that only a newer agent knows.
-var resultWord = regexp.MustCompile(`^[a-z][a-z ]{0,31}$`)
+// resultWord is how a run can have ended, also in a word that only a newer agent knows, but in none of serversOwn, nor in one that only
+// looks like another, by its spaces.
+var resultWord = regexp.MustCompile(`^[a-z]+( [a-z]+)*$`)
+
+const maxResult = 32
 
 // tidy makes a message of a run one that everybody's page can show, whatever the agent sent: the page has the events of
-// all the agents together, by their times. A line of output is kept as it is, as only its run's page has it.
+// all the agents together, by their times, and the last lines of a check that failed stand between other agents: so a line is one line.
 func tidy(m *upkeepv1.RunMsg, now time.Time) {
 	if ms := now.UnixMilli(); m.AtUnixMs < 0 || m.AtUnixMs > ms+clockAhead.Milliseconds() {
 		m.AtUnixMs = ms
+	}
+	if l := m.GetLine(); l != nil {
+		l.Text = clip(strings.ReplaceAll(l.Text, "\n", " "), maxLineText)
 	}
 	e := m.GetEvent()
 	if e == nil {
@@ -419,12 +469,12 @@ func tidy(m *upkeepv1.RunMsg, now time.Time) {
 	if e.Step != "" && !stepName.MatchString(e.Step) {
 		e.Step = short(e.Step)
 	}
-	if e.Result != "" && !resultWord.MatchString(e.Result) {
+	if e.Result != "" && (len(e.Result) > maxResult || !resultWord.MatchString(e.Result) || slices.Contains(serversOwn, e.Result)) {
 		e.Result = "unknown"
 	}
 }
 
-// shown is a text of an agent's as a page can show it, at most n bytes of it, with a ? for what can't be printed.
+// shown is a text of an agent's as a page can show it, at most n bytes of it, with a ? for what cannot be printed.
 func shown(s string, n int) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) || r == '\n' || r == '\t' {
@@ -437,14 +487,14 @@ func shown(s string, n int) string {
 // stored stores a run's messages, and acknowledges them once the server has all of them up to the batch's last.
 func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 	if r.GetFirst() == 0 || len(r.GetMsgs()) == 0 || !runName.MatchString(r.GetRun()) {
-		return errors.New("a run's messages without a number, or with a name that isn't a run's, such as patch-15")
+		return errors.New("a run's messages without a number, or with a name that is not a run's, such as patch-15")
 	}
 	began := r.GetBeganMs()
 	if r.GetFirst() == 1 {
 		began = r.GetMsgs()[0].GetAtUnixMs() // as the agent has it, which tidy may change
 	}
 	for _, m := range r.GetMsgs() {
-		if l := m.GetLine(); l != nil && l.GetCommand() < 1 { // the store would have it as an event, which tidy hasn't seen
+		if l := m.GetLine(); l != nil && l.GetCommand() < 1 { // the store would have it as an event, which tidy has not seen
 			return errors.New("a line of output without its command's number")
 		}
 		tidy(m, s.now())
@@ -471,7 +521,7 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 	}
 	if err != nil {
 		if s.agentSays(sess.name, aboutMessages) {
-			s.log.Warn(fmt.Sprintf("can't store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
+			s.log.Warn(fmt.Sprintf("cannot store %s's messages of %s; it sends them again", sess.name, r.GetRun()), "agent", sess.name,
 				"run", r.GetRun(), "error", err)
 		}
 		return nil
@@ -485,13 +535,10 @@ func (s *Server) stored(sess *session, r *upkeepv1.RunMsgs) error {
 		}
 	} else {
 		s.news.tell(sess.name, r.GetRun())
-		s.mu.Lock()
-		marks := s.marks[sess.name]
-		s.mu.Unlock()
 		for _, m := range r.GetMsgs() {
-			// A success clears the agent's part of a schedule's block, unless upkeep unblock ran it (decision 23).
+			// A success clears the agent's part of a schedule's block, unless the run of an older agent only unblocked it (decision 23).
 			if e := m.GetEvent(); e.GetResult() == "succeeded" && e.GetUnblocks() == "" && s.sched != nil {
-				s.sched.succeeded(sess.name, jobOf(r.GetRun()), r.GetRun(), marks)
+				s.sched.succeeded(sess.name, jobOf(r.GetRun()), r.GetRun())
 			}
 		}
 	}
@@ -548,27 +595,77 @@ func (n *news) tell(agent, run string) {
 
 // memoryStore keeps the runs' messages in memory, for tests: they are lost when the server stops, and it keeps them all.
 type memoryStore struct {
-	mu     sync.Mutex
-	runs   map[[2]string][]*upkeepv1.RunMsg
-	when   map[[2]string]int64     // when they were born
-	seen   map[[2]string]int64     // when the server first heard of them
-	asked  map[[2]string][]askedAt // for whom the server asked for them
-	people map[string]string       // whose each name is
+	mu       sync.Mutex
+	runs     map[[2]string][]*upkeepv1.RunMsg
+	when     map[[2]string]int64     // when they were born
+	seen     map[[2]string]int64     // when the server first heard of them
+	asked    map[[2]string][]askedAt // for whom the server asked for them
+	people   map[string]string       // whose each name is
+	versions map[[2]string]string    // each agent's configs, by their hashes
+	ranWith  map[[2]string]string    // the hash of each run's config
+	turns    map[[2]string]*TurnOf   // the schedule's run of which each was a turn, once that has ended
+	under    map[[2]string]bool      // those that passed there
 	memorySchedules
 }
 
 // NewMemoryStore keeps the runs' messages until the server stops.
 func NewMemoryStore() Store {
 	return &memoryStore{runs: map[[2]string][]*upkeepv1.RunMsg{}, when: map[[2]string]int64{},
-		seen: map[[2]string]int64{}, asked: map[[2]string][]askedAt{}, people: map[string]string{}}
+		seen: map[[2]string]int64{}, asked: map[[2]string][]askedAt{}, people: map[string]string{}, versions: map[[2]string]string{},
+		ranWith: map[[2]string]string{}, turns: map[[2]string]*TurnOf{}, under: map[[2]string]bool{}}
 }
 
-func (m *memoryStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (uint64, error) {
+func (m *memoryStore) SaveRun(r *SchedRun) error {
+	if r.Ended != 0 {
+		r, _ = r.followed(m.Follow)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, t := range r.Agents {
+		if k := [2]string{t.Agent, t.Run}; r.Ended != 0 && m.askedBy(k, r.Schedule) {
+			m.turns[k] = &TurnOf{r.Schedule, r.N}
+		}
+	}
+	return m.memorySchedules.SaveRun(r)
+}
+
+// askedBy is as the database's, with m.mu held.
+func (m *memoryStore) askedBy(k [2]string, schedule string) bool {
+	return len(m.runs[k]) > 0 && slices.ContainsFunc(m.askedFor(k), func(by string) bool {
+		by, _, _ = strings.Cut(by, ",")
+		return by == "schedule "+schedule
+	})
+}
+
+func (m *memoryStore) SaveEntry(e Entry) error {
+	if e.Kind == actRun {
+		if r, _ := m.SchedRun(e.Schedule, e.N); r != nil {
+			m.mu.Lock()
+			for _, t := range r.Agents {
+				k := [2]string{t.Agent, t.Run}
+				m.under[k] = passed(t.State) && m.askedBy(k, e.Schedule)
+			}
+			m.mu.Unlock()
+		}
+	}
+	return m.memorySchedules.SaveEntry(e)
+}
+
+func (m *memoryStore) TurnOf(agent, run string) (*TurnOf, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.turns[[2]string{agent, run}], nil
+}
+
+func (m *memoryStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg, config string) (uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	k := [2]string{agent, run}
 	have := uint64(len(m.runs[k]))
 	if first <= have+1 && first-1+uint64(len(msgs)) > have {
+		if have == 0 || m.ranWith[k] == "" && info(run, m.runs[k]).Result == "" {
+			m.ranWith[k] = config
+		}
 		m.runs[k] = append(m.runs[k], msgs[have+1-first:]...)
 	}
 	return uint64(len(m.runs[k])), nil
@@ -603,6 +700,9 @@ func info(run string, msgs []*upkeepv1.RunMsg) RunInfo {
 	r := RunInfo{Run: run, Started: msgs[0].GetAtUnixMs()}
 	for _, m := range msgs {
 		if as := m.GetEvent().GetResult(); ends(r.Result, as) {
+			if r.Result == "" {
+				r.unblocks, r.changed = m.GetEvent().GetUnblocks() != "", hasChanged(m.GetEvent())
+			}
 			r.Ended, r.Result = m.GetAtUnixMs(), as
 		}
 	}
@@ -610,7 +710,7 @@ func info(run string, msgs []*upkeepv1.RunMsg) RunInfo {
 }
 
 func (m *memoryStore) Unended(agent string, limit int) (map[string]uint64, error) {
-	runs, err := m.Runs(agent, 1<<30)
+	runs, err := m.Runs(context.Background(), RunQuery{Agent: agent, Limit: math.MaxInt})
 	open := map[string]uint64{}
 	for _, r := range runs {
 		if r.Result == "" && len(open) < limit {
@@ -622,22 +722,8 @@ func (m *memoryStore) Unended(agent string, limit int) (map[string]uint64, error
 	return open, err
 }
 
-func (m *memoryStore) Runs(agent string, limit int) ([]RunInfo, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var all []RunInfo
-	for k, msgs := range m.runs {
-		if k[0] != agent || len(msgs) == 0 {
-			continue
-		}
-		all = append(all, info(k[1], msgs))
-	}
-	slices.SortFunc(all, func(a, b RunInfo) int { return cmp.Compare(b.Started, a.Started) })
-	return all[:min(limit, len(all))], nil
-}
-
-func (m *memoryStore) JobRuns(agent, job string, each int) ([]RunInfo, error) {
-	all, err := m.Runs(agent, math.MaxInt)
+func (m *memoryStore) JobRuns(ctx context.Context, agent, job string, each int) ([]RunInfo, error) {
+	all, err := m.Runs(ctx, RunQuery{Agent: agent, Limit: math.MaxInt})
 	n := map[string]int{}
 	return slices.DeleteFunc(all, func(r RunInfo) bool {
 		j := jobOf(r.Run)
@@ -665,6 +751,32 @@ func (m *memoryStore) LastRuns(agent string, results ...string) ([]RunInfo, erro
 	return slices.Collect(maps.Values(last)), nil
 }
 
+func (m *memoryStore) LastChange(agent string, jobs []string) (change, idle *RunInfo, err error) {
+	all, err := m.Runs(context.Background(), RunQuery{Agent: agent, Limit: math.MaxInt})
+	for _, r := range all {
+		r.Agent = ""
+		switch {
+		case !slices.Contains(jobs, jobOf(r.Run)):
+		case r.changed:
+			return &r, idle, err
+		case idle == nil && !r.unblocks && slices.Contains(passes, r.Result):
+			idle = &r
+		}
+	}
+	return nil, idle, err
+}
+
+func (m *memoryStore) Newest(agent, job string, results ...string) (*RunInfo, error) {
+	all, err := m.Runs(context.Background(), RunQuery{Agent: agent, Limit: math.MaxInt})
+	for _, r := range all {
+		if !r.unblocks && jobOf(r.Run) == job && (slices.Contains(results, r.Result) || len(results) == 0 && r.Result != "") {
+			r.Agent = ""
+			return &r, err
+		}
+	}
+	return nil, err
+}
+
 // jobOf is a run's job: patch for patch-15.
 func jobOf(run string) string {
 	if i := strings.LastIndexByte(run, '-'); i > 0 {
@@ -676,11 +788,13 @@ func jobOf(run string) string {
 // What the scheduler needs of the server, besides ask.
 func (s *Server) connected(agent string) bool { return s.session(agent) != nil }
 
+// view has nothing of whoever is not in the list any more, as if the server had just started: what such a one said of its group counts for nobody.
 func (s *Server) view() known {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := known{listed: func(a string) bool { return s.agents[a] }, configs: maps.Clone(s.configs), said: maps.Clone(s.said),
-		quarantined: map[string]bool{}}
+	listed := s.list.Load().has
+	k := known{listed: listed, configs: maps.Clone(s.configs), said: maps.Clone(s.said), quarantined: map[string]bool{}}
+	maps.DeleteFunc(k.configs, func(a string, _ *AgentConfig) bool { return !listed(a) })
 	for a, h := range s.held {
 		k.quarantined[a] = h.Quarantined != nil
 	}
@@ -699,7 +813,7 @@ func (s *Server) remind(sess *session) {
 	runs, err := s.store.Unended(sess.name, remindOf)
 	if err != nil {
 		if s.agentSays(sess.name, aboutStream) {
-			s.log.Warn(fmt.Sprintf("can't read which runs of %s haven't ended: %v", sess.name, err), "agent", sess.name, "error", err)
+			s.log.Warn(fmt.Sprintf("cannot read which runs of %s have not ended: %v", sess.name, err), "agent", sess.name, "error", err)
 		}
 		return
 	}

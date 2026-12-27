@@ -8,16 +8,15 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
-// The agent's report of its own state to the Upkeep server (decision 47): what upkeep status says of the runs that blocked
-// it, the reboot that the machine needs and the lease, when its certificates expire, and that it has asked for the
-// machine's reboot. It goes to upkeep-connect after each event of a run and every 30 seconds, when it has changed, also
-// while the stream is down: upkeep-connect keeps the last one, and sends it after each Welcome.
+// The agent's report of its own state to the Upkeep server (decision 47): what upkeep-agent status says of the runs that blocked
+// it, the reboot that the machine needs and the lease, and that it has asked for the machine's reboot. It goes to
+// upkeep-connect after each event of a run and every 30 seconds, when it has changed, also while the stream is down:
+// upkeep-connect keeps the last one, and sends it after each Welcome.
 
 // reportEvery is how often the agent looks whether its state has changed when no run tells it.
 const reportEvery = 30 * time.Second
@@ -26,8 +25,9 @@ const reportEvery = 30 * time.Second
 type reporter struct {
 	state func() jobs.State
 	post  func(link.Msg) bool
-	certs []link.CertUntil
 	poke  chan struct{}
+	// Why the members cannot all be asked for the lease, or empty: a key is missing.
+	noLease string
 
 	mu        sync.Mutex
 	rebooting *rebooting   // the reboot that the agent asked for, in a run going on
@@ -41,18 +41,8 @@ type rebooting struct {
 	at  time.Time
 }
 
-func newReporter(id agentconfig.Identity, state func() jobs.State, post func(link.Msg) bool) *reporter {
-	r := &reporter{state: state, post: post, poke: make(chan struct{}, 1)}
-	if c := id.Connection.Cert; c != nil {
-		r.certs = append(r.certs, link.CertUntil{Use: "connection", Until: c.NotAfter.UnixMilli()})
-	}
-	if c := id.Lease.Cert; c != nil {
-		r.certs = append(r.certs, link.CertUntil{Use: "lease", Until: c.NotAfter.UnixMilli()})
-	}
-	if id.CA != nil {
-		r.certs = append(r.certs, link.CertUntil{Use: "ca", Until: id.CA.Until().UnixMilli()})
-	}
-	return r
+func newReporter(state func() jobs.State, noLease string, post func(link.Msg) bool) *reporter {
+	return &reporter{state: state, noLease: noLease, post: post, poke: make(chan struct{}, 1)}
 }
 
 // run reports until ctx ends.
@@ -86,7 +76,7 @@ func (r *reporter) again() {
 	r.changed()
 }
 
-// report makes the report, and sends it if it changed or wasn't taken.
+// report makes the report, and sends it if it changed or was not taken.
 func (r *reporter) report() {
 	st := r.state()
 	r.mu.Lock()
@@ -108,13 +98,17 @@ func (r *reporter) send() {
 
 // build is the report of st. With r.mu.
 func (r *reporter) build(st jobs.State) *link.Status {
-	s := &link.Status{Certificates: r.certs}
+	s := new(link.Status)
 	for i, b := range st.Blocked {
 		if i == link.MaxBlocked {
 			s.MoreBlocked = len(st.Blocked) - i
 			break
 		}
-		s.Blocked = append(s.Blocked, link.Blocked{Run: b.Run.String(), Why: brief(b.Why), Since: ms(b.Since)})
+		then := ""
+		if b.Forget != "" { // the web interface knows what to do about any other
+			then = brief(b.Then())
+		}
+		s.Blocked = append(s.Blocked, link.Blocked{Run: b.Run.String(), Step: b.Step, Why: brief(b.Why), Since: ms(b.Since), Then: then})
 	}
 	if p := st.Reboot; p != nil {
 		s.Reboot = &link.Reboot{Run: p.Run.String(), Step: p.Step, Since: ms(p.Since)}
@@ -126,14 +120,26 @@ func (r *reporter) build(st jobs.State) *link.Status {
 	if b := r.rebooting; b != nil {
 		s.Rebooting = ms(b.at)
 	}
+	if s.NoLease = brief(st.NoLease); s.NoLease == "" && st.Lease != nil { // a single asks nobody
+		s.NoLease = brief(r.noLease)
+	}
+	if len(st.Again) <= link.MaxConfigJobs { // else the server knows none of its jobs
+		for _, a := range st.Again {
+			w := link.Again{Job: a.Job, From: ms(a.From)}
+			if a.Run != (runner.RunID{}) {
+				w.Run = a.Run.String()
+			}
+			s.Again = append(s.Again, w)
+		}
+	}
 	return s
 }
 
-// ms is a time for the report, in Unix milliseconds, or 0 for one that isn't known: the server takes none before 1970.
+// ms is a time for the report, in Unix milliseconds, or 0 for one that is not known: the server takes none before 1970.
 func ms(t time.Time) int64 { return max(t.UnixMilli(), 0) }
 
 // Event notes the reboot that the agent asks for, and sends the report that says so at once, before the machine goes
-// down: the engine asks systemd only after this. Any other event of that run says that the machine didn't go down.
+// down: the engine asks systemd only after this. Any other event of that run says that the machine did not go down.
 func (r *reporter) Event(v jobs.Event) {
 	r.mu.Lock()
 	switch {
@@ -157,7 +163,7 @@ func (r *reporter) Event(v jobs.Event) {
 // Output is nothing to the report.
 func (r *reporter) Output(runner.RunID, int, runner.Line) {}
 
-// brief is text of the agent's own for the report: what can't be printed as '?', in at most link.MaxStatusText bytes.
+// brief is text of the agent's own for the report: what cannot be printed as '?', in at most link.MaxStatusText bytes.
 func brief(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {

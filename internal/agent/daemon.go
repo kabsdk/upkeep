@@ -20,6 +20,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/jobs"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
+	"github.com/kabsdk/upkeep/internal/setup"
 	"github.com/kabsdk/upkeep/internal/text"
 	"github.com/kabsdk/upkeep/internal/version"
 )
@@ -35,7 +36,7 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		for _, p := range r.Problems {
 			log.Error(agentconfig.DefaultPath + ": " + p.String())
 		}
-		return fmt.Errorf("%s can't be used. Once it is repaired, the agent starts by itself", agentconfig.DefaultPath)
+		return fmt.Errorf("%s cannot be used. Once it is repaired, the agent starts by itself", agentconfig.DefaultPath)
 	}
 	for _, w := range r.Warnings {
 		log.Warn(agentconfig.DefaultPath + ": " + w.String())
@@ -48,36 +49,32 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	files := []file{{path: agentconfig.DefaultPath, sum: r.Sum}}
-	id, tls := r.Identity, r.Config.TLS
-	for _, x := range []struct {
-		path string
-		data []byte
-	}{{tls.CA, id.CAFile}, {tls.CRL, id.CRLFile}, {tls.Cert, id.Connection.CertData}, {tls.Key, id.Connection.KeyData},
-		{tls.LeaseCert, id.Lease.CertData}, {tls.LeaseKey, id.Lease.KeyData}} {
-		files = append(files, asRead(x.path, x.data))
+	machine := setup.Agent()
+	id := machine.Identity(r.Config.AgentName)
+	r.Config.Keys = id.Agents()
+	warnings, _ := machine.Check()
+	for _, w := range warnings {
+		log.Warn(w)
 	}
+	files := []file{{path: agentconfig.DefaultPath, sum: r.Sum}, asRead(machine.AgentKey, id.KeyData)}
 	service, old, err := runner.Service(ctx)
 	if err != nil {
-		log.Warn("can't tell whether systemd has read the agent's service file since it changed", "error", err)
+		log.Warn("cannot tell whether systemd has read the agent's service file since it changed", "error", err)
 	}
 	files = append(files, serviceFiles(serviceDirs, service, old, err != nil)...)
 	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
 		return err
 	}
-	w := newWire(r.Config, r.Identity, strings.TrimSpace(string(boot)), log, time.Now)
+	w := newWire(r.Config, id, strings.TrimSpace(string(boot)), log, time.Now)
 	ctx, stop := context.WithCancel(ctx)
 	h := new(hub)
 	var e *jobs.Engine
-	var m *metrics
-	if r.Config.Metrics.Textfile != "" {
-		m = newMetrics(r.Config, r.Identity, agentconfig.Machine, log, func() jobs.Gauges { return e.Gauges() }, w)
-		h.changed = m.changed
-	}
-	o := newOutbox(agentconfig.RunsDir, r.Config.Runs.MaxOutput.Bytes, log, w.post)
+	m := newMetrics(r.Config, log, func() jobs.Gauges { return e.Gauges() }, w)
+	h.changed = m.changed
+	o := newOutbox(agentconfig.RunsDir, r.Config, log, w.post)
 	o.load()
-	rep := newReporter(r.Identity, func() jobs.State { return e.State() }, w.post)
+	rep := newReporter(func() jobs.State { return e.State() }, w.noLease, w.post)
 	e, err = jobs.Open(ctx, r.Config, runner.New(agentconfig.RunsDir, helper), log, watchers{h, o, rep}, w)
 	if err != nil {
 		stop()
@@ -85,10 +82,7 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 	}
 	defer e.Close()
 	defer stop()
-	tidyTextfile(agentconfig.Machine, agentconfig.StateDir, r.Config.Metrics.Textfile, log)
-	if m != nil {
-		go m.run(ctx)
-	}
+	go m.run(ctx)
 	o.end = e.EndOf
 	o.finish()
 	w.to(e.Member())
@@ -143,7 +137,17 @@ func Daemon(ctx context.Context, log *slog.Logger) error {
 		w.Connection()
 		o.waiting()
 	}, log)
-	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper, w.changed), connection: w.Connection}
+	more := func() (all []string) {
+		if listChanged(machine, r.Config, id) {
+			all = append(all, machine.List)
+		}
+		if why := w.changed(); why != "" {
+			all = append(all, why)
+		}
+		return all
+	}
+	s := &server{engine: e, hub: h, log: log, changed: changes(files, program, helper, more), connection: w.Connection,
+		noMetrics: m.why}
 	err = s.serve(ctx, l)
 	log.Info("the agent stops")
 	return err
@@ -155,7 +159,7 @@ var serviceDirs = []string{"/etc/systemd/system", "/run/systemd/system", "/usr/l
 
 // serviceFiles are the agent's service as systemd read it, from the file used, and the places in dirs before it: one that
 // is there was written since systemd looked, and is used from the next time. old says that used has changed since then.
-// unsure says that systemd couldn't be asked: then it is the first that is there, and the agent may run with an older one.
+// unsure says that systemd could not be asked: then it is the first that is there, and the agent may run with an older one.
 func serviceFiles(dirs []string, used string, old, unsure bool) []file {
 	at, err := os.Stat(used)
 	var files []file
@@ -171,26 +175,33 @@ func serviceFiles(dirs []string, used string, old, unsure bool) []file {
 		}
 		files = append(files, file{path: path, absent: true, service: true})
 	}
-	if used == "" { // systemd didn't start the agent
+	if used == "" { // systemd did not start the agent
 		return nil
 	}
 	f := asRead(used, nil)
 	f.service = true
 	if old {
-		f.sum, f.absent = [sha256.Size]byte{}, false // the agent may run with one that isn't there any more
+		f.sum, f.absent = [sha256.Size]byte{}, false // the agent may run with one that is not there any more
 	}
 	return append(files, f)
+}
+
+// listChanged says whether the list of machines says something else now of those whom the agent goes by. All machines may have the same list, so
+// its other lines come and go without a restart.
+func listChanged(m setup.Machine, cfg *agentconfig.Config, was setup.Identity) bool {
+	uses := func(id setup.Identity) string { return id.Uses(cfg.UpkeepServer.Name, others(cfg)) }
+	return uses(m.Identity(cfg.AgentName)) != uses(was)
 }
 
 // file is one that the agent started with, as it was then.
 type file struct {
 	path    string
 	sum     [sha256.Size]byte
-	absent  bool // or couldn't be read
+	absent  bool // or could not be read
 	service bool // the agent's unit, which systemd has to read again
 }
 
-// asRead is a file as the agent read it when it started, or as it is now if it couldn't be read then.
+// asRead is a file as the agent read it when it started, or as it is now if it could not be read then.
 func asRead(path string, data []byte) file {
 	if data == nil {
 		b, err := os.ReadFile(path)
@@ -203,8 +214,8 @@ func asRead(path string, data []byte) file {
 }
 
 // changes looks which files and whether the program are no longer what the agent started with, and says what to do. more
-// says what else changed, or "".
-func changes(files []file, program os.FileInfo, path string, more func() string) func() string {
+// says what else changed.
+func changes(files []file, program os.FileInfo, path string, more func() []string) func() string {
 	return func() string {
 		var all []string
 		reload := ""
@@ -220,13 +231,11 @@ func changes(files []file, program os.FileInfo, path string, more func() string)
 		if fi, err := os.Stat(path); err != nil || !os.SameFile(fi, program) {
 			all = append(all, path)
 		}
-		if m := more(); m != "" {
-			all = append(all, m)
-		}
+		all = append(all, more()...)
 		if len(all) == 0 {
 			return ""
 		}
-		return strings.Join(all, " and ") + " changed, and the agent doesn't use that yet. To use it: " + reload +
+		return strings.Join(all, " and ") + " changed, and the agent does not use that yet. To use it: " + reload +
 			"sudo upkeep-agent check-config && sudo systemctl restart upkeep-agent"
 	}
 }
@@ -243,7 +252,7 @@ func alive(ctx context.Context, getenv func(string) string, look func(), log *sl
 	for {
 		look()
 		if err := notify(getenv, "WATCHDOG=1"); err != nil {
-			log.Warn("can't tell systemd that the agent goes on; it ends the agent if that lasts", "error", err)
+			log.Warn("cannot tell systemd that the agent goes on; it ends the agent if that lasts", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -256,7 +265,7 @@ func alive(ctx context.Context, getenv func(string) string, look func(), log *sl
 // notify tells systemd something about the service, if systemd started it.
 func notify(getenv func(string) string, what string) error {
 	path := getenv("NOTIFY_SOCKET")
-	if path == "" { // systemd didn't start it
+	if path == "" { // systemd did not start it
 		return nil
 	}
 	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: path, Net: "unixgram"})
@@ -308,7 +317,7 @@ func answer(ctx context.Context, e requester, requests chan *link.Request, post 
 			}
 		}
 		// It goes to upkeep-connect even while the stream is down, so that its next Hello says this number, and the
-		// server doesn't ask with it again.
+		// server does not ask with it again.
 		post(link.Msg{Answer: &m})
 	}
 }
@@ -317,7 +326,7 @@ func answer(ctx context.Context, e requester, requests chan *link.Request, post 
 func abort(ctx context.Context, e *jobs.Engine, a *link.Abort, log *slog.Logger) {
 	id, ok := runner.ParseRunID(a.Run)
 	if !ok {
-		log.Warn("the Upkeep server asks to abort a run that can't be: "+plain(a.Run), "run", plain(a.Run), "by", a.By)
+		log.Warn("the Upkeep server asks to abort "+plain(a.Run)+", which is not a run's name", "run", plain(a.Run), "by", a.By)
 		return
 	}
 	log.Info(fmt.Sprintf("the Upkeep server asks to abort %s, for %s", id.Title(), text.Line(a.By)), "run", id.String(), "by", a.By,

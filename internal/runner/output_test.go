@@ -113,7 +113,7 @@ func TestTailLongLine(t *testing.T) {
 			t.Errorf("part %d has %d bytes, valid: %v", i, len(s), utf8.ValidString(s))
 		}
 	}
-	// Without a newline it doesn't wait forever, and neither does what isn't text.
+	// Without a newline it does not wait forever, and neither does what is not text.
 	o.write(strings.Repeat("\x80", maxLine+1))
 	if got := read(t, tl, false); len(got) != 1 || len(got[0].Text) != maxLine {
 		t.Errorf("%d lines", len(got))

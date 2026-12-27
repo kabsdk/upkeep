@@ -9,16 +9,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kabsdk/upkeep/internal/identity/identitytest"
 	"github.com/kabsdk/upkeep/internal/link"
 )
 
 // The engine asks the wire whether it is connected while it holds its own lock: Engine.State, Status, Start and Take do. So
-// the wire mustn't ask the engine for its last request with the wire's lock held, or each waits for the other for ever, when
+// the wire must not ask the engine for its last request with the wire's lock held, or each waits for the other for ever, when
 // upkeep-connect connects at that moment.
 func TestWireDoesNotWaitForEngineWithItsLock(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	w := newWired(t, newMember(t, ca, "a.example.com"), "upkeep.example.com:8443")
+	k := newKnown(t)
+	w := newWired(t, newMember(t, k, "a.example.com"), "upkeep.example.com:8443")
 	var engine sync.Mutex // jobs.Engine's
 	asked := make(chan struct{})
 	var once sync.Once
@@ -48,10 +47,10 @@ func TestWireDoesNotWaitForEngineWithItsLock(t *testing.T) {
 }
 
 // While the engine's lock is held for long, as when the disk hangs, connections wait for it, and only so many: the agent runs as root,
-// and upkeep-connect doesn't.
+// and upkeep-connect does not.
 func TestWireTakesFewConnections(t *testing.T) {
-	ca := identitytest.New("Upkeep CA")
-	w := newWired(t, newMember(t, ca, "a.example.com"), "upkeep.example.com:8443")
+	k := newKnown(t)
+	w := newWired(t, newMember(t, k, "a.example.com"), "upkeep.example.com:8443")
 	var asks atomic.Int32
 	free := make(chan struct{})
 	w.serveServer(make(chan *link.Request, 16), func(*link.Abort) {}, func(*link.Ack) {}, func() {}, func() uint64 {
@@ -70,7 +69,7 @@ func TestWireTakesFewConnections(t *testing.T) {
 	}
 	last.SetReadDeadline(time.Now().Add(10 * time.Second))
 	if _, err := last.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
-		t.Errorf("one too many isn't refused: %v", err)
+		t.Errorf("one too many is not refused: %v", err)
 	}
 	if n := asks.Load(); n > wireConns {
 		t.Errorf("%d connections wait", n)

@@ -11,7 +11,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/upkeep-connect daemon
+ExecStart=/usr/libexec/upkeep-agent/upkeep-connect daemon
 Restart=always
 RestartSec=5s
 # Its own user (decision 32), which the agent takes on its socket, and no capability. It reads no file of Upkeep's.
@@ -43,9 +43,9 @@ SystemCallErrorNumber=EPERM
 # The agent's socket, and the Upkeep server.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 InaccessiblePaths=-/etc/upkeep -/var/lib/upkeep
-# It uses 10 MB. Whoever has the server mustn't be able to take the machine's memory through it.
+# It uses 10 MB. Whoever has the server must not be able to take the machine's memory through it.
 MemoryMax=256M
-# Its memory has the connection's key.
+# Its memory has the secrets of the connection.
 LimitCORE=0
 
 [Install]

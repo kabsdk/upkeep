@@ -9,7 +9,7 @@
 //	runs/patch-15/04.exit    how it ended, written when systemd has stopped its last process
 //	runs/patch-15/04.facts   the facts it reported, if any
 //
-// What an exit code means for the job, and what runs next, isn't decided here.
+// What an exit code means for the job, and what runs next, is not decided here.
 package runner
 
 import (
@@ -83,7 +83,7 @@ type Runner struct {
 
 	poll     time.Duration // how often the files are looked at
 	unitPoll time.Duration // how often systemd is asked whether the unit is still there
-	patience time.Duration // how long Run and Stop wait for a systemd that doesn't answer
+	patience time.Duration // how long Run and Stop wait for a systemd that does not answer
 }
 
 // New makes a runner that keeps its files in spool: agentconfig.RunsDir, but for a test. helper is the upkeep-agent
@@ -93,20 +93,20 @@ func New(spool, helper string) *Runner {
 		poll: 200 * time.Millisecond, unitPoll: 2 * time.Second, patience: time.Minute}
 }
 
-// ErrNotMade says that a command wasn't started because its files couldn't be made, as on a full disk. Nothing of it is
+// ErrNotMade says that a command was not started because its files could not be made, as on a full disk. Nothing of it is
 // left, so it can be started again with the same number.
-var ErrNotMade = errors.New("its files can't be made")
+var ErrNotMade = errors.New("its files cannot be made")
 
-// ErrMayStart says that a command hasn't started, that its unit is gone, and that the disk doesn't let anybody note that it
+// ErrMayStart says that a command has not started, that its unit is gone, and that the disk does not let anybody note that it
 // never will. So it still could, and whoever follows it asks again.
-var ErrMayStart = errors.New("it was never started, and that can't be written down")
+var ErrMayStart = errors.New("it was never started, and that cannot be written down")
 
 // Run starts a command and follows it until it has ended, giving every line it writes to out. When ctx ends, Run stops
 // following and returns ctx's error; the command carries on, and Attach finds it again. Any other error means that the
-// command wasn't started, and then Exit.NeverStarted says so, or that it has ended and nobody can tell how: it never still
+// command was not started, and then Exit.NeverStarted says so, or that it has ended and nobody can tell how: it never still
 // runs.
 func (r *Runner) Run(ctx context.Context, c Command, out func(Line)) (Exit, error) {
-	// An agent that is about to stop doesn't leave a command half started, which nobody could tell from a failure.
+	// An agent that is about to stop does not leave a command half started, which nobody could tell from a failure.
 	if err := r.start(context.WithoutCancel(ctx), c); err != nil {
 		taken := errors.Is(err, fs.ErrExist) || errors.Is(err, errExists)
 		return Exit{Code: -1, NeverStarted: !taken}, err
@@ -126,7 +126,7 @@ func (r *Runner) Attach(ctx context.Context, c Command, from int64, out func(Lin
 		if errors.Is(err, fs.ErrNotExist) {
 			return Exit{Code: -1}, err
 		}
-		// The folder can't be read now, as when the agent has too many files open. The command may still run.
+		// The folder cannot be read now, as when the agent has too many files open. The command may still run.
 		select {
 		case <-ctx.Done():
 			return Exit{Code: -1}, fmt.Errorf("%w; %v", ctx.Err(), err)
@@ -135,8 +135,8 @@ func (r *Runner) Attach(ctx context.Context, c Command, from int64, out func(Lin
 	}
 }
 
-// Stop ends a command: every process it started gets SIGTERM, and SIGKILL 30 seconds later. One that systemd wasn't
-// asked to start yet never starts. Stop doesn't wait; whoever follows the command sees how it ended. A command that has
+// Stop ends a command: every process it started gets SIGTERM, and SIGKILL 30 seconds later. One that systemd was not
+// asked to start yet never starts. Stop does not wait; whoever follows the command sees how it ended. A command that has
 // already ended is fine. An error means that it may still run.
 func (r *Runner) Stop(ctx context.Context, run RunID, n int) error {
 	base := r.base(run, n)
@@ -155,7 +155,7 @@ func (r *Runner) Stop(ctx context.Context, run RunID, n int) error {
 	_, _ = move(base, cmdExt, stoppedExt)
 	err = r.insist(ctx, func() error { return r.systemd.stop(ctx, unitName(run, n)) })
 	if err != nil {
-		return fmt.Errorf("%s may still run, because it couldn't be stopped: %w", unitName(run, n), err)
+		return fmt.Errorf("%s may still run, because it could not be stopped: %w", unitName(run, n), err)
 	}
 	if kept != nil {
 		return fmt.Errorf("%s may still start: %w", unitName(run, n), kept)
@@ -163,8 +163,8 @@ func (r *Runner) Stop(ctx context.Context, run RunID, n int) error {
 	return nil
 }
 
-// Reboot asks systemd to reboot the machine, and doesn't wait for that. asked says that the machine goes down, or may: with
-// an error, no answer came at least once, and whatever was said after that isn't about that question. Without asked it stays
+// Reboot asks systemd to reboot the machine, and does not wait for that. asked says that the machine goes down, or may: with
+// an error, no answer came at least once, and whatever was said after that is not about that question. Without asked it stays
 // up, and the error says why.
 func (r *Runner) Reboot(ctx context.Context) (asked bool, err error) {
 	err = r.insist(ctx, func() error {
@@ -178,8 +178,8 @@ func (r *Runner) Reboot(ctx context.Context) (asked bool, err error) {
 // GoingDown says whether the machine is on its way down already. With an error nobody knows, and it may be.
 func (r *Runner) GoingDown(ctx context.Context) (bool, error) { return r.systemd.goingDown(ctx) }
 
-// insist asks systemd for something until it answers or patience is over. systemd doesn't answer for a moment when it
-// executes itself again, and can't be reached when the bus restarts. Both happen when they are updated.
+// insist asks systemd for something until it answers or patience is over. systemd does not answer for a moment when it
+// executes itself again, and cannot be reached when the bus restarts. Both happen when they are updated.
 func (r *Runner) insist(ctx context.Context, ask func() error) error {
 	for giveUp := time.Now().Add(r.patience); ; {
 		err := ask()
@@ -208,7 +208,7 @@ var fileName = regexp.MustCompile(`^([0-9]{2,})\.(?:` + strings.Join([]string{to
 	`)(?:\.tmp)?$`)
 
 // Last is the highest number that a command of a run has used, or 0. That command is the only one that may still run.
-// Any of a command's files counts, so a number isn't used again when some of them were deleted.
+// Any of a command's files counts, so a number is not used again when some of them were deleted.
 func (r *Runner) Last(run RunID) (int, error) {
 	entries, err := os.ReadDir(r.Dir(run))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -268,7 +268,7 @@ func (r *Runner) start(ctx context.Context, c Command) error {
 		env: []string{
 			"PATH=" + agentconfig.UnitPath,
 			// Set here and not with User=root, which also sets SHELL, to another path on each distribution. Without
-			// either, newer versions of systemd set USER and older ones don't.
+			// either, newer versions of systemd set USER and older ones do not.
 			"HOME=" + agentconfig.UnitHome, "USER=root", "LOGNAME=root",
 			"UPKEEP_RUN=" + c.Run.String(),
 			"UPKEEP_JOB=" + c.Run.Job,
@@ -279,7 +279,7 @@ func (r *Runner) start(ctx context.Context, c Command) error {
 		timeout: c.Timeout,
 	}
 	if err := r.startUnit(ctx, u); err != nil {
-		return fmt.Errorf("can't start %s: %w", u.name, err)
+		return fmt.Errorf("cannot start %s: %w", u.name, err)
 	}
 	return nil
 }
@@ -303,7 +303,7 @@ func (r *Runner) makeFiles(c Command) error {
 		return err
 	}
 	// On disk before the command starts: after a crash, the agent must see that this number was used. The argv first:
-	// as long as it is there, the command hasn't started.
+	// as long as it is there, the command has not started.
 	base := r.base(c.Run, c.N)
 	err = durable.WriteFile(base+"."+todoExt, argv)
 	if err == nil {
@@ -323,8 +323,8 @@ func (r *Runner) makeFiles(c Command) error {
 	return fmt.Errorf("%w: %w", ErrNotMade, err)
 }
 
-// startUnit asks systemd to start a unit, again if the question may have got lost. That can't start the command twice,
-// because the unit takes the file with the argv. An error means that the command wasn't started and never will be; nil,
+// startUnit asks systemd to start a unit, again if the question may have got lost. That cannot start the command twice,
+// because the unit takes the file with the argv. An error means that the command was not started and never will be; nil,
 // that following it will tell.
 func (r *Runner) startUnit(ctx context.Context, u unit) error {
 	lost := false
@@ -361,7 +361,7 @@ var (
 	jobName   = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
-// check refuses what isn't a command.
+// check refuses what is not a command.
 func (c Command) check() error {
 	switch {
 	case c.Run.Number == 0 || c.N < 1:
@@ -375,14 +375,14 @@ func (c Command) check() error {
 	}
 	for _, a := range c.Argv {
 		if !utf8.ValidString(a) || strings.ContainsRune(a, 0) {
-			return fmt.Errorf("%q isn't text", a)
+			return fmt.Errorf("%q is not text", a)
 		}
 	}
 	return nil
 }
 
 // follow gives a command's output to out, from byte from on, until the command has ended, and says how it ended. As long
-// as the command may be running, only ctx ends it: a file that can't be read now is tried again. ErrMayStart is the one error besides.
+// as the command may be running, only ctx ends it: a file that cannot be read now is tried again. ErrMayStart is the one error besides.
 func (r *Runner) follow(ctx context.Context, c Command, from int64, late bool, out func(Line)) (Exit, error) {
 	unknown := Exit{Code: -1}
 	base, name := r.base(c.Run, c.N), unitName(c.Run, c.N)
@@ -420,14 +420,14 @@ func (r *Runner) follow(ctx context.Context, c Command, from int64, late bool, o
 			e, done = withoutExit(base), true
 		}
 		if t.all == nil {
-			t.all, _ = r.following(c.Run, c.N, c.Limit) // if it can't tell now, the next time
+			t.all, _ = r.following(c.Run, c.N, c.Limit) // if it cannot tell now, the next time
 		}
 		outErr := t.read(ctx, done || gone, out)
 		switch {
 		case ctx.Err() != nil:
-			// systemd not answering isn't the end of a command, so it is only worth a word here.
+			// systemd not answering is not the end of a command, so it is only worth a word here.
 			if unanswered != nil {
-				return unknown, fmt.Errorf("%w; systemd didn't say whether %s still runs: %v", ctx.Err(), name, unanswered)
+				return unknown, fmt.Errorf("%w; systemd did not say whether %s still runs: %v", ctx.Err(), name, unanswered)
 			}
 			return unknown, ctx.Err()
 		case done:

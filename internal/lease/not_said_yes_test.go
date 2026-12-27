@@ -66,8 +66,8 @@ func TestStartWithAMemberThatHasNotSaidYes(t *testing.T) {
 	}
 }
 
-// A member that was taken out and is put back hasn't said yes: it may have let go of its note meanwhile. One that was
-// alone when it got the lease, or whose file doesn't say who said yes, asks everybody. The lease keeps its ID, so a member
+// A member that was taken out and is put back has not said yes: it may have let go of its note meanwhile. One that was
+// alone when it got the lease, or whose file does not say who said yes, asks everybody. The lease keeps its ID, so a member
 // that has noted it says yes at once.
 func TestStartAsksWhoeverHasNotSaidYes(t *testing.T) {
 	n := newNet(t, "ldap01", "ldap02", "ldap03")
@@ -98,7 +98,7 @@ func TestStartAsksWhoeverHasNotSaidYes(t *testing.T) {
 	n.config("block", "ldap01", "ldap02", "ldap03")
 	again("in the group again", "ldap02", "ldap03")
 
-	n.machines["ldap01"].State.Yes = nil // as an agent wrote it that didn't write that down
+	n.machines["ldap01"].State.Yes = nil // as an agent wrote it that did not write that down
 	again("nothing says who said yes", "ldap02", "ldap03")
 
 	// After a boot nothing that was said counts, as before.

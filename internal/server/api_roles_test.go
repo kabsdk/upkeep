@@ -21,20 +21,30 @@ var endpoints = map[string]string{
 	"GET /api/v1/find":                                    "viewer",
 	"GET /api/v1/facts":                                   "viewer",
 	"GET /api/v1/agents/{agent}/facts":                    "viewer",
+	"GET /api/v1/agents/{agent}/jobs/{job}/facts/{key}":   "viewer",
 	"GET /api/v1/agents/{agent}/runs/{run}/facts":         "viewer",
+	"GET /api/v1/agents/{agent}/runs/{run}/config":        "viewer",
 	"GET /api/v1/activity":                                "viewer",
 	"GET /api/v1/server":                                  "viewer",
+	"GET /api/v1/time":                                    "viewer",
 	"GET /api/v1/agents/{agent}/runs":                     "viewer",
+	"GET /api/v1/agents/{agent}/runs/{run}":               "viewer",
 	"POST /api/v1/agents/{agent}/jobs/{job}/run":          "operator",
 	"POST /api/v1/agents/{agent}/runs/{run}/abort":        "operator",
 	"GET /api/v1/agents/{agent}/runs/{run}/messages":      "viewer",
 	"GET /api/v1/schedules":                               "viewer",
 	"PUT /api/v1/schedules":                               "operator",
 	"POST /api/v1/schedules/check":                        "viewer",
+	"GET /api/v1/schedules/coming":                        "viewer",
 	"GET /api/v1/schedules/changes":                       "viewer",
+	"GET /api/v1/schedules/{name}/now":                    "viewer",
+	"GET /api/v1/schedules/{name}/first":                  "viewer",
 	"GET /api/v1/schedules/{name}/runs":                   "viewer",
 	"GET /api/v1/schedules/{name}/runs/{n}":               "viewer",
 	"POST /api/v1/schedules/{name}/run":                   "operator",
+	"POST /api/v1/schedules/{name}/run/undo":              "operator",
+	"POST /api/v1/schedules/{name}/skip":                  "operator",
+	"POST /api/v1/schedules/{name}/skip/undo":             "operator",
 	"POST /api/v1/schedules/{name}/runs/{n}/stop":         "operator",
 	"POST /api/v1/schedules/{name}/runs/{n}/stop-waiting": "operator",
 	"POST /api/v1/schedules/{name}/pause":                 "operator",
@@ -56,7 +66,7 @@ func rolesPeople(t *testing.T) *people {
 		Token{Name: "chief", Role: "admin", SHA256: hexSum("admin-token-of-at-least-32-characters"), Expires: "2999-01-01"},
 		Token{Name: "eye", Role: "viewer", SHA256: hexSum("viewer-token-of-at-least-32-characters"), Expires: "2999-01-01"},
 		Token{Name: "old", Role: "admin", SHA256: hexSum("old-token-of-at-least-32-characters"), Expires: "2001-01-01"})
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	return pp
 }
 
@@ -72,7 +82,7 @@ func (pp *people) strong(group string) *http.Cookie {
 }
 
 // Every endpoint checks who asks and their role before anything else; and for a change by a session, that it comes from the
-// page and that there was a second factor. An endpoint that isn't in the table fails the test, so a new one is thought of.
+// page and that there was a second factor. An endpoint that is not in the table fails the test, so a new one is thought of.
 func TestEveryEndpointsRole(t *testing.T) {
 	route := regexp.MustCompile(`mux\.HandleFunc\("([A-Z]+ /api/[^"]+)"`)
 	found := map[string]bool{}
@@ -91,7 +101,7 @@ func TestEveryEndpointsRole(t *testing.T) {
 		for _, m := range route.FindAllStringSubmatch(string(src), -1) {
 			found[m[1]] = true
 			if endpoints[m[1]] == "" {
-				t.Errorf("%s isn't in the table", m[1])
+				t.Errorf("%s is not in the table", m[1])
 			}
 		}
 	}
@@ -127,8 +137,8 @@ func TestEveryEndpointsRole(t *testing.T) {
 		}
 		if needs != "viewer" || path == "/api/v1/sign-in/code" {
 			expect("before the second factor", 403, `"second_factor":true`, fromThePage, weak)
-			expect("from another site", 403, "doesn't come from the page", map[string]string{"Origin": "https://other.example.net", "Sec-Fetch-Site": "cross-site"}, strong)
-			expect("without an origin", 403, "doesn't come from the page", nil, strong)
+			expect("from another site", 403, "does not come from the web interface", map[string]string{"Origin": "https://other.example.net", "Sec-Fetch-Site": "cross-site"}, strong)
+			expect("without an origin", 403, "does not come from the web interface", nil, strong)
 		}
 	}
 }

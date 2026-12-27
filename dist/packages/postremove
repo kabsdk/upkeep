@@ -1,5 +1,5 @@
 #!/bin/sh
-# After upkeep-agent or upkeep-server is removed. What the package didn't bring stays, also when dpkg purges it:
+# After upkeep-agent or upkeep-server is removed. What the package did not bring stays, also when dpkg purges it:
 # /etc/upkeep with the config and the keys, /var/lib/upkeep, which says whether the machine is blocked and who has its
 # group's lease, and /var/lib/upkeep-server.
 [ ! -d /run/systemd/system ] || systemctl daemon-reload || :

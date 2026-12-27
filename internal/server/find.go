@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"strings"
@@ -27,7 +28,7 @@ type Found struct {
 }
 
 // How little and how much text is looked for; how many runs are found, and how many of one agent, so that the runs of one
-// don't hide the others'; how long it may take, and how long in one run; how many may look at once; and how much of a line
+// do not hide the others'; how long it may take, and how long in one run; how many may look at once; and how much of a line
 // is given.
 const (
 	findLeast  = 3
@@ -147,8 +148,8 @@ func around(line, text string) string {
 	return strings.Join(strings.Fields(shown(line[min(i, len(line)):], foundText)), " ")
 }
 
-func (m *memoryStore) FindOutput(_ context.Context, text string, limit int) (s Search, err error) {
-	runs, err := m.AllRuns(1 << 30)
+func (m *memoryStore) FindOutput(ctx context.Context, text string, limit int) (s Search, err error) {
+	runs, err := m.Runs(ctx, RunQuery{Limit: math.MaxInt})
 	of := map[string]int{}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -181,11 +182,11 @@ func (s *Server) apiFind(w http.ResponseWriter, r *http.Request, _ caller) {
 	case <-r.Context().Done():
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), findFor) // from now on: it doesn't get less for having waited
+	ctx, cancel := context.WithTimeout(r.Context(), findFor) // from now on: it does not get less for having waited
 	defer cancel()
 	found, err := s.store.FindOutput(ctx, q, foundLimit)
 	if err != nil {
-		fail(w, http.StatusInternalServerError, "the output can't be read: "+err.Error())
+		fail(w, http.StatusInternalServerError, "the output cannot be read: "+err.Error())
 		return
 	}
 	found.Runs = append([]Found{}, found.Runs...)

@@ -48,6 +48,8 @@ type Status struct {
 	Changed string `json:"changed,omitempty"`
 	// Server is how it is with the stream to the Upkeep server.
 	Server *Connection `json:"server,omitempty"`
+	// NoMetrics is why the agent cannot write its metrics; empty if it can.
+	NoMetrics string `json:"no_metrics,omitempty"`
 }
 
 // hub passes what happens in the runs on to whoever watches. A run never waits for them.
@@ -56,8 +58,8 @@ type hub struct {
 	watchers []*watcher
 	last     []Message // of the last run, for somebody who comes later; without the oldest if there are too many
 	size     int       // of last
-	lost     int       // how many of its lines of output aren't in last any more
-	changed  func()    // after each event, if the agent writes metrics; set before the engine runs
+	lost     int       // how many of its lines of output are not in last any more
+	changed  func()    // after each event; set before the engine runs
 }
 
 // maxWaiting is how much may wait for somebody whose terminal is slow, and how much is kept of the last run, in bytes.
@@ -66,7 +68,7 @@ const maxWaiting = 4 << 20
 // cost is what a message takes of that, more or less.
 func (m Message) cost() int { return len(m.Text) + 200 }
 
-// watcher is somebody who watches, with what they haven't got yet.
+// watcher is somebody who watches, with what they have not got yet.
 type watcher struct {
 	hub     *hub
 	more    chan struct{} // holds one: there is something in queue
@@ -159,11 +161,7 @@ func (h *hub) Event(v jobs.Event) {
 		m.Kind = Ended
 	}
 	if v.Result == jobs.Failed || v.Result == jobs.Blocked {
-		from := v.Run
-		if v.StillBlocks != nil {
-			from = *v.StillBlocks
-		}
-		m.Folder = filepath.Join(agentconfig.RunsDir, from.String())
+		m.Folder = filepath.Join(agentconfig.RunsDir, v.Run.String())
 	}
 	h.send(m)
 	if h.changed != nil {

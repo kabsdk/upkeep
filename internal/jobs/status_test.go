@@ -45,22 +45,25 @@ func TestStatus(t *testing.T) {
 			t.Errorf("after it: %+v", l)
 		}
 
-		// The one after that blocks the agent. A run that only unblocks it isn't the job's last one.
+		// The one after that blocks the agent. So does one that goes on with it and fails, and the next one frees it.
 		id = m.start("patch")
 		m.Wait()
 		m.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1, 1} })
-		m.unblock()
+		if s := status(); len(s.Blocked) != 1 || s.Blocked[0].Run != id || s.Blocked[0].Step != "patch" {
+			t.Errorf("blocked: %+v", s.Blocked)
+		}
+		id = m.goOn("")
 		m.Wait()
-		if s, l := status(), last("patch"); len(s.Blocked) == 0 || s.Blocked[0].Run != id || *l.Run != id || l.Result != Blocked || l.Unblocked != nil {
+		if s, l := status(), last("patch"); len(s.Blocked) != 1 || s.Blocked[0].Run != id || s.Blocked[0].Step != "post-check" || *l.Run != id || l.Result != Blocked {
 			t.Errorf("blocked: %+v, %+v", s.Blocked, l)
 		}
-		by := m.unblock()
+		id = m.goOn("")
 		m.Wait()
-		if s, l := status(), last("patch"); len(s.Blocked) > 0 || *l.Run != id || l.Result != Blocked || l.Unblocked == nil || *l.Unblocked != by {
-			t.Errorf("unblocked: %+v, %+v", s.Blocked, l)
+		if s, l := status(), last("patch"); len(s.Blocked) > 0 || *l.Run != id || l.Result != Succeeded {
+			t.Errorf("resumed: %+v, %+v", s.Blocked, l)
 		}
 
-		// A folder that isn't a run's, and a run that can't be read.
+		// A folder that is not a run's, and a run that cannot be read.
 		if err := os.Mkdir(m.cmds.Dir(runner.RunID{Job: "patch", Number: 99}), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +114,7 @@ func TestStatusOfSteady(t *testing.T) {
 	})
 }
 
-// A run that has ended, and waits because agent.json can't be written, has no step that has to pass again.
+// A run that has ended, and waits because agent.json cannot be written, has no step that has to pass again.
 func TestStatusAfterTheEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -153,7 +156,7 @@ func TestStatusOfTrouble(t *testing.T) {
 		}
 		m.cmds.set(func(f *fakeCommands) { f.notMade = 1 << 30 })
 		time.Sleep(10 * time.Minute)
-		if r := running(); r.Try != 2 || r.Failed == "" || !r.NextTry.IsZero() || r.Stuck != "it waits, because a command can't be started: its files can't be made: no space left on device" {
+		if r := running(); r.Try != 2 || r.Failed == "" || !r.NextTry.IsZero() || r.Stuck != "it waits, because a command cannot be started: its files cannot be made: no space left on device" {
 			t.Errorf("the command's files: %+v", r)
 		}
 		m.cmds.set(func(f *fakeCommands) { f.notMade = 1; f.takes = time.Minute })
@@ -169,7 +172,7 @@ func TestStatusOfTrouble(t *testing.T) {
 		room := m.full(m.runFile(id))
 		m.cmds.set(func(f *fakeCommands) { f.takes = time.Minute })
 		time.Sleep(10 * time.Minute)
-		if r := running(); !strings.HasPrefix(r.Stuck, "it waits, because where it is can't be written down: ") {
+		if r := running(); !strings.HasPrefix(r.Stuck, "it waits, because where it is cannot be written down: ") {
 			t.Errorf("the run's file: %+v", r)
 		}
 		room()
@@ -182,10 +185,10 @@ func TestStatusOfTrouble(t *testing.T) {
 		m.cmds.set(func(f *fakeCommands) { f.takes = time.Second; f.exits["patch"] = []int{1} })
 		blocked := m.start("patch")
 		m.Wait()
-		m.unblock()
+		m.goOn("")
 		time.Sleep(500 * time.Millisecond)
-		if r := running(); r.Unblocks == nil || *r.Unblocks != blocked || r.Step != "post-check" || r.Try != 1 || r.Failed != "" {
-			t.Errorf("an unblock: %+v", r)
+		if r := running(); r.Resumes == nil || *r.Resumes != blocked || r.Step != "patch" || r.Try != 1 || r.Failed != "" {
+			t.Errorf("a resumed one: %+v", r)
 		}
 		m.Wait()
 	})

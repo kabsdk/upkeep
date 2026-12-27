@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// A command whose unit is gone before it started, and whose files the disk can't take back: it could still start, so nobody says that
+// A command whose unit is gone before it started, and whose files the disk cannot take back: it could still start, so nobody says that
 // it has ended. Whoever follows it hears why, and once the disk takes it, that it never started. A directory in the way of the
 // rename stands for the disk.
 func TestCannotWithdraw(t *testing.T) {

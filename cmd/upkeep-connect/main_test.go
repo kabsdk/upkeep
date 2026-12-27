@@ -56,13 +56,13 @@ func (l *logs) expect(t *testing.T, says string) {
 	deadline := time.Now().Add(5 * time.Second)
 	for !strings.Contains(l.String(), says) {
 		if time.Now().After(deadline) {
-			t.Fatalf("the log doesn't say %q:\n%s", says, l)
+			t.Fatalf("the log does not say %q:\n%s", says, l)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 }
 
-// upkeep-connect waits for the agent's socket, says once why it can't reach it, and comes back when the agent ends the
+// upkeep-connect waits for the agent's socket, says once why it cannot reach it, and comes back when the agent ends the
 // connection, as when it restarts.
 func TestServe(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "connect.sock")
@@ -73,9 +73,9 @@ func TestServe(t *testing.T) {
 		serve(ctx, socket, 10*time.Millisecond, slog.New(slog.NewTextHandler(l, nil)))
 		close(done)
 	}()
-	l.expect(t, "can't reach the agent: dial unix "+socket+": connect: no such file or directory; trying again every 10ms")
+	l.expect(t, "cannot reach the agent: dial unix "+socket+": connect: no such file or directory; trying again every 10ms")
 	time.Sleep(100 * time.Millisecond)
-	if n := strings.Count(l.String(), "can't reach the agent"); n != 1 {
+	if n := strings.Count(l.String(), "cannot reach the agent"); n != 1 {
 		t.Fatalf("said %d times:\n%s", n, l)
 	}
 	ln, err := net.Listen("unix", socket)
@@ -96,6 +96,6 @@ func TestServe(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("serve didn't end with its context")
+		t.Fatal("serve did not end with its context")
 	}
 }

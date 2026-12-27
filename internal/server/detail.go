@@ -1,10 +1,8 @@
 package server
 
 import (
-	"cmp"
 	"database/sql"
 	"errors"
-	"slices"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/link"
@@ -22,7 +20,7 @@ type StepRun struct {
 }
 
 // The most events of a run that its steps are made of, and the most steps: more than any real run has, and few enough
-// that one agent's runs can't keep the server busy whenever somebody looks at a page.
+// that one agent's runs cannot keep the server busy whenever somebody looks at a page.
 const (
 	maxRunEvents = 5000
 	maxRunSteps  = 256
@@ -169,41 +167,6 @@ func (m *memoryStore) LastOut(agent string) (at int64, err error) {
 	return at, nil
 }
 
-// allRunsQuery reads only the latest runs of each agent, by the index: all of them are too many for a page that asks again every few
-// seconds.
-const allRunsQuery = `WITH RECURSIVE names (agent) AS (SELECT min(agent) FROM runs
-		UNION ALL SELECT (SELECT min(r.agent) FROM runs AS r WHERE r.agent > names.agent) FROM names WHERE names.agent IS NOT NULL)
-	SELECT agent, run, started, ended, result FROM (
-		SELECT r.agent, r.run, r.started, r.ended, r.result,
-			row_number() OVER (PARTITION BY r.agent ORDER BY r.started DESC, r.run) > (?1 + 1) / 2 AS more
-		FROM names CROSS JOIN runs AS r ON r.agent = names.agent
-			AND r.run IN (SELECT l.run FROM runs AS l WHERE l.agent = names.agent ORDER BY l.started DESC, l.run LIMIT ?1))
-	ORDER BY more, started DESC, agent, run LIMIT ?1`
-
-// AllRuns are the runs of every agent, the latest first, at most limit. Those of one agent beyond half of that come only where
-// there is room, or an agent that has many would hide that another's failed.
-func (st *SQLStore) AllRuns(limit int) ([]RunInfo, error) {
-	rows, err := st.look.Query(allRunsQuery, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var all []RunInfo
-	for rows.Next() {
-		var r RunInfo
-		if err := rows.Scan(&r.Agent, &r.Run, &r.Started, &r.Ended, &r.Result); err != nil {
-			return nil, err
-		}
-		all = append(all, r)
-	}
-	slices.SortFunc(all, latestFirst)
-	return all, rows.Err()
-}
-
-func latestFirst(a, b RunInfo) int {
-	return cmp.Or(cmp.Compare(b.Started, a.Started), cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Run, b.Run))
-}
-
 func (m *memoryStore) Detail(runs []RunInfo) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -241,38 +204,12 @@ func (m *memoryStore) Detail(runs []RunInfo) error {
 		if last := len(r.Steps) - 1; last >= 0 && r.Steps[last].To == 0 {
 			r.Steps[last].To = r.Ended
 		}
-		for _, f := range factsOf(m.runs[[2]string{r.Agent, r.Run}]) {
-			if v := cmp.Or(f.After, f.Before); f.Key == summaryKey {
-				r.Summary = v.Value
+		var last uint64
+		for _, f := range reportedIn(m.runs[[2]string{r.Agent, r.Run}]).all {
+			if f.Key == summaryKey && f.n > last {
+				r.Summary, last = f.Value, f.n
 			}
 		}
 	}
 	return nil
-}
-
-func (m *memoryStore) AllRuns(limit int) ([]RunInfo, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var all []RunInfo
-	for k, msgs := range m.runs {
-		if len(msgs) > 0 {
-			r := info(k[1], msgs)
-			r.Agent = k[0]
-			all = append(all, r)
-		}
-	}
-	slices.SortFunc(all, latestFirst)
-	of := map[string]int{}
-	var some, more []RunInfo
-	for _, r := range all {
-		if of[r.Agent]++; of[r.Agent] <= (limit+1)/2 {
-			some = append(some, r)
-		} else {
-			more = append(more, r)
-		}
-	}
-	some = append(some, more...)
-	some = some[:min(limit, len(some))]
-	slices.SortFunc(some, latestFirst)
-	return some, nil
 }

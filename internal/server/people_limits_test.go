@@ -11,7 +11,10 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"path/filepath"
+	"runtime/pprof"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,7 +23,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 )
 
-// The places' own rule, with a listener of 8: at most 4 that haven't shown who they are, 2 of one address, and one that has
+// The places' own rule, with a listener of 8: at most 4 that have not shown who they are, 2 of one address, and one that has
 // shown who it is never goes.
 func TestPlaces(t *testing.T) {
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
@@ -51,7 +54,7 @@ func TestPlaces(t *testing.T) {
 	a, b := take(), take()
 	a.shown("somebody")
 	c := take()
-	d := take() // the third of this address that hasn't shown who it is: b, the oldest of them, goes
+	d := take() // the third of this address that has not shown who it is: b, the oldest of them, goes
 	if !gone(b) || gone(a) || gone(c) || gone(d) || len(closed) != 1 {
 		t.Fatalf("after four: b gone %v, a gone %v, c gone %v, d gone %v, closed %v", gone(b), gone(a), gone(c), gone(d), closed)
 	}
@@ -69,7 +72,7 @@ func TestPlaces(t *testing.T) {
 	}
 }
 
-// One token's connections don't take every place: past so many of them, the oldest of the others goes for whoever comes.
+// One token's connections do not take every place: past so many of them, the oldest of the others goes for whoever comes.
 func TestPlacesOfOneCaller(t *testing.T) {
 	inner, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -92,24 +95,32 @@ func TestPlacesOfOneCaller(t *testing.T) {
 		return got.(*placed)
 	}
 	var one []*placed
+	var of []context.Context
 	for range 8 {
 		c := take()
+		of = append(of, c.ofIt(t.Context()))
 		c.shown("one")
 		c.shown("one") // with its next request
 		one = append(one, c)
 	}
+	var another []*placed
 	for range 5 {
-		take().shown("another")
+		another = append(another, take())
+		another[len(another)-1].shown("another")
 	}
 	for i, c := range one {
 		if out := i >= 3; c.gone != out {
 			t.Errorf("connection %d of the first: gone is %v", i, c.gone)
+		} else if ended := of[i].Err() != nil; ended != out {
+			t.Errorf("connection %d of the first: gone is %v, and its requests have ended: %v", i, out, ended)
 		}
 	}
 	if len(p.extra) != 2 || p.kept["one"] != 3 || p.kept["another"] != 3 || p.all != 8 {
 		t.Errorf("%d places taken, %d of them extra, kept: %v", p.all, len(p.extra), p.kept)
 	}
-	one[0].Close()
+	if one[0].Close(); of[0].Err() == nil {
+		t.Error("a connection has closed, and its requests go on")
+	}
 	p.extra[0].shown("another") // a place that it may keep is there for the first only
 	if one[1].shown("another"); one[1].who != "one" {
 		t.Error("a connection changed hands")
@@ -117,13 +128,22 @@ func TestPlacesOfOneCaller(t *testing.T) {
 	if p.kept["one"] != 2 || len(p.extra) != 2 {
 		t.Errorf("after one closed: %d extra, kept: %v", len(p.extra), p.kept)
 	}
+	another[1].Close() // the one that showed it last keeps its place from then on
+	if p.kept["another"] != 3 || len(p.extra) != 1 || another[3].who != "another" || another[4].who != "" {
+		t.Errorf("after one of the others closed: %d extra, kept: %v", len(p.extra), p.kept)
+	}
+	another[4].Close()
+	another[2].Close()
+	if p.kept["another"] != 2 || len(p.extra) != 0 || p.all != 4 {
+		t.Errorf("at the end: %d places taken, %d extra, kept: %v", p.all, len(p.extra), p.kept)
+	}
 }
 
 // One token or person asks for so many changes, and so many runs of one agent, and no more: each is a line in the log, and an agent takes only
-// so many of everybody. What is over that isn't done, and nobody else has less for it.
+// so many of everybody. What is over that is not done, and nobody else has less for it.
 func TestChangesOfOneCaller(t *testing.T) {
 	pp := newPeople(t, "a.example.com", "b.example.com")
-	pp.srv.held = map[string]Held{}
+	pp.begins()
 	pp.srv.cfg.People.Tokens = append(pp.srv.cfg.People.Tokens, Token{Name: "other", Role: "operator", SHA256: hexSum("another-token-of-at-least-32-characters"), Expires: "2999-01-01"})
 	const one, other = "op-token-of-at-least-32-characters", "another-token-of-at-least-32-characters"
 	post := func(token, path string) int {
@@ -160,9 +180,9 @@ func TestChangesOfOneCaller(t *testing.T) {
 		t.Errorf("%d changes at once, and %d lines of what ci asks for", n, asks)
 	}
 	if !strings.Contains(pp.logs.String(), "ci may not POST /api/v1/agents/a.example.com/resume now: they have asked for too many changes") {
-		t.Error("the log doesn't say that ci was refused")
+		t.Error("the log does not say that ci was refused")
 	}
-	if got := post(other, "a.example.com/resume"); got != http.StatusConflict { // it isn't paused
+	if got := post(other, "a.example.com/resume"); got != http.StatusConflict { // it is not paused
 		t.Errorf("another token's: %d", got)
 	}
 	pp.wait(2 * time.Hour)
@@ -172,7 +192,7 @@ func TestChangesOfOneCaller(t *testing.T) {
 	}
 }
 
-// Whoever has shown nothing doesn't keep a connection by leaving out the body that they announced.
+// Whoever has shown nothing does not keep a connection by leaving out the body that they announced.
 func TestNobodysBodyThatNeverComes(t *testing.T) {
 	defer func(d time.Duration) { bodyWait = d }(bodyWait)
 	bodyWait = 300 * time.Millisecond
@@ -187,13 +207,146 @@ func TestNobodysBodyThatNeverComes(t *testing.T) {
 			fmt.Fprintf(conn, "POST %s HTTP/1.1\r\nHost: upkeep.example.com\r\nContent-Length: 20\r\n\r\n", path)
 			conn.SetReadDeadline(time.Now().Add(bodyWait + 5*time.Second))
 			if _, err := io.Copy(io.Discard, conn); err != nil {
-				t.Errorf("after %s the server still waits for the body of somebody it doesn't know: %v", bodyWait+5*time.Second, err)
+				t.Errorf("after %s the server still waits for the body of somebody it does not know: %v", bodyWait+5*time.Second, err)
 			}
 		})
 	}
 }
 
-// Whoever has shown nothing doesn't keep a connection of the page's own paths either, by a body that never comes.
+// The places on the people port are counted in connections, so each has one request at a time: over HTTP/2 a stranger had 250 on each, and filled
+// the server's memory. Here one has 16 connections, and asks for 200 things at once on each that take the server time.
+func TestAConnectionIsOneRequest(t *testing.T) {
+	const connections, requests = 16, 200
+	pp := rolesPeople(t)
+	ctx, leave := context.WithCancel(t.Context())
+	var asking sync.WaitGroup
+	defer asking.Wait()
+	defer leave()
+	for range connections {
+		tr := pp.c.Transport.(*http.Transport).Clone()
+		tr.ForceAttemptHTTP2, tr.MaxConnsPerHost = true, 1
+		defer tr.CloseIdleConnections()
+		c := &http.Client{Transport: tr}
+		for range requests {
+			asking.Go(func() {
+				never, stop := io.Pipe() // the body that never comes
+				defer context.AfterFunc(ctx, func() { stop.Close() })()
+				req, err := http.NewRequestWithContext(ctx, "POST", pp.base+"/api/v1/sign-in", never)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				req.Host, req.ContentLength = "upkeep.example.com", 20
+				if resp, err := c.Do(req); err == nil {
+					resp.Body.Close()
+				}
+			})
+		}
+	}
+	most, until := 0, time.Now().Add(20*time.Second)
+	for seen := false; time.Now().Before(until) && most <= connections; time.Sleep(50 * time.Millisecond) {
+		if most = max(most, atWork(t, "(*Server).apiSignIn")); most == connections && !seen { // each has one: a second more shows whether one has two
+			seen, until = true, time.Now().Add(time.Second)
+		}
+	}
+	if most != connections {
+		t.Errorf("a stranger with %d connections has the server at work on %d requests at once", connections, most)
+	}
+	pp.c.Transport.(*http.Transport).ForceAttemptHTTP2 = true
+	began := time.Now()
+	if status, body := pp.ask("GET", "/api/v1/me", "", bearer("op-token-of-at-least-32-characters")); status != http.StatusOK || time.Since(began) > 5*time.Second {
+		t.Errorf("somebody with a token: %d %s, after %s", status, body, time.Since(began))
+	}
+}
+
+// silent is a provider that takes a request and never answers.
+type silent struct{}
+
+func (silent) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// A request ends when its connection's place goes to somebody else, however its client left. Go learns that a client has left by a read, and
+// one more byte ends that read, so whoever sent one left the server with a request that nobody counted any more. Here 200 leave, one after
+// the other, while the provider does not answer.
+func TestNobodysRequestOutlivesItsPlace(t *testing.T) {
+	for _, c := range []struct {
+		name, path string
+		found      bool // the discovery document was read before
+		more       string
+	}{
+		{"back from the provider", "/sign-in/done", true, ""},
+		{"back from the provider, one more byte", "/sign-in/done", true, "G"},
+		{"back, and no discovery document", "/sign-in/done", false, "G"},
+		{"no discovery document", "/sign-in", false, ""},
+		{"no discovery document, one more byte", "/sign-in", false, "G"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pp := newPeople(t, "a.example.com")
+			pp.get("GET", "/sign-in?to=/", "") // so that the server's own look at the document is over
+			in := pp.srv.in
+			in.mu.Lock()
+			in.client = &http.Client{Timeout: providerWait, Transport: silent{}}
+			if !c.found {
+				in.provider, in.failed = nil, nil
+			}
+			in.mu.Unlock()
+			for range 4 {
+				var all []*tls.Conn
+				for range 50 {
+					conn, err := tls.Dial("tcp", strings.TrimPrefix(pp.base, "https://"), &tls.Config{ServerName: serverName, RootCAs: pp.c.Transport.(*http.Transport).TLSClientConfig.RootCAs})
+					if err != nil {
+						t.Fatal(err)
+					}
+					o := onTheWay{state: random(), until: pp.clock().Add(pendingFor), to: "/"}
+					fmt.Fprintf(conn, "GET %s?to=/&code=x&state=%s HTTP/1.1\r\nHost: upkeep.example.com\r\nCookie: %s=%s\r\n\r\n", c.path, o.state, pendingCookie, in.cookie(o))
+					all = append(all, conn)
+				}
+				time.Sleep(50 * time.Millisecond) // the byte has to come after the request
+				for _, conn := range all {
+					io.WriteString(conn, c.more)
+				}
+				time.Sleep(20 * time.Millisecond)
+				for _, conn := range all {
+					conn.Close()
+				}
+			}
+			most := pp.srv.peopleMost / 4 // the places of one address
+			if c.more == "" {
+				most = 0
+			}
+			at, until := -1, time.Now().Add(3*time.Second)
+			for ; time.Now().Before(until) && (at < 0 || at > most); time.Sleep(50 * time.Millisecond) {
+				at = atWork(t, "(*signIn).start") + atWork(t, "(*signIn).done")
+			}
+			if at > most {
+				t.Errorf("200 have left, and the server is still at work for %d of them", at)
+			}
+		})
+	}
+}
+
+// atWork is how many goroutines are in a method, such as (*Server).apiSignIn.
+func atWork(t *testing.T, method string) (n int) {
+	t.Helper()
+	var b strings.Builder
+	if err := pprof.Lookup("goroutine").WriteTo(&b, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, stack := range strings.Split(b.String(), "\n\n") { // "12 @ 0x46…", and the functions below it
+		if i := strings.Index(stack, " @ "); i > 0 && strings.Contains(stack, "server."+method+"+") {
+			same, err := strconv.Atoi(stack[strings.LastIndexByte(stack[:i], '\n')+1 : i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			n += same
+		}
+	}
+	return n
+}
+
+// Whoever has shown nothing does not keep a connection of the page's own paths either, by a body that never comes.
 func TestNobodysBodyOnThePage(t *testing.T) {
 	defer func(d time.Duration) { bodyWait = d }(bodyWait)
 	bodyWait = 300 * time.Millisecond
@@ -208,7 +361,7 @@ func TestNobodysBodyOnThePage(t *testing.T) {
 			fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: upkeep.example.com\r\nContent-Length: 20\r\n\r\n", path)
 			conn.SetReadDeadline(time.Now().Add(bodyWait + 5*time.Second))
 			if _, err := io.Copy(io.Discard, conn); err != nil {
-				t.Errorf("after %s the server still waits for the body of somebody it doesn't know: %v", bodyWait+5*time.Second, err)
+				t.Errorf("after %s the server still waits for the body of somebody it does not know: %v", bodyWait+5*time.Second, err)
 			}
 		})
 	}
@@ -218,19 +371,12 @@ func TestNobodysBodyOnThePage(t *testing.T) {
 func TestFollowOutlastsTheTimeLimits(t *testing.T) {
 	defer func(b, w time.Duration) { bodyWait, writeWait = b, w }(bodyWait, writeWait)
 	bodyWait, writeWait = 200*time.Millisecond, 200*time.Millisecond
-	for name, http2 := range map[string]bool{"HTTP/1.1": false, "HTTP/2.0": true} {
-		t.Run(name, func(t *testing.T) { followOutlasts(t, name, http2) })
-	}
-}
-
-func followOutlasts(t *testing.T, name string, http2 bool) {
 	pp := newPeople(t, "a.example.com")
-	pp.c.Transport.(*http.Transport).ForceAttemptHTTP2 = http2
 	at := pp.clock().UnixMilli()
 	add := func(n uint64, text string) {
 		t.Helper()
 		ev := &upkeepv1.RunMsg{AtUnixMs: at, Msg: &upkeepv1.RunMsg_Event{Event: &upkeepv1.RunEvent{Text: text}}}
-		if _, err := pp.srv.store.Add("a.example.com", "patch-1", n, []*upkeepv1.RunMsg{ev}); err != nil {
+		if _, err := pp.srv.store.Add("a.example.com", "patch-1", n, []*upkeepv1.RunMsg{ev}, ""); err != nil {
 			t.Fatal(err)
 		}
 		pp.srv.news.tell("a.example.com", "patch-1")
@@ -245,9 +391,6 @@ func followOutlasts(t *testing.T, name string, http2 bool) {
 		t.Fatal(err)
 	}
 	defer follow.Body.Close()
-	if follow.Proto != name {
-		t.Fatalf("it went over %s", follow.Proto)
-	}
 	lines := bufio.NewScanner(follow.Body)
 	if !lines.Scan() || !strings.Contains(lines.Text(), "started") {
 		t.Fatalf("%d %s", follow.StatusCode, lines.Text())
@@ -271,8 +414,8 @@ func TestHeadersOnEveryAnswer(t *testing.T) {
 		{"the API without a sign-in", "GET", "/api/v1/agents", "", 401},
 		{"the API's own not found", "GET", "/api/v1/agents/x.example.com/runs", "op-token-of-at-least-32-characters", 404},
 		{"a sign-out, which sends the browser on", "POST", "/sign-out", "", 303},
-		{"a path that isn't there", "GET", "/other", "", 404},
-		{"a method that isn't there", "DELETE", "/api/v1/agents", "op-token-of-at-least-32-characters", 405},
+		{"a path that is not there", "GET", "/other", "", 404},
+		{"a method that is not there", "DELETE", "/api/v1/agents", "op-token-of-at-least-32-characters", 405},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			resp, _ := pp.get(c.method, c.path, c.token)
@@ -313,7 +456,7 @@ func TestSecretInPlaceOfItsFile(t *testing.T) {
 	}
 }
 
-// The log says why somebody asked for a job, also when the agent didn't answer and may have started it.
+// The log says why somebody asked for a job, also when the agent did not answer and may have started it.
 func TestReasonOfAnUnansweredRequest(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	f, cut := pp.fake("a.example.com", false)
@@ -338,30 +481,30 @@ func TestReasonOfAnUnansweredRequest(t *testing.T) {
 	<-asked
 	kept := false
 	for range 100 { // until the server has given up too
-		if all, _ := pp.srv.store.Entries(actPerson, "", 10); len(all) == 1 && all[0].Reason == "the-reason-given" {
+		if all, _ := pp.srv.store.Entries(t.Context(), EntryQuery{Kinds: []string{actPerson}, Limit: 10}); len(all) == 1 && all[0].Reason == "the-reason-given" {
 			kept = true
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	if !kept {
-		t.Error("the feed doesn't have it either")
+		t.Error("the feed does not have it either")
 	}
 	cut()
 	<-over
 	if l := pp.logs.String(); !strings.Contains(l, "ci asks for POST") {
-		t.Errorf("the log doesn't say who asked:\n%s", l)
+		t.Errorf("the log does not say who asked:\n%s", l)
 	} else if !strings.Contains(l, "the-reason-given") {
-		t.Errorf("the log doesn't say why:\n%s", l)
+		t.Errorf("the log does not say why:\n%s", l)
 	}
 }
 
-// noState is a store that can't keep a schedule's state, as on a full disk.
+// noState is a store that cannot keep a schedule's state, as on a full disk.
 type noState struct{ Store }
 
 func (noState) SaveState(string, *schedState) error { return errors.New("the disk is full") }
 
-// A pause that can't be written down isn't said to be done, as it is for an agent's: the next start of the server wouldn't
+// A pause that cannot be written down is not said to be done, as it is for an agent's: the next start of the server would not
 // know it.
 func TestPauseThatCannotBeKept(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -376,7 +519,7 @@ func TestPauseThatCannotBeKept(t *testing.T) {
 		w.s.mu.Lock()
 		w.s.st = noState{db}
 		w.s.mu.Unlock()
-		said := w.s.pause(sc.Name, true, "kabs", "a freeze")
+		said := w.s.pause(sc.Name, true, 0, "kabs", "a freeze")
 		if st := w.status(sc.Name); said == nil || !strings.Contains(said.Error(), "so nothing changed: the disk is full") || st.Paused != nil {
 			t.Errorf("a pause on a full disk: %v, and the schedule has %+v", said, st.Paused)
 		}
@@ -390,14 +533,14 @@ func TestPauseThatCannotBeKept(t *testing.T) {
 		synctest.Wait()
 		w = newSched(t, newFleet(), db)
 		if st := w.status(sc.Name); said == nil && st.Paused == nil {
-			t.Error("the pause was said to be done, and the restarted server doesn't have it")
+			t.Error("the pause was said to be done, and the restarted server does not have it")
 		}
 		w.stop()
 		synctest.Wait()
 	})
 }
 
-// Strangers who hold as many connections to the page as they can don't keep out somebody with a token. Theirs go, the oldest
+// Strangers who hold as many connections to the page as they can do not keep out somebody with a token. Theirs go, the oldest
 // first, and the one that has shown who it is stays.
 func TestStrangersKeepNobodyOut(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
@@ -427,12 +570,12 @@ func TestStrangersKeepNobodyOut(t *testing.T) {
 		}
 		resp.Body.Close()
 	}
-	pp.expectLog("the people port closed a connection from 127.0.0.1: it hadn't shown who it is yet")
+	pp.expectLog("the people port closed a connection from 127.0.0.1: it had not shown who it is yet")
 	pp.srv.report()
 	pp.expectLog("the people port refused somebody who has shown no token and no session")
 }
 
-// A token that could be guessed is never taken, also when the config has its hash: the config can't tell.
+// A token that could be guessed is never taken, also when the config has its hash: the config cannot tell.
 func TestShortToken(t *testing.T) {
 	pp := newPeople(t, "a.example.com")
 	short, long := strings.Repeat("x", shortToken-1), strings.Repeat("x", shortToken)
@@ -448,7 +591,7 @@ func TestShortToken(t *testing.T) {
 	}
 }
 
-// One token or person has only so many requests open at once, and another isn't held up by that.
+// One token or person has only so many requests open at once, and another is not held up by that.
 func TestOpenRequests(t *testing.T) {
 	pp := rolesPeople(t)
 	for range maxOpen {
@@ -466,23 +609,23 @@ func TestOpenRequests(t *testing.T) {
 	}
 }
 
-// A megabyte of empty schedules is refused after as many as the server keeps, and doesn't become fifty megabytes first.
+// A megabyte of empty schedules is refused after as many as the server keeps, and does not become fifty megabytes first.
 func TestDocumentsMemory(t *testing.T) {
 	text := `{"schedules":[` + strings.Repeat(`{},`, apiDocument/3-10) + `{}]}`
 	var body struct {
 		Schedules scheduleList `json:"schedules"`
 	}
 	req, _ := http.NewRequest("POST", "/", strings.NewReader(text))
-	if err := document(req, &body); err == nil || !strings.Contains(err.Error(), "more than 500 schedules") {
+	if err := oneObject(req.Body, apiDocument, &body); err == nil || !strings.Contains(err.Error(), "more than 500 schedules") {
 		t.Errorf("%d schedules, %v", len(body.Schedules), err)
 	}
 	if mb := cap(body.Schedules) * int(unsafe.Sizeof(Schedule{})) >> 20; mb > 1 {
 		t.Errorf("a request of 1 MB is %d MB of schedules", mb)
 	}
-	for text, want := range map[string]string{`{"schedules":[{"nme":"x"}]}`: `unknown field "nme"`, `{"schedules":{}}`: "aren't a list", `{"schedules":null}`: ""} {
+	for text, want := range map[string]string{`{"schedules":[{"nme":"x"}]}`: `unknown field "nme"`, `{"schedules":{}}`: "are not a list", `{"schedules":null}`: ""} {
 		body.Schedules = nil
 		req, _ := http.NewRequest("POST", "/", strings.NewReader(text))
-		if err := document(req, &body); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) || body.Schedules != nil && want == "" {
+		if err := oneObject(req.Body, apiDocument, &body); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) || body.Schedules != nil && want == "" {
 			t.Errorf("%s: %v, %v", text, body.Schedules, err)
 		}
 	}

@@ -11,12 +11,12 @@ StartLimitIntervalSec=0
 [Service]
 Type=notify
 ExecStart=/usr/bin/upkeep-agent daemon
-# Also when the config can't be used: the agent starts by itself once that is repaired. The commands of a job that is
+# Also when the config cannot be used: the agent starts by itself once that is repaired. The commands of a job that is
 # running have units of their own, and carry on meanwhile.
 Restart=always
 RestartSec=30s
 # An agent that stands still, whatever the cause, is ended and started again. It says that it goes on only as long as it gets its own
-# locks. A disk that hangs for a minute mustn't end it.
+# locks. A disk that hangs for a minute must not end it.
 WatchdogSec=10min
 # Before it is ready it reads what every run that it keeps has for the Upkeep server: seconds, but minutes for gigabytes of output on a
 # slow disk. systemd's own limit, 90 seconds, would end it each time.

@@ -1,19 +1,12 @@
-// Command upkeep-agent is Upkeep's agent.
+// Command upkeep-agent is Upkeep's agent, and what root on the machine asks it with: see usage. They are one program, so that they cannot be
+// of two versions (decision 80).
 //
-//	upkeep-agent daemon                run the agent, as the upkeep-agent service does
-//	upkeep-agent check-config [FILE]   check the config, /etc/upkeep/agent.yaml if no FILE is given, or stdin for -
-//	upkeep-agent certificates          how it is with the agent's certificates; with --requests, what has to be signed;
-//	                                   with --install, put in place what the CA signed
-//	upkeep-agent version               print the version
-//
-// check-config exits 0 when the config can be used, 1 when it can't, and 2 when it was called wrongly or couldn't
-// read the file, as when it isn't run as root. The deployment runs it on every new config before putting it in place: it
+// check-config exits 0 when the config can be used, 1 when it cannot, and 2 when it was called wrongly or could not
+// read the file, as when it is not run as root. The deployment runs it on every new config before putting it in place: it
 // also refuses one that takes a machine out of the group whose lease this machine said yes to (decision 43).
 //
-// upkeep-agent unit is for systemd alone: the units of a job's commands run it. See internal/runner.
-//
-// Under the name upkeep, it is the command with which root on the machine asks the agent for something: see upkeep. One
-// program file under two names can't be of two versions.
+// Two commands are not in the usage, as nobody types them. The units of a job's commands run upkeep-agent unit: see internal/runner. And
+// the package runs upkeep-agent metrics-port: see scrape.Source.Port.
 package main
 
 import (
@@ -37,34 +30,27 @@ import (
 	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
+	"github.com/kabsdk/upkeep/internal/scrape"
 	"github.com/kabsdk/upkeep/internal/version"
 )
 
-const usage = `Usage:
-  upkeep-agent daemon                run the agent; the service upkeep-agent does this
-  upkeep-agent check-config [FILE]   check the agent's config (default ` + agentconfig.DefaultPath + `; - for stdin)
-  upkeep-agent certificates          show until when the CA and the agent's certificates are good, and what is revoked
-  upkeep-agent certificates --requests [--dry-run]
-                                     make the keys that aren't there yet, and print as JSON what the CA has to sign;
-                                     with --dry-run, make nothing, and print only what it would ask for
-  upkeep-agent certificates --install < SIGNED
-                                     check what upkeep-ca sign printed for this machine, and put it where the config says
-  upkeep-agent version               print the version
-`
+const program = "upkeep-agent"
 
 func main() {
-	if filepath.Base(os.Args[0]) == "upkeep" {
-		os.Exit(upkeep(os.Args[1:], os.Stdout, os.Stderr))
-	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
+// run does what the arguments ask for.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
 	switch args[0] {
+	case "metrics-port":
+		return scrape.Agent.Port(context.Background(), program, stderr)
+	case "unit":
+		return runner.UnitCommand(args[1:], agentconfig.Machine, os.Getenv, stderr)
 	case "check-config":
 		if len(args) == 2 && (args[1] == "-h" || args[1] == "--help") {
 			fmt.Fprint(stdout, usage)
@@ -86,17 +72,27 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "warning: there is no user %s, which upkeep-connect runs as: make it, a system user and "+
 				"group with no shell and no home\n", link.User)
 		}
-		return code
-	case "certificates":
-		if len(args) == 2 && args[1] == "--install" {
-			return install(agentconfig.DefaultPath, agentconfig.Machine, stdin, stdout, stderr)
+		if path == agentconfig.DefaultPath && code == 0 {
+			scrape.Agent.Report(context.Background(), stdout, stderr)
 		}
-		ask, dryRun := len(args) > 1 && args[1] == "--requests", len(args) > 2 && args[2] == "--dry-run"
-		if len(args) > 3 || len(args) > 1 && !ask || len(args) > 2 && !dryRun {
+		if path == agentconfig.DefaultPath && code != 2 {
+			warnings, _ := thisMachine().Check()
+			for _, w := range warnings {
+				fmt.Fprintf(stderr, "warning: %s\n", w)
+			}
+		}
+		return code
+	case "register", "key", "add":
+		if slices.Contains(args, "-h") || slices.Contains(args, "--help") {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		code, ok := thisMachine().Command(args, stdin, stdout, stderr)
+		if !ok {
 			fmt.Fprint(stderr, usage)
 			return 2
 		}
-		return certificates(agentconfig.DefaultPath, agentconfig.Machine, ask, dryRun, stdout, stderr)
+		return code
 	case "daemon":
 		if len(args) > 1 {
 			fmt.Fprint(stderr, usage)
@@ -106,30 +102,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		defer stop()
 		// Else a write to stderr would kill the agent while the journal at its other end is stopped.
 		signal.Ignore(syscall.SIGPIPE)
-		log := journal.Logger(stderr, os.Getenv, "upkeep-agent")
+		log := journal.Logger(stderr, os.Getenv, program)
 		if err := agent.Daemon(ctx, log); err != nil {
-			log.Error("the agent can't run", "error", err)
+			log.Error("the agent cannot run", "error", err)
 			return 1
 		}
 		return 0
-	case "unit":
-		return runner.UnitCommand(args[1:], agentconfig.Machine, os.Getenv, stderr)
 	case "version", "--version":
-		fmt.Fprintln(stdout, "upkeep-agent", version.Version)
+		fmt.Fprintln(stdout, program, version.Version)
 		return 0
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
-	default:
-		fmt.Fprintf(stderr, "upkeep-agent: unknown command %q\n%s", args[0], usage)
-		return 2
 	}
+	return askAgent(args, stdout, stderr)
 }
 
 // leaseFile is where the agent keeps what it knows of its group's lease.
 var leaseFile = filepath.Join(agentconfig.StateDir, "lease.json")
 
-// checkConfig prints what the config says when it can be used, and every problem when it can't. Warnings go to
+// checkConfig prints what the config says when it can be used, and every problem when it cannot. Warnings go to
 // stderr either way. leases is the agent's lease.json.
 func checkConfig(path string, files agentconfig.Files, leases string, stdout, stderr io.Writer) int {
 	r := agentconfig.CheckFile(path, files)
@@ -150,7 +142,7 @@ func checkConfigData(stdin io.Reader, files agentconfig.Files, leases string, st
 }
 
 // checkLeases refuses a config that takes a machine out of the group, or the group out of the config, while this machine
-// has said yes to that one's lease and hasn't heard that it is over: it may be down in the middle of its run (decision
+// has said yes to that one's lease and has not heard that it is over: it may be down in the middle of its run (decision
 // 43). The agent itself starts with such a config all the same, so that root can tell it to forget, and runs no job that
 // needs the lease until then.
 func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
@@ -160,7 +152,7 @@ func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
 	}
 	// The agent writes it root's, and only root may write it. Nothing in it is secret.
 	data, err := files.ReadFile(path)
-	if errors.Is(err, agentconfig.ErrNotExist) { // the agent hasn't run yet
+	if errors.Is(err, agentconfig.ErrNotExist) { // the agent has not run yet
 		return
 	}
 	var s lease.State
@@ -169,7 +161,7 @@ func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
 	}
 	if err != nil {
 		r.Problems = append(r.Problems, agentconfig.Problem{Msg: "check-config reads the agent's lease state, to see whether the config takes a " +
-			"machine out of the group whose lease this machine said yes to, and can't: " + err.Error()})
+			"machine out of the group whose lease this machine said yes to, and cannot: " + err.Error()})
 		return
 	}
 	members, field := []string{c.AgentName}, "group"
@@ -178,13 +170,13 @@ func checkLeases(r *agentconfig.Report, files agentconfig.Files, path string) {
 	}
 	for _, o := range s.Dropped(members) {
 		l := s.Notes[o]
-		what := o + " isn't in it"
+		what := o + " is not in it"
 		if c.Group == nil {
 			what = "missing, and " + o + " was a member"
 		}
 		r.Problems = append(r.Problems, agentconfig.Problem{Field: field, Msg: fmt.Sprintf("%s. This machine said yes to its lease since %s, %s, "+
-			"asked for by %s, and hasn't heard that it is over, so it may be down in the middle of its run. Keep it in the group until that "+
-			"is over, or if it will never come back, first, on this machine: sudo upkeep lease forget %s", what, l.Since.Local().Format(time.DateTime+" MST"),
+			"asked for by %s, and has not heard that it is over, so it may be down in the middle of its run. Keep it in the group until that "+
+			"is over, or if it will never come back, first, on this machine: sudo upkeep-agent lease forget %s", what, l.Since.Local().Format(time.DateTime+" MST"),
 			l.Purpose(), l.By, o)})
 	}
 }
@@ -196,7 +188,7 @@ func report(path string, r *agentconfig.Report, stdout, stderr io.Writer) int {
 	}
 	if !r.OK() {
 		n := len(r.Problems)
-		fmt.Fprintf(stderr, "%s: %d %s; the agent can't use it\n", path, n, plural(n, "problem", "problems"))
+		fmt.Fprintf(stderr, "%s: %d %s; the agent cannot use it\n", path, n, plural(n, "problem", "problems"))
 		for _, p := range r.Problems {
 			fmt.Fprintf(stderr, "  %s\n", p)
 		}
@@ -204,11 +196,17 @@ func report(path string, r *agentconfig.Report, stdout, stderr io.Writer) int {
 		return 1
 	}
 	c := r.Config
+	id := thisMachine().Identity(c.AgentName)
+	c.Keys = id.Agents() // for the hash: the list that is here now, also for a draft of the config
 	fmt.Fprintf(stdout, "%s: ok\n", path)
 	fmt.Fprintf(stdout, "  agent   %s\n", c.AgentName)
-	fmt.Fprintf(stdout, "  server  %s at %s\n", c.UpkeepServer.Name, c.UpkeepServer.Address)
+	known := ""
+	if n := len(id.Servers(c.UpkeepServer.Name)); n > 1 { // a spare one, or one that somebody put there
+		known = fmt.Sprintf(", known by %d keys", n)
+	}
+	fmt.Fprintf(stdout, "  server  %s at %s%s\n", c.UpkeepServer.Name, c.UpkeepServer.Address, known)
 	if g := c.Group; g != nil {
-		fmt.Fprintf(stdout, "  group   %s: %s; hash %s\n", g.Name, strings.Join(g.Members, ", "), g.Hash()[:12])
+		fmt.Fprintf(stdout, "  group   %s: %s; hash %s\n", g.Name, strings.Join(g.Members, ", "), c.GroupHash()[:12])
 	} else {
 		fmt.Fprintf(stdout, "  group   none: a single agent\n")
 	}
@@ -254,9 +252,6 @@ func describe(j *agentconfig.Job) string {
 			parts = append(parts, "then: "+list(names[to:]))
 		}
 	}
-	if i := j.NoReturn(); i >= 0 {
-		parts = append(parts, "point of no return: "+j.Steps[i].Name)
-	}
 	if !j.RemoteAllowed() {
 		return strings.Join(append(parts, "only root can start it"), "; ")
 	}
@@ -271,7 +266,7 @@ func describe(j *agentconfig.Job) string {
 		limit += fmt.Sprintf(" at most every %s", l.MinInterval)
 	}
 	switch {
-	case l != nil && l.MinInterval.Duration > 0: // which says more; the ten an hour are then for its runs that don't count
+	case l != nil && l.MinInterval.Duration > 0: // which says more; the ten an hour are then for its runs that do not count
 	case j.NeedsLease():
 		limit += fmt.Sprintf(", with at most %d runs an hour on this machine", agentconfig.StartsAnHour)
 	default:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes the Go code of proto/ again: make proto. A build doesn't need this, as the code is checked in.
+# Makes the Go code of proto/ again: make proto. A build does not need this, as the code is checked in.
 # protoc and its two plugins are pinned, and kept in ~/.cache/upkeep. protoc is checked against the SHA-256 that it had
 # when it was pinned here.
 set -euo pipefail

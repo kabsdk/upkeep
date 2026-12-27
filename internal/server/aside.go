@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS born (
 ) WITHOUT ROWID;
 `
 
-// runTables are those that have an agent's run in their key, or name it.
+// runTables are those that have an agent's run in their key, or name it. job_passed does too, and outlives its run: what that made old stays old.
 var runTables = []string{"runs", "msgs", "facts", "job_facts", "leases", "born", "asked"}
 
 // aside is the name of the n-th run that another took the name of.
@@ -35,7 +35,7 @@ func aside(run string, n int) string { return fmt.Sprintf("%s.%d", run, n) }
 
 // Born notes that an agent's run began at at, by the agent's clock, and that the server hears it now. If the server has a run of
 // that name that began at another time, it is another run: it gets a name of its own, which Born returns. Of an answer to a
-// request that isn't sure: the first message of the run that it names may have come before it, with a later time.
+// request that is not sure: the first message of the run that it names may have come before it, with a later time.
 func (st *SQLStore) Born(agent, run string, at, now int64, sure, may bool) (old string, err error) {
 	tx, err := st.db.Begin()
 	if err != nil {
@@ -67,7 +67,7 @@ func (st *SQLStore) Born(agent, run string, at, now int64, sure, may bool) (old 
 	return old, tx.Commit()
 }
 
-// Restored says whether messages that an agent sends again aren't those that the server has: a machine that was restored from
+// Restored says whether messages that an agent sends again are not those that the server has: a machine that was restored from
 // a backup in the middle of a run goes on from there in another way. Then what the server has gets another name, which Restored
 // returns, and the server has nothing of this run, so that the agent sends all of it. Only what the messages say is compared:
 // the server may have changed their times (see tidy).
@@ -98,12 +98,12 @@ func (st *SQLStore) Restored(agent, run string, first uint64, msgs []*upkeepv1.R
 // asideOf is a run that the store has under a turn's run's name, or under one that it got when another took that.
 type asideOf struct {
 	run, result string
-	at, seen    int64 // when it began by the agent's clock, and when the server first heard of it by its own; 0 if it isn't known
+	at, seen    int64 // when it began by the agent's clock, and when the server first heard of it by its own; 0 if it is not known
 }
 
 // followed picks a turn's run out of those. Which one it is, says when it began. If the name's run began later than the agent
 // said, it is the turn's all the same if the server first heard of it after it had asked: its first messages were lost. Else it is
-// an older one, of before the machine was rebuilt with a clock that is behind, and the turn's own hasn't sent anything yet.
+// an older one, of before the machine was rebuilt with a clock that is behind, and the turn's own has not sent anything yet.
 func followed(t Turn, all []asideOf) (Turn, string) {
 	var is *asideOf
 	for i := range all {
@@ -123,9 +123,13 @@ func followed(t Turn, all []asideOf) (Turn, string) {
 }
 
 // Follow finds a turn's run, whatever it is called by now.
-func (st *SQLStore) Follow(t Turn) (Turn, string, error) {
+func (st *SQLStore) Follow(t Turn) (Turn, string, error) { return follow(st.db, t) }
+
+func follow(db interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}, t Turn) (Turn, string, error) {
 	// One that the server knows of and has no message of yet, or none any more, goes on too.
-	rows, err := st.db.Query(`SELECT r.run, r.result, coalesce(b.at, 0), coalesce(b.seen, 0) FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run
+	rows, err := db.Query(`SELECT r.run, r.result, coalesce(b.at, 0), coalesce(b.seen, 0) FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run
 		WHERE r.agent = ?1 AND (r.run = ?2 OR r.run > ?2 || '.' AND r.run < ?2 || '/')
 		UNION ALL SELECT run, '', at, seen FROM born WHERE agent = ?1 AND run = ?2 AND NOT EXISTS (SELECT 1 FROM runs WHERE agent = ?1 AND run = ?2)`, t.Agent, t.Run)
 	if err != nil {
@@ -159,12 +163,12 @@ func setAside(tx *sql.Tx, agent, run string, since int64) (string, error) {
 		return "", err
 	}
 	old := aside(run, n+1)
-	for _, table := range runTables {
+	for _, table := range append([]string{"job_passed"}, runTables...) {
 		if _, err := tx.Exec(`UPDATE `+table+` SET run = ? WHERE agent = ? AND run = ?`, old, agent, run); err != nil {
 			return "", err
 		}
 	}
-	// One that never ended doesn't any more: the machine has forgotten it.
+	// One that never ended does not any more: the machine has forgotten it.
 	if _, err := tx.Exec(`INSERT INTO msgs (agent, run, n, at, text, bad, result) SELECT agent, run, n + 1,
 		coalesce((SELECT max(at) FROM msgs WHERE agent = ?1 AND run = ?2), started), ?3, 1, ?4 FROM runs WHERE agent = ?1 AND run = ?2 AND result = ''`,
 		agent, old, "its end never came: the machine was rebuilt or restored from a backup, and began another "+run, resultForgotten); err != nil {
@@ -203,10 +207,10 @@ func setAside(tx *sql.Tx, agent, run string, since int64) (string, error) {
 	return old, nil
 }
 
-// resultForgotten is the result of a run that hadn't ended when another took its name.
+// resultForgotten is the result of a run that had not ended when another took its name.
 const resultForgotten = "lost"
 
-// differ says whether the server has other messages with these numbers. Its own note in place of what it doesn't keep isn't one.
+// differ says whether the server has other messages with these numbers. Its own note in place of what it does not keep is not one.
 func differ(tx *sql.Tx, agent, run string, first uint64, msgs []*upkeepv1.RunMsg) (bool, error) {
 	rows, err := tx.Query(`SELECT n, command, step, text FROM msgs WHERE agent = ? AND run = ? AND n >= ? AND n < ? AND n <= ?`, agent, run, first,
 		first+uint64(len(msgs)), maxRunMsgs)
@@ -241,14 +245,19 @@ const (
 )
 
 // Old are the runs that Forget may delete, at most limit: those that the server first heard of before before. Never the last run
-// of one of the maxJobs jobs of an agent that ran last, as many as a config has, nor one that reported the latest value of a fact of
-// its job, nor any of the year before the newest run: a server whose clock is years ahead would delete all of them.
+// of one of the maxJobs jobs of an agent that ran last, as many as a config has, nor the last that may have changed the machine, nor the last
+// success, as the page says when they were, nor one that reported the latest value of a fact of its job, nor any of the year before the newest run: a
+// server whose clock is years ahead would delete all of them.
 func (st *SQLStore) Old(before int64, limit int) (old [][2]string, err error) {
-	rows, err := st.look.Query(`SELECT agent, run FROM (SELECT *, dense_rank() OVER (PARTITION BY agent ORDER BY last DESC, job) AS nth FROM (
-			SELECT r.agent, r.run, rtrim(r.run, '0123456789.') AS job, coalesce(b.seen, r.started) AS seen,
+	rows, err := st.look.Query(`SELECT agent, run FROM (SELECT *, dense_rank() OVER (PARTITION BY agent ORDER BY last DESC, job) AS nth,
+			row_number() OVER (PARTITION BY agent, job ORDER BY seen DESC, started DESC, run) AS i,
+			row_number() OVER (PARTITION BY agent, job, changed ORDER BY seen DESC, started DESC, run) AS i_changed,
+			row_number() OVER (PARTITION BY agent, job, success ORDER BY seen DESC, started DESC, run) AS i_success FROM (
+			SELECT r.agent, r.run, r.started, rtrim(r.run, '0123456789.') AS job, coalesce(b.seen, r.started) AS seen,
+			r.changed IS 1 AS changed, r.unblocks IS NOT 1 AND r.result IN ('succeeded', 'nothing to do') AS success,
 			max(coalesce(b.seen, r.started)) OVER (PARTITION BY r.agent, rtrim(r.run, '0123456789.')) AS last, max(r.started) OVER () AS newest
 			FROM runs AS r LEFT JOIN born AS b ON b.agent = r.agent AND b.run = r.run)) AS r
-		WHERE seen < ?1 AND (seen < last OR nth > ?4) AND seen < newest - ?2
+		WHERE seen < ?1 AND (i > 1 AND NOT (changed AND i_changed = 1) AND NOT (success AND i_success = 1) OR nth > ?4) AND seen < newest - ?2
 			AND NOT EXISTS (SELECT 1 FROM job_facts AS f WHERE f.agent = r.agent AND f.run = r.run)
 		ORDER BY seen LIMIT ?3`, before, keepRuns.Milliseconds(), limit, maxJobs)
 	if err != nil {
@@ -326,12 +335,12 @@ func (s *Server) forget(ctx context.Context) {
 				n += len(some)
 			}
 			if len(old) < oldAtOnce {
-				return nil
+				return errors.Join(s.store.ForgetVersions(before), s.store.ForgetEntries(before))
 			}
 		}
 	}()
 	if err != nil {
-		s.log.Warn("can't delete old runs; it tries again tomorrow: "+err.Error(), "error", err)
+		s.log.Warn("cannot delete old runs; it tries again tomorrow", "error", err)
 	}
 	if n > 0 {
 		s.log.Info(fmt.Sprintf("deleted %d runs that began more than a year ago", n), "runs", n)
@@ -363,6 +372,12 @@ func (m *memoryStore) Born(agent, run string, at, now int64, sure, may bool) (ol
 		delete(m.runs, k)
 		m.asked[[2]string{agent, old}] = m.asked[k]
 		delete(m.asked, k)
+		m.ranWith[[2]string{agent, old}] = m.ranWith[k]
+		delete(m.ranWith, k)
+		m.turns[[2]string{agent, old}] = m.turns[k]
+		delete(m.turns, k)
+		m.under[[2]string{agent, old}] = m.under[k]
+		delete(m.under, k)
 		m.when[[2]string{agent, old}] = was
 	}
 	if was != at || len(msgs) == 0 {
@@ -408,7 +423,7 @@ const asidesAnHour = 20
 
 // errAsides is for a run that would have to put another aside when that may not be. A run whose name is free is taken all the same: a
 // machine that was rebuilt, and has a job every minute, has others too.
-var errAsides = errors.New("the server has another run of that name, and has put aside as many of this agent's as it does within an hour")
+var errAsides = errors.New("the Upkeep server has another run of that name, and has put aside as many of this agent's as it does within an hour")
 
 // born notes when an agent's run began, by its first message or, not sure, by an answer that names it.
 func (s *Server) born(agent, run string, at int64, sure bool) error {
@@ -425,7 +440,7 @@ func (s *Server) putAside(agent, run string, do func(may bool) (old string, err 
 	s.mu.Unlock()
 	old, err := do(n.n < asidesAnHour)
 	if errors.Is(err, errAsides) {
-		return fmt.Errorf("the agent began %d runs within an hour under names that older ones have, so the server takes no other one of that kind for a while", n.n)
+		return fmt.Errorf("the agent began %d runs within an hour under names that older ones have, so the Upkeep server takes no other one of that kind for a while", n.n)
 	}
 	if old == "" {
 		return err

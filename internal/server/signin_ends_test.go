@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -122,7 +123,7 @@ func TestAnotherRoleEndsSessions(t *testing.T) {
 		resp, _ = pp.signIn(as("ops", nil), nil, nil)
 		elsewhere := cookie(resp, sessionCookie)
 		token := pp.cliSignIn(elsewhere)
-		// The provider didn't ask for a second factor, and says that they are a viewer now.
+		// The provider did not ask for a second factor, and says that they are a viewer now.
 		resp, body := pp.signInAs("upkeep-changes", "&second=1", someClaims(map[string]any{"aud": "upkeep-changes", "groups": []string{"staff"}, "amr": []string{"pwd"}}), nil, nil, here)
 		if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "your session has ended, as you are a viewer now") {
 			t.Errorf("%d %s", resp.StatusCode, body)
@@ -199,9 +200,9 @@ func TestBodyAfterTheSignOut(t *testing.T) {
 			io.WriteString(write, `{"reason":"a test"}`)
 			write.Close()
 			if code := <-status; code == http.StatusOK || pp.srv.heldOf("a.example.com").Paused != nil {
-				t.Errorf("the agent was paused by somebody who isn't signed in any more: %d", code)
+				t.Errorf("the agent was paused by somebody who is not signed in any more: %d", code)
 			}
-			pp.expectLog("POST /api/v1/agents/a.example.com/pause of kabs wasn't done")
+			pp.expectLog("POST /api/v1/agents/a.example.com/pause of kabs was not done")
 		})
 	}
 }
@@ -215,7 +216,7 @@ func TestMessagesEndWithTheSession(t *testing.T) {
 	for i := range msgs {
 		msgs[i] = &upkeepv1.RunMsg{AtUnixMs: pp.clock().UnixMilli(), Msg: &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: 1, Text: text}}}
 	}
-	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 1, msgs); err != nil {
+	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 1, msgs, ""); err != nil {
 		t.Fatal(err)
 	}
 	s := pp.strong("staff")
@@ -271,7 +272,7 @@ func TestAnotherSiteStartsNoSignIn(t *testing.T) {
 	}
 	r.Body.Close()
 	if !strings.HasPrefix(r.Header.Get("Location"), pp.p.srv.URL+"/auth") {
-		return // it isn't sent to the provider, so nothing changes
+		return // it is not sent to the provider, so nothing changes
 	}
 	t.Errorf("another site's link sends somebody who is signed in to the provider: %d", r.StatusCode)
 
@@ -329,7 +330,7 @@ func (c asksCounted) RoundTrip(r *http.Request) (*http.Response, error) {
 	return c.RoundTripper.RoundTrip(r)
 }
 
-// A sign-in on its way comes back from the provider once. Coming back again and again with a code that isn't one doesn't
+// A sign-in on its way comes back from the provider once. Coming back again and again with a code that is not one does not
 // make the server ask the provider each time.
 func TestOneSignInAsksTheProviderOnce(t *testing.T) {
 	w := newWorld(t, "a.example.com")
@@ -369,13 +370,13 @@ func TestProviderNamesAddressWithoutTLS(t *testing.T) {
 		defer front.Close()
 		in, _, _ := signInAt(t, w, p, front.URL, front.Client())
 		in.look(t.Context())
-		w.expectLog("nobody can sign in to the page for now: its discovery document names " + key + " http://sso.example.com/" + key + ", which isn't https")
+		w.expectLog("nobody can sign in to the web interface for now: its discovery document names " + key + " http://sso.example.com/" + key + ", which is not https")
 	}
 	away := httptest.NewTLSServer(http.RedirectHandler("http://sso.example.com/doc", http.StatusFound))
 	defer away.Close()
 	in, _, _ := signInAt(t, w, p, away.URL, away.Client())
 	in.look(t.Context())
-	w.expectLog("http://sso.example.com/doc isn't https")
+	w.expectLog("http://sso.example.com/doc is not https")
 }
 
 // Only so many sign-ins ask the provider at the same time. One more waits for its turn, and is none the worse for it.
@@ -414,7 +415,32 @@ func TestCameBackIsForgotten(t *testing.T) {
 	}
 }
 
-// Somebody whom the server knows is waited for no longer than anybody else when they announce a body and don't send it.
+// Of a sign-in that came back the server remembers what the browser sent for it, and not the line of cookies that it stood in.
+func TestCameBackKeepsLittle(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	in, gone := pp.srv.in, func() context.Context { ctx, cancel := context.WithCancel(t.Context()); cancel(); return ctx }()
+	inUse := func() int {
+		runtime.GC()
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return int(m.HeapAlloc)
+	}
+	const many, line = 2000, 15 << 10
+	before := inUse()
+	for range many {
+		o := onTheWay{state: random(), until: in.now().Add(pendingFor), to: "/"}
+		r := httptest.NewRequestWithContext(gone, "GET", "/sign-in/done?code=x&state="+o.state, nil)
+		r.Header.Set("Cookie", "a="+strings.Repeat("a", line)+"; "+pendingCookie+"="+in.cookie(o))
+		in.done(httptest.NewRecorder(), r)
+	}
+	if kept := (inUse() - before) / many; len(in.order) != many || kept > line/10 {
+		t.Errorf("%d are remembered, with %d bytes for each", len(in.order), kept)
+	}
+	runtime.KeepAlive(in)
+}
+
+// Somebody whom the server knows is waited for no longer than anybody else when they announce a body and do not send it.
 func TestBodyThatNeverComes(t *testing.T) {
 	defer func(d time.Duration) { bodyWait = d }(bodyWait)
 	bodyWait = 200 * time.Millisecond
@@ -429,7 +455,7 @@ func TestBodyThatNeverComes(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	said, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusRequestTimeout || !strings.Contains(string(said), "didn't come whole within 200ms") {
+	if resp.StatusCode != http.StatusRequestTimeout || !strings.Contains(string(said), "did not come whole within 200ms") {
 		t.Errorf("%d %s", resp.StatusCode, said)
 	}
 	if status, said := pp.ask("PUT", "/api/v1/schedules", strings.Repeat(" ", apiDocument+1), bearer("op-token-of-at-least-32-characters")); status != http.StatusRequestEntityTooLarge {

@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,16 +38,16 @@ type fakeCommands struct {
 	facts     map[string]string // what a step's commands write to their file with facts
 	all       []*fakeCommand
 	twice     bool
-	unread    int    // how many times Last can't tell
-	notMade   int    // how many times a command's files can't be made
-	gone      string // a step whose program isn't there
-	full      string // a step whose commands' files can't be made
-	stopLate  int    // how many times Stop doesn't work
+	unread    int    // how many times Last cannot tell
+	notMade   int    // how many times a command's files cannot be made
+	gone      string // a step whose program is not there
+	full      string // a step whose commands' files cannot be made
+	stopLate  int    // how many times Stop does not work
 	over      int64  // how much there is to cut of a run's output
 	trims     []string
 	limits    []int64 // of the commands that were followed
 	reboots   int     // how many times it was asked to reboot the machine
-	staysUp   error   // why the machine doesn't reboot
+	staysUp   error   // why the machine does not reboot
 	goingDown bool    // it is on its way down
 	blind     int     // how many times nobody can tell whether it is
 	unsure    error   // why nobody knows whether it does
@@ -64,7 +65,7 @@ type fakeCommand struct {
 // called is the name of a command in a test: its step's, or for the checks of a group "peer app02" or "shared".
 func called(c runner.Command) string {
 	switch {
-	case c.Argv[0] == "/shared":
+	case c.Argv[0] == "/shared", slices.Contains(c.Argv, "http://app.infra.example.com/"): // the guide's
 		return "shared"
 	case c.Peer != "":
 		peer, _, _ := strings.Cut(c.Peer, ".")
@@ -117,7 +118,7 @@ func (f *fakeCommands) Run(ctx context.Context, c runner.Command, out func(runne
 	}
 	if f.gone == name {
 		f.mu.Unlock()
-		return runner.Exit{Code: -1, NeverStarted: true}, fmt.Errorf("%s doesn't exist", c.Argv[0])
+		return runner.Exit{Code: -1, NeverStarted: true}, fmt.Errorf("%s does not exist", c.Argv[0])
 	}
 	f.twice = f.twice || f.find(c.Run, c.N) != nil
 	code := 0
@@ -173,7 +174,7 @@ func (f *fakeCommands) Stop(_ context.Context, run runner.RunID, n int) error {
 	}
 	if f.stopLate > 0 {
 		f.stopLate--
-		return errors.New("systemd didn't answer")
+		return errors.New("systemd did not answer")
 	}
 	if time.Now().Before(c.ends) {
 		c.ends, c.exit = time.Now(), runner.Exit{Code: -1, Note: "stopped", At: time.Now()}
@@ -222,17 +223,20 @@ func (f *fakeCommands) GoingDown(context.Context) (bool, error) {
 	defer f.mu.Unlock()
 	if f.blind > 0 {
 		f.blind--
-		return false, errors.New("systemd-logind didn't answer")
+		return false, errors.New("systemd-logind did not answer")
 	}
 	return f.goingDown, nil
 }
 
-// steps are the steps of the commands that ran, in order, with the exit codes that aren't 0.
-func (f *fakeCommands) steps() string {
+// steps are the steps of the commands that ran, in order, with the exit codes that are not 0.
+func (f *fakeCommands) steps() string { return f.since(0) }
+
+// since are those of the commands that ran, from the nth on.
+func (f *fakeCommands) since(n int) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var s []string
-	for _, c := range f.all {
+	for _, c := range f.all[n:] {
 		switch {
 		case !c.exit.Exited:
 			s = append(s, c.name+" "+c.exit.Note)
@@ -403,11 +407,13 @@ func TestEndOf(t *testing.T) {
 		if !over || len(told) != 1 || v.Result != Blocked || v.Text != told[0].Text || v.Bad != told[0].Bad || !v.At.Equal(m.read(id).Ended) {
 			t.Errorf("%+v, %v, was told as %+v", v, over, told)
 		}
-		for _, id := range []runner.RunID{m.unblock(), {Job: "patch", Number: 9}} {
-			m.Wait()
-			if v, over := m.EndOf(id); !over || v.Result != "" {
-				t.Errorf("%s: %+v, %v; nobody can know its end", id, v, over)
-			}
+		resumed := m.goOn("")
+		m.Wait()
+		if v, over := m.EndOf(resumed); !over || len(told) != 2 || v.Result != Succeeded || v.Text != told[1].Text {
+			t.Errorf("%+v, %v, was told as %+v", v, over, told)
+		}
+		if v, over := m.EndOf(runner.RunID{Job: "patch", Number: 9}); !over || v.Result != "" {
+			t.Errorf("%+v, %v; nobody can know its end", v, over)
 		}
 	})
 }
@@ -430,9 +436,12 @@ func TestEngine(t *testing.T) {
 		if r.Result != RebootPending || r.By != "root" || m.cmds.steps() != "pre-check pre-check patch=10 post-check" || r.Ended.Sub(r.Started) < 4*time.Second {
 			t.Errorf("%+v\n%s", r, m.cmds.steps())
 		}
-		if r.Facts.Before["updates.pending"].Value != "12" || r.Facts.After["updates.pending"].Value != "0" ||
-			r.Facts.After["summary"].Value != "12 packages installed" || r.Facts.Dropped != "" {
+		if got := factsText(r.Facts); got != "pre-check updates.pending=12, post-check summary=12 packages installed, post-check updates.pending=0" || r.Facts.Dropped != "" {
 			t.Errorf("facts: %+v", r.Facts)
+		}
+		begins := func(v Event) bool { return v.Begins }
+		if !m.events[0].Begins || slices.ContainsFunc(m.events[1:], begins) {
+			t.Errorf("which event is the run's first: %+v", m.events)
 		}
 		if len(m.out) != 4 || m.out[3] != "output of patch-1 4" {
 			t.Errorf("output: %q", m.out)
@@ -481,10 +490,11 @@ func TestRestartAnywhere(t *testing.T) {
 		want  Result
 	}{
 		{"patch", map[string][]int{"patch": {10}, "post-check": {1, 1}}, RebootPending},
-		{"k3s", map[string][]int{"drain": {1, 12}, "uncordon": {1}}, Deferred},
+		{"k3s", map[string][]int{"drain": {1, 12}, "uncordon": {1}}, Succeeded},
 		{"pg", map[string][]int{"check": {12}, "failback": {1, 1}}, Blocked},
 		{"quiet", map[string][]int{"pre-check": {1}, "unsilence": {1}}, Failed},
-		{"pg", map[string][]int{"patch": {never}, "failback": {1}}, Failed},
+		{"pg", map[string][]int{"patch": {never}}, Blocked},
+		{"quiet", map[string][]int{"pre-check": {12}}, Deferred},
 	} {
 		t.Run(tc.job, func(t *testing.T) {
 			run := func(t *testing.T, at, away time.Duration) (steps string, r Run) {
@@ -536,36 +546,55 @@ func TestBlocked(t *testing.T) {
 		m.Wait()
 		for range 2 { // also after a restart
 			_, err := m.Start("patch", "root", false, here)
-			refuses(t, err, "patch needs the lease. The reason is patch #1, step patch: command 03, /patch: exit code 1. Look at the machine, then run upkeep unblock on it")
+			refuses(t, err, "patch needs the lease. The reason is patch #1, step patch: command 03, /patch: exit code 1. Look at the machine, then run upkeep-agent resume on it")
 			m.start("backup") // needs no lease
 			m.Wait()
 			m.down()
+			if b := m.agent.blocked(); b.Step != "patch" {
+				t.Errorf("it says that step %q failed", b.Step)
+			}
+			if err := os.Remove(m.agentFile()); err != nil { // the run's own file says it as well
+				t.Fatal(err)
+			}
 			m.up()
 		}
 		m.down()
 	})
 }
 
-// A patch that can't be started has changed nothing, and nobody has to look at the machine.
+// A first step with the lease that cannot be started has changed nothing, and nobody has to look at the machine. A later one leaves it half
+// changed.
 func TestNeverStarted(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		m := newMachine(t)
-		m.up()
-		defer m.down()
-		m.cmds.gone = "patch"
-		id := m.start("pg")
-		m.Wait()
-		if r := m.read(id); r.Result != Failed || r.reason() != "step patch: command 05, /patch: couldn't be started: /patch doesn't exist; the step has changed nothing" || r.Held ||
-			m.cmds.steps() != "pre-check failover failover check failback post-check" {
-			t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
-		}
-		m.cmds.gone = ""
-		id = m.start("pg")
-		m.Wait()
-		if r := m.read(id); r.Result != Succeeded {
-			t.Errorf("the next one: %s: %s", r.Result, r.reason())
-		}
-	})
+	for _, c := range []struct {
+		gone       string
+		as         Result
+		why, steps string
+	}{
+		{"failover", Failed, "step failover: command 02, /failover 1: could not be started: /failover does not exist; the step has changed nothing", "pre-check"},
+		{"patch", Blocked, "step patch: command 05, /patch: could not be started: /patch does not exist", "pre-check failover failover check"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			m := newMachine(t)
+			m.up()
+			defer m.down()
+			m.cmds.gone = c.gone
+			id := m.start("pg")
+			m.Wait()
+			if r := m.read(id); r.Result != c.as || r.reason() != c.why || r.Held != (c.as == Blocked) || m.cmds.steps() != c.steps {
+				t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
+			}
+			m.cmds.gone = ""
+			if c.as == Blocked {
+				m.goOn("")
+				m.Wait()
+			}
+			id = m.start("pg")
+			m.Wait()
+			if r := m.read(id); r.Result != Succeeded {
+				t.Errorf("the next one: %s: %s", r.Result, r.reason())
+			}
+		})
+	}
 }
 
 func TestStartRefuses(t *testing.T) {
@@ -598,24 +627,23 @@ func TestAbort(t *testing.T) {
 		job     string
 		at      time.Duration
 		restart bool // the agent restarts right after the abort
-		late    bool // systemd doesn't answer at first
+		late    bool // systemd does not answer at first
 		steps   string
 		refused string
 	}{
 		{"a check", "patch", second, false, false, "pre-check pre-check stopped", ""},
-		{"a check, and systemd doesn't answer at first", "patch", second, false, true, "pre-check pre-check stopped", ""},
+		{"a check, and systemd does not answer at first", "patch", second, false, true, "pre-check pre-check stopped", ""},
 		{"a check, and the agent restarts", "patch", second, true, true, "pre-check pre-check stopped", ""},
-		{"a step with an undo", "k3s", second, false, false, "pre-check drain uncordon post-check", ""},
-		{"a step with an undo, and the agent restarts", "k3s", second, true, false, "pre-check drain uncordon post-check", ""},
-		{"too late", "patch", second + time.Second, false, false, "pre-check pre-check patch post-check", "patch #1 is past its point of no return, step patch: the machine may be half changed, so the run goes on to its end"},
-		{"later still", "patch", second + 2*time.Second, false, false, "pre-check pre-check patch post-check", "past its point of no return"},
-		{"another run", "backup", second, false, false, "dump copy", "patch #1 isn't running"},
+		{"the first step with the lease has begun", "k3s", second, false, false, "pre-check drain patch patch uncordon post-check",
+			"k3s #1 has begun its first step with the lease, drain: the machine may be half changed, so the run goes on to its end"},
+		{"later", "patch", second + 2*time.Second, false, false, "pre-check pre-check patch post-check", "patch #1 has begun its first step with the lease, patch: "},
+		{"another run", "backup", second, false, false, "dump copy", "patch #1 is not running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := newMachine(t)
 				m.up()
-				refuses(t, m.Abort(t.Context(), patch, "root"), "patch #1 isn't running")
+				refuses(t, m.Abort(t.Context(), patch, "root"), "patch #1 is not running")
 				id := m.start(tc.job)
 				time.Sleep(tc.at - 750*time.Millisecond)
 				if tc.late {
@@ -632,9 +660,7 @@ func TestAbort(t *testing.T) {
 				} else if err != nil {
 					t.Error(err)
 				} else if r := m.read(id); r.AbortedBy != "root" {
-					t.Error("it isn't written down")
-				} else if !tc.late && tc.job == "k3s" {
-					refuses(t, m.Abort(t.Context(), id, "root"), "is being aborted already, by root")
+					t.Error("it is not written down")
 				}
 				if tc.restart {
 					m.down()
@@ -656,30 +682,26 @@ func TestAbort(t *testing.T) {
 				if d := r.Ended.Sub(r.Started); tc.late && !tc.restart && d < 15*time.Second {
 					t.Errorf("it asked systemd four times in %s", d)
 				}
-				refuses(t, m.Abort(t.Context(), id, "root"), "isn't running")
+				refuses(t, m.Abort(t.Context(), id, "root"), "is not running")
 			})
 		})
 	}
 }
 
-// While things are put back nobody can abort, and after the end there is nothing to abort.
+// Nobody can abort a run that is being aborted, or that has ended.
 func TestAbortRefused(t *testing.T) {
-	c := testConfig(t)
-	id := runner.RunID{Job: "k3s", Number: 2}
-	r := testRun(c, "k3s")
-	r.ID = id
+	r := testRun(testConfig(t), "k3s")
 	r.next(start)
-	r.ended(exit(0), start)
-	r.next(start)
-	r.ended(exit(12), start)
-	r.next(start)
-	if _, err := r.abort("root", start); err == nil || err.Error() != "k3s #2 is ending already, as deferred, and is putting back what it did" {
+	r.due(start)
+	r.begun = true
+	if stop, err := r.abort("kabs", start); !stop || err != nil {
+		t.Errorf("%v, %v", stop, err)
+	}
+	if _, err := r.abort("root", start); err == nil || err.Error() != "k3s #15 is being aborted already, by kabs" {
 		t.Errorf("err = %v", err)
 	}
 	r.ended(exit(0), start)
-	r.next(start)
-	r.ended(exit(0), start)
-	if _, err := r.abort("root", start); err == nil || err.Error() != "k3s #2 has ended: deferred" {
+	if _, err := r.abort("root", start); err == nil || err.Error() != "k3s #15 has ended: aborted" {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -690,9 +712,9 @@ func TestMachineRebooted(t *testing.T) {
 		want Result
 		runs string
 	}{
-		{500 * time.Millisecond, Failed, "silence unsilence"},
+		{500 * time.Millisecond, Failed, "silence"},
 		{3500 * time.Millisecond, Blocked, "silence hold pre-check patch"},
-		{6500 * time.Millisecond, Failed, "silence hold pre-check patch post-check report unsilence unsilence release"},
+		{6500 * time.Millisecond, Failed, "silence hold pre-check patch post-check report unsilence"},
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			m := newMachine(t)
@@ -718,7 +740,7 @@ func TestMachineRebooted(t *testing.T) {
 	}
 }
 
-// What can't be read can't be carried on with, and isn't taken for "all is well".
+// What cannot be read cannot be carried on with, and is not taken for "all is well".
 func TestUnreadable(t *testing.T) {
 	for name, tc := range map[string]struct{ text, why string }{
 		"empty":     {"", "run.json: it is empty or cut off"},
@@ -738,12 +760,12 @@ func TestUnreadable(t *testing.T) {
 				if err := os.WriteFile(m.runFile(id), []byte(tc.text), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				// The agent can't carry on with the run. Its command still runs, and until it has ended nothing else does.
+				// The agent cannot carry on with the run. Its command still runs, and until it has ended nothing else does.
 				for range 2 { // also after another restart
 					m.up()
 					_, err := m.Start("backup", "root", false, here)
 					refuses(t, err, "it is running patch #1, and runs one job at a time")
-					refuses(t, m.Abort(t.Context(), id, "root"), "the agent can't carry on with patch #1, and only waits for its last command to end")
+					refuses(t, m.Abort(t.Context(), id, "root"), "the agent cannot carry on with patch #1, and only waits for its last command to end")
 					m.down()
 				}
 				m.up()
@@ -777,7 +799,7 @@ func TestUnreadable(t *testing.T) {
 	}
 }
 
-// A run that the agent can't make sense of is refused as a whole, before anything relies on it.
+// A run that the agent cannot make sense of is refused as a whole, before anything relies on it.
 func TestUsable(t *testing.T) {
 	id := runner.RunID{Job: "k3s", Number: 15}
 	for name, change := range map[string]func(r *Run){
@@ -785,9 +807,9 @@ func TestUsable(t *testing.T) {
 		"another number of records":         func(r *Run) { r.Steps = r.Steps[1:] },
 		"a step before the first":           func(r *Run) { r.Step = -1 },
 		"a step after the last":             func(r *Run) { r.Step = len(r.Steps) },
-		"a command the step hasn't":         func(r *Run) { r.Next = 1 },
+		"a command the step has not":        func(r *Run) { r.Next = 1 },
 		"no such phase":                     func(r *Run) { r.Phase = "resting" },
-		"putting back, and nobody says why": func(r *Run) { r.Step, r.Phase = 4, Back },
+		"at what only 0.1.0 has":            func(r *Run) { r.Step, r.Phase = 4, "putting back" },
 		"a time below zero":                 func(r *Run) { r.Used = -1 },
 		"away for less than no time":        func(r *Run) { r.Away = -1 },
 		"no room for less than no time":     func(r *Run) { r.Waited = -1 },
@@ -797,22 +819,16 @@ func TestUsable(t *testing.T) {
 		"a reboot asked for too often":      func(r *Run) { r.Step, r.Try, r.Running, r.RebootBy = 3, maxReboots+1, true, "patch" },
 		"a reboot that nobody asked for":    func(r *Run) { r.Step, r.Try, r.Running = 3, 1, true },
 		"in the middle of a reboot step":    func(r *Run) { r.Step, r.Try = 3, 1 },
-		"putting back with another step":    func(r *Run) { r.Step, r.Phase, r.Early = 2, Back, Failed },
-		"another step as the closing check": func(r *Run) { r.Step, r.Phase, r.Early = 4, Closing, Failed },
+		"goes on before the lease":          func(r *Run) { r.Resumes, r.Held = &runner.RunID{Job: "k3s", Number: 14}, true },
+		"goes on without the lease":         func(r *Run) { r.Resumes, r.Step = &runner.RunID{Job: "k3s", Number: 14}, 2 },
+		"checks the peers without a lease":  func(r *Run) { r.Step, r.Guard = 1, GuardPeers },
 		"a step without commands":           func(r *Run) { r.Plan.Steps[2].Run = nil },
 		"a command without a program":       func(r *Run) { r.Plan.Steps[2].Run[1] = nil },
 		"a step without a timeout":          func(r *Run) { r.Plan.Steps[2].Timeout = 0 },
 		"a reboot step with a command":      func(r *Run) { r.Plan.Steps[3].Run = [][]string{{"/x"}} },
 		"a reboot step that is tried again": func(r *Run) { r.Plan.Steps[3].Every = 1 },
-		"put back by a step before it":      func(r *Run) { r.Plan.Steps[4].Undo = 2 },
-		"put back by itself":                func(r *Run) { r.Plan.Steps[4].Undo = 4 },
-		"put back by no step":               func(r *Run) { r.Plan.Steps[4].Undo = 6 },
-		"put back by a reboot":              func(r *Run) { r.Plan.Steps[1].Undo = 3 },
 		"the lease is for no step":          func(r *Run) { r.Plan.LeaseTo = 7 },
 		"the lease ends before it starts":   func(r *Run) { r.Plan.LeaseFrom = 9 },
-		"no such point of no return":        func(r *Run) { r.Plan.NoReturn = 6 },
-		"no such closing check":             func(r *Run) { r.Plan.Closing = 6 },
-		"the closing check isn't the last":  func(r *Run) { r.Plan.Closing = 4 },
 	} {
 		r := testRun(testConfig(t), "k3s")
 		if err := r.usable(id); err != nil {
@@ -824,7 +840,7 @@ func TestUsable(t *testing.T) {
 	}
 	for job := range testConfig(t).Jobs {
 		if !testRun(testConfig(t), job).Plan.sound() {
-			t.Errorf("the plan of %s isn't", job)
+			t.Errorf("the plan of %s is not", job)
 		}
 	}
 }
@@ -851,11 +867,11 @@ func TestFormat(t *testing.T) {
 		m.up()
 		m.Wait()
 		m.down()
-		// It was aborted, and its step uncordon waited for its second try.
+		// Its step uncordon waited for its second try.
 		r := m.read(id)
-		if r.Result != Aborted || r.By != "timer" || r.AbortedBy != "root" || r.Facts.Before["updates.pending"].Value != "12" || r.Command != 5 ||
+		if r.Result != RebootPending || r.By != "timer" || factsText(r.Facts) != "pre-check updates.pending=12, drain pods=3" || r.Command != 7 ||
 			!strings.HasPrefix(r.Steps[1].Warning, "command 02, /drain: ") ||
-			m.cmds.steps() != "uncordon post-check" || !strings.HasPrefix(r.reason(), "aborted by root; a reboot is still needed: step pre-check asked for it") {
+			m.cmds.steps() != "uncordon post-check" || !strings.HasPrefix(r.reason(), "a reboot is still needed: step pre-check asked for it") {
 			t.Errorf("%+v: %s", r, m.cmds.steps())
 		}
 		if p := m.agent.Reboot; !r.IgnoreLimit || r.Pending == nil || p == nil || *p != *r.Pending || p.Run.String() != "patch-7" || p.Step != "patch" || p.Since.IsZero() {
@@ -940,18 +956,13 @@ func TestAgentFileGone(t *testing.T) {
 			if now, ok := m.Current(); !ok || now != id {
 				t.Errorf("Current = %v, %v", now, ok)
 			}
-			m.Engine.mu.Lock()
-			if c := m.agent.Current.Closing; c == nil || *c != "post-check" {
-				t.Error("it has forgotten the run's closing check")
-			}
-			m.Engine.mu.Unlock()
 			m.Wait()
 			if r := m.read(id); r.Result != Succeeded || m.cmds.twice || m.agent.blocked() != nil {
 				t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 			}
 		})
 	})
-	t.Run("a run can't be read", func(t *testing.T) {
+	t.Run("a run cannot be read", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			m := newMachine(t)
 			m.up()
@@ -966,7 +977,7 @@ func TestAgentFileGone(t *testing.T) {
 			defer m.down()
 			m.Wait() // for its last command, which has ended
 			_, err := m.Start("patch", "root", false, here)
-			refuses(t, err, "agent.json is gone, and this run can't be read")
+			refuses(t, err, "agent.json is gone, and this run cannot be read")
 		})
 	})
 	t.Run("a run has ended early", func(t *testing.T) {
@@ -1011,8 +1022,8 @@ func TestAgentFileGone(t *testing.T) {
 	})
 }
 
-// While the agent is blocked, another run can't be carried on with. The reason of the first stays, and the other job has to
-// be unblocked too.
+// While the agent is blocked, another run cannot be carried on with. The reason of the first stays, and the other job has to
+// be resumed too.
 func TestBlockedKeepsItsReason(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -1037,7 +1048,7 @@ func TestBlockedKeepsItsReason(t *testing.T) {
 	})
 }
 
-// The disk may hang while a job is being started. If whoever asked has given up by then, it doesn't start, also not when the
+// The disk may hang while a job is being started. If whoever asked has given up by then, it does not start, also not when the
 // agent is being restarted meanwhile.
 func TestGoneBeforeItStarts(t *testing.T) {
 	const had, never = "kabs as root had stopped waiting before it could begin", "it never began, because the agent stopped or its disk was full"
@@ -1050,16 +1061,16 @@ func TestGoneBeforeItStarts(t *testing.T) {
 				m.up()
 				m.start("patch")
 				m.Wait()
-				ran, was := m.cmds.steps(), m.agent.blocked().Run
+				ran, was := m.cmds.steps(), m.agent.blocked().Step
 				left := func() bool {
 					if stops {
 						m.kill()
 					}
 					return false
 				}
-				for _, ask := range []func() (runner.RunID, error){
-					func() (runner.RunID, error) { return m.Start("backup", "kabs as root", false, left) },
-					func() (runner.RunID, error) { return m.Unblock("kabs as root", left) },
+				for as, ask := range map[Result]func() (runner.RunID, error){
+					Aborted: func() (runner.RunID, error) { return m.Start("backup", "kabs as root", false, left) },
+					Blocked: func() (runner.RunID, error) { return m.Resume("kabs as root", "", false, left) },
 				} {
 					id, err := ask()
 					if err != nil {
@@ -1070,10 +1081,10 @@ func TestGoneBeforeItStarts(t *testing.T) {
 						m.up()
 					}
 					m.Wait()
-					if r := m.read(id); r.Result != Aborted || r.reason() != why {
+					if r := m.read(id); r.Result != as || r.reason() != why {
 						t.Errorf("%s: %s: %s", id, r.Result, r.reason())
 					}
-					if _, ok := m.Current(); ok || m.cmds.steps() != ran || m.agent.blocked() == nil || m.agent.blocked().Run != was {
+					if _, ok := m.Current(); ok || m.cmds.steps() != ran || m.agent.blocked() == nil || m.agent.blocked().Step != was {
 						t.Errorf("%s: ran %s; %+v", id, m.cmds.steps(), m.agent)
 					}
 				}
@@ -1125,7 +1136,7 @@ func (m *machine) full(path string) (room func()) {
 	}
 }
 
-// Nothing runs that couldn't be written down first. The time that a run waits for room on the disk isn't the step's.
+// Nothing runs that could not be written down first. The time that a run waits for room on the disk is not the step's.
 func TestDiskFull(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -1209,7 +1220,7 @@ func TestDiskFull(t *testing.T) {
 			t.Errorf("the next try ended after %s", d)
 		}
 
-		// A run that can't be written down at all isn't started, also not when the agent restarts and finds it.
+		// A run that cannot be written down at all is not started, also not when the agent restarts and finds it.
 		room = m.full(m.agentFile())
 		if _, err := m.Start("patch", "root", false, here); err == nil || errors.As(err, new(Refused)) {
 			t.Errorf("err = %v", err)
@@ -1266,31 +1277,43 @@ func TestAwayBeforeTheStart(t *testing.T) {
 	})
 }
 
-// The disk is full at two, and there is room at ten: then the machine isn't patched any more.
+// The disk is full at two, and there is room at ten: then the machine is not taken down any more. If that has happened already, the run goes on.
 func TestDiskFullForHours(t *testing.T) {
-	for name, full := range map[string]func(m *machine, id runner.RunID) (room func()){
-		"the run's own file": func(m *machine, id runner.RunID) func() { return m.full(m.runFile(id)) },
-		"the command's files": func(m *machine, _ runner.RunID) func() {
-			m.cmds.set(func(f *fakeCommands) { f.full = "patch" })
-			return func() {}
+	const late = " in all because its files could not be written (is the disk full? See journalctl -t upkeep-agent _UID=0); its checks are old by now, so step drain is not started until the job runs again"
+	for name, full := range map[string]func(m *machine, id runner.RunID, step string) (room func()){
+		"the run's own file": func(m *machine, id runner.RunID, _ string) func() { return m.full(m.runFile(id)) },
+		"the command's files": func(m *machine, _ runner.RunID, step string) func() {
+			m.cmds.set(func(f *fakeCommands) { f.full = step })
+			return func() { m.cmds.set(func(f *fakeCommands) { f.full = "" }) }
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				m := newMachine(t)
-				m.up()
-				defer m.down()
-				id := m.start("k3s")
-				time.Sleep(1500 * time.Millisecond) // under drain
-				room := full(m, id)
-				time.Sleep(8 * time.Hour)
-				room()
-				m.Wait()
-				if r := m.read(id); r.Result != Deferred || !strings.HasPrefix(r.reason(), "held up for 15m") || !strings.Contains(r.reason(), " because its files couldn't be written (is the disk full? See journalctl -t upkeep-agent _UID=0); its checks are old by now, so step patch isn't started until the job runs again") || m.cmds.steps() != "pre-check drain uncordon post-check" || m.agent.blocked() != nil {
-					t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
-				}
+		for _, c := range []struct {
+			after time.Duration
+			next  string
+			as    Result
+			why   string
+			ran   string
+		}{
+			{500 * time.Millisecond, "drain", Deferred, late, "pre-check"},
+			{1500 * time.Millisecond, "patch", Succeeded, "", "pre-check drain patch patch uncordon post-check"},
+		} {
+			t.Run(name+", before "+c.next, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					m := newMachine(t)
+					m.up()
+					defer m.down()
+					id := m.start("k3s")
+					time.Sleep(c.after)
+					room := full(m, id, c.next)
+					time.Sleep(8 * time.Hour)
+					room()
+					m.Wait()
+					if r := m.read(id); r.Result != c.as || !strings.HasSuffix(r.reason(), c.why) || strings.HasPrefix(r.reason(), "held up for 15m") != (c.as == Deferred) || m.cmds.steps() != c.ran || m.agent.blocked() != nil {
+						t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
+					}
+				})
 			})
-		})
+		}
 	}
 }
 
@@ -1299,8 +1322,8 @@ func TestAwayTwice(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.up()
-		id := m.start("k3s")
-		for range 2 { // under pre-check, and under drain
+		id := m.start("quiet")
+		for range 2 { // under silence, and under hold
 			time.Sleep(500 * time.Millisecond)
 			m.down()
 			time.Sleep(8 * time.Minute)
@@ -1308,34 +1331,39 @@ func TestAwayTwice(t *testing.T) {
 		}
 		m.Wait()
 		m.down()
-		if r := m.read(id); r.Result != Deferred || m.cmds.steps() != "pre-check drain uncordon post-check" ||
-			r.reason() != "held up for 15m59s in all because the agent was away; its checks are old by now, so step patch isn't started until the job runs again" {
+		if r := m.read(id); r.Result != Deferred || m.cmds.steps() != "silence hold" ||
+			r.reason() != "held up for 15m59s in all because the agent was away; its checks are old by now, so step patch is not started until the job runs again" {
 			t.Errorf("%s: %s: %s", r.Result, r.reason(), m.cmds.steps())
 		}
 	})
 }
 
-// A drain that works at its fourth try, with a minute between two tries and five minutes for all. The longer the agent is
-// away after the first, the fewer are left. That never blocks the agent: for the drain it makes no difference who lost
-// the time.
+// A check before the lease that passes at its fourth try, with a minute between two tries and five minutes for all. The longer the agent is
+// away after the first, the fewer are left. A drain has the lease, and gets all of its tries.
 func TestAwayDuringARetry(t *testing.T) {
+	const check, patched = "pre-check=1 pre-check=1 pre-check=1 pre-check", " patch patch uncordon post-check"
 	for _, c := range []struct {
+		step string // the one that is tried again
 		away time.Duration
 		ends Result
 		ran  string
 	}{
-		{0, Succeeded, "pre-check drain=1 drain=1 drain=1 drain patch patch uncordon post-check"},
-		{2 * time.Minute, Succeeded, "pre-check drain=1 drain=1 drain=1 drain patch patch uncordon post-check"},
-		{3 * time.Minute, Deferred, "pre-check drain=1 drain=1 drain=1 uncordon post-check"},
-		{4*time.Minute + 30*time.Second, Deferred, "pre-check drain=1 drain=1 uncordon post-check"},
-		{5 * time.Minute, Deferred, "pre-check drain=1 drain=1 uncordon post-check"},
-		{6 * time.Minute, Deferred, "pre-check drain=1 uncordon post-check"},
-		{20 * time.Minute, Deferred, "pre-check drain=1 uncordon post-check"},
+		{"pre-check", 0, Succeeded, check + " drain" + patched},
+		{"pre-check", 2 * time.Minute, Succeeded, check + " drain" + patched},
+		{"pre-check", 3 * time.Minute, Deferred, "pre-check=1 pre-check=1 pre-check=1"},
+		{"pre-check", 4*time.Minute + 30*time.Second, Deferred, "pre-check=1 pre-check=1"},
+		{"pre-check", 5 * time.Minute, Deferred, "pre-check=1 pre-check=1"},
+		{"pre-check", 6 * time.Minute, Deferred, "pre-check=1"},
+		{"pre-check", 20 * time.Minute, Deferred, "pre-check=1"},
+		{"drain", 5 * time.Minute, Succeeded, "pre-check drain=1 drain=1 drain=1 drain" + patched},
+		{"drain", 20 * time.Hour, Succeeded, "pre-check drain=1 drain=1 drain=1 drain" + patched},
 	} {
-		t.Run(c.away.String(), func(t *testing.T) {
+		t.Run(c.step+", "+c.away.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := newMachine(t)
-				m.cmds.exits["drain"] = []int{1, 1, 1}
+				steps := m.cfg.Jobs["k3s"].Steps
+				steps[0].Retry = steps[1].Retry
+				m.cmds.exits[c.step] = []int{1, 1, 1}
 				m.up()
 				id := m.start("k3s")
 				time.Sleep(10 * time.Second)
@@ -1352,7 +1380,7 @@ func TestAwayDuringARetry(t *testing.T) {
 	}
 }
 
-// A run that waits for room on the disk can be aborted, and says so if that can't be written down.
+// A run that waits for room on the disk can be aborted, and says so if that cannot be written down.
 func TestAbortOnAFullDisk(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -1362,9 +1390,8 @@ func TestAbortOnAFullDisk(t *testing.T) {
 		steps string
 	}{
 		{"under a command", "k3s", 500 * time.Millisecond, 0, "pre-check stopped"},
-		{"while it waits", "k3s", 500 * time.Millisecond, 10 * time.Minute, "pre-check post-check"}, // it has the lease already
-		{"before the patch", "patch", 1500 * time.Millisecond, 10 * time.Minute, "pre-check pre-check post-check"},
-		{"while it waits in a step that finishes its try", "pg", 1500 * time.Millisecond, 10 * time.Minute, "pre-check failover failover failback post-check"},
+		{"while it waits", "k3s", 500 * time.Millisecond, 10 * time.Minute, "pre-check"}, // it has the lease already
+		{"before the patch", "patch", 1500 * time.Millisecond, 10 * time.Minute, "pre-check pre-check"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1377,7 +1404,7 @@ func TestAbortOnAFullDisk(t *testing.T) {
 				time.Sleep(tc.wait)
 				before := time.Now()
 				err := m.Abort(t.Context(), id, "root")
-				if err == nil || errors.As(err, new(Refused)) || !strings.Contains(err.Error(), "#1 is being aborted, but that couldn't be written down: ") {
+				if err == nil || errors.As(err, new(Refused)) || !strings.Contains(err.Error(), "#1 is being aborted, but that could not be written down: ") {
 					t.Errorf("err = %v", err)
 				}
 				if d := time.Since(before); d != 0 {
@@ -1395,7 +1422,7 @@ func TestAbortOnAFullDisk(t *testing.T) {
 	}
 }
 
-// The run can be written down, but the files of its next command can't be made.
+// The run can be written down, but the files of its next command cannot be made.
 func TestFilesNotMade(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -1407,8 +1434,7 @@ func TestFilesNotMade(t *testing.T) {
 	}{
 		{"for a while", "patch", 2500 * time.Millisecond, false, Succeeded, "pre-check pre-check patch post-check"},
 		{"and a person aborts it", "patch", 500 * time.Millisecond, true, Aborted, "pre-check"},
-		{"and a person aborts it before the patch", "patch", 1500 * time.Millisecond, true, Aborted, "pre-check pre-check post-check"},
-		{"and it finishes its try first", "pg", 1500 * time.Millisecond, true, Aborted, "pre-check failover failover failback post-check"},
+		{"and a person aborts it before the patch", "patch", 1500 * time.Millisecond, true, Aborted, "pre-check pre-check"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1420,7 +1446,7 @@ func TestFilesNotMade(t *testing.T) {
 				ran := m.cmds.steps()
 				m.cmds.set(func(f *fakeCommands) { f.notMade = 1000 }) // more than an hour
 				wait := time.Hour
-				if tc.abort { // before the patch, so it doesn't wait for long
+				if tc.abort { // before the patch, so it does not wait for long
 					wait = 10 * time.Minute
 				}
 				time.Sleep(wait)
@@ -1451,29 +1477,17 @@ func TestAbortWhileFilesAreNotMade(t *testing.T) {
 		m := newMachine(t)
 		m.up()
 		defer m.down()
-		id := m.start("k3s")
+		id := m.start("quiet")
 		time.Sleep(500 * time.Millisecond)
-		m.cmds.set(func(f *fakeCommands) { f.notMade = 1 })
-		time.Sleep(550 * time.Millisecond) // just when it finds that out, for drain
+		m.cmds.set(func(f *fakeCommands) { f.full = "hold" })
+		time.Sleep(550 * time.Millisecond) // just when it finds that out
 		before := time.Now()
 		if err := m.Abort(t.Context(), id, "root"); err != nil {
 			t.Error(err)
 		}
 		m.Wait()
-		if r := m.read(id); r.Result != Aborted || m.cmds.steps() != "pre-check post-check" || time.Since(before) > 2*time.Second {
+		if r := m.read(id); r.Result != Aborted || m.cmds.steps() != "silence" || time.Since(before) > 2*time.Second {
 			t.Errorf("after %s: %s: %s: %s", time.Since(before), r.Result, r.reason(), m.cmds.steps())
-		}
-
-		// And for the steps that put things back: they wait, and the run doesn't end early a second time.
-		id = m.start("k3s")
-		time.Sleep(1500 * time.Millisecond)
-		m.cmds.set(func(f *fakeCommands) { f.notMade = 10 })
-		if err := m.Abort(t.Context(), id, "root"); err != nil {
-			t.Error(err)
-		}
-		m.Wait()
-		if r := m.read(id); r.Result != Aborted || r.reason() != "aborted by root" || r.Ended.Sub(r.Started) < 50*time.Second {
-			t.Errorf("after %s: %s: %s: %s", r.Ended.Sub(r.Started), r.Result, r.reason(), m.cmds.steps())
 		}
 	})
 }
@@ -1490,7 +1504,7 @@ func TestGroupUnderARun(t *testing.T) {
 		why   string
 		steps string
 	}{
-		{"before the first step with the lease", "quiet", 500 * time.Millisecond, nil, Deferred, "step patch" + cant, "silence hold pre-check unsilence release"},
+		{"before the first step with the lease", "quiet", 500 * time.Millisecond, nil, Deferred, "step patch" + cant, "silence hold pre-check"},
 		{"its script is missing", "k3s", time.Minute, func(f *fakeCommands) { f.gone = "drain" }, Deferred, "step drain" + cant, "pre-check"},
 		{"the disk is full", "k3s", time.Minute, func(f *fakeCommands) { f.full = "drain" }, Deferred, "step drain" + cant, "pre-check"},
 		// It has begun to change the machine, and goes on to its end.
@@ -1546,7 +1560,7 @@ func TestRightAfterAnother(t *testing.T) {
 	})
 }
 
-// Whether a command was started can't be told at first. It isn't started a second time.
+// Whether a command was started cannot be told at first. It is not started a second time.
 // A job whose last run has the highest number has no next one: the number never wraps, and never leaves the range that
 // the folders are read back in.
 func TestNumbersUsedUp(t *testing.T) {
@@ -1563,7 +1577,7 @@ func TestNumbersUsedUp(t *testing.T) {
 			if n < runner.MaxNumber && (err != nil || id.Number != runner.MaxNumber) {
 				t.Errorf("after #%d: %v, %v", n, id, err)
 			}
-			if n == runner.MaxNumber && (err == nil || !strings.Contains(err.Error(), "job patch can't have another run: its last was #9007199254740992")) {
+			if n == runner.MaxNumber && (err == nil || !strings.Contains(err.Error(), "job patch cannot have another run: its last was #9007199254740992")) {
 				t.Errorf("after the highest: %v, %v", id, err)
 			}
 		}
@@ -1610,7 +1624,7 @@ func TestConfigChangesUnderARun(t *testing.T) {
 	})
 }
 
-// A clock that is set back doesn't make a step wait, or run, for longer than its config says.
+// A clock that is set back does not make a step wait, or run, for longer than its config says.
 func TestClockSetBack(t *testing.T) {
 	c := testConfig(t)
 	r := testRun(c, "backup")
@@ -1630,7 +1644,7 @@ func TestClockSetBack(t *testing.T) {
 
 func TestFacts(t *testing.T) {
 	many := &strings.Builder{}
-	for i := range 70 {
+	for i := range maxFacts {
 		fmt.Fprintf(many, "n%d=%d\n", i, i)
 	}
 	for _, tc := range []struct {
@@ -1641,14 +1655,14 @@ func TestFacts(t *testing.T) {
 		{"as documented", "updates.pending=12\nsummary=15 packages installed; æ = ok\n", map[string]string{"updates.pending": "12", "summary": "15 packages installed; æ = ok"}, ""},
 		{"no newline at the end, and empty lines", "\na=1\r\n \nb=", map[string]string{"a": "1", "b": ""}, ""},
 		{"the last value counts", "a=1\na=2\n", map[string]string{"a": "2"}, ""},
-		{"a key that isn't one", "a=1\nB=2\n", map[string]string{"a": "1"}, "command 01, line 2: a key is a lower-case letter"},
+		{"a key that is not one", "a=1\nB=2\n", map[string]string{"a": "1"}, "command 01, line 2: a key is a lower-case letter"},
 		{"not a fact", "hello\na=1\n", map[string]string{"a": "1"}, "command 01, line 1: a fact is key=value"},
 		{"too long", "a=" + strings.Repeat("x", 257) + "\nb=" + strings.Repeat("x", 256), map[string]string{"b": strings.Repeat("x", 256)}, "command 01, line 1: a is longer than 256 bytes"},
-		{"an escape sequence", "a=\x1b[31mred\nb=1", map[string]string{"b": "1"}, "command 01, line 1: a isn't plain text"},
-		{"text that runs the other way", "a=x\u202ey", nil, "command 01, line 1: a isn't plain text"},
-		{"not UTF-8", "a=\xff", nil, "command 01, line 1: a isn't plain text"},
-		{"too large", strings.Repeat("a=1\n", 40000) + "b=1\n", map[string]string{"a": "1"}, "command 01: its facts are longer than 128 KiB, and the rest wasn't read"},
-		{"one long line", strings.Repeat("a", 200000), nil, "command 01: its facts are longer than 128 KiB, and the rest wasn't read"},
+		{"an escape sequence", "a=\x1b[31mred\nb=1", map[string]string{"b": "1"}, "command 01, line 1: a is not plain text"},
+		{"text that runs the other way", "a=x\u202ey", nil, "command 01, line 1: a is not plain text"},
+		{"not UTF-8", "a=\xff", nil, "command 01, line 1: a is not plain text"},
+		{"too large", strings.Repeat("a=1\n", 40000) + "b=1\n", map[string]string{"a": "1"}, "command 01: its facts are longer than 128 KiB, and the rest was not read"},
+		{"one long line", strings.Repeat("a", 200000), nil, "command 01: its facts are longer than 128 KiB, and the rest was not read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "01.facts")
@@ -1659,8 +1673,8 @@ func TestFacts(t *testing.T) {
 			r.next(start)
 			r.report(path, start)
 			got := map[string]string{}
-			for k, f := range r.Facts.Before {
-				got[k] = f.Value
+			for _, f := range r.Facts.All {
+				got[f.Key] = f.Value
 			}
 			if tc.want == nil {
 				tc.want = map[string]string{}
@@ -1683,10 +1697,42 @@ func TestFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.report(path, start)
-	if len(r.Facts.Before) != 64 || r.Facts.Dropped != "command 01, line 65: n64 is one too many: a run has at most 64" {
-		t.Errorf("%d facts; %s", len(r.Facts.Before), r.Facts.Dropped)
+	if len(r.Facts.All) != maxFacts || r.Facts.Dropped != "" {
+		t.Errorf("%d facts; %s", len(r.Facts.All), r.Facts.Dropped)
 	}
-	// Anything but a file isn't read, and can't hold up the agent.
+	if err := os.WriteFile(path, []byte("n1=again\nn5=x\nz=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.report(path, start)
+	if len(r.Facts.All) != maxFacts || r.Facts.All[1].Value != "again" || r.Facts.Dropped != "command 01, line 3: z is one too many: a run has at most 128 facts" {
+		t.Errorf("%d facts, %+v; %s", len(r.Facts.All), r.Facts.All[1], r.Facts.Dropped)
+	}
+	// The last value of a key stands for the run, so another step's takes the place of the oldest, and is told.
+	was := r.snapshot()
+	r.Facts.Dropped, r.Step = "", r.Step+1
+	for i, step := range r.Plan.Steps[r.Step:][:2] {
+		r.Step += i
+		r.report(path, start.Add(time.Duration(i+1)*time.Minute))
+		if n1 := r.Facts.All[1]; len(r.Facts.All) != maxFacts || n1.Step != step.Name || n1.Key != "n1" || r.Facts.at(step.Name, "n5") != 5 ||
+			r.Facts.Dropped != "command 01, line 1: n1 takes the place of what step "+r.Plan.Steps[0].Name+" reported as it: a run has at most 128 facts" {
+			t.Errorf("%d facts, %+v; %s", len(r.Facts.All), n1, r.Facts.Dropped)
+		}
+	}
+	if news := r.Facts.since(was.Facts); len(news) != 2 {
+		t.Errorf("news: %+v", news)
+	}
+	// Of several steps' values the oldest goes, and not the first in the list.
+	last, first := r.Plan.Steps[r.Step].Name, r.Plan.Steps[0].Name
+	r.Facts.All[2] = Fact{Step: first, Key: "n1", Value: "older", At: start}
+	r.Step--
+	if err := os.WriteFile(path, []byte("n1=newest\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.report(path, start.Add(time.Hour))
+	if r.Facts.at(last, "n1") != 1 || r.Facts.at(first, "n1") >= 0 || r.Facts.at(r.Plan.Steps[r.Step].Name, "n1") != 2 {
+		t.Errorf("the oldest did not go: %+v", r.Facts.All[:3])
+	}
+	// Anything but a file is not read, and cannot hold up the agent.
 	for _, make := range []func(string) error{
 		func(p string) error { return os.Symlink(path, p) },
 		func(p string) error { return os.Mkdir(p, 0o700) },
@@ -1698,8 +1744,8 @@ func TestFacts(t *testing.T) {
 		}
 		r.Facts = Facts{}
 		r.report(odd, start)
-		if r.Facts.keys() != 0 || r.Facts.Dropped == "" {
-			t.Errorf("%d facts; %s", r.Facts.keys(), r.Facts.Dropped)
+		if len(r.Facts.All) != 0 || r.Facts.Dropped == "" {
+			t.Errorf("%d facts; %s", len(r.Facts.All), r.Facts.Dropped)
 		}
 	}
 }
@@ -1717,7 +1763,7 @@ func TestFactsNews(t *testing.T) {
 		r.report(path, now)
 		for _, e := range r.news(now) {
 			if e.Facts != nil {
-				all = append(all, fmt.Sprintf("%s: %s, %d of them, before: %v", e.Step, e.Text, len(e.Facts), e.Facts[0].Before))
+				all = append(all, fmt.Sprintf("%s: %s, %d of them", e.Step, e.Text, len(e.Facts)))
 			} else if strings.Contains(e.Text, "fact") {
 				all = append(all, fmt.Sprintf("%v: %s", e.Bad, e.Text))
 			}
@@ -1725,24 +1771,65 @@ func TestFactsNews(t *testing.T) {
 		return all
 	}
 	first := r.Plan.Steps[r.Step].Name
-	if got, want := say("b=2\na=1\n", start), []string{first + ": step " + first + " reported a=1, b=2, 2 of them, before: true"}; !reflect.DeepEqual(got, want) {
+	if got, want := say("b=2\na=1\n", start), []string{first + ": step " + first + " reported a=1, b=2, 2 of them"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
 	if got := say("a=1\nb=2\n", start); got != nil {
 		t.Errorf("the same again: %q", got)
 	}
-	if got, want := say("a=1\nb=3\nB=1\nC=1\n", start), []string{first + ": step " + first + " reported b=3, 1 of them, before: true",
+	if got, want := say("a=1\nb=3\nB=1\nC=1\n", start), []string{first + ": step " + first + " reported b=3, 1 of them",
 		"false: not every fact was kept: command 01, line 3: a key is a lower-case letter, then up to 63 lower-case letters, digits, _ and ."}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%q, want %q", got, want)
 	}
 	r.Step = r.Plan.LeaseFrom
-	if got, name := say("a=1\n", start), r.Plan.Steps[r.Step].Name; len(got) != 1 || got[0] != name+": step "+name+" reported a=1, 1 of them, before: false" {
-		t.Errorf("after: %q", got)
+	if got, name := say("a=1\n", start), r.Plan.Steps[r.Step].Name; len(got) != 1 || got[0] != name+": step "+name+" reported a=1, 1 of them" {
+		t.Errorf("another step: %q", got)
 	}
 	long := strings.Repeat("x", 250)
-	if got := showFacts([]FactNews{{Key: "a", Value: long}, {Key: "b", Value: long}, {Key: "c", Value: long}, {Key: "d", Value: long}, {Key: "e", Value: long}, {Key: "f", Value: long}}); len(got) > maxFactsText+20 ||
+	if got := showFacts([]Fact{{Key: "a", Value: long}, {Key: "b", Value: long}, {Key: "c", Value: long}, {Key: "d", Value: long}, {Key: "e", Value: long}, {Key: "f", Value: long}}); len(got) > maxFactsText+20 ||
 		!strings.HasSuffix(got, ", and 2 more") {
 		t.Errorf("%d bytes: ...%s", len(got), got[len(got)-30:])
+	}
+}
+
+// factsText are a run's facts by when they were reported.
+func factsText(facts Facts) string {
+	var all []string
+	for _, f := range slices.SortedStableFunc(slices.Values(facts.All), func(a, b Fact) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Key, b.Key)) }) {
+		all = append(all, f.Step+" "+f.Key+"="+f.Value)
+	}
+	return strings.Join(all, ", ")
+}
+
+// A run of 0.1.0 has its facts in two groups. All are kept, and written by step from then on, in a way that 0.1.0 reads.
+func TestFactsOfAnOlderRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run.json")
+	read := func(text string) (*Run, error) {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := &Run{}
+		return r, durable.ReadJSON(path, r)
+	}
+	r, err := read(`{"facts": {"before": {"pods": {"value": "12", "step": "drain", "at": "2026-12-01T10:00:00Z"}, "pending": {"value": "9", "step": "pre-check", "at": "2026-12-01T09:00:00Z"}},
+		"after": {"pending": {"value": "0", "step": "post-check", "at": "2026-12-01T11:00:00Z"}, "pods": {"value": "3", "step": "drain", "at": "2026-12-01T12:00:00Z"}}, "dropped": "one too many"}}`)
+	const want = "pre-check pending=9, post-check pending=0, drain pods=3"
+	if err != nil || factsText(r.Facts) != want || r.Facts.Dropped != "one too many" || len(r.Facts.All) != 3 {
+		t.Fatalf("%s, %+v, %v", factsText(r.Facts), r.Facts, err)
+	}
+	if err := durable.WriteJSON(path, r); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := read(string(b)); err != nil || factsText(again.Facts) != want || again.Facts.Dropped != "one too many" || strings.Contains(string(b), `"before"`) ||
+		!strings.Contains(string(b), `"post-check/pending"`) {
+		t.Errorf("written and read again: %s, %v\n%s", factsText(again.Facts), err, b)
+	}
+	if _, err = read(`{"facts": {"later": {}}}`); err == nil || !strings.Contains(err.Error(), `unknown field "later"`) {
+		t.Errorf("something new: %v", err)
 	}
 }
 

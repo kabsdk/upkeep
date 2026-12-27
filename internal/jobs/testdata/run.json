@@ -88,21 +88,18 @@
     "since": "1999-12-31T01:00:03.5+01:00",
     "boot_id": "one"
   },
-  "phase": "putting back",
+  "phase": "steps",
   "step": 4,
   "try": 1,
   "next": 0,
-  "command": 3,
+  "command": 5,
   "running": false,
-  "began": "2000-01-01T01:00:03+01:00",
-  "step_since": "2000-01-01T01:00:02+01:00",
-  "wait_until": "2000-01-01T01:00:33+01:00",
+  "began": "2000-01-01T01:00:05+01:00",
+  "step_since": "2000-01-01T01:00:04+01:00",
+  "wait_until": "2000-01-01T01:00:35+01:00",
   "used": 1000000000,
   "held": true,
   "reboot_by": "pre-check",
-  "aborted_by": "root",
-  "early": "aborted",
-  "why": "aborted by root",
   "steps": [
     {
       "started": "2000-01-01T01:00:00+01:00",
@@ -119,14 +116,24 @@
       "passed": true,
       "warning": "command 02, /drain: exit code 0; some of its output is lost: input/output error"
     },
-    {},
-    {},
     {
       "started": "2000-01-01T01:00:02+01:00",
+      "ended": "2000-01-01T01:00:04+01:00",
+      "tries": 1,
+      "commands": 2,
+      "passed": true
+    },
+    {
+      "started": "2000-01-01T01:00:04+01:00",
+      "ended": "2000-01-01T01:00:04+01:00",
+      "passed": true,
+      "note": "not rebooted: RPM keeps the machine from shutting down"
+    },
+    {
+      "started": "2000-01-01T01:00:04+01:00",
       "tries": 1,
       "commands": 1,
-      "undo": true,
-      "note": "command 03, /uncordon: exit code 1"
+      "note": "command 05, /uncordon: exit code 1"
     },
     {}
   ],

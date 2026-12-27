@@ -46,7 +46,7 @@ func (e *Engine) lastSeq() uint64 {
 
 // Requested answers the Upkeep server's request number seq to run job, for whoever by names, as StartRemote. The same
 // number as the last one gets the same answer again, with the job it was for, which may be another. Any number but the next is refused and not written down, so that
-// a hijacked server can't use them up; so is a request from before the machine's last boot, which is written down.
+// a hijacked server cannot use them up; so is a request from before the machine's last boot, which is written down.
 func (e *Engine) Requested(seq uint64, bootID, job, by string) Answer {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -59,7 +59,7 @@ func (e *Engine) Requested(seq uint64, bootID, job, by string) Answer {
 		return answer
 	}
 	if seq != last+1 {
-		return Answer{Job: job, Refused: fmt.Sprintf("request %d isn't the next one: the agent's last was %d", seq, last), Last: last}
+		return Answer{Job: job, Refused: fmt.Sprintf("request %d is not the next one: the agent's last was %d", seq, last), Last: last}
 	}
 	if by != "" {
 		by = "the Upkeep server, for " + by

@@ -48,7 +48,7 @@ func TestLateTakeKeepsForgottenLease(t *testing.T) {
 		time.Sleep(10 * time.Second) // the minute is over
 		synctest.Wait()
 		n.set(func(n *network) { n.cut = "" })
-		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: two.name, To: one.name, Lease: old})
+		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name, Lease: old})
 		one.room()
 		one.Wait()
 		time.Sleep(10 * time.Second)
@@ -62,7 +62,7 @@ func TestLateTakeKeepsForgottenLease(t *testing.T) {
 }
 
 // What root is told when the run that was to take the lease ends while the machine has a lease that it had forgotten: not
-// that the machine doesn't have the lease.
+// that the machine does not have the lease.
 func TestAbortedTakeSaysThatTheMachineHasTheLease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -74,11 +74,11 @@ func TestAbortedTakeSaysThatTheMachineHasTheLease(t *testing.T) {
 		one.fills("runs/" + id.String() + "/run.json")
 		_ = one.Abort(t.Context(), id, "kabs as root")
 		n.set(func(n *network) { n.cut = "" })
-		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: two.name, To: one.name, Lease: old})
+		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name, Lease: old})
 		one.room()
 		one.Wait()
 		last := one.events[len(one.events)-1]
-		if last.Run != id || strings.HasPrefix(last.Text, "the machine doesn't have the lease") && !strings.Contains(last.Text, "sudo upkeep lease") {
+		if last.Run != id || strings.HasPrefix(last.Text, "the machine does not have the lease") && !strings.Contains(last.Text, "sudo upkeep-agent lease") {
 			t.Errorf("root is told: %s", last.Text)
 		}
 	})
@@ -86,7 +86,7 @@ func TestAbortedTakeSaysThatTheMachineHasTheLease(t *testing.T) {
 
 // A machine was rebuilt while a job had the lease, and ran the same job again before it heard of that: a run with the name of
 // the one that had the lease, which ended without it. Then somebody deletes agent.json, which says that the agent is blocked.
-// The lease isn't that run's, so its end says nothing about it: the machine keeps the lease, and is blocked.
+// The lease is not that run's, so its end says nothing about it: the machine keeps the lease, and is blocked.
 func TestForgottenLeaseWithoutAgentFile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -108,7 +108,7 @@ func TestForgottenLeaseWithoutAgentFile(t *testing.T) {
 		time.Sleep(6 * time.Minute)
 		one.has("for k3s #1")
 		if one.block() == nil {
-			t.Fatal("the agent isn't blocked")
+			t.Fatal("the agent is not blocked")
 		}
 		one.down()
 		if err := os.Remove(filepath.Join(one.dir, "agent.json")); err != nil {
@@ -118,7 +118,7 @@ func TestForgottenLeaseWithoutAgentFile(t *testing.T) {
 		time.Sleep(10 * time.Second)
 		one.has("for k3s #1")
 		if one.block() == nil {
-			t.Error("the agent isn't blocked any more, and nothing has checked the machine")
+			t.Error("the agent is not blocked any more, and nothing has checked the machine")
 		}
 		other := two.start("k3s")
 		two.Wait()
@@ -128,27 +128,26 @@ func TestForgottenLeaseWithoutAgentFile(t *testing.T) {
 	})
 }
 
-// A machine hears of a lease that it had forgotten, for a run with a number that it hasn't reached. Its runs go on from its
+// A machine hears of a lease that it had forgotten, for a run with a number that it has not reached. Its runs go on from its
 // own last number, and none takes the name of that run while a block or the lease names it.
 func TestRunsCountFromTheMachinesOwn(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()
 		one, two := n.all[0], n.all[1]
-		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: two.name, To: one.name,
+		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name,
 			Lease: lease.Lease{ID: "old", Run: runner.RunID{Job: "k3s", Number: 3}, By: "root", Since: time.Now()}})
 		time.Sleep(10 * time.Second)
 		one.has("for k3s #3")
 		one.cmds.set(func(f *fakeCommands) { f.exits["post-check"] = []int{1, 1, 1, 1} }) // two tries each
+		resumes := uint64(3)
 		for _, want := range []uint64{1, 2, 4} {
-			id, err := one.Unblock("root", here)
-			if err != nil {
-				t.Fatal(err)
-			}
+			id := one.goOn("post-check")
 			one.Wait()
-			if r := one.read(id); id.Number != want || r.Unblocks == nil || r.Unblocks.Number != 3 {
+			if r := one.read(id); id.Number != want || r.Resumes == nil || r.Resumes.Number != resumes {
 				t.Errorf("%s, want #%d: %s: %s", id.Title(), want, r.Result, r.reason())
 			}
+			resumes = want
 		}
 		one.has("")
 		if b := one.block(); b != nil {
@@ -175,36 +174,33 @@ func TestRunsCountFromTheMachinesOwn(t *testing.T) {
 	})
 }
 
-// A member asks about a lease that never was, of a job that this machine's config doesn't have. upkeep unblock says to
-// put the job back, and a job of that name with a closing check is the way out: nothing else has to be deleted.
+// A member asks about a lease that never was, of a job that this machine's config does not have. If the job belongs there, whoever puts it back
+// into the config goes on with it, as with any other: nothing has to be forgotten.
 func TestMadeUpLeaseOfAnUnknownJob(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()
 		one, two := n.all[0], n.all[1]
-		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.Group.Hash(), From: two.name, To: one.name,
+		n.deliver(lease.Message{Kind: lease.Open, Block: one.cfg.GroupHash(), From: two.name, To: one.name,
 			Lease: lease.Lease{ID: "neverwas", Run: runner.RunID{Job: "nosuch", Number: runner.MaxNumber}, By: "root", Since: time.Now()}})
 		time.Sleep(10 * time.Second)
 		one.has("for nosuch #9007199254740992")
-		_, err := one.Unblock("root", here)
-		refuses(t, err, "it was blocked by nosuch #9007199254740992, and the config that the agent runs with has no job nosuch any more. Put the job back in ")
+		_, err := one.Resume("root", "post-check", false, here)
+		refuses(t, err, "nosuch #9007199254740992 blocked it: the machine had the lease for it, ")
 		_, err = one.Release("root", here)
 		refuses(t, err, "the machine has the lease for nosuch #9007199254740992, and not to work on it by hand")
+		refuses(t, err, "If the agent is blocked: sudo upkeep-agent lease forget app01.example.com")
 		one.down()
-		c, err := agentconfig.Parse([]byte("version: 1\nagent_name: " + one.name + "\nupkeep_server: {name: patch01.example.com}" +
+		c, err := agentconfig.Parse([]byte("version: 1\nagent_name: " + one.name + "\nupkeep_server: {name: upkeep01.example.com}" +
 			fmt.Sprintf(groupConfig, one.name+", "+two.name) + "jobs:" + testJobs +
-			"  nosuch:\n    steps:\n      - {name: post-check, lease: true, undo: none, run: [/post-check], retry: {every: 30s, for: 1m}}\n"))
+			"  nosuch:\n    steps:\n      - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}\n"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		c.Jobs["nosuch"].Steps[0].Retry.Stable.Duration = 0
 		one.cfg = c
 		one.up()
-		id, err := one.Unblock("root", here)
-		if err != nil {
-			t.Fatal(err)
-		}
-		one.Wait()
+		id := one.resumes("post-check")
 		if r := one.read(id); r.Result != Succeeded || id.Number != 1 {
 			t.Errorf("%s: %s: %s", id.Title(), r.Result, r.reason())
 		}

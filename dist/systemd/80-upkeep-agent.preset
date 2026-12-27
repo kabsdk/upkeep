@@ -2,3 +2,5 @@
 # presets say. Debian and Ubuntu enable what no preset names.
 disable upkeep-agent.service
 disable upkeep-connect.service
+disable upkeep-metrics.service
+disable upkeep-metrics.socket

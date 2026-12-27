@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jobs – Upkeep</title>
+<meta name="description" content="Write jobs for Upkeep: steps, scripts, checks, exit codes, reboots and facts.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="guide.css">
+<script src="guide.js" defer></script>
+
+<header class="top"><div>
+  <a class="brand" href="index.html"><i aria-hidden="true"></i>Upkeep</a>
+  <nav aria-label="Site">
+    <a href="demo/">Demo</a>
+    <a href="https://github.com/kabsdk/upkeep">Source</a>
+  </nav>
+</div></header>
+
+<div class="layout" id="top">
+<aside class="toc">
+  <details open><summary>Contents</summary>
+  <nav aria-label="Contents"><ol>
+    <li class="part">Start here</li>
+    <li><a href="index.html">What Upkeep is</a></li>
+    <li><a href="getting-started.html">Getting started</a></li>
+    <li class="part">Use it</li>
+    <li><a href="jobs.html" aria-current="page">Jobs</a>
+      <ol><li class="ch"><a href="#jobs">What every job needs</a></li><li><a href="#steps">What makes a good job</a></li><li><a href="#contract">What a script gets, and has to do</a></li><li><a href="#exit-codes">Exit codes</a></li><li><a href="#closing-check">The last step with the lease</a></li><li><a href="#retry">Trying a step again</a></li><li><a href="#early">When a run ends early</a></li><li><a href="#apply">Changing the agent's config</a></li><li class="ch"><a href="#more-jobs">When you need it</a></li><li><a href="#reboots">Reboots</a></li><li><a href="#remote-limit">When the Upkeep server may start a job</a></li><li><a href="#out-of-service">Taking a machine out of service first</a></li><li><a href="#facts">Facts</a></li><li><a href="#other-system">With apt or another package manager</a></li><li><a href="#units">How a command runs</a></li></ol></li>
+    <li><a href="groups.html">Groups and the lease</a></li>
+    <li><a href="schedules.html">Schedules</a></li>
+    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li class="part">Look after it</li>
+    <li><a href="running.html">Installing and upgrading</a></li>
+    <li><a href="access.html">People and security</a></li>
+    <li><a href="alerts.html">Alerts, backup and history</a></li>
+    <li><a href="keys.html">Keys</a></li>
+    <li class="part">When something fails</li>
+    <li><a href="trouble.html">When something fails</a></li>
+    <li><a href="break-in.html">After a break-in</a></li>
+    <li class="part">Look up</li>
+    <li><a href="reference.html">Reference</a></li>
+    <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
+  </ol></nav>
+  </details>
+</aside>
+
+<main>
+<h1>Jobs</h1>
+<p>This is for whoever writes the agent's config. It uses the job and the scripts of <a href="getting-started.html#example">the example</a>. Before your first job, read <a href="#jobs">What every job needs</a>, and the rest when you need it.</p>
+
+<section class="chapter" id="jobs">
+  <h2>What every job needs</h2>
+
+  <div class="sub" id="steps" data-find="create slow long-running timeout script timed out">
+    <h3>What makes a good job</h3>
+    <p>A job is a list of steps in <a href="reference.html#config">the agent's config</a>, <code>/etc/upkeep/agent.yaml</code>. Three things make the <a href="getting-started.html#example-job">job of the example</a> a good one:</p>
+    <ol>
+      <li><b>All that can go wrong without a change comes first.</b> If the website fails already, or the package updates cannot be fetched, the run ends, and nobody has to repair the machine.</li>
+      <li><b>Each step that can take the machine down, or leave it half changed, has <code>lease: true</code>.</b> In a <a href="groups.html#groups">group</a>, only one member at a time is in these steps, so a bad update breaks the service on one machine, and not on all.</li>
+      <li><b>The <a href="#closing-check">last step with the lease</a> is a check.</b> It decides whether the machine works again, and so whether the next member may go.</li>
+    </ol>
+    <p class="warn">Only you know which steps can take the machine down. If you forget <code>lease: true</code> on one of them, two members of a group can be down at once. <a href="reference.html#check-config">check-config</a> asks where it looks forgotten, but cannot know.</p>
+    <p id="step-keys">A step can have these keys:</p>
+<div class="tw"><table>
+      <tr><th>Key</th><th>What it says</th></tr>
+      <tr><td><code>name</code></td><td>A small letter, then up to 31 small letters, digits and hyphens. No two steps of a job have the same name</td></tr>
+      <tr><td><code>run</code></td><td>The command: a program and its arguments. Or a list of commands, which run in their order</td></tr>
+      <tr><td><code>reboot</code></td><td>A reboot, in place of <code>run</code>. <code>always</code>, or <code>if_requested</code>: only if an earlier step ended with exit code 10</td></tr>
+      <tr><td><code>lease: true</code></td><td>The machine can be down or half changed in this step, or the step checks whether it works again. If the step fails, the agent is <a href="#early">blocked</a>, even on a machine without a group</td></tr>
+      <tr><td><code>timeout</code></td><td>How long one try of the step may take, with all its commands. After that the agent stops it. <b>Without it, an hour.</b> So give a longer step more time, such as <code>4h</code></td></tr>
+      <tr><td><code>retry</code></td><td><a href="#retry">Try again</a> if the step fails. Without it, a failure is final</td></tr>
+    </table></div>
+    <p>To add or change a job, put its scripts on the machine first, then <a href="#apply">change the config</a>. Run a new job by hand, and look at its output, before you give it a schedule.</p>
+  </div>
+
+  <div class="sub" id="contract" data-find="folder where directory path scripts go permission owner parameter argument setting pass environment">
+    <h3>What a script gets, and has to do</h3>
+    <p><b>Your scripts can be in any directory that only root can change,</b> such as <code>/usr/libexec/upkeep</code>, with a mode such as <code>0755</code>. The same goes for every directory above them, and for the program that a script's <code>#!</code> line names. <a href="reference.html#check-config"><code>check-config</code></a> says what is not so.</p>
+    <p><b>A script gets</b> the arguments in <code>run</code>, and these variables. Nothing that the Upkeep server sent or a person typed ever reaches it, so for other arguments, write another job.</p>
+<div class="tw"><table>
+      <tr><th>Variable</th><th>What is in it</th></tr>
+      <tr><td><code>UPKEEP_RUN</code></td><td>The run, such as <code>patch-15</code></td></tr>
+      <tr><td><code>UPKEEP_JOB</code>, <code>UPKEEP_STEP</code></td><td>The names of the job and of the step</td></tr>
+      <tr><td><code>UPKEEP_PEER</code></td><td>The other member, in a group's <a href="groups.html#group-config">peer check</a>. Else it is empty</td></tr>
+      <tr><td><code>UPKEEP_FACTS</code></td><td>The file for <a href="#facts">facts</a></td></tr>
+    </table></div>
+    <p><b>What each command has to do,</b> whether it is your script or a program of the system:</p>
+    <ul>
+      <li><b>Work without a shell around it.</b> A <code>|</code>, a <code>*</code> or a <code>$HOME</code> has no meaning in <code>run</code>. If you need those, write a script, and give its own path.</li>
+      <li><b>End within the step's <code>timeout</code>.</b> If it does not, every process that it started gets SIGTERM, and 30 seconds later SIGKILL.</li>
+      <li><b>Never reboot the machine.</b> It ends with <a href="#exit-codes">exit code 10</a>, and the agent does the <a href="#reboots">reboot</a>.</li>
+      <li><b>Never ask a question.</b> Nobody is there to answer.</li>
+      <li><b>Never print a secret, and never write one into the config.</b> Everybody who can sign in reads both, also the older ones, and nobody can delete a single one. Let the script read the secret from a file. If one was printed all the same, replace it.</li>
+      <li><b>As a check, print one line of what it saw,</b> even when it passes, such as <code>http://localhost/ answers with 200</code>. Leave out times and durations, because the web interface puts tries that say the same into one line.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="exit-codes" data-find="return status">
+    <h3>Exit codes</h3>
+    <p>The exit code of a command says how it went: 0 is "done", 10 "done, and the machine needs a reboot", 11 "nothing to do", and 12 "not now". Every other code is a failure, and so are a timeout and an end by a signal.</p>
+    <p>11 and 12 also say that the command has changed nothing. They end the run only before the first step with the lease, because after that the machine may be half changed:</p>
+<div class="tw wrap"><table>
+      <tr><th>Which command</th><th>0</th><th>10</th><th>11</th><th>12</th><th>Any other</th></tr>
+      <tr><td>In a step before the first one with the lease</td><td>goes on</td><td>goes on, a reboot is needed</td><td>the run ends: Nothing to do</td><td>the run ends: Deferred</td><td>fails</td></tr>
+      <tr><td>In the first step with the lease, or a later step</td><td>goes on</td><td>goes on, a reboot is needed</td><td>goes on</td><td>fails</td><td>fails</td></tr>
+      <tr><td>A group's <a href="groups.html#group-config">peer check or shared check</a></td><td>passes</td><td>fails</td><td>fails</td><td>fails</td><td>fails</td></tr>
+    </table></div>
+    <p>In a job without the lease, each command can end the run with 11 or 12.</p>
+    <p><b>If the machine needs a reboot, use 10 and not 11,</b> even when there was nothing to install, because 11 can end the run before its reboot step.</p>
+    <p>Some programs use 10, 11 or 12 for something else, such as rsync. Put a script around them that changes the code.</p>
+  </div>
+
+  <div class="sub" id="closing-check" data-find="health verify wrong check">
+    <h3>The last step with the lease</h3>
+    <p>As soon as the last step with <code>lease: true</code> has passed, the next member of the group may go. So let that step be a check, such as <code>post-check</code>, which only looks, because it can run many times. Give it a <code>retry</code>, so that it goes on trying while the services start. Let it notice all that matters, such as whether the machine is back in its load balancer.</p>
+    <p id="after-the-lease"><b>A check after that step comes too late.</b> The next member may go down before that check has run. If the check then fails, the agent is not blocked, and there is nothing to resume.</p>
+    <p>A step after the lease is only for what does not matter to the other members, such as <a href="#facts">a report</a>. If it fails, so does the run, and its schedule is <a href="reference.html#states">blocked</a>.</p>
+  </div>
+
+  <div class="sub" id="retry" data-find="repeat attempts flapping check fails after reboot too early slow service starting wait">
+    <h3>Trying a step again</h3>
+    <p>With <code>retry: {every: 30s, for: 10m}</code>, a step that fails is tried again, from its first command, 30 seconds after the last try ended. No new try begins later than ten minutes after the step began.</p>
+    <p id="stable"><b>In a group, one pass is not enough for the last step with the lease,</b> because a service may come up, pass its check, and fail a moment later. So the check has to go on passing for a minute. With a try every 30 seconds, that is three times in a row. If one fails, the count starts again.</p>
+    <p>One pass is enough for every other step, and in a job with only one step with the lease. To change this, write <code>stable</code> into the <code>retry</code>: <code>stable: 5m</code> for five minutes, or <code>stable: 0s</code> for one pass.</p>
+  </div>
+
+  <div class="sub" id="early" data-find="cancel kill">
+    <h3>When a run ends early</h3>
+    <p>What a failure leaves behind depends on where the run is:</p>
+    <ul>
+      <li><b>Before the first step with <code>lease: true</code>,</b> no step has run that can change the machine, if you have marked them all. The run ends, and you can start the job again at any time.</li>
+      <li><b>From the first step with the lease to the last,</b> the machine may be half changed. If a step fails, the agent is <b>blocked</b>. It waits for a person, who repairs the machine and runs <a href="trouble.html#recover"><code>upkeep-agent resume</code></a>.</li>
+      <li><b>After the last step with the lease,</b> a failure does not block the agent any more.</li>
+    </ul>
+    <p id="abort"><b>A person can abort a run,</b> on the run's page, with <code>upkeepctl abort</code>, or on the machine with <code>sudo upkeep-agent abort</code>. That stops the step at once, and the run ends as Aborted, which is no failure. It works until the first step with the lease has begun. In a job without the lease, such as a backup, it works in every step.</p>
+    <p id="abort-refused"><b>If a command hangs and the abort is refused,</b> wait for the step's <a href="#step-keys"><code>timeout</code></a>. Or stop the command yourself, as root on the machine, unless it is a package manager that still works. Its number is in the run's output, and <code>systemctl status upkeep.slice</code> shows its processes. This stops the fourth command of <code>patch #15</code>:</p>
+<pre><code>app01$ sudo systemctl stop upkeep-patch-15-04.service</code></pre>
+    <p>The command may have done half of its work, so look at the machine before you run <code>sudo upkeep-agent resume</code>.</p>
+  </div>
+
+  <div class="sub" id="apply" data-find="edit edited changed agent.yaml no effect nothing happens reload syntax">
+    <h3>Changing the agent's config</h3>
+    <p>The agent reads its config, its key and its list of machines only when it starts. Write the change into a copy, and put that in the file's place only if its check passes. Then restart the agent:</p>
+<pre><code>app01$ sudo upkeep-agent check-config agent.yaml.new &amp;&amp; sudo install -m 0640 agent.yaml.new /etc/upkeep/agent.yaml
+app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code></pre>
+    <p>The check shows which steps have the lease, so look there for a <code>lease: true</code> that is missing.</p>
+    <p class="warn"><b>Put a time, a file mode and words such as <code>on</code> in quotes</b> where they are an argument or a name. Otherwise some tools change them: <code>22:00</code> becomes the number 1320.</p>
+    <p id="meanwhile"><b>A job that runs meanwhile goes on,</b> with the steps, commands and timeouts that it began with. But it starts each script as it is at that moment. So if a script is to take other arguments, give the new one another name, and delete the old one when no run uses it any more.</p>
+  </div>
+</section>
+
+<section class="chapter" id="more-jobs">
+  <h2>When you need it</h2>
+
+  <div class="sub" id="reboots" data-find="restart kernel only if needed did not reboot reboot pending for days every time">
+    <h3>Reboots</h3>
+    <p>Only the agent reboots the machine, in the job's step with <code>reboot</code>: with <code>if_requested</code> only if an earlier step ended with <a href="#exit-codes">exit code 10</a>, with <code>always</code> every time. After the boot, the run goes on with the next step.</p>
+    <p><b>Two limits are for all jobs of a machine.</b> They stand beside <code>jobs</code> in the config:</p>
+<pre><code>reboot_limit:
+  min_uptime: 2h                <span class="c"># the default; 0 for none</span>
+  window: "02:00-05:00"         <span class="c"># by the machine's clock; left out, at any time</span></code></pre>
+    <p><code>min_uptime</code> is how long the machine has to be up before a job may reboot it, so that a broken job cannot do that again and again.</p>
+    <p><b>If the machine cannot reboot now,</b> only the reboot is left out. The other steps run, and the run ends as <i>reboot pending</i>. It says why, and <code>sudo upkeep-agent status</code> says how to reboot now. Otherwise the next run that gets to its reboot step does it, within the limits, even if its own steps did not ask for one.</p>
+    <ul>
+      <li><b>If a limit is the reason every night,</b> <code>window</code> does not fit the hours of the schedule. Root can ignore the limits for one run: <code>sudo upkeep-agent run patch --ignore-reboot-limit</code>.</li>
+      <li><b>If no job has a reboot step</b> after the one that asked, nothing does the reboot, so add the step.</li>
+    </ul>
+    <p><b>How long a reboot may take</b> is in a third key, <code>reboot_limit.boot_timeout</code>, 15 minutes by default. If the machine comes back later, a schedule counts that as a failure and stops, so give a slow machine more time. See also <a href="trouble.html#reboot-trouble">Trouble with a reboot</a>.</p>
+  </div>
+
+  <div class="sub" id="remote-limit" data-find="restrict allowed">
+    <h3>When the Upkeep server may start a job</h3>
+    <p>Without a limit, the Upkeep server can start each job at any time, and so can somebody who has broken into it. You can limit that beside the job's <code>steps</code>:</p>
+<pre><code>jobs:
+  patch:
+    remote_limit: {window: "22:00-06:00", min_interval: 16h}
+    steps:              <span class="c"># as before</span></code></pre>
+<div class="tw"><table>
+      <tr><th>Key</th><th>What it does</th></tr>
+      <tr><td><code>window</code>, in <code>remote_limit</code></td><td>The server can start the job only between these hours, by the machine's clock</td></tr>
+      <tr><td><code>min_interval</code>, in <code>remote_limit</code></td><td>The server cannot start the job sooner than this after its last run began. You can have one of the two without the other</td></tr>
+      <tr><td><code>remote: false</code>, in place of <code>remote_limit</code></td><td>The server cannot start the job at all. Use it for a job that does harm at the wrong moment, such as restoring a backup</td></tr>
+    </table></div>
+    <p>The limit is not for root on the machine: <code>sudo upkeep-agent run patch</code> works at any time.</p>
+    <p><b>If a schedule starts the job,</b> let it begin some minutes after <code>window</code> opens. A refused machine has to wait for the next night. After you have restarted the agent, <code>upkeepctl schedules</code> warns if it will refuse some starts.</p>
+    <p id="three-windows">Three settings have a window, and they are easy to mix up:</p>
+<div class="tw"><table>
+      <tr><th>Window</th><th>Whose clock</th><th>What it decides</th></tr>
+      <tr><td>A <a href="schedules.html#schedules">schedule's</a></td><td>The Upkeep server's time zone</td><td>When the next agent may start</td></tr>
+      <tr><td><code>remote_limit.window</code></td><td>The machine's local time</td><td>When the Upkeep server may start this job, even when a person asks it to</td></tr>
+      <tr><td><code>reboot_limit.window</code></td><td>The machine's local time</td><td>When the agent may <a href="#reboots">reboot</a> the machine, even in a run that root started</td></tr>
+    </table></div>
+    <p>A window only counts when something is about to begin, so a patch from 05:59 runs to its end.</p>
+  </div>
+
+  <div class="sub" id="out-of-service" data-find="haproxy failover cluster kubernetes">
+    <h3>Taking a machine out of service first</h3>
+    <p>If <code>app01</code> and <code>app02</code> are behind a load balancer, each should leave it while it is patched. The job then has a step that takes the machine out, one that waits until nobody uses it any more, and one that puts it back. The four <code>lb-</code> scripts are yours to write:</p>
+<pre><code>  patch:
+    steps:
+      - name: pre-check
+        run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
+        timeout: 2m
+      - name: download
+        run: [/usr/libexec/upkeep/jobs/dnf-download]
+      - name: take-out                    <span class="c"># from here on, a failure blocks the agent</span>
+        lease: true
+        run: [/usr/libexec/upkeep/jobs/lb-take-out]
+      - name: drained
+        lease: true
+        run: [/usr/libexec/upkeep/checks/lb-drained]   <span class="c"># exits 1 while there are connections</span>
+        timeout: 2m
+        retry: {every: 30s, for: 15m}
+      - name: patch
+        lease: true
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: put-back
+        lease: true
+        run:
+          - [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]   <span class="c"># or it is not put back</span>
+          - [/usr/libexec/upkeep/jobs/lb-put-back]
+        timeout: 2m
+        retry: {every: 30s, for: 10m}
+      - name: post-check
+        lease: true
+        run:
+          - [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
+          - [/usr/libexec/upkeep/checks/lb-serves]
+        timeout: 2m
+        retry: {every: 30s, for: 10m}</code></pre>
+    <p><b>Each script has to be able to run twice,</b> because a step that failed runs again, and may find half of its work done. So <code>lb-take-out</code> has to pass on a machine that is out already, and <code>lb-put-back</code> on one that is back. <code>lb-serves</code> sees that the load balancer sends to this machine again. It has to be in the last step with the lease, or the next member goes while this machine is still out.</p>
+    <p class="warn"><b>If only <code>post-check</code> fails, the load balancer sends visitors to this machine again,</b> because <code>put-back</code> has run. If they get errors, take it out by hand before you repair it.</p>
+    <p>If <code>patch</code> fails, the machine stays out until somebody has looked at it. Then there are two ways on:</p>
+    <ul>
+      <li><code>sudo upkeep-agent resume</code> runs <code>patch</code> again, and then every step after it, so <code>put-back</code> too.</li>
+      <li><code>sudo upkeep-agent resume --from-step put-back</code> leaves out <code>patch</code> and <code>reboot</code>. Use it if you have done their work by hand, or want the machine to serve without this update. In the second case, first <a href="trouble.html#hold-back">pause the schedule</a>, or <code>app02</code> gets the update that you have left out here.</li>
+    </ul>
+  </div>
+
+  <div class="sub" id="facts" data-find="inventory custom">
+    <h3>Facts</h3>
+    <p>A <b>fact</b> is something that a script reports about its machine, such as how many package updates wait. The web interface shows facts, and <a href="using.html#find-by-fact">finds the machines</a> that have the same. A fact never changes what the agent does. Only an <a href="#exit-codes">exit code</a> does that.</p>
+    <p>To report one, a script adds a line <code>key=value</code> to the file in <code>$UPKEEP_FACTS</code>. <span id="first-script">This is</span> <code>/usr/libexec/upkeep/jobs/facts</code>:</p>
+<pre><code>#!/bin/bash
+set -euo pipefail
+updates=$(dnf --quiet --refresh repoquery --upgrades --latest-limit=1) || exit 12   <span class="c"># as without a network: not now</span>
+pending=$(grep -c . &lt;&lt;&lt;"$updates" || true)
+glibc=$(rpm --query --queryformat '%{version}-%{release}' "glibc.$(uname -m)")
+echo "updates.pending=$pending" &gt;&gt;"$UPKEEP_FACTS"
+echo "glibc.version=$glibc" &gt;&gt;"$UPKEEP_FACTS"
+echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
+    <p class="warn"><b>Report every key in every run,</b> even if it is 0. Otherwise the old value stays, as <em>Not reported since</em>, and a search for it still finds the machine.</p>
+    <p>To see what a patch has changed, run the script before and after it:</p>
+<pre><code>      - name: facts-before          <span class="c"># after pre-check</span>
+        run: [/usr/libexec/upkeep/jobs/facts]
+        timeout: 5m
+      …
+      - name: facts-after           <span class="c"># after post-check</span>
+        lease: false
+        run: [/usr/libexec/upkeep/jobs/facts]
+        timeout: 5m
+        retry: {every: 1m, for: 10m}</code></pre>
+    <p>The run's page shows the facts under the step that reported them. <code>facts-after</code> comes after the lease, so that it cannot block the agent. But if it fails, the schedule is <a href="reference.html#states">blocked</a>. If a number is not worth that, let the script always end with 0.</p>
+    <p>The web interface shows the last value of the key <code>summary</code> beside the run, here <code>0 updates pending</code>. If two steps report the same key, the last value counts.</p>
+    <p class="muted">A key is a small letter, then small letters, digits, <code>_</code> and <code>.</code>, and a value is plain text of at most 256 bytes. If a line breaks these rules, it is left out, and the run says why.</p>
+  </div>
+
+  <div class="sub" id="other-system" data-find="dpkg apt-get debian ubuntu suse zypper no internet">
+    <h3>With apt or another package manager</h3>
+    <p>On Debian, Ubuntu and every other system without <code>dnf</code>, write two scripts of your own in the place of <a href="getting-started.html#example-patch"><code>dnf-download</code> and <code>dnf-patch</code></a>. The steps of the job stay as they are.</p>
+    <p><b>1. The script of the step <code>download</code></b> refreshes the list of packages, and fetches the package updates without installing them. It ends with exit code 0 if it has them, and with 12 if it cannot fetch them. It ends with 11 only if there is no update, and no reboot to do either. If you are not sure, leave the 11 out: then the run goes on, and installs nothing.</p>
+    <p><b>2. The script of the step <code>patch</code></b> installs the updates. It ends with exit code 10 for as long as the machine needs a reboot, even if there was nothing to install, and otherwise with 0. After a new kernel, see that it ends with 10. If it does not, every run succeeds, and the new kernel never runs. If the package manager fails, the script ends with any other code.</p>
+    <p><b>Neither script may ask a question,</b> not even about a config file that you have changed: the script has to tell the package manager which of the two files to keep. Both also have to wait while another program has the package manager's lock, as <code>dnf</code> does by itself.</p>
+  </div>
+
+  <div class="sub" id="units" data-find="daemon environment">
+    <h3>How a command runs</h3>
+    <p>This matters only if a command behaves otherwise than when you type it.</p>
+    <ul>
+      <li><b>It runs as root, in a systemd unit of its own and without a terminal,</b> in the directory <code>/</code> and with nothing to read on its input. <code>HOME</code> is <code>/root</code>, so a program finds root's settings there. <code>PATH</code> is <code>/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin</code>.</li>
+      <li><b>It ends when its own process ends.</b> What it left running in the background is stopped then. To leave something running, start a systemd unit for it.</li>
+    </ul>
+  </div>
+</section>
+
+<footer>Upkeep, under the Apache License 2.0. <a href="https://github.com/kabsdk/upkeep">The source</a>, with the design and its decisions in
+  <a href="https://github.com/kabsdk/upkeep/tree/main/docs">docs</a>. <a href="https://github.com/kabsdk/upkeep/blob/main/SECURITY.md">Reporting a vulnerability</a>. <a href="all.html">The whole guide on one page</a>, to print.</footer>
+</main>
+</div>

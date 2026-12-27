@@ -2,8 +2,11 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +27,7 @@ type followServer struct {
 func openFollow(t *testing.T, dir string) *followServer {
 	t.Helper()
 	w := newWorld(t, asideAgent)
-	s, err := New(w.cfg, w.files(), testLog(w))
+	s, err := New(w.cfg, w.machine(), w.clock, testLog(w))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,9 +38,8 @@ func openFollow(t *testing.T, dir string) *followServer {
 	t.Cleanup(func() { st.Close() })
 	s.UseStore(st)
 	sess := &session{name: asideAgent, ctx: t.Context(), out: make(chan *upkeepv1.ServerMsg, 16)}
-	sess.asking.answers = make(chan *upkeepv1.Answer, 1)
+	sess.asking = newAsking(0)
 	s.sessions[asideAgent] = sess
-	s.marks[asideAgent] = true
 	return &followServer{s, t, st, sess}
 }
 
@@ -191,7 +193,7 @@ func TestRestoredRunKeepsItsLinks(t *testing.T) {
 	if link := r.Agents[0].Run; link != "patch-1.1" {
 		t.Errorf("failed turn links to %s (%s), want patch-1.1", link, s.resultOf(link))
 	}
-	entries, err := s.db.Entries(actAlert, asideAgent, 10)
+	entries, err := s.db.Entries(t.Context(), EntryQuery{Kinds: []string{actAlert}, Agent: asideAgent, Limit: 10})
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("alert: %v %v", entries, err)
 	}
@@ -208,7 +210,7 @@ func TestReminderOfAFollowedRun(t *testing.T) {
 	s.saveTurn(turnRunning, 0)
 	for i := range remindOf {
 		run := "backup-" + strconv.Itoa(i+1)
-		if _, err := s.db.Add(asideAgent, run, 1, []*upkeepv1.RunMsg{event(int64(1100+i), "started", "")}); err != nil {
+		if _, err := s.db.Add(asideAgent, run, 1, []*upkeepv1.RunMsg{event(int64(1100+i), "started", "")}, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -229,7 +231,7 @@ func TestReminderOfAFollowedRun(t *testing.T) {
 }
 
 // Which run a turn follows, by when it began. A machine that is restored in the middle of the run goes on with it: until its messages
-// have come again, the server has only the older copy, and that one's end isn't the turn's.
+// have come again, the server has only the older copy, and that one's end is not the turn's.
 func TestFollow(t *testing.T) {
 	s := openFollow(t, t.TempDir())
 	turn := Turn{Agent: asideAgent, Run: followedRun, Born: 1000, Started: 500}
@@ -239,13 +241,13 @@ func TestFollow(t *testing.T) {
 			t.Errorf("%s: %s, %q, %v; want %s, %q", when, now.Run, res, err, run, result)
 		}
 	}
-	follows("of a run that it hasn't heard of", followedRun, "")
+	follows("of a run that it has not heard of", followedRun, "")
 	s.send(1000, 1, event(1000, "started", ""), event(1100, "step one", ""))
 	follows("while it goes on", followedRun, "")
 	if n := s.send(1000, 2, event(1200, "another step", "")); n != 0 {
 		t.Fatalf("the server has %d messages of the restored run", n)
 	}
-	follows("restored, and its messages haven't come yet", followedRun, "")
+	follows("restored, and its messages have not come yet", followedRun, "")
 	s.send(1000, 1, event(1000, "started", ""), event(1200, "another step", ""), event(1300, "succeeded", "succeeded"))
 	follows("restored", followedRun, "succeeded")
 	s.send(9000, 1, event(9000, "of a rebuilt machine", ""))
@@ -255,4 +257,35 @@ func TestFollow(t *testing.T) {
 	turn.Started = time.Now().Add(time.Hour).UnixMilli()
 	s.send(9000, 2, event(9100, "failed", "failed"))
 	follows("of a clock that is behind, before it has sent anything", followedRun, "")
+}
+
+// Whoever wants only how a run ended need not read all of its output.
+func TestLastMessages(t *testing.T) {
+	pp := newPeople(t, "a.example.com")
+	var msgs []*upkeepv1.RunMsg
+	for i := range 5 {
+		msgs = append(msgs, &upkeepv1.RunMsg{AtUnixMs: int64(i + 1), Msg: &upkeepv1.RunMsg_Line{Line: &upkeepv1.OutputLine{Command: 1, Text: "x"}}})
+	}
+	if _, err := pp.srv.store.Add("a.example.com", "patch-1", 1, msgs, ""); err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]string{"": "1 2 3 4 5", "?last=2": "4 5", "?last=5": "1 2 3 4 5", "?last=99": "1 2 3 4 5", "?last=2&from=5": "5", "?last=0": "1 2 3 4 5"} {
+		_, body := pp.ask("GET", "/api/v1/agents/a.example.com/runs/patch-1/messages"+query, "", bearer(opToken))
+		var got []string
+		for line := range strings.Lines(body) {
+			var m Msg
+			if err := json.Unmarshal([]byte(line), &m); err != nil {
+				t.Fatalf("%s: %v", line, err)
+			}
+			got = append(got, fmt.Sprint(m.N))
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: %v, want %s", query, got, want)
+		}
+	}
+	for _, query := range []string{"?last=-1", "?last=x"} {
+		if status, body := pp.ask("GET", "/api/v1/agents/a.example.com/runs/patch-1/messages"+query, "", bearer(opToken)); status != 400 {
+			t.Errorf("%s: %d %s", query, status, body)
+		}
+	}
 }

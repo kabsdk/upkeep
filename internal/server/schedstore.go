@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -37,7 +38,7 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
 CREATE TABLE IF NOT EXISTS agent_configs (agent TEXT PRIMARY KEY, config TEXT NOT NULL) WITHOUT ROWID;
 `
 
-// LoadSchedules reads the latest document, each schedule's state, and the runs that hadn't ended.
+// LoadSchedules reads the latest document, each schedule's state, and the runs that had not ended.
 func (st *SQLStore) LoadSchedules() (Document, map[string]*schedState, []*SchedRun, error) {
 	doc := Document{Schedules: []Schedule{}}
 	var data string
@@ -47,8 +48,23 @@ func (st *SQLStore) LoadSchedules() (Document, map[string]*schedState, []*SchedR
 	case err != nil:
 		return doc, nil, nil, err
 	default:
-		if err := strictly(data, &doc.Schedules); err != nil {
+		into := any(&doc.Schedules)
+		var both keptDocument
+		if strings.HasPrefix(data, "{") {
+			into = &both
+		}
+		if err := strictly(data, into); err != nil {
 			return doc, nil, nil, fmt.Errorf("the schedules of revision %d: %w", doc.Revision, err)
+		}
+		if into == any(&both) {
+			if doc.Schedules, doc.Freezes = both.Schedules, both.Freezes; doc.Schedules == nil {
+				return doc, nil, nil, fmt.Errorf("the schedules of revision %d are not there", doc.Revision)
+			}
+		}
+	}
+	for i, f := range doc.Freezes {
+		if wrong := f.form(); wrong != "" {
+			return doc, nil, nil, fmt.Errorf("freeze %d of revision %d: %s", i+1, doc.Revision, wrong)
 		}
 	}
 	for _, sc := range doc.Schedules { // a change was checked when it was made, and the file may be damaged or changed since
@@ -86,7 +102,7 @@ func (st *SQLStore) states() (map[string]*schedState, error) {
 	return states, rows.Err()
 }
 
-// strictly reads JSON that says who or what is held back, or what runs when. A key that this version doesn't know may be a newer one's
+// strictly reads JSON that says who or what is held back, or what runs when. A key that this version does not know may be a newer one's
 // that matters, so it is an error, and so is a row that says nothing.
 func strictly(data string, v any) error {
 	d := json.NewDecoder(strings.NewReader(data))
@@ -95,14 +111,30 @@ func strictly(data string, v any) error {
 		return err
 	}
 	if d.More() || strings.TrimSpace(data) == "null" {
-		return errors.New("it isn't what this version of the Upkeep server writes")
+		return errors.New("it is not what this version of the Upkeep server writes")
 	}
 	return nil
 }
 
-// SaveDocument keeps a new revision of the document, and the change that made it.
-func (st *SQLStore) SaveDocument(d Document, c Change) error {
-	doc, err := json.Marshal(d.Schedules)
+// keptDocument is how the document is kept while it has a freeze. Without one it is the list of schedules alone, as an older server
+// writes it. That one cannot read this, so it does not start, rather than start what is held back (decision 53).
+type keptDocument struct {
+	Schedules []Schedule `json:"schedules"`
+	Freezes   []Freeze   `json:"freezes"`
+}
+
+func (d Document) kept() (string, error) {
+	var v any = d.Schedules
+	if len(d.Freezes) > 0 {
+		v = keptDocument{d.Schedules, d.Freezes}
+	}
+	b, err := json.Marshal(v)
+	return string(b), err
+}
+
+// SaveDocument keeps a new revision of the document, the change that made it, and what that did to the schedules' states: all or nothing.
+func (st *SQLStore) SaveDocument(d Document, c Change, states map[string]*schedState) error {
+	doc, err := d.kept()
 	if err != nil {
 		return err
 	}
@@ -110,14 +142,29 @@ func (st *SQLStore) SaveDocument(d Document, c Change) error {
 	if err != nil {
 		return err
 	}
-	_, err = st.db.Exec(`INSERT INTO schedule_changes (revision, at, by, reason, what, doc) VALUES (?, ?, ?, ?, ?, ?)`, d.Revision, c.At,
-		c.By, c.Reason, string(what), string(doc))
-	return err
+	tx, err := st.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`INSERT INTO schedule_changes (revision, at, by, reason, what, doc) VALUES (?, ?, ?, ?, ?, ?)`, d.Revision, c.At,
+		c.By, c.Reason, string(what), doc)
+	for name, s := range states {
+		if err == nil {
+			err = saveState(tx, name, s)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-// Changes are the latest changes of the document, the latest first, at most limit.
-func (st *SQLStore) Changes(limit int) ([]Change, error) {
-	rows, err := st.db.Query(`SELECT revision, at, by, reason, what FROM schedule_changes ORDER BY revision DESC LIMIT ?`, limit)
+// Changes are the changes of the document after a place, the latest first, at most limit.
+func (st *SQLStore) Changes(ctx context.Context, after place, limit int) ([]Change, error) {
+	p := after.in(inChanges)
+	rows, err := st.db.QueryContext(ctx, `SELECT revision, at, by, reason, what FROM schedule_changes WHERE (at, revision) < (?, ?)
+		ORDER BY at DESC, revision DESC LIMIT ?`, p.at, p.id, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -163,15 +210,20 @@ func (st *SQLStore) SaveRun(r *SchedRun) error { return st.saveRun(nil, r) }
 func (st *SQLStore) BeginRun(s *schedState, r *SchedRun) error { return st.saveRun(s, r) }
 
 func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
-	data, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
 	tx, err := st.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if r.Ended != 0 { // a machine that was rebuilt since its turn may have given its run's name to another one
+		if r, err = r.followed(func(t Turn) (Turn, string, error) { return follow(tx, t) }); err != nil {
+			return err
+		}
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
 	if s != nil {
 		if err := saveState(tx, r.Schedule, s); err != nil {
 			return err
@@ -182,6 +234,11 @@ func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
 		return err
 	}
 	if r.Ended != 0 {
+		for _, t := range r.Agents {
+			if _, err := tx.Exec(`UPDATE runs SET schedule = ?1, turn_of = ?2 WHERE agent = ?3 AND run = ?4 AND `+askedBy("?1"), r.Schedule, r.N, t.Agent, t.Run); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(`DELETE FROM schedule_runs WHERE schedule = ? AND n <= ? AND ended != 0`, r.Schedule, r.N-keptRuns); err != nil {
 			return err
 		}
@@ -189,9 +246,83 @@ func (st *SQLStore) saveRun(s *schedState, r *SchedRun) error {
 	return tx.Commit()
 }
 
-// SchedRuns are a schedule's runs, the latest first, at most limit.
-func (st *SQLStore) SchedRuns(name string, limit int) ([]*SchedRun, error) {
-	return st.schedRuns(`SELECT run FROM schedule_runs WHERE schedule = ? ORDER BY n DESC LIMIT ?`, name, limit)
+// askedBy is the condition that the server asked for a run for a schedule. A turn's name alone does not say it: another run may have taken that,
+// or an agent may have answered with an older one that a person asked for.
+func askedBy(schedule string) string {
+	return `EXISTS (SELECT 1 FROM asked AS q WHERE q.agent = runs.agent AND q.run = runs.run
+		AND q.at = coalesce((SELECT b.at FROM born AS b WHERE b.agent = runs.agent AND b.run = runs.run), runs.started)
+		AND substr(q.by, 1, length('schedule ' || ` + schedule + `) + 1) IN ('schedule ' || ` + schedule + `, 'schedule ' || ` + schedule + ` || ','))`
+}
+
+// followed is the schedule's run with each turn's run by the name that it has now.
+func (r *SchedRun) followed(follow func(Turn) (Turn, string, error)) (*SchedRun, error) {
+	now := *r
+	now.Agents = slices.Clone(r.Agents)
+	for i, t := range now.Agents {
+		if t.Run == "" {
+			continue
+		}
+		t, _, err := follow(t)
+		if err != nil {
+			return nil, err
+		}
+		now.Agents[i].Run = t.Run
+	}
+	return &now, nil
+}
+
+// runsUnder puts the runs that passed in a schedule's run under its entry in the feed. more is a condition on that entry, e.
+func runsUnder(more string) string {
+	return `UPDATE runs SET under = 1 FROM (SELECT json_extract(a.value, '$.agent') AS agent, json_extract(a.value, '$.run') AS run, s.schedule
+	FROM activity AS e JOIN schedule_runs AS s ON s.schedule = json_extract(e.entry, '$.schedule') AND s.n = json_extract(e.entry, '$.n'), json_each(s.run, '$.agents') AS a
+	WHERE e.agent = '' AND e.kind = '` + actRun + `' AND json_extract(a.value, '$.state') IN ` + good + more + `) AS t
+	WHERE runs.agent = t.agent AND runs.run = t.run AND ` + askedBy("t.schedule")
+}
+
+// turnsNoted gives the runs of an older server's database their place in the schedules' runs, also of one that 0.1.0 has opened since, which has
+// an index of its own (droppedNoted).
+func turnsNoted(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var there, older bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('runs') WHERE name = 'turn_of'), EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'activity_kind')`).Scan(&there, &older); err != nil {
+		return err
+	}
+	if !there {
+		if _, err := tx.Exec(`ALTER TABLE runs ADD COLUMN schedule TEXT; ALTER TABLE runs ADD COLUMN turn_of INTEGER; ALTER TABLE runs ADD COLUMN under INTEGER`); err != nil {
+			return err
+		}
+	}
+	if !there || older {
+		for _, q := range []string{`UPDATE runs SET schedule = t.schedule, turn_of = t.n FROM (SELECT json_extract(a.value, '$.agent') AS agent, json_extract(a.value, '$.run') AS run,
+				s.schedule, s.n FROM schedule_runs AS s, json_each(s.run, '$.agents') AS a WHERE s.ended != 0) AS t WHERE runs.agent = t.agent AND runs.run = t.run AND ` + askedBy("t.schedule"),
+			runsUnder("")} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS runs_apart ON runs (` + runEnd + ` DESC, agent, run) WHERE ` + apart); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (st *SQLStore) TurnOf(agent, run string) (*TurnOf, error) {
+	var of TurnOf
+	err := st.look.QueryRow(`SELECT schedule, turn_of FROM runs WHERE agent = ? AND run = ? AND turn_of IS NOT NULL`, agent, run).Scan(&of.Schedule, &of.N)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &of, err
+}
+
+// SchedRuns are a schedule's runs before one of them, or all if before is 0, the latest first, at most limit.
+func (st *SQLStore) SchedRuns(name string, before int64, limit int) ([]*SchedRun, error) {
+	return st.schedRuns(`SELECT run FROM schedule_runs WHERE schedule = ?1 AND (?2 = 0 OR n < ?2) ORDER BY n DESC LIMIT ?3`, name, before, limit)
 }
 
 // SchedRun is one of a schedule's runs, or nil.
@@ -284,6 +415,7 @@ type memorySchedules struct {
 	configs map[string][]byte
 	entries []Entry
 	held    map[string]Held
+	pairs   map[string][]Pair
 }
 
 func copyOf[T any](v T) []byte {
@@ -318,7 +450,10 @@ func (m *memorySchedules) LoadSchedules() (Document, map[string]*schedState, []*
 	return doc, states, going, nil
 }
 
-func (m *memorySchedules) SaveDocument(d Document, c Change) error {
+func (m *memorySchedules) SaveDocument(d Document, c Change, states map[string]*schedState) error {
+	for name, st := range states {
+		m.SaveState(name, st)
+	}
 	m.smu.Lock()
 	defer m.smu.Unlock()
 	var dc Document
@@ -327,11 +462,11 @@ func (m *memorySchedules) SaveDocument(d Document, c Change) error {
 	return nil
 }
 
-func (m *memorySchedules) Changes(limit int) ([]Change, error) {
+func (m *memorySchedules) Changes(_ context.Context, after place, limit int) ([]Change, error) {
 	m.smu.Lock()
 	defer m.smu.Unlock()
-	all := slices.Clone(m.changes)
-	slices.Reverse(all)
+	all := slices.DeleteFunc(append([]Change{}, m.changes...), func(c Change) bool { return order(after.in(inChanges), c.place()) >= 0 })
+	slices.SortFunc(all, func(a, b Change) int { return order(a.place(), b.place()) })
 	return all[:min(limit, len(all))], nil
 }
 
@@ -359,14 +494,14 @@ func (m *memorySchedules) SaveRun(r *SchedRun) error {
 	return nil
 }
 
-func (m *memorySchedules) SchedRuns(name string, limit int) ([]*SchedRun, error) {
+func (m *memorySchedules) SchedRuns(name string, before int64, limit int) ([]*SchedRun, error) {
 	m.smu.Lock()
 	defer m.smu.Unlock()
 	all := []*SchedRun{}
 	for _, b := range m.sruns {
 		r := &SchedRun{}
 		json.Unmarshal(b, r)
-		if r.Schedule == name {
+		if r.Schedule == name && (before == 0 || r.N < before) {
 			all = append(all, r)
 		}
 	}
@@ -383,7 +518,7 @@ func (m *memorySchedules) LastSchedRun(name string) (*SchedRun, error) {
 }
 
 func (m *memorySchedules) find(name string, ok func(*SchedRun) bool) (*SchedRun, error) {
-	all, err := m.SchedRuns(name, math.MaxInt)
+	all, err := m.SchedRuns(name, 0, math.MaxInt)
 	if i := slices.IndexFunc(all, ok); i >= 0 {
 		return all[i], nil
 	}

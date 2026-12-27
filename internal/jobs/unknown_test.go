@@ -10,9 +10,9 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 )
 
-// What the agent does while it can't tell whether something has begun. An OpenAI model found most of these in its review.
+// What the agent does while it cannot tell whether something has begun. An OpenAI model found most of these in its review.
 
-// Nobody can tell for long whether the machine goes down for the reboot. Once it is known that it doesn't, the agent asks again. If it
+// Nobody can tell for long whether the machine goes down for the reboot. Once it is known that it does not, the agent asks again. If it
 // never is, the agent is blocked after boot_timeout, with the lease.
 func TestNobodyKnowsWhetherItReboots(t *testing.T) {
 	for _, c := range []struct {
@@ -31,7 +31,7 @@ func TestNobodyKnowsWhetherItReboots(t *testing.T) {
 				one.cmds.blind = c.blind
 				one.up()
 				time.Sleep(time.Minute)
-				if s, err := one.Status(); err != nil || !one.Member().View().Held || s.Running == nil || !strings.Contains(s.Running.Stuck, "can't tell yet whether it is on its way down") {
+				if s, err := one.Status(); err != nil || !one.Member().View().Held || s.Running == nil || !strings.Contains(s.Running.Stuck, "cannot tell yet whether it is on its way down") {
 					t.Fatalf("%+v, %v", s, err)
 				}
 				if c.reboots > 1 {
@@ -69,7 +69,7 @@ func TestChecksRunAgainAfterAWait(t *testing.T) {
 	})
 }
 
-// A service holds up the shutdown for minutes, and the agent restarts meanwhile. If it can't tell whether the machine is on its way
+// A service holds up the shutdown for minutes, and the agent restarts meanwhile. If it cannot tell whether the machine is on its way
 // down, it keeps the lease, or the next member would go down too.
 func TestShutdownTakesLong(t *testing.T) {
 	for _, tc := range []struct {
@@ -88,12 +88,12 @@ func TestShutdownTakesLong(t *testing.T) {
 				n := newGroup(t, 2)
 				defer n.down()
 				one, two := n.all[0], n.all[1]
-				// The group's closing check has to pass for a minute by default, and the window for reboots ends at 00:01.
+				// The group's last step with the lease has to pass for a minute by default, and the window for reboots ends at 00:01.
 				for _, m := range n.all {
 					m.down()
 					for _, j := range m.cfg.Jobs {
-						if i := j.ClosingCheck(); i >= 0 {
-							j.Steps[i].Retry.Stable.Duration = tc.stable
+						if _, end := j.LeaseSteps(); end > 0 && j.Steps[end-1].Retry != nil {
+							j.Steps[end-1].Retry.Stable.Duration = tc.stable
 						}
 					}
 					if m == one && !tc.changeConfig {
@@ -143,7 +143,7 @@ func TestShutdownTakesLong(t *testing.T) {
 	}
 }
 
-// A command that hasn't been started when the run is aborted isn't started after that.
+// A command that has not been started when the run is aborted is not started after that.
 func TestAbortBeforeItsFolderCanBeRead(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		name := "recover"
@@ -157,7 +157,7 @@ func TestAbortBeforeItsFolderCanBeRead(t *testing.T) {
 				m.up()
 				id := m.start("backup")
 				time.Sleep(time.Second)
-				if m.cmds.steps() != "" || !strings.Contains(m.told(), "folder can't be read") {
+				if m.cmds.steps() != "" || !strings.Contains(m.told(), "folder cannot be read") {
 					t.Fatal("did not stop before the command")
 				}
 				if err := m.Abort(t.Context(), id, "root"); err != nil {
@@ -183,7 +183,7 @@ func TestAbortBeforeItsFolderCanBeRead(t *testing.T) {
 	}
 }
 
-// The agent was away for an hour, right before the patch. That its folder can't be read at first doesn't say that the patch began.
+// The agent was away for an hour, right before the patch. That its folder cannot be read at first does not say that the patch began.
 func TestLateStart(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -264,7 +264,7 @@ func TestChecksPeerOnRestart(t *testing.T) {
 	}
 }
 
-// An agent that restarts while the machine goes down doesn't give it the whole boot_timeout again.
+// An agent that restarts while the machine goes down does not give it the whole boot_timeout again.
 func TestRebootTimeIsntStartedAnew(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
@@ -286,8 +286,8 @@ func TestRebootTimeIsntStartedAnew(t *testing.T) {
 	})
 }
 
-// The shared checks are those of the config that the agent has when they run, also if it restarts during the closing check.
-func TestNewSharedCheckDuringClosing(t *testing.T) {
+// The shared checks are those of the config that the agent has when they run, also if it restarts while they run.
+func TestNewSharedCheckMeanwhile(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()
@@ -296,7 +296,7 @@ func TestNewSharedCheckDuringClosing(t *testing.T) {
 		time.Sleep(7500 * time.Millisecond)
 		synctest.Wait()
 		if steps := a.cmds.steps(); !strings.HasSuffix(steps, "uncordon post-check") {
-			t.Fatalf("expected a running local closing command, saw %s", steps)
+			t.Fatalf("expected the job's own check to run, saw %s", steps)
 		}
 		a.down()
 		a.cfg.Group.SharedCheck = append(a.cfg.Group.SharedCheck, agentconfig.Command{"/added-check"})
@@ -319,7 +319,7 @@ func TestNewSharedCheckDuringClosing(t *testing.T) {
 			}
 		})
 		if r.Result != Blocked || !a.Member().View().Held || !slices.Contains(commands, "/added-check") {
-			t.Errorf("closing commands %v, job %s, lease held %t; want /added-check to block release", commands, r.Result, a.Member().View().Held)
+			t.Errorf("checks %v, job %s, lease held %t; want /added-check to block release", commands, r.Result, a.Member().View().Held)
 		}
 		// Confirm that both peers agree on the new checks before the next job.
 		b.down()
@@ -333,8 +333,8 @@ func TestNewSharedCheckDuringClosing(t *testing.T) {
 	})
 }
 
-// A single is put in a group during its closing check: the group's shared check has to pass too before the lease is over.
-func TestJoinsDuringClosing(t *testing.T) {
+// A single is put in a group during its last step with the lease: the group's shared check has to pass too before the lease is over.
+func TestJoinsDuringTheLastStep(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()
@@ -367,7 +367,7 @@ func TestJoinsDuringClosing(t *testing.T) {
 	})
 }
 
-// The first command with the lease was never started, and its peer is down since. The checks run again, also if the folder can't be
+// The first command with the lease was never started, and its peer is down since. The checks run again, also if the folder cannot be
 // read at first.
 func TestRestartBeforeTheFirstLeaseCommand(t *testing.T) {
 	for _, tc := range []struct {
@@ -452,7 +452,7 @@ func TestJoinsBeforeTheFirstLeaseCommand(t *testing.T) {
 	}
 }
 
-// The peer goes down while the run's folder can't be read, after the checks have passed.
+// The peer goes down while the run's folder cannot be read, after the checks have passed.
 func TestFolderUnreadableAfterTheChecks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
@@ -484,8 +484,8 @@ func TestFolderUnreadableAfterTheChecks(t *testing.T) {
 	})
 }
 
-// The same when the first command of that check hadn't been started: the step begins as any other.
-func TestNewSharedCheckBeforeClosing(t *testing.T) {
+// The same when the first command of that check had not been started: the step begins as any other.
+func TestNewSharedCheckBeforeTheStep(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n := newGroup(t, 2)
 		defer n.down()
@@ -494,7 +494,7 @@ func TestNewSharedCheckBeforeClosing(t *testing.T) {
 		id := one.start("k3s")
 		time.Sleep(20 * time.Second)
 		one.down()
-		if r := one.read(id); !r.Running || r.Step != r.Plan.Closing {
+		if r := one.read(id); !r.Running || r.Step != r.Plan.LeaseTo-1 {
 			t.Fatalf("it is at %+v", r)
 		}
 		one.cfg.Group.SharedCheck = append(one.cfg.Group.SharedCheck, agentconfig.Command{"/added-check"})
@@ -503,7 +503,7 @@ func TestNewSharedCheckBeforeClosing(t *testing.T) {
 		one.Wait()
 		r := one.read(id)
 		added := slices.ContainsFunc(one.cmds.all, func(c *fakeCommand) bool { return c.Argv[0] == "/added-check" })
-		if last := r.Steps[r.Plan.Closing]; r.Result != Succeeded || last.Started.IsZero() || last.Tries != 1 || !added {
+		if last := r.Steps[r.Plan.LeaseTo-1]; r.Result != Succeeded || last.Started.IsZero() || last.Tries != 1 || !added {
 			t.Errorf("%s: %+v: %s, with the added check: %v", r.Result, last, one.cmds.steps(), added)
 		}
 	})

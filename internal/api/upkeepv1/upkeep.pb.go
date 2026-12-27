@@ -157,7 +157,7 @@ func (*AgentMsg_Runs) isAgentMsg_Msg() {}
 
 func (*AgentMsg_Status) isAgentMsg_Msg() {}
 
-// What the Upkeep server sends. Later also Crl.
+// What the Upkeep server sends.
 type ServerMsg struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Msg:
@@ -288,7 +288,7 @@ func (*ServerMsg_Abort) isServerMsg_Msg() {}
 
 func (*ServerMsg_Ack) isServerMsg_Msg() {}
 
-// Who the agent is: the name in its certificate, which has to be the same, and the boot it is in. last_seq is the number
+// Who the agent is: its name, which has to be the one that its key is for, and the boot it is in. last_seq is the number
 // of the last job request that the agent has answered, so the next one has the number after it.
 type Hello struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -375,12 +375,17 @@ type AgentConfig struct {
 	Jobs          []*JobInfo             `protobuf:"bytes,3,rep,name=jobs,proto3" json:"jobs,omitempty"`                                           // in the order of their names
 	BootTimeoutMs int64                  `protobuf:"varint,4,opt,name=boot_timeout_ms,json=bootTimeoutMs,proto3" json:"boot_timeout_ms,omitempty"` // reboot_limit.boot_timeout
 	TimeZone      string                 `protobuf:"bytes,5,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`                   // the machine's, such as Europe/Copenhagen, for its windows
-	TooMany       bool                   `protobuf:"varint,6,opt,name=too_many,json=tooMany,proto3" json:"too_many,omitempty"`                     // it has more jobs, steps or members than it tells, and nothing else is set
+	TooMany       bool                   `protobuf:"varint,6,opt,name=too_many,json=tooMany,proto3" json:"too_many,omitempty"`                     // it has more jobs, steps or members than it tells, and nothing else is set but file_sha256
 	// To show, and nothing else (decision 50). file is the config file as it is on the machine, empty if it is too long; the
 	// group's checks are each a command as the job log shows it.
-	File          string   `protobuf:"bytes,7,opt,name=file,proto3" json:"file,omitempty"`
-	PeerCheck     []string `protobuf:"bytes,8,rep,name=peer_check,json=peerCheck,proto3" json:"peer_check,omitempty"`
-	SharedCheck   []string `protobuf:"bytes,9,rep,name=shared_check,json=sharedCheck,proto3" json:"shared_check,omitempty"`
+	File         string   `protobuf:"bytes,7,opt,name=file,proto3" json:"file,omitempty"`
+	PeerCheck    []string `protobuf:"bytes,8,rep,name=peer_check,json=peerCheck,proto3" json:"peer_check,omitempty"`
+	SharedCheck  []string `protobuf:"bytes,9,rep,name=shared_check,json=sharedCheck,proto3" json:"shared_check,omitempty"`
+	RebootWindow string   `protobuf:"bytes,10,opt,name=reboot_window,json=rebootWindow,proto3" json:"reboot_window,omitempty"` // reboot_limit.window, as remote_window below, or empty for any time; to show, too
+	// SHA-256 of the file as the agent read it, also of one that it does not send: a run names its config by it. An older agent does not say it.
+	FileSha256 []byte `protobuf:"bytes,11,opt,name=file_sha256,json=fileSha256,proto3" json:"file_sha256,omitempty"`
+	// The keys by which it knows the members, in their order, each as sha256//HASH, or none. To show which two members differ in.
+	MemberKeys    []string `protobuf:"bytes,12,rep,name=member_keys,json=memberKeys,proto3" json:"member_keys,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -474,6 +479,27 @@ func (x *AgentConfig) GetPeerCheck() []string {
 func (x *AgentConfig) GetSharedCheck() []string {
 	if x != nil {
 		return x.SharedCheck
+	}
+	return nil
+}
+
+func (x *AgentConfig) GetRebootWindow() string {
+	if x != nil {
+		return x.RebootWindow
+	}
+	return ""
+}
+
+func (x *AgentConfig) GetFileSha256() []byte {
+	if x != nil {
+		return x.FileSha256
+	}
+	return nil
+}
+
+func (x *AgentConfig) GetMemberKeys() []string {
+	if x != nil {
+		return x.MemberKeys
 	}
 	return nil
 }
@@ -575,9 +601,8 @@ func (x *JobInfo) GetSteps() []*JobStep {
 type JobStep struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Lease         bool                   `protobuf:"varint,2,opt,name=lease,proto3" json:"lease,omitempty"`                       // lease: true
-	Reboot        string                 `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"`                      // if_requested or always, for one that reboots the machine; else empty
-	NoReturn      bool                   `protobuf:"varint,4,opt,name=no_return,json=noReturn,proto3" json:"no_return,omitempty"` // the job's point of no return: once it has started a command, the agent aborts the run no more
+	Lease         bool                   `protobuf:"varint,2,opt,name=lease,proto3" json:"lease,omitempty"`  // lease: true
+	Reboot        string                 `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"` // if_requested or always, for one that reboots the machine; else empty
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -633,16 +658,9 @@ func (x *JobStep) GetReboot() string {
 	return ""
 }
 
-func (x *JobStep) GetNoReturn() bool {
-	if x != nil {
-		return x.NoReturn
-	}
-	return false
-}
-
 // Run a job, by name: there is no field for anything else. seq is the agent's last_seq and one; the same seq again gets
 // the same answer. boot_id is the boot the server knows the agent to be in: a request from before a reboot is refused.
-// requested_by and reason are what the server says, and the agent can't check them.
+// requested_by and reason are what the server says, and the agent cannot check them.
 type JobRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Seq           uint64                 `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
@@ -878,8 +896,11 @@ type RunMsgs struct {
 	Msgs  []*RunMsg              `protobuf:"bytes,3,rep,name=msgs,proto3" json:"msgs,omitempty"`
 	// When the run began: at_unix_ms of its first message, which these may be long after. The server may have another run of that
 	// name, from before the machine was rebuilt, and by this never adds one's messages to the other's (decision 52). An older agent
-	// doesn't say it, and then only a first message does.
-	BeganMs       int64 `protobuf:"varint,4,opt,name=began_ms,json=beganMs,proto3" json:"began_ms,omitempty"`
+	// does not say it, and then only a first message does.
+	BeganMs int64 `protobuf:"varint,4,opt,name=began_ms,json=beganMs,proto3" json:"began_ms,omitempty"`
+	// The config that the run began with: file_sha256 as the Hello of that time had it. These messages may come long after that, when the
+	// agent has another. Empty from an older agent, and if the agent does not know it.
+	ConfigSha256  []byte `protobuf:"bytes,5,opt,name=config_sha256,json=configSha256,proto3" json:"config_sha256,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -940,6 +961,13 @@ func (x *RunMsgs) GetBeganMs() int64 {
 		return x.BeganMs
 	}
 	return 0
+}
+
+func (x *RunMsgs) GetConfigSha256() []byte {
+	if x != nil {
+		return x.ConfigSha256
+	}
+	return nil
 }
 
 // One thing in a run: an event, or a line of output.
@@ -1033,22 +1061,25 @@ func (*RunMsg_Event) isRunMsg_Msg() {}
 
 func (*RunMsg_Line) isRunMsg_Msg() {}
 
-// An event of a run, as the agent's job log says it. result is set only on the run's last one. unblocks is set on each
-// event of a run of upkeep unblock: the run that blocked the agent, such as patch-14. Its success doesn't say that the job
-// did its work, so it doesn't clear a blocked schedule (decision 23).
+// An event of a run, as the agent's job log says it. result is set only on the run's last one.
 type RunEvent struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	Step     string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
-	Text     string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
-	Bad      bool                   `protobuf:"varint,3,opt,name=bad,proto3" json:"bad,omitempty"`
-	Result   string                 `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
-	By       string                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`
-	Unblocks string                 `protobuf:"bytes,6,opt,name=unblocks,proto3" json:"unblocks,omitempty"`
-	Facts    []*Fact                `protobuf:"bytes,7,rep,name=facts,proto3" json:"facts,omitempty"` // that the step has just reported; an older server ignores them
-	// "taken" when the run has got the group's lease, and "over" when the machine doesn't have it any more, which may be in
-	// another run: the one that unblocked the agent, or that gave the lease back. For the page only: the lease itself is
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Step   string                 `protobuf:"bytes,1,opt,name=step,proto3" json:"step,omitempty"`
+	Text   string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	Bad    bool                   `protobuf:"varint,3,opt,name=bad,proto3" json:"bad,omitempty"`
+	Result string                 `protobuf:"bytes,4,opt,name=result,proto3" json:"result,omitempty"`
+	By     string                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`
+	// On each event of a run of 0.1.0 that only unblocked the agent: the run that had blocked it, such as patch-14. Its success does not say
+	// that the job did its work, so it does not clear a blocked schedule (decision 23).
+	Unblocks string  `protobuf:"bytes,6,opt,name=unblocks,proto3" json:"unblocks,omitempty"`
+	Facts    []*Fact `protobuf:"bytes,7,rep,name=facts,proto3" json:"facts,omitempty"` // that the step has just reported; an older server ignores them
+	// "taken" when the run has got the group's lease, and "over" when the machine does not have it any more, which may be in
+	// another run: the one that resumed it, or that gave the lease back. For the page only: the lease itself is
 	// between the members.
-	Lease         string `protobuf:"bytes,8,opt,name=lease,proto3" json:"lease,omitempty"`
+	Lease string `protobuf:"bytes,8,opt,name=lease,proto3" json:"lease,omitempty"`
+	// With result, whether the run may have changed the machine. One with the result reboot pending may have had nothing to do, and one
+	// that failed after the lease may have. An older agent does not say it, nor one that cannot tell.
+	Changed       *bool `protobuf:"varint,9,opt,name=changed,proto3,oneof" json:"changed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1139,13 +1170,18 @@ func (x *RunEvent) GetLease() string {
 	return ""
 }
 
-// A value that a step reported, such as updates.pending and 12. before is one from before the first step that needs the
-// lease, and the rest are from then on (decision 22). The server shows them, and decides nothing by them.
+func (x *RunEvent) GetChanged() bool {
+	if x != nil && x.Changed != nil {
+		return *x.Changed
+	}
+	return false
+}
+
+// A value that the event's step reported, such as updates.pending and 12. The server shows them, and decides nothing by them.
 type Fact struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	Before        bool                   `protobuf:"varint,3,opt,name=before,proto3" json:"before,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1192,13 +1228,6 @@ func (x *Fact) GetValue() string {
 		return x.Value
 	}
 	return ""
-}
-
-func (x *Fact) GetBefore() bool {
-	if x != nil {
-		return x.Before
-	}
-	return false
 }
 
 // A line that a command wrote, stdout and stderr together. command is the command's number in the run.
@@ -1254,7 +1283,7 @@ func (x *OutputLine) GetText() string {
 	return ""
 }
 
-// The server has stored a run's messages up to this number, so the agent needn't send them again.
+// The server has stored a run's messages up to this number, so the agent need not send them again.
 type Ack struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Run   string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
@@ -1317,7 +1346,7 @@ func (x *Ack) GetUnended() bool {
 }
 
 // The server takes the agent. takes_status says that it takes an AgentStatus: an older server ends the stream at a
-// message of a kind that it doesn't know, so an agent sends none to it.
+// message of a kind that it does not know, so an agent sends none to it.
 type Welcome struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Version       string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
@@ -1370,18 +1399,23 @@ func (x *Welcome) GetTakesStatus() bool {
 	return false
 }
 
-// What the agent says of its own state, as upkeep status does: after each Welcome, and when it changes (decision 47). The
+// What the agent says of its own state, as upkeep-agent status does: after each Welcome, and when it changes (decision 47). The
 // server shows it, and decides nothing by it: only the agent's config and its runs do.
 type AgentStatus struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
-	Blocked          []*Blocked             `protobuf:"bytes,1,rep,name=blocked,proto3" json:"blocked,omitempty"`                                              // the runs that blocked the agent, the one that upkeep unblock takes first
+	Blocked          []*Blocked             `protobuf:"bytes,1,rep,name=blocked,proto3" json:"blocked,omitempty"`                                              // the runs that blocked the agent, the one that upkeep-agent resume takes first
 	MoreBlocked      uint32                 `protobuf:"varint,2,opt,name=more_blocked,json=moreBlocked,proto3" json:"more_blocked,omitempty"`                  // how many more blocked it than it tells
 	Reboot           *PendingReboot         `protobuf:"bytes,3,opt,name=reboot,proto3" json:"reboot,omitempty"`                                                // the reboot that the machine still needs, if it does
 	Lease            *LeaseState            `protobuf:"bytes,4,opt,name=lease,proto3" json:"lease,omitempty"`                                                  // the lease that this machine has in its group, or asks for
 	RebootingSinceMs int64                  `protobuf:"varint,5,opt,name=rebooting_since_ms,json=rebootingSinceMs,proto3" json:"rebooting_since_ms,omitempty"` // the agent asked systemd to reboot the machine then, in the run going on
-	Certificates     []*CertExpiry          `protobuf:"bytes,6,rep,name=certificates,proto3" json:"certificates,omitempty"`                                    // the certificates that the agent started with
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Each job with a remote_limit.min_interval that the server may start, except one of which the agent cannot tell when it ran
+	// last, and each other one that has had its starts of the hour. An older agent sends none.
+	Again []*StartsAgain `protobuf:"bytes,7,rep,name=again,proto3" json:"again,omitempty"`
+	// Why no run may have the lease now, or empty: this machine has no key, or none of another member, or it said yes to the lease of a
+	// machine that has left the group since, and may be down. An older agent does not say it.
+	NoLease       string `protobuf:"bytes,8,opt,name=no_lease,json=noLease,proto3" json:"no_lease,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AgentStatus) Reset() {
@@ -1449,19 +1483,30 @@ func (x *AgentStatus) GetRebootingSinceMs() int64 {
 	return 0
 }
 
-func (x *AgentStatus) GetCertificates() []*CertExpiry {
+func (x *AgentStatus) GetAgain() []*StartsAgain {
 	if x != nil {
-		return x.Certificates
+		return x.Again
 	}
 	return nil
 }
 
-// A run that blocked the agent: its closing check didn't pass, and a person has to look.
+func (x *AgentStatus) GetNoLease() string {
+	if x != nil {
+		return x.NoLease
+	}
+	return ""
+}
+
+// A run that blocked the agent: it stopped at a step with the lease, and a person has to look.
 type Blocked struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
-	Why           string                 `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
-	SinceMs       int64                  `protobuf:"varint,3,opt,name=since_ms,json=sinceMs,proto3" json:"since_ms,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Run     string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	Why     string                 `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
+	SinceMs int64                  `protobuf:"varint,3,opt,name=since_ms,json=sinceMs,proto3" json:"since_ms,omitempty"`
+	Step    string                 `protobuf:"bytes,4,opt,name=step,proto3" json:"step,omitempty"` // where it stopped, or empty if nobody knows
+	// What to do about it, if upkeep-agent resume cannot go on with it: the agent knows nothing of that run but its lease, and its config has
+	// no such job.
+	Then          string `protobuf:"bytes,5,opt,name=then,proto3" json:"then,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1517,7 +1562,21 @@ func (x *Blocked) GetSinceMs() int64 {
 	return 0
 }
 
-// The reboot that a step of a run asked for, and that hasn't happened.
+func (x *Blocked) GetStep() string {
+	if x != nil {
+		return x.Step
+	}
+	return ""
+}
+
+func (x *Blocked) GetThen() string {
+	if x != nil {
+		return x.Then
+	}
+	return ""
+}
+
+// The reboot that a step of a run asked for, and that has not happened.
 type PendingReboot struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
@@ -1578,7 +1637,7 @@ func (x *PendingReboot) GetSinceMs() int64 {
 	return 0
 }
 
-// This machine's lease in its group, for a run: held, or asked for, and then why it doesn't have it yet.
+// This machine's lease in its group, for a run: held, or asked for, and then why it does not have it yet.
 type LeaseState struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
@@ -1647,29 +1706,31 @@ func (x *LeaseState) GetWaits() string {
 	return ""
 }
 
-// When one of the agent's certificates expires: use is connection, lease or ca.
-type CertExpiry struct {
+// From when the agent lets the server start a job again, by its own clock. The server only shows it: the agent looks anew at each
+// request.
+type StartsAgain struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Use           string                 `protobuf:"bytes,1,opt,name=use,proto3" json:"use,omitempty"`
-	UntilMs       int64                  `protobuf:"varint,2,opt,name=until_ms,json=untilMs,proto3" json:"until_ms,omitempty"`
+	Job           string                 `protobuf:"bytes,1,opt,name=job,proto3" json:"job,omitempty"`
+	FromMs        int64                  `protobuf:"varint,2,opt,name=from_ms,json=fromMs,proto3" json:"from_ms,omitempty"` // 0 if neither min_interval nor the starts of the last hour are in the way
+	Run           string                 `protobuf:"bytes,3,opt,name=run,proto3" json:"run,omitempty"`                      // the one that min_interval counts from; empty if it is for the starts of the last hour
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *CertExpiry) Reset() {
-	*x = CertExpiry{}
+func (x *StartsAgain) Reset() {
+	*x = StartsAgain{}
 	mi := &file_upkeep_v1_upkeep_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *CertExpiry) String() string {
+func (x *StartsAgain) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*CertExpiry) ProtoMessage() {}
+func (*StartsAgain) ProtoMessage() {}
 
-func (x *CertExpiry) ProtoReflect() protoreflect.Message {
+func (x *StartsAgain) ProtoReflect() protoreflect.Message {
 	mi := &file_upkeep_v1_upkeep_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -1681,23 +1742,30 @@ func (x *CertExpiry) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CertExpiry.ProtoReflect.Descriptor instead.
-func (*CertExpiry) Descriptor() ([]byte, []int) {
+// Deprecated: Use StartsAgain.ProtoReflect.Descriptor instead.
+func (*StartsAgain) Descriptor() ([]byte, []int) {
 	return file_upkeep_v1_upkeep_proto_rawDescGZIP(), []int{20}
 }
 
-func (x *CertExpiry) GetUse() string {
+func (x *StartsAgain) GetJob() string {
 	if x != nil {
-		return x.Use
+		return x.Job
 	}
 	return ""
 }
 
-func (x *CertExpiry) GetUntilMs() int64 {
+func (x *StartsAgain) GetFromMs() int64 {
 	if x != nil {
-		return x.UntilMs
+		return x.FromMs
 	}
 	return 0
+}
+
+func (x *StartsAgain) GetRun() string {
+	if x != nil {
+		return x.Run
+	}
+	return ""
 }
 
 // A lease message, sealed by its sender (decision 38). The server passes it on to the agent named in `to`, and reads
@@ -1706,8 +1774,8 @@ type LeaseMsg struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	To            string                 `protobuf:"bytes,1,opt,name=to,proto3" json:"to,omitempty"`
 	Body          []byte                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
-	Cert          []byte                 `protobuf:"bytes,3,opt,name=cert,proto3" json:"cert,omitempty"`
 	Sig           []byte                 `protobuf:"bytes,4,opt,name=sig,proto3" json:"sig,omitempty"`
+	Key           []byte                 `protobuf:"bytes,5,opt,name=key,proto3" json:"key,omitempty"` // the sender's public key
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1756,16 +1824,16 @@ func (x *LeaseMsg) GetBody() []byte {
 	return nil
 }
 
-func (x *LeaseMsg) GetCert() []byte {
+func (x *LeaseMsg) GetSig() []byte {
 	if x != nil {
-		return x.Cert
+		return x.Sig
 	}
 	return nil
 }
 
-func (x *LeaseMsg) GetSig() []byte {
+func (x *LeaseMsg) GetKey() []byte {
 	if x != nil {
-		return x.Sig
+		return x.Key
 	}
 	return nil
 }
@@ -1794,7 +1862,7 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\aboot_id\x18\x02 \x01(\tR\x06bootId\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x19\n" +
 	"\blast_seq\x18\x04 \x01(\x04R\alastSeq\x12.\n" +
-	"\x06config\x18\x05 \x01(\v2\x16.upkeep.v1.AgentConfigR\x06config\"\x9b\x02\n" +
+	"\x06config\x18\x05 \x01(\v2\x16.upkeep.v1.AgentConfigR\x06config\"\x82\x03\n" +
 	"\vAgentConfig\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12\x18\n" +
 	"\amembers\x18\x02 \x03(\tR\amembers\x12&\n" +
@@ -1805,7 +1873,13 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x04file\x18\a \x01(\tR\x04file\x12\x1d\n" +
 	"\n" +
 	"peer_check\x18\b \x03(\tR\tpeerCheck\x12!\n" +
-	"\fshared_check\x18\t \x03(\tR\vsharedCheck\"\xe7\x01\n" +
+	"\fshared_check\x18\t \x03(\tR\vsharedCheck\x12#\n" +
+	"\rreboot_window\x18\n" +
+	" \x01(\tR\frebootWindow\x12\x1f\n" +
+	"\vfile_sha256\x18\v \x01(\fR\n" +
+	"fileSha256\x12\x1f\n" +
+	"\vmember_keys\x18\f \x03(\tR\n" +
+	"memberKeys\"\xe7\x01\n" +
 	"\aJobInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06remote\x18\x02 \x01(\bR\x06remote\x12\x14\n" +
@@ -1813,12 +1887,11 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x06reboot\x18\x04 \x01(\bR\x06reboot\x12#\n" +
 	"\rremote_window\x18\x05 \x01(\tR\fremoteWindow\x123\n" +
 	"\x16remote_min_interval_ms\x18\x06 \x01(\x03R\x13remoteMinIntervalMs\x12(\n" +
-	"\x05steps\x18\a \x03(\v2\x12.upkeep.v1.JobStepR\x05steps\"h\n" +
+	"\x05steps\x18\a \x03(\v2\x12.upkeep.v1.JobStepR\x05steps\"\\\n" +
 	"\aJobStep\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05lease\x18\x02 \x01(\bR\x05lease\x12\x16\n" +
-	"\x06reboot\x18\x03 \x01(\tR\x06reboot\x12\x1b\n" +
-	"\tno_return\x18\x04 \x01(\bR\bnoReturn\"\x84\x01\n" +
+	"\x06reboot\x18\x03 \x01(\tR\x06rebootJ\x04\b\x04\x10\x05R\tno_return\"\x84\x01\n" +
 	"\n" +
 	"JobRequest\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x12\x10\n" +
@@ -1837,18 +1910,19 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x05Abort\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12!\n" +
 	"\frequested_by\x18\x02 \x01(\tR\vrequestedBy\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"s\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x98\x01\n" +
 	"\aRunMsgs\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x04R\x05first\x12%\n" +
 	"\x04msgs\x18\x03 \x03(\v2\x11.upkeep.v1.RunMsgR\x04msgs\x12\x19\n" +
-	"\bbegan_ms\x18\x04 \x01(\x03R\abeganMs\"\x87\x01\n" +
+	"\bbegan_ms\x18\x04 \x01(\x03R\abeganMs\x12#\n" +
+	"\rconfig_sha256\x18\x05 \x01(\fR\fconfigSha256\"\x87\x01\n" +
 	"\x06RunMsg\x12\x1c\n" +
 	"\n" +
 	"at_unix_ms\x18\x01 \x01(\x03R\batUnixMs\x12+\n" +
 	"\x05event\x18\x02 \x01(\v2\x13.upkeep.v1.RunEventH\x00R\x05event\x12+\n" +
 	"\x04line\x18\x03 \x01(\v2\x15.upkeep.v1.OutputLineH\x00R\x04lineB\x05\n" +
-	"\x03msg\"\xc5\x01\n" +
+	"\x03msg\"\xf0\x01\n" +
 	"\bRunEvent\x12\x12\n" +
 	"\x04step\x18\x01 \x01(\tR\x04step\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x10\n" +
@@ -1857,11 +1931,13 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x02by\x18\x05 \x01(\tR\x02by\x12\x1a\n" +
 	"\bunblocks\x18\x06 \x01(\tR\bunblocks\x12%\n" +
 	"\x05facts\x18\a \x03(\v2\x0f.upkeep.v1.FactR\x05facts\x12\x14\n" +
-	"\x05lease\x18\b \x01(\tR\x05lease\"F\n" +
+	"\x05lease\x18\b \x01(\tR\x05lease\x12\x1d\n" +
+	"\achanged\x18\t \x01(\bH\x00R\achanged\x88\x01\x01B\n" +
+	"\n" +
+	"\b_changed\"<\n" +
 	"\x04Fact\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
-	"\x06before\x18\x03 \x01(\bR\x06before\":\n" +
+	"\x05value\x18\x02 \x01(\tR\x05valueJ\x04\b\x03\x10\x04R\x06before\":\n" +
 	"\n" +
 	"OutputLine\x12\x18\n" +
 	"\acommand\x18\x01 \x01(\x05R\acommand\x12\x12\n" +
@@ -1872,18 +1948,21 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\aunended\x18\x03 \x01(\bR\aunended\"F\n" +
 	"\aWelcome\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12!\n" +
-	"\ftakes_status\x18\x02 \x01(\bR\vtakesStatus\"\xa6\x02\n" +
+	"\ftakes_status\x18\x02 \x01(\bR\vtakesStatus\"\xc8\x02\n" +
 	"\vAgentStatus\x12,\n" +
 	"\ablocked\x18\x01 \x03(\v2\x12.upkeep.v1.BlockedR\ablocked\x12!\n" +
 	"\fmore_blocked\x18\x02 \x01(\rR\vmoreBlocked\x120\n" +
 	"\x06reboot\x18\x03 \x01(\v2\x18.upkeep.v1.PendingRebootR\x06reboot\x12+\n" +
 	"\x05lease\x18\x04 \x01(\v2\x15.upkeep.v1.LeaseStateR\x05lease\x12,\n" +
-	"\x12rebooting_since_ms\x18\x05 \x01(\x03R\x10rebootingSinceMs\x129\n" +
-	"\fcertificates\x18\x06 \x03(\v2\x15.upkeep.v1.CertExpiryR\fcertificates\"H\n" +
+	"\x12rebooting_since_ms\x18\x05 \x01(\x03R\x10rebootingSinceMs\x12,\n" +
+	"\x05again\x18\a \x03(\v2\x16.upkeep.v1.StartsAgainR\x05again\x12\x19\n" +
+	"\bno_lease\x18\b \x01(\tR\anoLeaseJ\x04\b\x06\x10\aR\fcertificates\"p\n" +
 	"\aBlocked\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x10\n" +
 	"\x03why\x18\x02 \x01(\tR\x03why\x12\x19\n" +
-	"\bsince_ms\x18\x03 \x01(\x03R\asinceMs\"P\n" +
+	"\bsince_ms\x18\x03 \x01(\x03R\asinceMs\x12\x12\n" +
+	"\x04step\x18\x04 \x01(\tR\x04step\x12\x12\n" +
+	"\x04then\x18\x05 \x01(\tR\x04then\"P\n" +
 	"\rPendingReboot\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x12\n" +
 	"\x04step\x18\x02 \x01(\tR\x04step\x12\x19\n" +
@@ -1893,16 +1972,16 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x12\n" +
 	"\x04held\x18\x02 \x01(\bR\x04held\x12\x19\n" +
 	"\bsince_ms\x18\x03 \x01(\x03R\asinceMs\x12\x14\n" +
-	"\x05waits\x18\x04 \x01(\tR\x05waits\"9\n" +
-	"\n" +
-	"CertExpiry\x12\x10\n" +
-	"\x03use\x18\x01 \x01(\tR\x03use\x12\x19\n" +
-	"\buntil_ms\x18\x02 \x01(\x03R\auntilMs\"T\n" +
+	"\x05waits\x18\x04 \x01(\tR\x05waits\"J\n" +
+	"\vStartsAgain\x12\x10\n" +
+	"\x03job\x18\x01 \x01(\tR\x03job\x12\x17\n" +
+	"\afrom_ms\x18\x02 \x01(\x03R\x06fromMs\x12\x10\n" +
+	"\x03run\x18\x03 \x01(\tR\x03run\"^\n" +
 	"\bLeaseMsg\x12\x0e\n" +
 	"\x02to\x18\x01 \x01(\tR\x02to\x12\x12\n" +
-	"\x04body\x18\x02 \x01(\fR\x04body\x12\x12\n" +
-	"\x04cert\x18\x03 \x01(\fR\x04cert\x12\x10\n" +
-	"\x03sig\x18\x04 \x01(\fR\x03sig2B\n" +
+	"\x04body\x18\x02 \x01(\fR\x04body\x12\x10\n" +
+	"\x03sig\x18\x04 \x01(\fR\x03sig\x12\x10\n" +
+	"\x03key\x18\x05 \x01(\fR\x03keyJ\x04\b\x03\x10\x04R\x04cert2B\n" +
 	"\x06Upkeep\x128\n" +
 	"\aSession\x12\x13.upkeep.v1.AgentMsg\x1a\x14.upkeep.v1.ServerMsg(\x010\x01B9Z7github.com/kabsdk/upkeep/internal/api/upkeepv1;upkeepv1b\x06proto3"
 
@@ -1940,7 +2019,7 @@ var file_upkeep_v1_upkeep_proto_goTypes = []any{
 	(*Blocked)(nil),       // 17: upkeep.v1.Blocked
 	(*PendingReboot)(nil), // 18: upkeep.v1.PendingReboot
 	(*LeaseState)(nil),    // 19: upkeep.v1.LeaseState
-	(*CertExpiry)(nil),    // 20: upkeep.v1.CertExpiry
+	(*StartsAgain)(nil),   // 20: upkeep.v1.StartsAgain
 	(*LeaseMsg)(nil),      // 21: upkeep.v1.LeaseMsg
 }
 var file_upkeep_v1_upkeep_proto_depIdxs = []int32{
@@ -1964,7 +2043,7 @@ var file_upkeep_v1_upkeep_proto_depIdxs = []int32{
 	17, // 17: upkeep.v1.AgentStatus.blocked:type_name -> upkeep.v1.Blocked
 	18, // 18: upkeep.v1.AgentStatus.reboot:type_name -> upkeep.v1.PendingReboot
 	19, // 19: upkeep.v1.AgentStatus.lease:type_name -> upkeep.v1.LeaseState
-	20, // 20: upkeep.v1.AgentStatus.certificates:type_name -> upkeep.v1.CertExpiry
+	20, // 20: upkeep.v1.AgentStatus.again:type_name -> upkeep.v1.StartsAgain
 	0,  // 21: upkeep.v1.Upkeep.Session:input_type -> upkeep.v1.AgentMsg
 	1,  // 22: upkeep.v1.Upkeep.Session:output_type -> upkeep.v1.ServerMsg
 	22, // [22:23] is the sub-list for method output_type
@@ -1997,6 +2076,7 @@ func file_upkeep_v1_upkeep_proto_init() {
 		(*RunMsg_Event)(nil),
 		(*RunMsg_Line)(nil),
 	}
+	file_upkeep_v1_upkeep_proto_msgTypes[11].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

@@ -1,6 +1,6 @@
 // Package link is the protocol on the local socket between the agent and upkeep-connect (decision 32): one JSON object
 // on each line, of a few kinds, each line with a limit. The agent's root process reads it, so it is small and strict:
-// a line that is too long, a field that isn't known, or a kind that this end doesn't take ends the connection.
+// a line that is too long, a field that is not known, or a kind that this end does not take ends the connection.
 package link
 
 import (
@@ -12,6 +12,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/sealed"
 )
 
@@ -21,11 +22,11 @@ const (
 	User   = "upkeep-connect"
 )
 
-// The longest line that each end reads. The agent's settings carry the CA's certificates and the CRL, so upkeep-connect
-// takes more than the agent does.
+// The longest line that each end reads. The agent's settings carry its config, so upkeep-connect takes more than the
+// agent does.
 const (
 	ToAgent   = 256 << 10
-	ToConnect = 4 << 20
+	ToConnect = 1 << 20
 )
 
 // Msg is one line. Exactly one of its fields is set.
@@ -36,9 +37,24 @@ type Msg struct {
 	Request  *Request  `json:"request,omitempty"`  // to the agent: run a job
 	Abort    *Abort    `json:"abort,omitempty"`    // to the agent: abort a run
 	Ack      *Ack      `json:"ack,omitempty"`      // to the agent: the server has a run's messages up to here
+	Sign     *Sign     `json:"sign,omitempty"`     // to the agent: sign a handshake with the Upkeep server
+	Signed   *Signed   `json:"signed,omitempty"`   // to upkeep-connect: the signature
 	Answer   *Answer   `json:"answer,omitempty"`   // to upkeep-connect: what became of a request
 	Runs     *Runs     `json:"runs,omitempty"`     // to upkeep-connect: what happened in a run
 	Status   *Status   `json:"status,omitempty"`   // to upkeep-connect: the agent's own state, for the server
+}
+
+// Sign asks the agent, which alone has the machine's key, to sign upkeep-connect's part of a TLS handshake. Hash is that of the
+// handshake so far.
+type Sign struct {
+	Hash []byte `json:"hash"`
+}
+
+// Signed is the answer, for the same Hash: the signature, or why there is none.
+type Signed struct {
+	Hash []byte `json:"hash"`
+	Sig  []byte `json:"sig,omitempty"`
+	Why  string `json:"why,omitempty"`
 }
 
 // Request asks the agent to run a job, by name, as the Upkeep server's JobRequest does. It has no field for anything
@@ -76,12 +92,14 @@ type Answer struct {
 	Started int64  `json:"started,omitempty"`
 }
 
-// Runs are a run's messages, numbered from First. Began is when the run began, in Unix milliseconds, as its first message says.
+// Runs are a run's messages, numbered from First. Began is when the run began, in Unix milliseconds, as its first message says, and Config
+// the FileHash of the config that it began with, or empty if the agent does not know it.
 type Runs struct {
-	Run   string   `json:"run"`
-	Began int64    `json:"began,omitempty"`
-	First uint64   `json:"first"`
-	Msgs  []RunMsg `json:"msgs"`
+	Run    string   `json:"run"`
+	Began  int64    `json:"began,omitempty"`
+	Config string   `json:"config,omitempty"`
+	First  uint64   `json:"first"`
+	Msgs   []RunMsg `json:"msgs"`
 }
 
 // RunMsg is an event of a run, or, with Command, a line that its command number Command wrote.
@@ -93,11 +111,13 @@ type RunMsg struct {
 	Bad     bool   `json:"bad,omitempty"`
 	Result  string `json:"result,omitempty"`
 	By      string `json:"by,omitempty"`
-	// On each event of a run of upkeep unblock: the run that blocked the agent.
+	// With Result, whether the run may have changed the machine; nil if the agent cannot tell.
+	Changed *bool `json:"changed,omitempty"`
+	// Only in what 0.1.0 wrote and did not send: on each event of a run that only unblocked the agent, the run that had blocked it.
 	Unblocks string `json:"unblocks,omitempty"`
 	// The facts that the step has just reported.
 	Facts []Fact `json:"facts,omitempty"`
-	// LeaseTaken when the run has got the group's lease, and LeaseOver when the machine doesn't have it any more.
+	// LeaseTaken when the run has got the group's lease, and LeaseOver when the machine does not have it any more.
 	Lease string `json:"lease,omitempty"`
 }
 
@@ -107,11 +127,10 @@ const (
 	LeaseOver  = "over"
 )
 
-// Fact is a value that a step reported: before the first step that needs the lease, or from then on (decision 22).
+// Fact is a value that a step reported.
 type Fact struct {
-	Key    string `json:"key"`
-	Value  string `json:"value"`
-	Before bool   `json:"before,omitempty"`
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 // The longest each part of a request or an abort may be, in bytes.
@@ -124,15 +143,13 @@ const (
 // Settings are all that upkeep-connect knows. It reads no file of Upkeep's: the agent gives it these when it connects, and
 // again when they change.
 type Settings struct {
-	Name    string `json:"name"`    // this agent's name, as in its certificate
+	Name    string `json:"name"`    // this agent's
 	BootID  string `json:"boot_id"` // the boot it is in
-	Server  string `json:"server"`  // the Upkeep server's name, as in its certificate
+	Server  string `json:"server"`  // the Upkeep server's name
 	Address string `json:"address"` // host:port to dial
-	// PEM: the connection's certificate and key, the CA's certificates, and what the CA has revoked.
-	Cert string `json:"cert"`
-	Key  string `json:"key"`
-	CA   string `json:"ca"`
-	CRL  string `json:"crl"`
+	// The certificate around this machine's public key, in DER, and the server's keys. The private key stays with the agent.
+	Certificate []byte      `json:"certificate"`
+	ServerKeys  []keys.Hash `json:"server_keys"`
 	// How often to ping the server, and how long to wait before connecting again: at random between the two, longer each
 	// time.
 	Keepalive    time.Duration `json:"keepalive"`
@@ -165,12 +182,17 @@ type AgentConfig struct {
 	Jobs        []JobInfo     `json:"jobs"`
 	BootTimeout time.Duration `json:"boot_timeout"`
 	TimeZone    string        `json:"time_zone,omitempty"`
-	TooMany     bool          `json:"too_many,omitempty"` // more jobs, steps or members than it tells; nothing else is set
+	// reboot_limit.window, for the server's page to show, or empty for any time.
+	RebootWindow string `json:"reboot_window,omitempty"`
+	TooMany      bool   `json:"too_many,omitempty"` // more jobs, steps or members than it tells; only FileHash is set beside it
 	// For the server's page to show, and nothing else (decision 50): the config file's text, unless it is too long, and what
 	// the group's members check, each command as the job log shows it.
 	File        string   `json:"file,omitempty"`
 	PeerCheck   []string `json:"peer_check,omitempty"`
 	SharedCheck []string `json:"shared_check,omitempty"`
+	// The keys by which the agent knows the members, in their order, or none.
+	MemberKeys []string `json:"member_keys,omitempty"`
+	FileHash   string   `json:"file_hash,omitempty"` // SHA-256 of the file as the agent read it, in hex, also of one that is too long to send
 }
 
 // JobInfo is one of the agent's jobs, as far as the server's schedules need it.
@@ -189,8 +211,6 @@ type StepInfo struct {
 	Name   string `json:"name"`
 	Lease  bool   `json:"lease,omitempty"`
 	Reboot string `json:"reboot,omitempty"` // if_requested or always, for one that reboots
-	// It is the job's point of no return: once it has started a command, the run can't be aborted.
-	NoReturn bool `json:"no_return,omitempty"`
 }
 
 // Lease is a sealed lease message. From the agent, To says where it goes. To the agent, To is the agent itself, as the
@@ -200,27 +220,38 @@ type Lease struct {
 	sealed.Message
 }
 
-// Status is what the agent says of its own state, as upkeep status does: whether it is blocked, needs a reboot, has the
-// lease or asks for it, whether it has just asked for the machine's reboot, and when its certificates expire (decision 47).
+// Status is what the agent says of its own state, as upkeep-agent status does: whether it is blocked, needs a reboot, has the
+// lease or asks for it, and whether it has just asked for the machine's reboot (decision 47).
 // Times are Unix milliseconds. upkeep-connect keeps the last one, and sends it after each Welcome of a server that takes
 // it.
 type Status struct {
-	Blocked      []Blocked   `json:"blocked,omitempty"`      // at most MaxBlocked
-	MoreBlocked  int         `json:"more_blocked,omitempty"` // how many more there are
-	Reboot       *Reboot     `json:"reboot,omitempty"`
-	Lease        *LeaseState `json:"lease,omitempty"`
-	Rebooting    int64       `json:"rebooting,omitempty"` // when the agent asked systemd for the reboot, in the run going on
-	Certificates []CertUntil `json:"certificates,omitempty"`
+	Blocked     []Blocked   `json:"blocked,omitempty"`      // at most MaxBlocked
+	MoreBlocked int         `json:"more_blocked,omitempty"` // how many more there are
+	Reboot      *Reboot     `json:"reboot,omitempty"`
+	Lease       *LeaseState `json:"lease,omitempty"`
+	Rebooting   int64       `json:"rebooting,omitempty"` // when the agent asked systemd for the reboot, in the run going on
+	Again       []Again     `json:"again,omitempty"`     // at most MaxConfigJobs, each job once
+	NoLease     string      `json:"no_lease,omitempty"`  // why no run may have the lease now
+}
+
+// Again is from when the agent lets the server start a job again: 0 if neither remote_limit.min_interval nor the most that it
+// takes in an hour is in the way. Run is the one that min_interval counts from, or none if it is for the starts of the last hour.
+type Again struct {
+	Job  string `json:"job"`
+	From int64  `json:"from,omitempty"`
+	Run  string `json:"run,omitempty"`
 }
 
 // Blocked is a run that blocked the agent.
 type Blocked struct {
 	Run   string `json:"run"`
+	Step  string `json:"step,omitempty"` // that failed, if one did
 	Why   string `json:"why"`
 	Since int64  `json:"since"`
+	Then  string `json:"then,omitempty"` // what to do about it, if there is no run to resume
 }
 
-// Reboot is the reboot that a step of a run asked for, and that hasn't happened.
+// Reboot is the reboot that a step of a run asked for, and that has not happened.
 type Reboot struct {
 	Run   string `json:"run"`
 	Step  string `json:"step"`
@@ -235,12 +266,6 @@ type LeaseState struct {
 	Waits string `json:"waits,omitempty"`
 }
 
-// CertUntil is when one of the agent's certificates expires: Use is connection, lease or ca.
-type CertUntil struct {
-	Use   string `json:"use"`
-	Until int64  `json:"until"`
-}
-
 // The most a Status tells: blocked runs, of the many a machine with many jobs may have, and the bytes of a reason, which
 // the agent cuts.
 const (
@@ -248,13 +273,18 @@ const (
 	MaxStatusText = 1 << 10
 )
 
-// MaxWhy is the longest reason a State may give.
-const MaxWhy = 2 << 10
+// MaxWhy is the longest reason that a State or a Signed may give, and MaxHash the longest hash of a handshake.
+const (
+	MaxWhy  = 2 << 10
+	MaxHash = 64
+)
 
 // State says whether upkeep-connect has a stream to the Upkeep server, and if not, why.
 type State struct {
 	Up  bool   `json:"up"`
 	Why string `json:"why,omitempty"`
+	// The server ended the connection once it had seen this machine's key, and before it took a stream: most often its list has not got it.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // Kind is which of a Msg's fields is set.
@@ -271,6 +301,8 @@ const (
 	KindAnswer
 	KindRuns
 	KindStatus
+	KindSign
+	KindSigned
 )
 
 func (m Msg) kind() Kind {
@@ -288,7 +320,7 @@ func (m Msg) kind() Kind {
 		set  bool
 		kind Kind
 	}{{m.Request != nil, KindRequest}, {m.Abort != nil, KindAbort}, {m.Ack != nil, KindAck}, {m.Answer != nil, KindAnswer},
-		{m.Runs != nil, KindRuns}, {m.Status != nil, KindStatus}} {
+		{m.Runs != nil, KindRuns}, {m.Status != nil, KindStatus}, {m.Sign != nil, KindSign}, {m.Signed != nil, KindSigned}} {
 		if f.set {
 			k |= f.kind
 		}
@@ -334,7 +366,7 @@ func (r *Reader) Read() (Msg, error) {
 	d := json.NewDecoder(bytes.NewReader(line))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&m); err != nil {
-		return Msg{}, fmt.Errorf("a line that can't be read: %w", err)
+		return Msg{}, fmt.Errorf("a line that cannot be read: %w", err)
 	}
 	if d.More() {
 		return Msg{}, errors.New("a line with more than one message")
@@ -345,7 +377,7 @@ func (r *Reader) Read() (Msg, error) {
 	case k&(k-1) != 0:
 		return Msg{}, errors.New("a line with more than one message")
 	case k&r.takes == 0:
-		return Msg{}, errors.New("a message of a kind that this end doesn't take")
+		return Msg{}, errors.New("a message of a kind that this end does not take")
 	}
 	if err := m.Check(); err != nil {
 		return Msg{}, err
@@ -353,7 +385,7 @@ func (r *Reader) Read() (Msg, error) {
 	// Only as Write writes it. Go's reader takes keys in any case, the last of two, and a } too many at the end, where
 	// another reader may not: then the two would read two things in one line.
 	if again, err := json.Marshal(m); err != nil || !bytes.Equal(again, bytes.TrimSuffix(line, []byte("\n"))) {
-		return Msg{}, errors.New("a line that isn't written as this protocol writes it")
+		return Msg{}, errors.New("a line that is not written as this protocol writes it")
 	}
 	return m, nil
 }
@@ -376,6 +408,12 @@ func (m Msg) Check() error {
 	if a := m.Ack; a != nil && (a.Run == "" || len(a.Run) > MaxName) {
 		return errors.New("an acknowledgement without a run, or with one that is too long")
 	}
+	if s := m.Sign; s != nil && len(s.Hash) > MaxHash {
+		return errors.New("a handshake to sign with a hash that is too long")
+	}
+	if s := m.Signed; s != nil && (len(s.Hash) > MaxHash || len(s.Sig) > sealed.SigSize || len(s.Why) > MaxWhy) {
+		return errors.New("a signature with a part that is too long")
+	}
 	if s := m.Status; s != nil {
 		return s.Check()
 	}
@@ -387,10 +425,10 @@ func (m Msg) Check() error {
 func (s *Status) Check() error {
 	bad := func(what string) error { return errors.New("a status with " + what) }
 	if len(s.Blocked) > MaxBlocked || s.MoreBlocked < 0 || s.MoreBlocked > 0 && len(s.Blocked) < MaxBlocked {
-		return bad(fmt.Sprintf("more than %d blocked runs, or a count of more that doesn't fit", MaxBlocked))
+		return bad(fmt.Sprintf("more than %d blocked runs, or a count of more that does not fit", MaxBlocked))
 	}
 	for _, b := range s.Blocked {
-		if b.Run == "" || len(b.Run) > MaxName || len(b.Why) > MaxStatusText {
+		if b.Run == "" || len(b.Run) > MaxName || len(b.Step) > MaxName || len(b.Why) > MaxStatusText || len(b.Then) > MaxStatusText {
 			return bad("a blocked run without a name, or with a part that is too long")
 		}
 	}
@@ -400,12 +438,16 @@ func (s *Status) Check() error {
 	if l := s.Lease; l != nil && (l.Run == "" || len(l.Run) > MaxName || len(l.Waits) > MaxStatusText) {
 		return bad("a lease without a run, or with a part that is too long")
 	}
-	seen := map[string]bool{}
-	for _, c := range s.Certificates {
-		if c.Use != "connection" && c.Use != "lease" && c.Use != "ca" || seen[c.Use] {
-			return bad("a certificate that isn't for the connection, lease messages or the CA, or one twice")
+	if len(s.NoLease) > MaxStatusText {
+		return bad("a reason for no lease that is too long")
+	}
+	if len(s.Again) > MaxConfigJobs {
+		return bad(fmt.Sprintf("more than %d jobs that may start again", MaxConfigJobs))
+	}
+	for _, a := range s.Again {
+		if a.Job == "" || len(a.Job) > MaxName || len(a.Run) > MaxName {
+			return bad("a job that may start again without a name, or with a part that is too long")
 		}
-		seen[c.Use] = true
 	}
 	return nil
 }

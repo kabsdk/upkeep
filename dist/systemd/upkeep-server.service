@@ -8,22 +8,21 @@ StartLimitIntervalSec=0
 [Service]
 Type=exec
 ExecStart=/usr/bin/upkeep-server daemon
-# Also when it can't start, as without its certificate: it starts by itself once that is repaired.
+# Also when it cannot start, as without its key: it starts by itself once that is repaired.
 Restart=always
 RestartSec=10s
-# Its own user, which owns its key and its database, and nothing else. The capability is for a people port below 1024.
+# Its own user, which owns its key and its database, and nothing else.
 User=upkeep-server
 Group=upkeep-server
 UMask=0077
 StateDirectory=upkeep-server
 StateDirectoryMode=0700
-# Its metrics, /run/upkeep-server/upkeep-server.prom, for node_exporter's textfile collector, which reads this directory
-# too. Kept when the server stops, so that the time in them says that it has.
-RuntimeDirectory=upkeep-server
+# Its metrics, /run/upkeep-server/upkeep-server.prom, which upkeep-server-metrics.service has bound in place: another
+# directory at the next start of the server would be one that it does not see.
+RuntimeDirectory=upkeep-server upkeep-server-root
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
