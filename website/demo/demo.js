@@ -26,7 +26,7 @@ const whole = (a, b) => Math.floor(between(a, b + 1));
 const oneOf = (list) => list[whole(0, list.length - 1)];
 const hex = (n) => Array.from({ length: n }, () => whole(0, 15).toString(16)).join("");
 
-// The demo starts at 02:00 today and runs ten times as fast as the day. It is in UTC, as its server is, so that a link into it
+// The demo starts at 02:00 today, and runs in real time until the visitor chooses otherwise. It is in UTC, as its server is, so that a link into it
 // shows the same run to everybody. So the browser's own Date is changed, for the page too. Its methods are changed in place:
 // a test may have put a clock of its own in front of it, and its objects are still the browser's.
 const Real = Date, today = Math.floor(Real.now() / DAY) * DAY, START = today + 2 * HOUR;
@@ -36,7 +36,7 @@ for (const [k, names] of [["get", ["Hours", "Minutes", "Seconds", "Day", "Date",
 const zoned = Intl.DateTimeFormat.prototype.resolvedOptions;
 Intl.DateTimeFormat.prototype.resolvedOptions = function () { return { ...zoned.call(this), timeZone: "UTC" }; };
 
-let rate = 10, since = START, opened = 0; // it has gone at this rate since then, which was so long after the page was opened
+let rate = 1, since = START, opened = 0; // it has gone at this rate since then, which was so long after the page was opened
 let clock = 0; // the time of what happens now, or null in between, when it goes by itself
 const now = () => clock ?? Math.floor(since + (performance.now() - opened) * rate);
 function pace(n) {
@@ -1961,7 +1961,7 @@ function happened() {
 }
 
 // ---------- the demo's own controls ----------
-// Break something, at the top of the sidebar. Each control has its name with what comes of it, both as things are now, why it
+// Break something, in the bar above the page. Each control has its name with what comes of it, both as things are now, why it
 // cannot be used now, and what it does, which gives the page that shows it.
 
 const pageOf = (host) => `#/agents/${host}${DOMAIN}`, toggle = (o, k, v) => { if (o[k]) delete o[k]; else o[k] = v; };
@@ -1969,12 +1969,12 @@ const blockedNow = () => [...AGENTS.values()].find((a) => a.blocked.length);
 // Why the server cannot have anything of an agent now, or "". And why it would not run the job.
 const gone = (a) => (a.quarantined ? a.host + " is quarantined" : a.down ? a.host + " is rebooting" : a.connected ? "" : a.host + " is not connected");
 const unfit = (a, job) => gone(a) || (a.blocked.length ? `${a.host} is blocked, and takes no ${job}` : "");
-const then = (what) => (person.role === "viewer" ? "As an operator, run " : "Then run ") + what; // a viewer cannot
+const then = (what) => (person.role === "viewer" ? " To see it, be an operator, and run " : " To see it, run ") + what; // a viewer cannot
 // What the visitor has to run on an agent, so that it comes to the step that a control has broken: "" when a run on its way does.
 function runs(a, job, step) {
   const r = a.running, soon = step === "reboot" && a.booted + 2 * HOUR;
   if (r?.job === job && ![...r.begun].some((s) => s.name === step)) return "";
-  return then(`${job} on ${a.host}`) + (soon > now() ? ` after ${when(soon).slice(11)}, as it was booted less than 2 hours ago. ` : r ? `, when its ${title(r.run)} has ended. ` : ". ");
+  return then(`${job} on ${a.host}`) + (soon > now() ? ` after ${when(soon).slice(11)}, as it was booted less than 2 hours ago.` : r ? `, when its ${title(r.run)} has ended.` : ".");
 }
 const back = (a, and) => (a.quarantined ? `${a.host} is quarantined, so the server refuses it all the same.` : `${a.host} connects again${a.down ? " once it has booted" : ""}, ${and}.`);
 // The run of a schedule in which an agent has its turn, or else one in which it will have it. on says whether it has it.
@@ -1990,14 +1990,14 @@ function patched() {
   if (its && its.on === !how) return { run: its.run };
   return { how, schedule: how && !held(a) && apps?.job === "patch" && agentsOf(apps).includes(a) ? apps : null };
 }
-const CONTROLS = {
-  "Things going wrong": {
-    packages: { is() {
+const CONTROLS = { // slow: whether a run has to go on for minutes before what the control has done is to be seen
+  "Something breaks": {
+    packages: { slow: () => !agent("chat01").trouble.packages, is() {
       const a = agent("chat01"), { run, schedule, how } = patched(), sc = run?.settings || schedule;
       if (a.trouble.packages) return ["Repair chat01's packages", "chat01's next patch goes well" + (a.blocked.length ? ", once root has run upkeep-agent resume on it." : ".")];
       const all = "chat01's patch fails and blocks it" + (sc?.stop_on_failure ? ", the agents after it are skipped, and the schedule is blocked." : ".");
-      return ["Break chat01's packages", run ? `In schedule ${run.schedule} #${run.n} ${all}` : !schedule ? how + "The patch fails and blocks chat01."
-        : `${then("schedule apps")}${GOING.apps ? `, when ${srunT("apps", GOING.apps.run.n)} has ended` : ""}: ${all}`];
+      return ["Break chat01's packages", run ? `In schedule ${run.schedule} #${run.n} ${all}` : !schedule ? "chat01's patch fails, and blocks it." + how
+        : `At its next turn, ${all}${then("schedule apps")}${GOING.apps ? `, when ${srunT("apps", GOING.apps.run.n)} has ended` : ""}.`];
     },
       off: () => { const a = agent("chat01"); return !a.trouble.packages && unfit(a, "patch"); },
       act() {
@@ -2019,10 +2019,10 @@ const CONTROLS = {
         else tries(a);
         return pageOf("game01");
       } },
-    boot: { is() {
+    boot: { slow: () => { const a = agent("ldap02"); return a.console || !a.trouble.hangs; }, is() {
       const a = agent("ldap02");
       if (a.console) return ["Fix ldap02 at the console", "ldap02 boots, and goes on with its run."];
-      return a.trouble.hangs ? ["Let ldap02 boot again", "ldap02's next reboot goes well."] : ["Let ldap02's next boot hang", runs(a, "reboot", "reboot") + "ldap02 keeps the lease, so ldap01 cannot have it, and after 15 minutes ldap02 counts as lost."];
+      return a.trouble.hangs ? ["Let ldap02 boot again", "ldap02's next reboot goes well."] : ["Let ldap02's next boot hang", "ldap02 does not come back from its reboot. It keeps the lease then, so ldap01 cannot have it, and after 15 minutes it counts as lost." + runs(a, "reboot", "reboot")];
     },
       off: () => { const a = agent("ldap02"); return !a.console && !a.trouble.hangs && unfit(a, "reboot"); },
       act() {
@@ -2033,7 +2033,7 @@ const CONTROLS = {
         if (on) at(now() + 20_000, on);
         return pageOf("ldap02");
       } },
-    behind: { is: () => { const a = agent("db01"); return a.trouble.behind ? ["Let db01 catch up", "db01's next patch goes well."] : ["Let db01 fall behind after its failover", runs(a, "patch", "post-failover-check") + "The check after the failover fails, so db01 is blocked at that step, and db02 serves."]; },
+    behind: { is: () => { const a = agent("db01"); return a.trouble.behind ? ["Let db01 catch up", "db01's next patch goes well."] : ["Let db01 fall behind after its failover", "The check after db01's failover fails, so db01 is blocked at that step, and db02 serves." + runs(a, "patch", "post-failover-check")]; },
       off: () => { const a = agent("db01"); return !a.trouble.behind && unfit(a, "patch"); },
       act() { toggle(agent("db01").trouble, "behind", true); outOfDate("db01"); return pageOf("db01"); } },
     config: { is: () => (agent("ldap02").edited ? ["Put the check back into ldap02's group block", "ldap01 and ldap02 agree again, so they can have the lease."]
@@ -2047,12 +2047,12 @@ const CONTROLS = {
         at(now() + 2000, () => comes(a));
         return "#/groups/ldap";
       } },
-    resilver: { is: () => { const a = agent("storage01"); return a.trouble.resilver ? ["Finish the resilver on storage01", "storage01's pre-check passes again."] : ["Start a resilver on storage01", runs(a, "patch", "pre-check") + "The pre-check says not now, so the patch is deferred."]; },
+    resilver: { is: () => { const a = agent("storage01"); return a.trouble.resilver ? ["Finish the resilver on storage01", "storage01's pre-check passes again."] : ["Start a resilver on storage01", "While it goes on, storage01's pre-check says not now, so a patch is deferred." + runs(a, "patch", "pre-check")]; },
       off: () => { const a = agent("storage01"); return !a.trouble.resilver && (unfit(a, "patch") || (a.running?.job === "patch" && `Wait until ${title(a.running.run)} on storage01 has ended: its last check looks at the pool too`)); },
       act() { toggle(agent("storage01").trouble, "resilver", true); return pageOf("storage01"); } },
   },
-  "What people do outside the web interface": {
-    resume: { is: () => { const a = blockedNow(); return [`Fix ${a?.host || "a blocked machine"} and run upkeep-agent resume on it`, a ? `${title(a.blocked[0].run)} goes on from step ${goesOnAt(a)}. When it succeeds, ${a.host} takes every job again.` : "Its job goes on from the step that failed."]; },
+  "Somebody acts": {
+    resume: { slow: () => { const a = blockedNow(); return a && !/check$/.test(goesOnAt(a)); }, is: () => { const a = blockedNow(); return [`Fix ${a?.host || "a blocked machine"} and run upkeep-agent resume on it`, a ? `${title(a.blocked[0].run)} goes on from step ${goesOnAt(a)}. When it succeeds, ${a.host} takes every job again.` : "Its job goes on from the step that failed."]; },
       off: () => { const a = blockedNow(); return !a ? "No machine is blocked" : a.running && `${a.host} runs ${title(a.running.run)}`; },
       act() {
         const a = blockedNow();
@@ -2061,7 +2061,7 @@ const CONTROLS = {
         return a.connected ? `${pageOf(a.host)}/runs/${r.run}` : pageOf(a.host);
       } },
     key: { is: () => { const a = agent("ldap02"); return a.keyless ? ["Put ldap02's new key in the lists of machines", "Once the machine is rebuilt, on the server's machine and on ldap01. " + back(a, "so ldap01 can have the lease too")]
-      : ["Take ldap02's key out of the server's list of machines", `As when it may be stolen. Root on the server's machine does that, and the server refuses ldap02 until the list has another key for it. ${then("patch on ldap01")}: it cannot have the lease either.`]; },
+      : ["Take ldap02's key out of the server's list of machines", `As when it may be stolen. Root on the server's machine does that, and the server refuses ldap02 until the list has another key for it. ldap01 cannot have the lease either.${then("patch on ldap01")}.`]; },
       act() {
         const a = agent("ldap02");
         a.keyless = !a.keyless;
@@ -2075,20 +2075,20 @@ const CONTROLS = {
         else tries(a);
         return pageOf("ldap02") + "?tab=connection";
       } },
-    updates: { is: () => ["Publish new updates, with a kernel", then("schedule find-updates") + ", and each agent finds them."], off: () => KERNELS.some(([n]) => n === 16) && "They are out",
+    updates: { is: () => ["Publish new updates, with a kernel", "No agent knows of them yet." + then("schedule find-updates") + "."], off: () => KERNELS.some(([n]) => n === 16) && "They are out",
       act() {
         KERNELS.push([16, now()]);
         for (const a of AGENTS.values()) a.looked -= 4 * DAY;
         return named("find-updates") ? "#/schedules/find-updates" : "#/agents";
       } },
-    other: { is: () => [`Let alice move schedule storage to ${early() ? "03:00" : "02:00"}`, "As a person or a program can with upkeepctl. The schedule and Activity show it. While you edit storage, the editor does too."],
+    other: { is: () => [`Let alice move schedule storage to ${early() ? "03:00" : "02:00"}`, "alice does it with upkeepctl. The schedule's changes and Activity show it. While you edit storage, the editor does too."],
       off: () => !named("storage") && "Schedule storage was deleted",
       act() {
         save("alice", early() ? "the backups take longer again" : "the backups are done earlier now", replaced({ ...named("storage"), at: undefined, window: early() ? "03:00-07:00" : "02:00-06:00" }));
         return typeof cur !== "undefined" && cur.page === "editor" ? cur.hash : "#/schedules/storage";
       } },
   },
-  "A hijacked Upkeep server": {
+  "The server is hijacked": {
     both: { is: () => ["Ask ldap01 and ldap02 for patch at once", "Only one gets the lease, as the members decide that and not the server. That one is patched: such a server can start any job that a config has."],
       off() {
         for (const a of [agent("ldap01"), agent("ldap02")]) {
@@ -2126,71 +2126,111 @@ function be(role) {
 }
 globalThis.demo = { controls: CONTROLS, press, pace, now, agents: AGENTS, be }; // for test/page/demo_test.js, and for whoever tries things in the console
 
+// The bar above the page has all of it, and the page below is what Upkeep's server shows.
+const BAR = `
+:root{--demo:52px;scroll-padding-top:calc(var(--demo) + 8px)}
+body{padding-top:var(--demo);align-content:start}
+.rail{top:var(--demo);height:calc(100vh - var(--above));overflow-y:auto}
+main.fit{height:max(400px,calc(100vh - var(--above)))}
+.new{top:calc(var(--demo) + 12px)}
+#demo{position:fixed;inset:0 0 auto;z-index:30;height:var(--demo);display:flex;align-items:center;gap:0 24px;padding:0 20px;background:var(--key);color:var(--kink);white-space:nowrap}
+#demo b{font-weight:800}
+#demo :focus-visible{outline-color:var(--kink)}
+#demo time{font-variant-numeric:tabular-nums}
+#demo a{text-decoration:underline;text-underline-offset:3px}
+#demo .pick{display:flex;align-items:center;gap:8px}
+#demo .pick>span:last-child{display:flex}
+#demo .pick button{border-radius:0;margin-left:-1px}
+#demo .pick button:first-child{border-radius:8px 0 0 8px}
+#demo .pick button:last-child{border-radius:0 8px 8px 0}
+#demo .btn{background:#fff;color:var(--kink);border-color:#14171a59}
+#demo .btn[aria-pressed=true],#demo .btn[aria-expanded=true]{background:var(--kink);color:#fff;border-color:var(--kink)}
+#demo .far{margin-left:auto}
+#break{grid-column:1/-1;background:light-dark(#fff8dc,#2a2614);border-bottom:1px solid var(--bd);padding:10px 20px 12px;display:grid;gap:8px}
+#break>div{display:grid;grid-template-columns:154px minmax(0,1fr);gap:4px 14px;align-items:baseline}
+#break .acts{margin:0;gap:6px}
+#break .btn{white-space:normal;text-align:left}
+#break h2{margin:0;font-size:13.5px;line-height:1.3}
+#break p{margin:0;font-size:14.5px;min-height:1.45em}
+@media(max-width:1179px){:root{--demo:0px}#demo{position:static;height:auto;grid-column:1/-1;flex-wrap:wrap;gap:8px 24px;padding:10px 20px}}
+@media(max-width:699px){#break>div{grid-template-columns:minmax(0,1fr)}}
+`;
+
 globalThis.addEventListener?.("DOMContentLoaded", () => {
-  const box = h("dialog", { "aria-label": "Break something", style: { width: "min(960px, calc(100% - 32px))", maxHeight: "calc(100vh - 40px)", padding: "22px 26px 26px" } });
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(BAR);
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   const button = (name, does, c = "btn sm") => {
     const b = h("button", { class: c, type: "button" }, name);
     b.addEventListener("click", does);
     return b;
   };
-  // The controls are made once, and say each second how things are now, as they go on behind the dialog.
+  // The controls are made once, and say each second how things are now.
   const looks = [], fill = () => { for (const f of looks) f(); }, shows = (e, text) => { if (e.textContent !== text) e.textContent = text; };
-  const chosen = (b, is) => looks.push(() => { b.className = is() ? "btn sm key" : "btn sm"; b.setAttribute("aria-pressed", is()); });
-  const choice = (name, of, is, choose, off = () => false) => h("div", { class: "acts", role: "group", "aria-label": name, style: { alignItems: "center", margin: "0 0 10px" } }, h("b", { style: { width: "92px" } }, name), of.map(([v, text]) => {
+  const choice = (name, of, is, choose) => h("div", { class: "pick", role: "group", "aria-label": name }, h("span", {}, name), h("span", {}, of.map(([v, text]) => {
     const b = button(text, () => choose(v));
-    chosen(b, () => v === is());
-    looks.push(() => { b.disabled = off(); });
+    looks.push(() => b.setAttribute("aria-pressed", v === is()));
     return b;
-  }));
+  })));
+  const told = h("p", { role: "status" }, "This bar and its buttons are not part of Upkeep. Press one of these, and see below what Upkeep makes of it.");
+  const tell = (...what) => {
+    put(told, ...what);
+    const { height, bottom } = told.getBoundingClientRect();
+    if (!height || bottom < 80) toast(told.textContent); // folded, or scrolled away under the bar
+  };
   const control = (c) => {
-    const why = h("b", {}), says = h("span", {}), b = button("", () => {
-      if (c.off()) return fill(); // since the last look
-      const { to, says } = press(c);
-      box.close();
-      told.textContent = says;
+    const b = button("", (e) => {
+      const [name] = c.is(), off = c.off();
+      if (e.detail > 1) return; // a double click would repair what it has just broken
+      if (name !== b.textContent) return fill(); // it is about something else since the last look
+      if (off) return tell(h("b", {}, name + ": "), "not now. " + off + ".");
+      const late = rate === 1 && c.slow?.(), { to, says } = press(c);
+      tell(h("b", {}, name + ": "), says, late && " In real time that takes minutes. Choose 60× above to see it in seconds.");
+      fill();
       location.hash = to;
     });
     looks.push(() => {
       const [name, text] = c.is(), off = c.off();
       shows(b, name);
-      shows(says, off ? "" : text);
-      shows(why, off && off + ".");
-      b.disabled = !!off;
+      b.title = off ? off + "." : text;
+      if (off) b.setAttribute("aria-disabled", "true");
+      else b.removeAttribute("aria-disabled");
     });
-    return h("div", {}, b, h("small", { style: { display: "block", margin: "5px 0 0" } }, says, why));
+    return b;
   };
-  put(box, h("header", { class: "hd" }, h("h1", {}, "Break something"), button("Close", () => box.close(), "btn")),
-    h("p", { class: "mu", style: { margin: "4px 0 16px" } }, "None of this is part of Upkeep. Each button changes the made-up machines, and opens the page where you see what Upkeep makes of it."),
-    choice("You are", [["viewer", "a viewer"], ["operator", "an operator"], ["admin", "an admin"]], () => person.role, async (role) => {
-      if (!be(role)) return fill();
-      box.close();
+  const time = h("time", {}), clocks = () => shows(time, new Date(now()).toISOString().slice(11, 19) + " UTC");
+  const panel = h("div", { id: "break", role: "region", "aria-label": "Break something" },
+    Object.entries(CONTROLS).map(([heading, of]) => h("div", {}, h("h2", {}, heading), h("div", { class: "acts" }, Object.values(of).map(control)))), told);
+  const opens = button("", () => {
+    const show = panel.hidden || panel.getBoundingClientRect().bottom <= bar.getBoundingClientRect().bottom; // or scrolled away
+    pref("demo", show ? "open" : "folded");
+    folded(!show);
+    if (show) scrollTo(0, 0);
+  });
+  const folded = (is) => { panel.hidden = is; opens.setAttribute("aria-expanded", !is); shows(opens, `Break something ${is ? "▾" : "▴"}`); };
+  const bar = h("div", { id: "demo", role: "region", "aria-label": "The demo's controls" }, h("span", {}, h("b", {}, "Demo"), " with made-up machines"), time,
+    choice("Speed", [[1, "1×"], [10, "10×"], [60, "60×"]], () => rate, (n) => { pace(n); fill(); }),
+    choice("You are", [["viewer", "viewer"], ["operator", "operator"], ["admin", "admin"]], () => person.role, async (role) => {
+      if (!be(role)) return tell("The Upkeep server is rebooting.");
       ME = await api("/me");
       $("who-name").textContent = `${ME.name} (${ME.role})`;
-      toast({ viewer: "A viewer can only look.", operator: "An operator can do everything but quarantine an agent.", admin: "An admin can do everything." }[role]);
+      tell({ viewer: "A viewer can only look.", operator: "An operator can do everything but quarantine an agent.", admin: "An admin can do everything." }[role]);
+      fill();
       if (cur.failed) route();
       else redraw(); // which keeps what the visitor has typed into the editor
-    }, () => server.away),
-    choice("A day takes", [[1, "a day"], [10, "2.4 hours"], [60, "24 minutes"]], () => rate, (n) => { pace(n); fill(); }),
-    Object.entries(CONTROLS).map(([heading, of]) => [h("h2", { style: { margin: "24px 0 12px" } }, heading), h("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(380px, 100%), 1fr))", gap: "16px 32px" } }, Object.values(of).map(control))]),
-    h("p", { style: { margin: "26px 0 0" } }, button("Start again", () => location.reload())));
-  // Under the button: what this is, the time in it, and what the last control does, until the next one is pressed.
-  const guide = h("a", { href: "../", style: { color: "inherit", textDecoration: "underline" } }, "Upkeep"), time = h("span", {}), told = h("p", { role: "status", style: { color: "#fff", margin: "8px 0 0" } });
-  const word = h("div", { style: { color: "#a9b1b7", fontSize: "13px", padding: "0 10px", margin: "8px 0 16px" } }), known = () => { pref("demo", "known"); word.replaceChildren("A demo of ", guide, ", with made-up machines. ", time, told); };
-  if (pref("demo")) known();
-  else {
-    const ok = button("OK", known);
-    Object.assign(ok.style, { display: "flex", marginTop: "8px", color: "var(--ink)" });
-    word.append("This is a demo of ", guide, ", with made-up machines. ", time, " Press the button above and see what Upkeep does.", ok);
-  }
-  const clocks = () => shows(time, `It is ${when(now()).slice(11)} there${rate === 1 ? "" : `, and a minute takes ${rate === 60 ? "a second" : 60 / rate + " seconds"}`}.`);
+    }),
+    opens, button("Start again", () => { location.hash = "#/agents"; location.reload(); }), h("a", { class: "far", href: "../" }, "About Upkeep"));
+  folded(pref("demo") ? pref("demo") === "folded" : innerWidth < 700); // on a phone they would fill the screen
+  fill();
   clocks();
-  setInterval(() => { clocks(); if (box.open) fill(); }, 1000);
-  const opens = button("Break something", () => { known(); fill(); box.showModal(); }, "btn key");
-  opens.style.width = "100%";
-  $("rail").prepend(opens, word);
-  $("rail").parentElement.style.overflowY = "auto"; // what a control does makes it higher than a low window
-  box.addEventListener("click", (e) => { if (e.target === box) box.close(); });
-  document.body.append(box);
+  setInterval(() => { clocks(); fill(); }, 1000);
+  document.body.prepend(bar, panel);
+  // As much of the window as the bar and the controls take now: the page below fits into the rest, with a run's newest output.
+  const above = () => document.documentElement.style.setProperty("--above", Math.max(0, bar.getBoundingClientRect().bottom, panel.getBoundingClientRect().bottom) + "px");
+  new ResizeObserver(above).observe(panel);
+  new ResizeObserver(above).observe(bar);
+  addEventListener("scroll", above, { passive: true });
+  above();
 });
 
 live();
