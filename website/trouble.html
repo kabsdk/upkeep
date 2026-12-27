@@ -137,12 +137,21 @@ patch #8 succeeded after 1m1s</code></pre>
       <tr><td>The machine was restored or rebuilt, and had the lease before that</td><td>See <a href="#restored">After a restore or a rebuild</a></td></tr>
       <tr><td>The group was changed while a member had the lease</td><td>Look at every member, because more than one may be down. On one that is well, run <code>sudo upkeep-agent resume --from-step STEP</code> with its last step with the lease. Then resume the others</td></tr>
       <tr><td>The agent cannot read where a run was, or its files are gone</td><td>Find out how far the job had come, such as from the run's page, and <a href="#recover">go on from there</a></td></tr>
+      <tr><td>The status says that there is nothing to resume</td><td>See below</td></tr>
     </table></div>
+    <p id="unknown-lease"><b>No job in the config can have had the lease.</b> The agent only knows of the lease, mostly because another member says so. The status names that member, if it can. Each job is one of two things. If there were more than the status names, this finds them: <code>sudo journalctl -t upkeep-agent _UID=0 --grep "had the lease"</code></p>
+    <ul>
+      <li><b>The job was real.</b> It is gone now, or has another name, and this machine was rebuilt or restored since. It may be half changed, so repair it.</li>
+      <li><b>Nobody knows the job.</b> Then somebody may have <a href="break-in.html#machine-broken-into">broken into the member</a> that says so. Quarantine that one first, or it can say so again. If the status names no member, look at each of the others.</li>
+    </ul>
+    <p>Once the machine is well, end the block there, with the machine's own name. The status has the whole command:</p>
+<pre><code>app01$ sudo upkeep-agent lease forget app01.infra.example.com</code></pre>
+    <p>On another member, the same command does not end the block, and only has that member forget the lease of <code>app01</code>.</p>
   </div>
 
   <div class="sub" id="ends-a-block" data-find="schedule blocked">
     <h3>What ends a block</h3>
-    <p><b>An agent's block</b> ends when somebody has <a href="#recover">resumed the job</a>, and that run has passed the last step with the lease. If two jobs have blocked the agent, each has to be resumed.</p>
+    <p><b>An agent's block</b> ends when somebody has <a href="#recover">resumed the job</a>, and that run has passed the last step with the lease. If two jobs have blocked the agent, each has to be resumed. If the status says that there is nothing to resume, <a href="#unknown-lease">another command</a> ends the block.</p>
     <p><b>A schedule's block</b> ends in one of these ways, and the schedule then starts at its next time:</p>
     <ul>
       <li><b>Its job ends as Succeeded</b> on each agent on which it failed, whoever starts it. A run that <code>upkeep-agent resume</code> has started counts too. "Nothing to do", "reboot pending" and Deferred are not enough.</li>

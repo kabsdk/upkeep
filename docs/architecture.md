@@ -595,6 +595,9 @@ sudo upkeep-agent resume --from-step post-check   # begins at the step that the 
 - Two jobs can have blocked the agent, if a run could not be read back. Each is resumed by
   itself, and the agent takes every job again after the last one.
   `upkeep-agent status` shows them all, and `upkeep-agent resume` takes the first.
+- **If the agent knows nothing of the job but its lease, and the config has no job that can have had
+  it,** there is nothing to resume. Once somebody has looked at the machine, `upkeep-agent lease forget` with the
+  machine's own name ends that block: see [Groups and leases](#groups-and-leases).
 
 **Output.** The agent sends each event of a run, as its job log says it, and
 every line the commands write, stdout and stderr together in the order they were
@@ -703,7 +706,7 @@ program, so the two are never of different versions ([decision 80](decisions.md)
 | `upkeep-agent status` | What is running, why it does not get on if it does not, whether the agent is blocked and why, whether it is connected to the Upkeep server, whether the machine still needs a reboot, and how each job ended last |
 | `upkeep-agent lease` | Whether this machine has its group's lease, since when and for what, and which other member may have it |
 | `upkeep-agent lease take`, `upkeep-agent lease release` | Take it and give it back, to [work on the machine by hand](#working-on-a-member-by-hand) |
-| `upkeep-agent lease forget <name>` | Forgets the lease of a member that is gone for good, which this machine said yes to: see [Changing a group](#changing-a-group). Without such a note it changes nothing, and says what it has noted |
+| `upkeep-agent lease forget <name>` | Forgets the lease of a member that is gone for good, which this machine said yes to: see [Changing a group](#changing-a-group). Without such a note it changes nothing, and says what it has noted. With the machine's own name, it ends the block of a lease that the machine [knows only from another member](#groups-and-leases), of a job that is not in the config |
 | `upkeep-agent check-config [file]` | Checks the config, as the agent does when it starts, also of a file that is not in place yet |
 | `upkeep-agent key` | Prints this machine's line for the lists of the others, and makes its key if there is none. With `--new` it makes another: see [Keys and the list of machines](#keys-and-the-list-of-machines) |
 | `upkeep-agent register --server <name> <hash>` | Puts the Upkeep server's line into this machine's list, makes the machine's key if there is none, and prints the command for the server's machine that lets the agent in. With `--new` also if that server has another key here, which goes, or another server is here, whose line stays |
@@ -850,7 +853,7 @@ service Upkeep {
 //            RunMsgs{run, first, began_ms, msgs: RunMsg{at, RunEvent{step, text, bad, result, by,
 //                                                             unblocks}
 //                                              or OutputLine{command, text}}, config_sha256},
-//            AgentStatus{blocked: Blocked{run, step, why, since}, more_blocked,
+//            AgentStatus{blocked: Blocked{run, step, why, since, then}, more_blocked,
 //                        reboot{run, step, since}, lease{run, held, since, waits},
 //                        rebooting_since, again: StartsAgain{job, from, run}, no_lease}
 // ServerMsg: Welcome{takes_status}, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
@@ -1334,6 +1337,25 @@ cannot tell the two apart. So a hijacked Upkeep server that kept old questions c
 a machine that was rebuilt blocked, once for each of its old leases. That stops jobs,
 and never takes two machines down.
 
+**A lease of a job that ldap01 does not have.** The machine blocks for it all the same: the
+job may have left the config since, or have another name now. But a member that somebody has broken
+into can make up as many leases as it likes ([decision 88](decisions.md)). So a job that the config has, with
+a step that needs the lease, blocks the agent once, and so do all other leases together, however many they are.
+The first of those stays, and the block also names the last one that each other member told of, five at most, as one of them
+may be real. The log has all. As there is no job to go on with, root ends that block on the machine itself, with its own name,
+once they have looked at it:
+
+```sh
+sudo upkeep-agent lease forget ldap01.infra.example.com
+```
+
+Until then the machine keeps the lease, also over a boot. `upkeep-agent status` and
+the web interface say which member told of it, if one did, and give this command. It ends the lease first and then the block, so
+if one of the two cannot be written down, the block is still there. It ends nothing else: not
+the block of a job that can be resumed, not a lease that root took, and it is refused while a job runs. If the
+job is put back into the config, it is a block like any other, and `upkeep-agent resume` goes on with it. An `agent.json`
+with many such blocks, as 0.1.0 wrote them, has one after the agent's next start.
+
 #### After a boot
 
 A machine's files may be from a backup of a moment when it had the lease, and others may
@@ -1726,9 +1748,10 @@ log says which person or token asked, for what and why. A reason is one line of 
 or a character that cannot be shown is refused with a 400 that says where. The web interface is at `/`, its sign-in at
 `/sign-in`, `/sign-in/done` and `/sign-out`.
 
-**Its limits** ([decision 46](decisions.md)). It has 256 connections at once. At most half of them have not shown a good
+**Its limits** ([decisions 46 and 90](decisions.md)). It speaks HTTP/1.1 only, so a connection has one request at a time, and that ends with it. It has 256 connections at once. At most half of them have not shown a good
 token or session yet, and half of those are from one address. One too many does not wait: the
-oldest that has shown nothing is closed, so strangers never keep a person out. Of one token or person,
+oldest that has shown nothing is closed, so strangers never keep out whoever has a good token or a session. From two
+addresses or more they can keep others from signing in, for as long as they go on. Of one token or person,
 32 connections keep their place, and the others give theirs to whoever comes. Whoever has
 shown nothing gets 10 seconds for a request's body and a minute for the answer. One token or
 person has 64 requests open at most. It asks for at most 300 changes at once, and then 120 a minute; and on one agent for 20
@@ -1749,7 +1772,7 @@ It is JSON:
 | Request | What it does | Role |
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in`, `upkeepctl` or `root`), until when (`until`, which root has none of), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
-| `GET /api/v1/agents` | the agents: connected or not, and since when (`connected_since`), a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, its `key` in the list of machines (the `hash`, `since` when it is there, and `out`, since when a quarantine has put it out; `before`, if it is the one from before the quarantine that goes on; `newer`, if an old list was put back: the `key` that the list had after it, and `until` when; `of`, if it is out because of a quarantine of another agent, whose key it was too: which one, and `first`, if the end of that one as a false alarm lets it in again; `also`, the other agents that the end of a false alarm lets in with this one), or that the list has none (`no_key`), and who said last that they are this agent and was refused (`refused`: when, from where and why), for about an hour, what runs now, when the schedules next start its jobs, by themselves or because somebody asked for a run at a time, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that did not pass, or else the newest run; `last_change`, the newest run that may have changed the machine, as its agent said, of the jobs that need the lease (`lease_jobs`), and `nothing_to_do`, the newest since that passed and does not count as a change, but in neither a run that was only to unblock the agent; and what it says of itself: the runs that block it, each with the `step` that failed, the reboot that waits, with the `window` in which it may come and its lease; for one that is not connected as it said last, at `said_at`; `state_unknown`, with why, when the server does not know what a connected agent says of itself; `runs_unknown`, with why, when the server cannot read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it. With `?job=NAME` only the agents whose config has that job, which the answer names as `job`: `last` is that job's newest run, `last_success` its newest that succeeded or had nothing to do, neither a run that was only to unblock the agent, `last_reboot` what became of the reboot that `last` left to do (`waits`, or `done` once the machine has rebooted; missing while the server does not know), `next` has only that job, and `last_change` and `nothing_to_do` are not there; `without` are the agents that do not have it, and `unknown` those whose config the server does not know. Also `list_problem`, `list_lines`, `refused` and `also_quarantined`, as in `GET /api/v1/server` | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, and since when (`connected_since`), a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, its `key` in the list of machines (the `hash`, `since` when it is there, and `out`, since when a quarantine has put it out; `before`, if it is the one from before the quarantine that goes on; `newer`, if an old list was put back: the `key` that the list had after it, and `until` when; `of`, if it is out because of a quarantine of another agent, whose key it was too: which one, and `first`, if the end of that one as a false alarm lets it in again; `also`, the other agents that the end of a false alarm lets in with this one), or that the list has none (`no_key`), and who said last that they are this agent and was refused (`refused`: when, from where and why), for about an hour, what runs now, when the schedules next start its jobs, by themselves or because somebody asked for a run at a time, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that did not pass, or else the newest run; `last_change`, the newest run that may have changed the machine, as its agent said, of the jobs that need the lease (`lease_jobs`), and `nothing_to_do`, the newest since that passed and does not count as a change, but in neither a run that was only to unblock the agent; and what it says of itself: the runs that block it, each with the `step` that failed, or with `then`, what to do if there is no run to resume, the reboot that waits, with the `window` in which it may come and its lease; for one that is not connected as it said last, at `said_at`; `state_unknown`, with why, when the server does not know what a connected agent says of itself; `runs_unknown`, with why, when the server cannot read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it. With `?job=NAME` only the agents whose config has that job, which the answer names as `job`: `last` is that job's newest run, `last_success` its newest that succeeded or had nothing to do, neither a run that was only to unblock the agent, `last_reboot` what became of the reboot that `last` left to do (`waits`, or `done` once the machine has rebooted; missing while the server does not know), `next` has only that job, and `last_change` and `nothing_to_do` are not there; `without` are the agents that do not have it, and `unknown` those whose config the server does not know. Also `list_problem`, `list_lines`, `refused` and `also_quarantined`, as in `GET /api/v1/server` | viewer |
 | `GET /api/v1/runs` | the runs of all the agents together, 300 at once, the latest first by when they began, without their steps, at most 150 of one agent in 24 hours; with `?number=55` those that are a job's 55th, also `patch-55.1` | viewer |
 | `GET /api/v1/activity` | what happened, 200 things at once, the latest first: runs by when they ended, or began if they go on, connections, alerts and what people did, also what an agent refused or did not answer, at most 50 runs and 50 connections of one agent in 24 hours. A run that passed in a schedule's run is under that one once that has ended, and left out, but with `?agent=` or `?result=`. `/runs` has each. `dropped` says of which kind and agent the server had more than it keeps, with the time since when it has all, for at most 20. Of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, until when the certificate of `people.tls` is good, what is wrong with its list of machines (`list_problem`, or `list_lines` for each line that is not right or has a key that is put out), and whom it refused in the last hour or so by names that are not in it, or without one (`refused`), and who is quarantined and is not in it (`also_quarantined`) | viewer |
@@ -1789,7 +1812,7 @@ It is JSON:
 **Lists that go on** ([decision 66](decisions.md)). When there is more than one answer has, it says `more`, and the same request with that as `?before=` gives
 what comes after it: `/runs`, `/activity`, `/agents/{agent}/runs`, `/agents/{agent}/jobs/{job}/facts/{key}`, `/schedules/changes` and `/schedules/{name}/runs`. `?before=` also takes a time in Unix
 milliseconds, for what was before it, or for a schedule's runs a run's number. `?result=failed,blocked` gives what ended so, in the first three;
-`unknown` is each result that the server does not know. An answer can have few things, or none, and still say `more`.
+`unknown` is each result that the server does not know. A run of an agent's that says it ended as `waiting`, `asking`, `running`, `skipped`, `refused`, `stopped` or `incomplete`, which only the server says, is stored as `unknown`. An answer can have few things, or none, and still say `more`.
 `left_out` says of which agents there is more in between than an answer has, and how much: `/agents/{agent}/runs` and `/activity?agent=` have all of one agent's. In `/activity` a run
 moves when it ends, so whoever wants each run once reads `/runs`.
 

@@ -216,6 +216,9 @@ message Blocked {
   string why = 2;
   int64 since_ms = 3;
   string step = 4; // where it stopped, or empty if nobody knows
+  // What to do about it, if upkeep-agent resume cannot go on with it: the agent knows nothing of that run but its lease, and its config has
+  // no such job.
+  string then = 5;
 }
 
 // The reboot that a step of a run asked for, and that has not happened.

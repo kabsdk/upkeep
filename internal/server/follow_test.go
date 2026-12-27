@@ -38,7 +38,7 @@ func openFollow(t *testing.T, dir string) *followServer {
 	t.Cleanup(func() { st.Close() })
 	s.UseStore(st)
 	sess := &session{name: asideAgent, ctx: t.Context(), out: make(chan *upkeepv1.ServerMsg, 16)}
-	sess.asking.answers = make(chan *upkeepv1.Answer, 1)
+	sess.asking = newAsking(0)
 	s.sessions[asideAgent] = sess
 	return &followServer{s, t, st, sess}
 }

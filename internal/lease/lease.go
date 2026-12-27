@@ -231,6 +231,8 @@ type Out struct {
 	// A lease that the machine had when it lost its State, or may have had. So it asks for it Again, and nothing may run on
 	// it until somebody has looked. It need not be Mine: see again.
 	Forgot *Lease
+	// The member that told of it, or nothing if the machine's own State did.
+	Told string
 	// The machine whose lease this one has stopped waiting for on root's word: see Forget. Whoever asked says so, and it
 	// is not said to be over.
 	Unnoted string
@@ -618,6 +620,6 @@ func (m *Machine) askedAbout(msg Message) Out {
 		return Out{} // it is not over, or the question is an old one: everybody has said yes to Mine since
 	}
 	out := m.again(l)
-	out.Forgot, m.State.Forgot = &l, true
+	out.Forgot, out.Told, m.State.Forgot = &l, msg.From, true
 	return out
 }

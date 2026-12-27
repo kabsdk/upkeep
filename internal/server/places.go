@@ -57,6 +57,16 @@ type placed struct {
 	gone bool   // its place was given back
 	who  string // whose it is, if it keeps its place
 	of   string // whose it is, if it is among the extra ones
+	end  func() // ends the requests on it
+}
+
+// ofIt is a context that ends once the connection has given its place back. Go ends a request's own when it reads that the client has left,
+// and after one more byte from the client it does not read.
+func (c *placed) ofIt(ctx context.Context) context.Context {
+	c.p.mu.Lock()
+	defer c.p.mu.Unlock()
+	ctx, c.end = context.WithCancel(ctx)
+	return ctx
 }
 
 // placeKey is where the people port's requests find their connection's place.
@@ -126,12 +136,15 @@ func (p *places) oldest(from string) *placed {
 	return nil
 }
 
-// forget gives a connection's place back, once. p.mu is held.
+// forget gives a connection's place back, once, and ends what is still at work for it: nobody counts that any more. p.mu is held.
 func (p *places) forget(c *placed) {
 	if c.gone {
 		return
 	}
 	c.gone = true
+	if c.end != nil {
+		c.end()
+	}
 	p.all--
 	p.unasked(c)
 	if c.who != "" {

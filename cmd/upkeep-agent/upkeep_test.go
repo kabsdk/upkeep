@@ -170,6 +170,7 @@ func TestShowStatus(t *testing.T) {
 		Running: &jobs.Running{Run: *id("patch", 18), By: "root", Since: at, Step: "post-check", StepSince: at, Try: 3, Failed: "exit code 1", Resumes: id("patch", 17)},
 		Blocked: []jobs.Block{{Run: *id("patch", 17), Why: "exit code 1", Since: at}},
 	}}
+	stray := jobs.Block{Run: *id("gone", 3), Why: "the machine had the lease for it. app02.example.com says so", Since: at, Forget: "app01.example.com"}
 	pending := &jobs.PendingReboot{Run: *id("patch", 15), Step: "patch", Since: at}
 	needsReboot := agent.Status{Status: jobs.Status{Reboot: pending}}
 	blockedToo := agent.Status{Status: jobs.Status{Reboot: pending, Blocked: []jobs.Block{{Run: *id("patch", 15), Why: "exit code 1", Since: at}}}}
@@ -202,6 +203,20 @@ find-updates  #3                             it cannot be read: run.json: it is 
 patch         #15       2026-12-14 02:00:04  blocked: step patch: exit code 1
 reboot        #4        2026-12-14 02:00:04  reboot pending, rebooted since
 `: busy,
+		`Running:  nothing
+Blocked:  since 2026-12-16 02:00:04, by gone #3: the machine had the lease for it. app02.example.com says so
+          Look at the machine, as such a job may have left it half changed. Its config has no such job with a step that needs the lease, so there is nothing to resume. If nobody knows such a job, somebody may have broken into the member that says so: quarantine that one first, or it can say so again. Once the machine is well, run on app01.example.com, as root: sudo upkeep-agent lease forget app01.example.com
+
+JOB  LAST RUN  ENDED  RESULT
+`: {Status: jobs.Status{Blocked: []jobs.Block{stray}}},
+		`Running:  nothing
+Blocked:  since 2026-12-16 02:00:04, by gone #3: the machine had the lease for it. app02.example.com says so
+          Look at the machine, as such a job may have left it half changed. Its config has no such job with a step that needs the lease, so there is nothing to resume. If nobody knows such a job, somebody may have broken into the member that says so: quarantine that one first, or it can say so again. Once the machine is well, run on app01.example.com, as root: sudo upkeep-agent lease forget app01.example.com
+          and since 2026-12-16 02:00:04, by patch #17: exit code 1
+          Look at the machine, repair what is wrong, and then: sudo upkeep-agent resume, which runs step patch again and every step after it. This goes on with patch #17
+
+JOB  LAST RUN  ENDED  RESULT
+`: {Status: jobs.Status{Blocked: []jobs.Block{stray, {Run: *id("patch", 17), Step: "patch", Why: "exit code 1", Since: at}}}},
 		`Running:  backup #313 since 2026-12-16 02:00:04, asked for by root
           step dump since 2026-12-16 02:00:04
           its last try failed: command 02, /dump: exit code 1
@@ -348,8 +363,14 @@ func TestShowLease(t *testing.T) {
 	}
 	var out bytes.Buffer
 	showLease(&out, agent.Status{Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: byHand, Held: true}, Blocked: []jobs.Block{{Run: patch.Run, Since: at, Why: "exit code 1"}}}})
-	if want := "\nThe agent is blocked too, by patch #7. The machine keeps the lease until you have run both, in this order: sudo upkeep-agent resume, and then " +
+	if want := "\nThe agent is blocked too, by patch #7. The machine keeps the lease until you have run these, in this order: sudo upkeep-agent resume, and then " +
 		"sudo upkeep-agent lease release\n"; !strings.HasSuffix(out.String(), want) {
+		t.Errorf("got\n%s, want\n%s", out.String(), want)
+	}
+	out.Reset()
+	showLease(&out, agent.Status{Status: jobs.Status{Lease: &jobs.Lease{Group: "app", Mine: byHand, Held: true},
+		Blocked: []jobs.Block{{Run: runner.RunID{Job: "gone", Number: 1}, Forget: "app01.example.com"}, {Run: patch.Run}, {Run: runner.RunID{Job: "k3s", Number: 2}}}}})
+	if want := " in this order: sudo upkeep-agent lease forget app01.example.com, and then sudo upkeep-agent resume, and then sudo upkeep-agent lease release\n"; !strings.HasSuffix(out.String(), want) {
 		t.Errorf("got\n%s, want\n%s", out.String(), want)
 	}
 }

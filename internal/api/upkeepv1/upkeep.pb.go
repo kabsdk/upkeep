@@ -1499,11 +1499,14 @@ func (x *AgentStatus) GetNoLease() string {
 
 // A run that blocked the agent: it stopped at a step with the lease, and a person has to look.
 type Blocked struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Run           string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
-	Why           string                 `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
-	SinceMs       int64                  `protobuf:"varint,3,opt,name=since_ms,json=sinceMs,proto3" json:"since_ms,omitempty"`
-	Step          string                 `protobuf:"bytes,4,opt,name=step,proto3" json:"step,omitempty"` // where it stopped, or empty if nobody knows
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Run     string                 `protobuf:"bytes,1,opt,name=run,proto3" json:"run,omitempty"`
+	Why     string                 `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
+	SinceMs int64                  `protobuf:"varint,3,opt,name=since_ms,json=sinceMs,proto3" json:"since_ms,omitempty"`
+	Step    string                 `protobuf:"bytes,4,opt,name=step,proto3" json:"step,omitempty"` // where it stopped, or empty if nobody knows
+	// What to do about it, if upkeep-agent resume cannot go on with it: the agent knows nothing of that run but its lease, and its config has
+	// no such job.
+	Then          string `protobuf:"bytes,5,opt,name=then,proto3" json:"then,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1562,6 +1565,13 @@ func (x *Blocked) GetSinceMs() int64 {
 func (x *Blocked) GetStep() string {
 	if x != nil {
 		return x.Step
+	}
+	return ""
+}
+
+func (x *Blocked) GetThen() string {
+	if x != nil {
+		return x.Then
 	}
 	return ""
 }
@@ -1946,12 +1956,13 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\x05lease\x18\x04 \x01(\v2\x15.upkeep.v1.LeaseStateR\x05lease\x12,\n" +
 	"\x12rebooting_since_ms\x18\x05 \x01(\x03R\x10rebootingSinceMs\x12,\n" +
 	"\x05again\x18\a \x03(\v2\x16.upkeep.v1.StartsAgainR\x05again\x12\x19\n" +
-	"\bno_lease\x18\b \x01(\tR\anoLeaseJ\x04\b\x06\x10\aR\fcertificates\"\\\n" +
+	"\bno_lease\x18\b \x01(\tR\anoLeaseJ\x04\b\x06\x10\aR\fcertificates\"p\n" +
 	"\aBlocked\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x10\n" +
 	"\x03why\x18\x02 \x01(\tR\x03why\x12\x19\n" +
 	"\bsince_ms\x18\x03 \x01(\x03R\asinceMs\x12\x12\n" +
-	"\x04step\x18\x04 \x01(\tR\x04step\"P\n" +
+	"\x04step\x18\x04 \x01(\tR\x04step\x12\x12\n" +
+	"\x04then\x18\x05 \x01(\tR\x04then\"P\n" +
 	"\rPendingReboot\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x12\n" +
 	"\x04step\x18\x02 \x01(\tR\x04step\x12\x19\n" +

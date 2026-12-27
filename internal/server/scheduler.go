@@ -159,6 +159,10 @@ const (
 	turnLost    = "lost"    // the server does not know what became of it, which counts as a failure
 )
 
+// serversOwn are the words for a turn, and for a schedule's run, that only the server gives. As the result of an agent's run one of them
+// would be taken for what the server says: after waiting it would ask the agent again, without end, and no other would get its turn.
+var serversOwn = []string{turnWaiting, turnAsking, turnRunning, turnSkipped, turnRefused, "stopped", "incomplete"}
+
 // failed says whether a turn that ended counts as a failure (decision 23): failed, blocked, or lost, as an agent that
 // is not back within its boot_timeout. Deferred, refused and aborted do not.
 func failed(state string) bool { return state == "failed" || state == "blocked" || state == turnLost }

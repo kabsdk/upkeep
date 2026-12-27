@@ -42,7 +42,7 @@ func (n *sealedNet) start(me string, members []string, list ...*keys.Key) *Membe
 	for _, k := range list {
 		g.Keys[k.Name] = k.Hash()
 	}
-	m, err := Join(filepath.Join(n.dir, me), me, "1", g, sender{n, me}, slog.New(slog.DiscardHandler), func(Lease) error { return nil })
+	m, err := Join(filepath.Join(n.dir, me), me, "1", g, sender{n, me}, slog.New(slog.DiscardHandler), func(Lease, string) error { return nil })
 	if err != nil {
 		n.t.Fatal(err)
 	}

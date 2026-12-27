@@ -665,7 +665,7 @@ func facts(all []link.Fact) (out []*upkeepv1.Fact) {
 func statusOf(s *link.Status) *upkeepv1.AgentStatus {
 	out := &upkeepv1.AgentStatus{MoreBlocked: uint32(s.MoreBlocked), RebootingSinceMs: s.Rebooting, NoLease: s.NoLease}
 	for _, b := range s.Blocked {
-		out.Blocked = append(out.Blocked, &upkeepv1.Blocked{Run: b.Run, Why: b.Why, SinceMs: b.Since, Step: b.Step})
+		out.Blocked = append(out.Blocked, &upkeepv1.Blocked{Run: b.Run, Why: b.Why, SinceMs: b.Since, Step: b.Step, Then: b.Then})
 	}
 	if r := s.Reboot; r != nil {
 		out.Reboot = &upkeepv1.PendingReboot{Run: r.Run, Step: r.Step, SinceMs: r.Since}

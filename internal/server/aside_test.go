@@ -184,7 +184,7 @@ func TestRunOfTheSameName(t *testing.T) {
 	t.Cleanup(func() { st.Close() })
 	pp.srv.UseStore(st)
 	sess := &session{name: asideAgent, ctx: t.Context(), out: make(chan *upkeepv1.ServerMsg, 9)}
-	sess.asking.answers = make(chan *upkeepv1.Answer, 1)
+	sess.asking = newAsking(0)
 	pp.srv.mu.Lock()
 	pp.srv.sessions[asideAgent] = sess
 	pp.srv.mu.Unlock()

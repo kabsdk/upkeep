@@ -109,7 +109,7 @@ func TestWordsForTheServer(t *testing.T) {
 		case slices.Contains([]string{"docs/decisions.md", "docs/roadmap.md", "docs/lab.md", "docs/first-pair.md", "docs/outside-review.md"}, name), strings.HasPrefix(name, "test/"):
 			return // what was, and what a test expects
 		case name == "CHANGELOG.md":
-			texts[0], _, _ = strings.Cut(text, "\n## 0.")
+			texts[0], _, _ = strings.Cut(text, "\n## 0.1.0,")
 		case strings.HasSuffix(name, "_test.go"), strings.HasSuffix(name, ".pb.go"):
 			return
 		case strings.HasSuffix(name, ".go"):

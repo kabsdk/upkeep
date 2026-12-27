@@ -13,7 +13,7 @@ import (
 // Status is what the agent is doing, and how its jobs ended last.
 type Status struct {
 	Running *Running       `json:"running,omitempty"`
-	Blocked []Block        `json:"blocked,omitempty"` // by what, if it is; upkeep-agent resume takes the first
+	Blocked []Block        `json:"blocked,omitempty"` // by what, if it is; upkeep-agent resume takes the first that is not a stray one
 	Lease   *Lease         `json:"lease,omitempty"`   // nil on a machine that is in no group
 	Reboot  *PendingReboot `json:"reboot,omitempty"`  // the one that the machine still needs, if it does
 	Jobs    []LastRun      `json:"jobs"`              // every job of the config, by name
@@ -55,7 +55,7 @@ type LastRun struct {
 func (e *Engine) Status() (Status, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s := Status{Blocked: slices.Clone(e.agent.Blocked), Reboot: e.agent.Reboot, Lease: e.leaseStatus()}
+	s := Status{Blocked: e.shown(e.agent.Blocked), Reboot: e.agent.Reboot, Lease: e.leaseStatus()}
 	if c := e.agent.Current; c != nil {
 		id := c.RunID
 		s.Running = &Running{Run: id, Stuck: e.stuck}
@@ -96,7 +96,7 @@ type State struct {
 func (e *Engine) State() State {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return State{Blocked: slices.Clone(e.agent.Blocked), Reboot: e.agent.Reboot, Lease: e.leaseStatus(), Again: e.again(time.Now()), NoLease: e.dropped()}
+	return State{Blocked: e.shown(e.agent.Blocked), Reboot: e.agent.Reboot, Lease: e.leaseStatus(), Again: e.again(time.Now()), NoLease: e.dropped()}
 }
 
 // lastRun looks for the last of a job's runs that has ended.

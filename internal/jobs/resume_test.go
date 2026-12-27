@@ -391,7 +391,7 @@ func TestResumeLaterLease(t *testing.T) {
 			}
 			id, later := m.goOn(""), runner.RunID{Job: "patch", Number: c.later}
 			time.Sleep(c.at)
-			if err := m.forgot(lease.Lease{ID: "later", Run: later}); err != nil {
+			if err := m.forgot(lease.Lease{ID: "later", Run: later}, ""); err != nil {
 				t.Fatal(err)
 			}
 			m.Wait()

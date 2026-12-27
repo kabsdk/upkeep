@@ -248,6 +248,7 @@ type Blocked struct {
 	Step  string `json:"step,omitempty"` // that failed, if one did
 	Why   string `json:"why"`
 	Since int64  `json:"since"`
+	Then  string `json:"then,omitempty"` // what to do about it, if there is no run to resume
 }
 
 // Reboot is the reboot that a step of a run asked for, and that has not happened.
@@ -427,7 +428,7 @@ func (s *Status) Check() error {
 		return bad(fmt.Sprintf("more than %d blocked runs, or a count of more that does not fit", MaxBlocked))
 	}
 	for _, b := range s.Blocked {
-		if b.Run == "" || len(b.Run) > MaxName || len(b.Step) > MaxName || len(b.Why) > MaxStatusText {
+		if b.Run == "" || len(b.Run) > MaxName || len(b.Step) > MaxName || len(b.Why) > MaxStatusText || len(b.Then) > MaxStatusText {
 			return bad("a blocked run without a name, or with a part that is too long")
 		}
 	}

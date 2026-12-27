@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -230,9 +231,36 @@ func readPeopleCert(t *PeopleTLS, f agentconfig.Files, now time.Time) (*peopleCe
 	}
 	pair, err := tls.X509KeyPair(cert, key)
 	if err != nil {
-		return nil, "cert", fmt.Errorf("it and %s are not a certificate and its key, in PEM: %w", t.Key, err)
+		which, err := whyNoPair(t, cert, key)
+		return nil, which, err
 	}
 	return &peopleCert{cert: pair, stamps: stamps}, "", nil
+}
+
+// whyNoPair says which of the two files the server cannot use. The error of tls.X509KeyPair has text from them, which the server's user may
+// have written, and root reads this in a terminal.
+func whyNoPair(t *PeopleTLS, cert, key []byte) (which string, why error) {
+	first := inPEM(cert, "CERTIFICATE")
+	if _, err := x509.ParseCertificate(first); err != nil {
+		return "cert", fmt.Errorf("%s has no certificate that the Upkeep server can use, in PEM", t.Cert)
+	}
+	der := inPEM(key, "PRIVATE KEY")
+	_, err1 := x509.ParsePKCS1PrivateKey(der)
+	_, err2 := x509.ParsePKCS8PrivateKey(der)
+	if _, err3 := x509.ParseECPrivateKey(der); err1 != nil && err2 != nil && err3 != nil {
+		return "key", fmt.Errorf("%s has no private key that the Upkeep server can use, in PEM and without a password", t.Key)
+	}
+	return "cert", fmt.Errorf("%s is not the certificate of the key in %s", t.Cert, t.Key)
+}
+
+// inPEM is what the first block of that kind has, such as an EC PRIVATE KEY's for PRIVATE KEY.
+func inPEM(data []byte, kind string) []byte {
+	for b, rest := pem.Decode(data); b != nil; b, rest = pem.Decode(rest) {
+		if b.Type == kind || strings.HasSuffix(b.Type, " "+kind) && kind == "PRIVATE KEY" {
+			return b.Bytes
+		}
+	}
+	return nil
 }
 
 // peopleDates says why the people port's certificate is not good now, if it is not.
@@ -323,7 +351,7 @@ func newServer(cfg *Config, m setup.Machine, l files, cert, other tls.Certificat
 		s.in.few = s.strangerSays
 		s.in.tokens, s.in.names = map[string]bool{}, s.store
 		for _, t := range cfg.People.Tokens {
-			s.in.tokens[alike(t.Name)] = true
+			s.in.tokens[alike(t.Name)], s.in.tokens[looks(t.Name)] = true, true
 		}
 	}
 	if l.people != nil {
@@ -646,10 +674,10 @@ func (s *Server) send(sess *session, stream upkeepv1.Upkeep_SessionServer) {
 	}
 }
 
-// asText is what somebody else said, with a ? for what is not shown as itself, such as a control character.
+// asText is what somebody else said, with a ? for what is not shown as itself, such as a control character, or not shown at all.
 func asText(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
+		if unicode.IsPrint(r) && !unseen(r) {
 			return r
 		}
 		return '?'
@@ -671,7 +699,7 @@ func (s *Server) open(ctx context.Context, conn *agentConn, hello *upkeepv1.Hell
 	ctx, end := context.WithCancelCause(ctx)
 	sess := &session{name: name, bootID: hello.GetBootId(), conn: conn, from: conn.from, since: s.now(), out: make(chan *upkeepv1.ServerMsg, queue),
 		ctx: ctx, end: end}
-	sess.asking.last, sess.asking.answers = hello.GetLastSeq(), make(chan *upkeepv1.Answer, 1)
+	sess.asking = newAsking(hello.GetLastSeq())
 	s.mu.Lock()
 	if s.held[name].Quarantined != nil || s.outOf(name, conn.key) != nil || conn.ctx.Err() != nil {
 		s.mu.Unlock()

@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -213,7 +214,7 @@ func TestSignInDiscovery(t *testing.T) {
 }
 
 // While the provider does not answer, one discovery asks it at a time, however many visitors come, and a visitor who
-// leaves does not make the others fail.
+// leaves is not waited for, and does not make the others fail.
 func TestSignInDiscoveryOnce(t *testing.T) {
 	var asked atomic.Int32
 	hold := make(chan struct{})
@@ -237,6 +238,9 @@ func TestSignInDiscoveryOnce(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	leave()
+	if err := <-errs; !errors.Is(err, context.Canceled) {
+		t.Errorf("the one who left: %v", err)
+	}
 	for range 49 {
 		go func() {
 			_, err := in.discover(context.Background())
@@ -245,7 +249,7 @@ func TestSignInDiscoveryOnce(t *testing.T) {
 	}
 	time.Sleep(100 * time.Millisecond)
 	hold <- struct{}{} // the provider answers the one request it had
-	for range 50 {
+	for range 49 {
 		if err := <-errs; err == nil || !strings.Contains(err.Error(), "503 Service Unavailable") {
 			t.Fatalf("%v", err)
 		}
@@ -419,7 +423,7 @@ func TestPeopleCertificate(t *testing.T) {
 	if !shown().Equal(renewed) {
 		t.Error("a bad key replaced the certificate")
 	}
-	w.expectLog(`msg="people.tls changed, and cannot be used; the people port goes on with the certificate it had" key=people.tls.cert`)
+	w.expectLog(`msg="people.tls changed, and cannot be used; the people port goes on with the certificate it had" key=people.tls.key`)
 
 	// check-config says when it is not for the page's address, or is near its end, and refuses one that has expired.
 	issue(10)

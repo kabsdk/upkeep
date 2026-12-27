@@ -72,7 +72,7 @@
     </ul>
     <p><b>Then do this:</b></p>
     <ol>
-      <li><a href="alerts.html#backup">Back up the database</a>, and pause the schedules. Wait until no job runs, and <code>sudo upkeep lease</code> says on no machine that it has the lease. For the way back, keep a copy of <code>server.yaml</code> and of each <code>agent.yaml</code>.</li>
+      <li><a href="alerts.html#backup">Back up the database</a>, and pause the schedules. Wait until no job runs, and <code>sudo upkeep lease</code> says on no machine that it has the lease. Do not wait for one that is blocked by jobs that nobody knows: after the upgrade, <a href="trouble.html#unknown-lease">one command</a> ends that. For the way back, keep a copy of <code>server.yaml</code> and of each <code>agent.yaml</code>.</li>
       <li>Take <code>metrics</code> out of each <code>agent.yaml</code> that has it, and restart that agent. It removes its old file, or Prometheus would get the old values for ever. After the upgrade, only you can delete that file.</li>
       <li>Take <code>agents</code> and <code>tls</code>, but not <code>people.tls</code>, out of <code>server.yaml</code>, and <code>tls</code> and <code>undo</code> out of each <code>agent.yaml</code>. Do not restart anything yet.</li>
       <li>Install <a href="running.html#packages">the new packages</a> everywhere, on the server's machine <code>upkeepctl</code> with <code>upkeep-server</code>. Then <code>check-config</code> names what is still wrong. The server starts only after the next step.</li>

@@ -147,7 +147,7 @@ func (m *member) group(id setup.Identity) lease.Group {
 func (m *member) joins(t *testing.T, id setup.Identity, w lease.Wire) *lease.Member {
 	t.Helper()
 	lm, err := lease.Join(filepath.Join(t.TempDir(), "lease.json"), m.name, "boot-"+m.name, m.group(id), w, slog.New(slog.DiscardHandler),
-		func(lease.Lease) error { return nil })
+		func(lease.Lease, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

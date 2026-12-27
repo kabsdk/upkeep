@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -339,7 +340,7 @@ func (e *Engine) gone(r *Run) string {
 func (e *Engine) block() *Block {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.agent.blocked()
+	return e.first()
 }
 
 // guard finds out what the run is to get past. It says false when ctx ended.
@@ -713,24 +714,96 @@ func (e *Engine) resumed(id runner.RunID) bool {
 }
 
 // forgot blocks the agent when it turns out that the machine had a lease, or may have had it, and does not know how that
-// ended: it may be half changed, or have old data. If root had it, they look at it themselves.
-func (e *Engine) forgot(l lease.Lease) error {
+// ended: it may be half changed, or have old data. If root had it, they look at it themselves. told is the member that says so, if one does.
+func (e *Engine) forgot(l lease.Lease, told string) error {
 	if l.ByHand() {
 		return nil
 	}
-	return e.blockFor(l, "the machine had the lease for it, or may have had it, and does not know how that ended: it was rebuilt, restored from a "+
-		"backup, or went down while it asked for the lease")
+	why := hadLease + "does not know how that ended: it was rebuilt, restored from a backup, or went down while it asked for the lease"
+	if told != "" {
+		why += ". " + told + saysSo
+	}
+	return e.blockFor(l, why)
 }
+
+// Such a block's reason begins so, also in an agent.json of 0.1.0: see stray.
+const hadLease = "the machine had the lease for it, or may have had it, and "
 
 const hadForgotten = "the machine has the lease for it, and had forgotten that until another member said so. Nothing here says how it ended"
 
-// blockFor blocks the agent for a lease. If its job blocks it already, this one was later, and nobody knows at which step the machine is.
+// What a stray block's reason has, and is read from it again.
+const (
+	saysSo   = " says so"
+	toldAlso = ". Times that it was told of others: "
+	lastOnes = ". Its log has each, and the last: "
+	toldBy   = " by "
+)
+
+// with is the reason of a stray block that takes in another one: either of them may be real. It has the last one of each member, so that whoever
+// makes them up does not push out what another member says.
+func (b Block) with(o Block) string {
+	why, n, last := b.others()
+	_, more, its := o.others()
+	is := o.named()
+	if !slices.ContainsFunc(append(last, b.named()), func(x string) bool { return x == is || strings.HasPrefix(x, is+toldBy) }) {
+		more, its = more+1, append([]string{is}, its...)
+	}
+	if more == 0 {
+		return b.Why
+	}
+	for _, x := range its {
+		if _, by, ok := strings.Cut(x, toldBy); ok {
+			last = slices.DeleteFunc(last, func(x string) bool { return strings.HasSuffix(x, toldBy+by) })
+		}
+		last = append(last, x)
+	}
+	return why + toldAlso + strconv.Itoa(n+more) + lastOnes + strings.Join(last[max(0, len(last)-5):], ", ")
+}
+
+// others is a stray block's reason without what with has added, how often it was told of others, and the last of them.
+func (b Block) others() (why string, n int, last []string) {
+	why, rest, _ := strings.Cut(b.Why, toldAlso)
+	if count, list, ok := strings.Cut(rest, lastOnes); ok {
+		n, _ = strconv.Atoi(count)
+		last = strings.Split(list, ", ")
+	}
+	return why, n, last
+}
+
+func (b Block) named() string {
+	if by := b.teller(); by != "" {
+		return b.Run.Title() + toldBy + by
+	}
+	return b.Run.Title()
+}
+
+// teller is the member that told of the block's lease, if one is known.
+func (b Block) teller() string {
+	why, _, _ := b.others()
+	if why, ok := strings.CutSuffix(why, saysSo); ok {
+		return why[strings.LastIndexByte(why, ' ')+1:]
+	}
+	return ""
+}
+
+// blockFor blocks the agent for a lease. If its job blocks it already, this one was later, and
+// nobody knows at which step the machine is. A stray one joins the stray block that is there.
 func (e *Engine) blockFor(l lease.Lease, why string) error {
+	b := Block{Run: l.Run, Why: why, Since: time.Now(), Lease: l.ID}
 	e.mu.Lock()
-	err := e.change(func(a *agentState) { a.block(Block{Run: l.Run, Why: why, Since: time.Now(), Lease: l.ID}) })
+	e.heard++
+	i, err := -1, error(nil)
+	if e.stray(b) {
+		i = slices.IndexFunc(e.agent.Blocked, e.stray)
+	}
+	if i < 0 {
+		err = e.change(func(a *agentState) { a.block(b) })
+	} else if all := e.agent.Blocked[i].with(b); all != e.agent.Blocked[i].Why {
+		err = e.change(func(a *agentState) { a.Blocked[i].Why = all })
+	}
 	e.mu.Unlock()
-	if err == nil {
-		e.tell(Event{Run: l.Run, At: time.Now(), Bad: true, Result: Blocked, Text: string(Blocked) + ": " + why + ". " + ThenResume("")})
+	if err == nil && i < 0 {
+		e.tell(Event{Run: l.Run, At: time.Now(), Bad: true, Result: Blocked, Text: string(Blocked) + ": " + why + ". " + e.shown([]Block{b})[0].Then()})
 	}
 	return err
 }

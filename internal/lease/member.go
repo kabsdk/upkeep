@@ -34,7 +34,7 @@ type Member struct {
 	path   string
 	wire   Wire
 	log    *slog.Logger
-	forgot func(Lease) error
+	forgot func(l Lease, told string) error
 	me     string
 	group  Group // as it was when the member joined, and not to be changed
 	alone  bool  // there is nobody to ask
@@ -109,9 +109,9 @@ func usable(path string, s State, err error) error {
 // Join reads a member's State, and takes in that the agent has started. A machine in no group is the only member of its own.
 //
 // forgot is called when it turns out that the machine had a lease that it has forgotten, or may have had it, before that is
-// written down. Nothing may take the machine down then, until somebody has looked at it. It may be called at any time, and
-// must not call the Member.
-func Join(path, me, bootID string, g Group, w Wire, log *slog.Logger, forgot func(Lease) error) (*Member, error) {
+// written down. told is the member that says so, or nothing if the machine's own file does. Nothing may take the machine down
+// then, until somebody has looked at it. It may be called at any time, and must not call the Member.
+func Join(path, me, bootID string, g Group, w Wire, log *slog.Logger, forgot func(l Lease, told string) error) (*Member, error) {
 	m := &Member{path: path, wire: w, log: log, forgot: forgot, me: me, group: g,
 		machine: Machine{Me: me, BootID: bootID, Group: g, NewID: func() string { return strings.ToLower(rand.Text()) }}}
 	m.alone = len(m.machine.others()) == 0
@@ -315,7 +315,7 @@ func (m *Member) do(what func(*Machine) Out) error {
 		return out
 	}, func(s State) error {
 		if out.Forgot != nil {
-			if err := m.forgot(*out.Forgot); err != nil {
+			if err := m.forgot(*out.Forgot, out.Told); err != nil {
 				return err
 			}
 		}
@@ -365,8 +365,12 @@ func (m *Member) say(was, now State, out Out) {
 	mine := now.Mine
 	switch {
 	case out.Forgot != nil:
-		m.log.Warn("this machine had the lease "+out.Forgot.Purpose()+", or may have had it, and does not know how that ended. It asks for it again",
-			"lease", mine.ID, "by", out.Forgot.By)
+		says := ""
+		if out.Told != "" {
+			says = out.Told + " says so. "
+		}
+		m.log.Warn("this machine had the lease "+out.Forgot.Purpose()+", or may have had it, and does not know how that ended. "+says+"It asks for it again",
+			"lease", mine.ID, "by", out.Forgot.By, "member", out.Told)
 	case now.Held && !was.Held:
 		m.log.Info("this machine has the lease "+mine.Purpose(), "lease", mine.ID, "by", mine.By)
 	case now.Again && (was.Mine == nil || was.Mine.ID != mine.ID):

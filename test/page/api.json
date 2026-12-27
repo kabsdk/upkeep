@@ -38,6 +38,7 @@
        "run": "string",
        "since": "int",
        "step?": "string",
+       "then?": "string",
        "why": "string"
       }
      ],

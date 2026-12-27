@@ -21,7 +21,7 @@ const PLACES = {
   "keys.html": "certificates changing-keys copied keys machine-keys machines pem rename replace-ca revoke server-crl spare-key",
   "trouble.html": "agent-status agent-trouble alerts blocked-otherwise both-down by-alert deferred ends-a-block failed-night failed-unblocked " +
     "failures going-on gone-for-good hold-back lost metrics-missing no-lease not-connected not-started not-working reboot-trouble " +
-    "rebuilt recover restore restored server-down stuck",
+    "rebuilt recover restore restored server-down stuck unknown-lease",
   "break-in.html": "after-a-quarantine break-in machine-broken-into one-key-twice server-broken-into token-stolen",
   "reference.html": "api api-examples check-config commands config machine machine-exit-codes reference refused results schedule-commands " +
     "schedule-results server-commands server-config settings states the-api words",

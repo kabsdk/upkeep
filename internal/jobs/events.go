@@ -41,6 +41,44 @@ func ThenResume(step string) string {
 	return "Look at the machine, repair what is wrong, and then: sudo upkeep-agent resume, which runs step " + step + " again and every step after it"
 }
 
+// Then is what to do about a block that Status or State gave.
+func (b Block) Then() string {
+	if b.Forget == "" {
+		return ThenResume(b.Step)
+	}
+	member, log, broken := "", "", " If nobody knows such a job, somebody may have broken into "
+	_, n, last := b.others()
+	switch {
+	case b.teller() != "" || slices.ContainsFunc(last, func(x string) bool { return strings.Contains(x, toldBy) }):
+		member = broken + "the member that says so: quarantine that one first, or it can say so again."
+	case n > 0 || strings.HasPrefix(b.Why, hadForgotten): // 0.1.0 did not write down who said so
+		member = broken + "another member, and nothing here says which: find that one and quarantine it first, or it can say so again."
+	}
+	if n > len(last) {
+		log = " Its log may name a job that you know."
+	}
+	return "Look at the machine, as such a job may have left it half changed." + log + " Its config has no such job with a step that needs the lease, so there is nothing to resume." + member +
+		" Once the machine is well, run on " + b.Forget + ", as root: " + b.ends()
+}
+
+func (b Block) ends() string {
+	if b.Forget != "" {
+		return "sudo upkeep-agent lease forget " + b.Forget
+	}
+	return "sudo upkeep-agent resume"
+}
+
+// Ends are the commands that end blocks that Status or State gave, one after the other.
+func Ends(blocked []Block) string {
+	var all []string
+	for _, b := range blocked {
+		if cmd := b.ends(); !slices.Contains(all, cmd) {
+			all = append(all, cmd)
+		}
+	}
+	return strings.Join(all, ", and then ")
+}
+
 // Watcher gets what happens in the runs. Neither may take long: the run waits for it.
 type Watcher interface {
 	Event(Event)
@@ -160,11 +198,12 @@ func (r *Run) verdict(now time.Time, left *Block) Event {
 	if why := r.reason(); why != "" {
 		e.Text += ": " + why
 	}
-	switch {
-	case left != nil && left.Run != r.ID && (r.Result == Blocked || r.Resumes != nil): // it has to go first
-		e.Text += ". " + left.Run.Title() + " still blocks the agent: " + left.Why + ". " + ThenResume(left.Step)
-	case r.Result == Blocked:
+	other := left != nil && left.Run != r.ID && (r.Result == Blocked || r.Resumes != nil)
+	if r.Result == Blocked && (!other || left.Forget != "") { // otherwise the other one has to go first
 		e.Text += ". " + ThenResume(r.stoppedAt())
+	}
+	if other {
+		e.Text += ". " + left.Run.Title() + " still blocks the agent: " + left.Why + ". " + left.Then()
 	}
 	return e
 }

@@ -147,6 +147,9 @@ func (st *SQLStore) init() error {
 	if err := askedOnce(st.db); err != nil {
 		return fmt.Errorf("who asked for each run cannot be noted: %w", err)
 	}
+	if err := alsoByLooks(st.db); err != nil {
+		return fmt.Errorf("the names of those who signed in cannot be compared: %w", err)
+	}
 	if err := factsByStep(st.db); err != nil {
 		return fmt.Errorf("the facts cannot be put by step: %w", err)
 	}

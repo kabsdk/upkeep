@@ -798,6 +798,7 @@ func TestAgentsOfJob(t *testing.T) {
 		{`"status":"online",` + last + `,"next":[{"schedule":"p","job":"patch","waits":7}]`, "online; last run patch-4 failed at " + at + "; never succeeded; next now: waiting in schedule p #7"},
 		{`"status":"blocked","blocked":[{"run":"patch-4","why":"x"}],` + last + `,"next":[{"schedule":"p","job":"patch","lease":true,"at":946692000000}]`,
 			"blocked by patch-4: x; last run patch-4 failed at " + at + "; never succeeded; next: none while the agent is blocked"},
+		{`"status":"blocked","blocked":[{"run":"gone-1","why":"x","then":"Run y"},{"run":"patch-4","why":"z"}]`, "blocked by gone-1: x (and by 1 more). Run y; never ran; never succeeded; not scheduled"},
 		{`"status":"blocked","blocked":[{"run":"patch-4","why":"x"}],"next":[{"schedule":"p","job":"patch","at":946692000000}]`, "blocked by patch-4: x; never ran; never succeeded; next at " + at},
 		{`"status":"online","next":[{"schedule":"p","job":"patch","at":946692000000},{"schedule":"q","job":"patch","at":946692099000}]`, "online; never ran; never succeeded; next at " + at},
 		{`"status":"online","last_reboot":"done",` + strings.Replace(last, "failed", "reboot pending", 1), "online; last run patch-4 reboot pending at " + at + ", rebooted since; never succeeded; not scheduled"},

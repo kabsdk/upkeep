@@ -104,7 +104,11 @@ func (r *reporter) build(st jobs.State) *link.Status {
 			s.MoreBlocked = len(st.Blocked) - i
 			break
 		}
-		s.Blocked = append(s.Blocked, link.Blocked{Run: b.Run.String(), Step: b.Step, Why: brief(b.Why), Since: ms(b.Since)})
+		then := ""
+		if b.Forget != "" { // the web interface knows what to do about any other
+			then = brief(b.Then())
+		}
+		s.Blocked = append(s.Blocked, link.Blocked{Run: b.Run.String(), Step: b.Step, Why: brief(b.Why), Since: ms(b.Since), Then: then})
 	}
 	if p := st.Reboot; p != nil {
 		s.Reboot = &link.Reboot{Run: p.Run.String(), Step: p.Step, Since: ms(p.Since)}

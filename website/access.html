@@ -203,7 +203,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     proxy_ssl_name upkeep01.infra.example.com;
     proxy_buffering off;
 }</code></pre>
-        Another proxy needs the same: the file as the only CA, and the server's name to check. In HAProxy that is <code>verify required</code> with <code>ca-file</code>, <code>verifyhost</code> and <code>sni</code>, in Traefik <code>rootCAs</code> and <code>serverName</code> of a <code>serversTransport</code>. The server speaks only TLS 1.3. The proxy has to pass output on as it comes, or <code>upkeepctl</code> gives up on a run after a minute.</li>
+        Another proxy needs the same: the file as the only CA, and the server's name to check. In HAProxy that is <code>verify required</code> with <code>ca-file</code>, <code>verifyhost</code> and <code>sni</code>, in Traefik <code>rootCAs</code> and <code>serverName</code> of a <code>serversTransport</code>. The server speaks only TLS 1.3 and HTTP/1.1. The proxy has to pass output on as it comes, or <code>upkeepctl</code> gives up on a run after a minute.</li>
       <li>With SELinux, nginx may connect to the server only after <code>sudo setsebool -P httpd_can_network_connect on</code>. That lets it connect to every port of every machine.</li>
     </ol>
     <p>With a proxy, <code>upkeepctl</code> checks the proxy's certificate, <a href="#browser-certificate">as with <code>people.tls</code></a>, and the server's log has the proxy's address in the place of the browser's. After <a href="keys.html#replace-ca">another key for the server</a>, write the file again, and reload nginx.</p>
@@ -234,12 +234,13 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     <p>The log and <em>Activity</em> have the name of the person or of the API token. Some names need an explanation:</p>
 <div class="tw wrap"><table>
       <tr><th>It says</th><th>That is</th></tr>
-      <tr><td>ann (2222aaaa)</td><td>Another person with the name <code>ann</code>. In the brackets is the beginning of their ID at the provider</td></tr>
-      <tr><td>root (signed in)</td><td>A person who is called <code>root</code> at the provider</td></tr>
+      <tr><td>ann (2222aaaa)</td><td>Another person with the name <code>ann</code>. Or a name that could be taken for another one: it looks like it, mixes two scripts, such as Latin and Cyrillic, or has a symbol. In the brackets is the beginning of their ID at the provider</td></tr>
+      <tr><td>root (signed in)</td><td>A person whose name at the provider is <code>root</code>, reads like it or like a token's, or has brackets</td></tr>
       <tr><td>ann as root on the server's machine</td><td><a href="using.html#root-on-the-server">Root on the Upkeep server's machine</a>. <code>ann</code> is the user who logged in there, before <code>sudo</code></td></tr>
       <tr><td>ann as root</td><td>In the same way, root on an agent's machine</td></tr>
-      <tr><td>the agent, which says: …</td><td>The server does not know that it asked for that run. For example, you put back <a href="trouble.html#restore">a copy of the database</a> that is older than the run. Look in the server's journal</td></tr>
+      <tr><td>the agent, which says: …</td><td>The server does not know that it asked for that run. For example, you put back <a href="trouble.html#restore">a copy of the database</a> that is older than the run. Look in the server's journal. A login name with other letters than a to z, as in <code>jørgen as root</code>, also stands here, and then nothing is wrong</td></tr>
     </table></div>
+    <p>If a name has a character that nobody can see, the person's email address stands there, or their ID.</p>
     <p><b>Of refused requests, only ten a minute are written,</b> and the others are counted. Such a count is worth a look: a script has the wrong role, or somebody is trying things.</p>
   </div>
 </section>
