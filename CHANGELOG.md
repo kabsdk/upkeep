@@ -91,9 +91,9 @@ of the unit. If you need one of your own, change its path right after the upgrad
   `kernel=5.14.0-570` any more, nor `pending=1` `updates.pending=1`. Without its key, `5.14` finds it.
 - **Schedules fits the window.** In one of 1,221 to about 1,500 px the column *Next* was cut off, and nobody could scroll to it. It was worse where the browser
   is not in the server's time zone.
-- **The demo is the server's own web interface,** on machines that it makes up, so it shows what you get. It is in UTC, starts at 02:00 with three schedules running, and runs ten
-  times as fast as the clock. Its buttons work, you can be a viewer, an operator or an admin in it, and **Break something,** at the top of the sidebar, breaks the machines so
-  that you see what Upkeep does. The addresses in it are the web interface's, such as `#/agents/…` for `#/agent/…`.
+- **The demo is the server's own web interface,** on machines that it makes up, so it shows what you get. It is in UTC, starts at 02:00 with three schedules running, and runs
+  in real time, or 10 or 60 times as fast. Its buttons work. A yellow bar above each page has what belongs to the demo alone: its time and speed, whether you are a viewer, an
+  operator or an admin, and twelve ways to break something, so that you see what Upkeep does. The addresses in it are the web interface's, such as `#/agents/…` for `#/agent/…`.
 - **The web interface uses the guide's words for how a run ended:** *Succeeded* or *Nothing to do* for *Passed*, and *Blocked* for a run that blocked its agent, which said *Failed*.
   The search, the filter in Activity and your bookmarks of a filtered list still take the old words, and "failed" finds what is blocked too.
 - **One word for one thing:** a schedule's run is *schedule apps #10* everywhere, also in `upkeepctl`, the server's log and an agent's, as a schedule may have its job's name. A member of a group is *Online*, which was *In service*. How far a run is counts those that
