@@ -223,7 +223,7 @@ patch #8 succeeded after 1m1s</code></pre>
     <p><b>A machine does not go down at all.</b> If it is still up <code>boot_timeout</code> after the agent asked for the reboot, the agent is blocked, because the machine may be half shut down. Find the cause, also with <code>systemctl list-jobs</code>. Then <code>sudo upkeep-agent resume</code> asks for the reboot again.</p>
   </div>
 
-  <div class="sub" id="agent-trouble" data-find="disk full no space left upkeep-agent not running agent crashed does not start">
+  <div class="sub" id="agent-trouble" data-find="disk full no space left upkeep-agent not running agent crashed does not start will not start">
     <h3>Trouble with the agent itself</h3>
     <ul>
       <li><b>It does not start.</b> <code>sudo upkeep-agent status</code> names the command that shows its log. The log says what is wrong, for example in its config, and what to do.</li>

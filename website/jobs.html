@@ -154,7 +154,7 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
 
   <div class="sub" id="reboots" data-find="restart kernel only if needed did not reboot reboot pending for days every time">
     <h3>Reboots</h3>
-    <p>Only the agent reboots the machine, in the job's step with <a href="#step-keys"><code>reboot</code></a>. After the boot, the run goes on with the next step.</p>
+    <p>Only the agent reboots the machine, in the job's step with <code>reboot</code>: with <code>if_requested</code> only if an earlier step ended with <a href="#exit-codes">exit code 10</a>, with <code>always</code> every time. After the boot, the run goes on with the next step.</p>
     <p><b>Two limits are for all jobs of a machine.</b> They stand beside <code>jobs</code> in the config:</p>
 <pre><code>reboot_limit:
   min_uptime: 2h                <span class="c"># the default; 0 for none</span>
