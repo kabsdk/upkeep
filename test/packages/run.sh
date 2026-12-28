@@ -321,6 +321,36 @@ if grep -q "warning: the Upkeep server refuses" <<<"$out"; then fail "the line t
 on systemctl start upkeep-agent
 until_ok "the agent is not connected with the line that is back" 60 status_says '^Server:   connected since '
 ok "a key each, made by root alone, a list with both, and a new key for each"
+# Keys that their owner made, without a server to ask: each is checked, put in place by hand as a deployment tool would, and is then the
+# machine's own, with the line that came with it.
+on systemctl stop upkeep-agent upkeep-server
+line=$(on upkeepctl key agent $host --out /root/made.key 2>/dev/null) || fail "upkeepctl key agent"
+[ "$(wc -l <<<"$line")" = 1 ] || fail "upkeepctl key agent prints more than a line: $line"
+says "^agent $host sha256//[A-Za-z0-9+/]{43}=$" "$line" "upkeepctl key agent"
+[ "$(on stat -c '%U %a' /root/made.key)" = "root 600" ] || fail "the key that upkeepctl made: $(on stat -c '%U %a' /root/made.key)"
+if out=$(on upkeepctl key agent $host --out /root/made.key 2>&1); then fail "upkeepctl key wrote over a key: $out"; fi
+says "^upkeepctl key: /root/made.key is there already, so nothing is written\. " "$out" "upkeepctl key with a file that is there"
+if out=$(on upkeep-agent check-key /etc/upkeep/agent.key "${line##* }" 2>&1); then fail "check-key takes the key that is there for the new one: $out"; fi
+says "^upkeep-agent: /etc/upkeep/agent.key is the key of the agent $host, and its hash is sha256//" "$out" "check-key with the hash of another key"
+if out=$(on upkeep-server check-key /root/made.key "${line##* }" 2>&1); then fail "upkeep-server check-key takes an agent's key: $out"; fi
+says "^upkeep-server: /root/made.key is the key of the agent $host, which upkeep-agent check-key checks: this is upkeep-server$" "$out" "upkeep-server check-key of an agent's key"
+out=$(on upkeep-agent check-key /root/made.key "${line##* }" 2>&1) || fail "check-key of a key that upkeepctl made: $out"
+[ "$out" = "/root/made.key: ok, the key of the agent $host with that hash" ] || fail "check-key says: $out"
+on install -m 0600 /root/made.key /etc/upkeep/agent.key
+[ "$(on upkeep-agent key 2>/dev/null)" = "$line" ] || fail "upkeep-agent key prints another line than upkeepctl key did: $(on upkeep-agent key 2>&1)"
+server_line=$(on upkeepctl key server $host --out /root/made-server.key --pem /root/made.pem 2>/dev/null) || fail "upkeepctl key server"
+says "^server $host sha256//[A-Za-z0-9+/]{43}=$" "$server_line" "upkeepctl key server"
+[ "$(on stat -c '%U %a' /root/made-server.key /root/made.pem | sort -u)" = "root 600" ] || fail "the files that upkeepctl key server made: $(on stat -c '%n %U %a' /root/made-server.key /root/made.pem)"
+out=$(on upkeep-server check-key /root/made-server.key "${server_line##* }" 2>&1) || fail "check-key of a server's key that upkeepctl made: $out"
+on install -m 0600 -o upkeep-server -g upkeep-server /root/made-server.key /etc/upkeep/server.key
+[ "$(on upkeep-server key 2>/dev/null)" = "$server_line" ] || fail "upkeep-server key prints another line than upkeepctl key did: $(on upkeep-server key 2>&1)"
+[ "$(on grep -c "BEGIN CERTIFICATE" /root/made.pem)" = 2 ] && [ "$(on upkeep-server key --pem)" = "$(on cat /root/made.pem)" ] || fail "upkeep-server key --pem prints something else than upkeepctl key server --pem wrote"
+out=$(on upkeep-server add --new $line 2>&1) || fail "the line of the agent's key that upkeepctl made is not added: $out"
+out=$(on sh -c "echo '$server_line' | upkeep-agent add --new" 2>&1) || fail "the line of the server's key that upkeepctl made is not added: $out"
+on rm /root/made.key /root/made-server.key /root/made.pem
+on systemctl start upkeep-server upkeep-agent
+until_ok "the agent is not connected with the keys that were put in place" 60 status_says '^Server:   connected since '
+ok "keys that upkeepctl made, checked by check-key and put in place, are the machine's own"
 ! status_says '^Changed:' || fail "upkeep-agent status says that something changed right after the install: $(on upkeep-agent status)"
 out=$(on upkeep-agent check-config 2>&1) || fail "check-config: $out"
 says '^  metrics off; for Prometheus to get them: sudo systemctl enable --now upkeep-metrics.socket$' "$out" "check-config"

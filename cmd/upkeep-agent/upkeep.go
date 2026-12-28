@@ -46,6 +46,8 @@ const usage = `Usage, as root:
       --new                         also a line that takes the place of every other one of its name
   upkeep-agent key                  print this machine's line for the lists of the others, and make its key if there is none
       --new                         make another key in its place: the others need the new line then
+  upkeep-agent check-key FILE HASH  say whether FILE would be this machine's key, with the hash HASH, and change nothing: for a
+                                    key that was made elsewhere, before it is put in place
   upkeep-agent check-config [FILE]  check the agent's config (default ` + agentconfig.DefaultPath + `; - for stdin)
   upkeep-agent daemon               run the agent; the service upkeep-agent does this
   upkeep-agent version              print the version

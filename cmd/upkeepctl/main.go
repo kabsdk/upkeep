@@ -85,6 +85,10 @@ const usage = `Usage:
   upkeepctl sign-out                                 end that
   upkeepctl token NAME --role ROLE --expires DATE --out FILE
                                                      make an API token in FILE, and say what server.yaml needs
+  upkeepctl key agent NAME --out FILE                make a key for the machine NAME in FILE, to keep and to put on that
+                                                     machine, and print the key's line for the list of machines
+  upkeepctl key server NAME --out FILE [--pem FILE]  the same for an Upkeep server; --pem also writes what other programs,
+                                                     such as a proxy, trust that Upkeep server by
   upkeepctl version
 
 Where the Upkeep server is, and how upkeepctl knows it:
@@ -120,7 +124,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	detach := fs.Bool("detach", false, "do not follow the run")
 	role := fs.String("role", "operator", "viewer, operator or admin")
 	expires := fs.String("expires", "", "the date the token stops working, such as 2027-06-30")
-	out := fs.String("out", "", "the file to write the token to")
+	out := fs.String("out", "", "the file to write the token or the key to")
+	pemOut := fs.String("pem", "", "with key server: the file to write what other programs trust that Upkeep server by")
 	anyway := fs.Bool("anyway", false, "resume a blocked schedule without the job's success")
 	end := fs.Bool("end", false, "end an agent's quarantine")
 	sameKey := fs.Bool("same-key", false, "with --end: nobody else can have the key that the agent had before the quarantine")
@@ -135,7 +140,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	cmd := args[0]
-	if slices.Contains(ownCommands, cmd) { // whose flags parse does not know
+	// A key for another machine is upkeepctl's to make. The line of a machine's own key is not.
+	forOther := cmd == "key" && len(args) > 1 && (args[1] == string(keys.Agent) || args[1] == string(keys.Server))
+	if slices.Contains(ownCommands, cmd) && !forOther { // whose flags parse does not know
 		fmt.Fprintf(stderr, "upkeepctl %s: %s\n", cmd, forUpkeep(cmd, nil))
 		return 2
 	}
@@ -143,12 +150,13 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
-	if (cmd == "schedules" || cmd == "schedule" || cmd == "agent") && len(pos) > 0 {
+	if (cmd == "schedules" || cmd == "schedule" || cmd == "agent" || cmd == "key") && len(pos) > 0 {
 		cmd, pos = cmd+" "+pos[0], pos[1:]
 	}
 	want := map[string]int{"sign-in": 0, "sign-out": 0, "agents": 0, "facts": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
 		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedules coming": 0, "schedule now": 1, "schedule runs": 1, "schedule run": 1, "schedule skip": 1,
-		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1}
+		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1,
+		"key agent": 1, "key server": 1}
 	n, ok := want[cmd]
 	if cmd == "config" && len(pos) == 2 || cmd == "facts" && len(pos) == 1 { // of a run, or of one agent
 		n = len(pos)
@@ -156,7 +164,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// A flag to which a script gave an empty variable: it would get the latest of all, start a run now, or pause without an end.
 	empty := ""
 	fs.Visit(func(f *flag.Flag) {
-		if f.Value.String() == "" && slices.Contains([]string{"job", "result", "before", "until", "at"}, f.Name) {
+		if f.Value.String() == "" && slices.Contains([]string{"job", "result", "before", "until", "at", "pem"}, f.Name) {
 			empty = f.Name
 		}
 	})
@@ -187,6 +195,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	case *until != "" && cmd != "schedule pause" && cmd != "agent pause", *at != "" && cmd != "schedule run", *undo && cmd != "schedule skip" && cmd != "schedule run":
 		fmt.Fprintf(stderr, "upkeepctl %s: --until is for schedule pause and agent pause, --at for schedule run, and --undo for schedule run and schedule skip\n", cmd)
+		return 2
+	case *pemOut != "" && cmd != "key server":
+		fmt.Fprintf(stderr, "upkeepctl %s: --pem is for key server\n", cmd)
 		return 2
 	case *undo && *at != "":
 		fmt.Fprintf(stderr, "upkeepctl %s: --at asks for a run, and --undo takes that back: give one of them\n", cmd)
@@ -220,6 +231,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return signOut(stdout, stderr)
 	case "token":
 		return token(pos[0], *role, *expires, *out, stdout, stderr)
+	case "key":
+		return machineKey(keys.Kind(strings.TrimPrefix(cmd, "key ")), pos[0], *out, *pemOut, stdout, stderr)
 	}
 	c, err := newClient(stderr)
 	if err != nil {
@@ -310,8 +323,9 @@ func forLimit(args []string) string {
 	return "the Upkeep server cannot go over a machine's reboot limit. " + there + "run " + job + " " + flag
 }
 
-// ownCommands are those that upkeep-agent and upkeep-server have, each about its own files. Only an agent has register.
-var ownCommands = []string{"check-config", "key", "add", "register"}
+// ownCommands are those that upkeep-agent and upkeep-server have, each about its own files. Only an agent has register, and key is
+// upkeepctl's too when it names another machine.
+var ownCommands = []string{"check-config", "check-key", "key", "add", "register"}
 
 // forUpkeep says how root on a machine asks its agent, to somebody who gives upkeepctl the arguments of upkeep-agent.
 func forUpkeep(cmd string, pos []string) string {
@@ -324,6 +338,9 @@ func forUpkeep(cmd string, pos []string) string {
 		return "the Upkeep server cannot do this. " + there + strings.Join(append([]string{cmd}, pos...), " ")
 	case cmd == "register":
 		return "an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the Upkeep server's, sudo upkeep-server key prints that command"
+	case cmd == "key":
+		return "takes agent or server, then NAME and --out FILE, and makes a key for that machine, for whoever keeps the keys. The line of the key that a machine has: " +
+			"sudo upkeep-agent key there, or sudo upkeep-server key on the Upkeep server's"
 	case slices.Contains(ownCommands, cmd):
 		return "each machine does this for itself. On an agent's machine: sudo upkeep-agent " + cmd + ". On the Upkeep server's: sudo upkeep-server " + cmd
 	case cmd == "run" && len(pos) == 1:
@@ -1300,5 +1317,81 @@ func token(name, role, expires, out string, stdout, stderr io.Writer) int {
 	sum := sha256.Sum256([]byte(secret))
 	fmt.Fprintf(stdout, "The token is in %s. Add this to people.tokens in the Upkeep server's server.yaml:\n\n"+
 		"    - name: %s\n      role: %s\n      sha256: %s\n      expires: %q\n", out, name, role, hex.EncodeToString(sum[:]), expires)
+	return 0
+}
+
+// machineKey makes a key for a machine that is not this one, for whoever keeps the keys of their machines (decision 91): its file as the
+// machine's own program writes it, and on stdout the key's line for the list of machines and nothing else. With pemOut, what other programs
+// trust a server by goes to that file. It asks nobody. Each file is its owner's alone from the start, and none is written over: if one is
+// there already, none is made.
+func machineKey(kind keys.Kind, name, out, pemOut string, stdout, stderr io.Writer) int {
+	fail := func(code int, why any) int {
+		fmt.Fprintln(stderr, "upkeepctl key:", why)
+		return code
+	}
+	if why := keys.NameProblem(name); why != "" {
+		return fail(2, why)
+	}
+	if out == "" {
+		return fail(2, "--out is the file to write the key to; it is never printed")
+	}
+	if pemOut != "" && filepath.Clean(pemOut) == filepath.Clean(out) {
+		return fail(2, "--out and --pem name the same file, and the key and the certificates are two")
+	}
+	k, err := keys.New(kind, name)
+	var file, certificates []byte
+	if err == nil {
+		file, err = k.File()
+	}
+	if err == nil && pemOut != "" {
+		certificates, err = k.PEM()
+	}
+	if err != nil {
+		return fail(1, err)
+	}
+	type made struct {
+		path string
+		data []byte
+		f    *os.File
+	}
+	files := []*made{{path: out, data: file}}
+	if pemOut != "" {
+		files = append(files, &made{path: pemOut, data: certificates})
+	}
+	undo := func() {
+		for _, m := range files {
+			if m.f != nil {
+				m.f.Close()
+				os.Remove(m.path)
+			}
+		}
+	}
+	for _, m := range files {
+		if m.f, err = os.OpenFile(m.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
+			undo()
+			if errors.Is(err, fs.ErrExist) {
+				return fail(1, m.path+" is there already, so nothing is written. If nobody needs what is in it, delete it and run this again, or name another file")
+			}
+			return fail(1, err)
+		}
+	}
+	for _, m := range files {
+		if _, err := m.f.Write(m.data); err != nil || m.f.Sync() != nil {
+			undo()
+			return fail(1, "cannot write "+m.path+", so nothing is written")
+		}
+	}
+	for _, m := range files {
+		m.f.Close()
+	}
+	where, whose := keys.AgentFile, "root's"
+	if kind == keys.Server {
+		where, whose = keys.ServerFile, "the user "+keys.ServerUser+"'s"
+	}
+	fmt.Fprintf(stderr, "%s is made, for %s. On that machine it is %s, %s, with mode 0600.\n", out, name, where, whose)
+	if pemOut != "" {
+		fmt.Fprintf(stderr, "%s is made: other programs, such as a proxy, trust the Upkeep server by it.\n", pemOut)
+	}
+	fmt.Fprintln(stdout, k.Line())
 	return 0
 }

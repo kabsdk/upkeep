@@ -19,6 +19,60 @@ import (
 	"github.com/kabsdk/upkeep/internal/setup"
 )
 
+// check-key says whether a file that is not in place yet would be this server's key, by the name in its config. It needs neither the
+// server's user nor the server, and makes nothing.
+func TestCheckKey(t *testing.T) {
+	dir := t.TempDir()
+	os.Chmod(dir, 0o755)
+	os.Chmod(filepath.Dir(dir), 0o755)
+	mine(t, dir)
+	account0, installed0 := serverAccount, installed
+	defer func() { serverAccount, installed = account0, installed0 }()
+	serverAccount = func() (account, bool) { return account{}, false }
+	installed = filepath.Join(dir, "server.yaml")
+	os.WriteFile(installed, []byte("version: 1\nname: upkeep.example.com\n"), 0o644)
+	made := func(kind keys.Kind, name string) (path, hash string) {
+		k, err := keys.New(kind, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := k.File()
+		if err != nil {
+			t.Fatal(err)
+		}
+		path = filepath.Join(t.TempDir(), "new.key")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path, k.Hash().String()
+	}
+	do := func(args ...string) (int, string, string) {
+		var out, errs bytes.Buffer
+		code := run(args, strings.NewReader(""), &out, &errs)
+		return code, out.String(), errs.String()
+	}
+	path, hash := made(keys.Server, "upkeep.example.com")
+	if code, out, errs := do("check-key", path, hash); code != 0 || out != path+": ok, the key of the Upkeep server upkeep.example.com with that hash\n" || errs != "" {
+		t.Errorf("check-key: %d, %s%s", code, out, errs)
+	}
+	agents, agentsHash := made(keys.Agent, "upkeep.example.com")
+	if code, out, errs := do("check-key", agents, agentsHash); code != 1 || out != "" ||
+		errs != "upkeep-server: "+agents+" is the key of the agent upkeep.example.com, which upkeep-agent check-key checks: this is upkeep-server\n" {
+		t.Errorf("check-key of an agent's key: %d, %s%s", code, out, errs)
+	}
+	for _, args := range [][]string{{"check-key"}, {"check-key", path}, {"check-key", path, hash, "more"}, {"check-key", "--pem", hash}} {
+		if code, out, errs := do(args...); code != 2 || errs != usage || out != "" {
+			t.Errorf("%q: %d, %s%s", args, code, out, errs)
+		}
+	}
+	if code, out, _ := do("check-key", "-h"); code != 0 || out != usage {
+		t.Errorf("check-key -h: %d, %s", code, out)
+	}
+	if all, err := os.ReadDir(dir); err != nil || len(all) != 1 {
+		t.Errorf("check-key made a file: %v, %v", all, err)
+	}
+}
+
 // key and add work on the server's files, and the key is the user's that the server runs as.
 func TestKeyAndAdd(t *testing.T) {
 	dir := t.TempDir()

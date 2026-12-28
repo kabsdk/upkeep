@@ -56,7 +56,7 @@
     <p>With its key, a machine proves who it is. The others know the key by its hash, the word that begins with <code>sha256//</code>. The machine's name with that hash is its <b>line</b>, which <code>sudo upkeep-agent key</code> and <code>sudo upkeep-server key</code> print. In these cases you have to do something:</p>
 <div class="tw wrap"><table>
       <tr><th>What happened</th><th>What to do</th></tr>
-      <tr><td>A machine was rebuilt</td><td>It has <a href="#revoke">another key</a>, so the others need its new line</td></tr>
+      <tr><td>A machine was rebuilt</td><td>It has <a href="#revoke">another key</a>, so the others need its new line. With the key from <a href="running.html#keys-from-a-store">a secret store</a>, there is nothing to do</td></tr>
       <tr><td>A machine gets another name, or was made as a copy of another one</td><td><a href="#rename">Rename it</a>, or <a href="#copied">give the copy its own key</a></td></tr>
       <tr><td>A machine is gone for good</td><td><a href="running.html#retire">Take it out</a></td></tr>
       <tr><td>The Upkeep server's key is lost and has no copy, or somebody else may have it</td><td><a href="#replace-ca">Replace the server's key</a>. After a break-in, <a href="break-in.html#server-broken-into">more than that</a></td></tr>

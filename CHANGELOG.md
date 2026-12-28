@@ -4,6 +4,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **A machine's key can be made before the machine, and kept in a secret store.** `upkeepctl key agent NAME --out FILE` and `upkeepctl key server NAME --out FILE [--pem FILE]` make the key's file and print its line for the list of machines, without asking a server. `upkeep-agent check-key FILE HASH` and `upkeep-server check-key FILE HASH` say whether such a file would be this machine's key, before a tool puts it in place. So a tool sets a machine up again [with the key that the others know](https://kabsdk.github.io/upkeep/#keys-from-a-store). Whoever can read the store has every key in it. `register` and `key` work as before.
+
 ## 0.2.0, 2026-12-27
 
 ### The upgrade from 0.1.0

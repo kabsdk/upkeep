@@ -709,6 +709,7 @@ program, so the two are never of different versions ([decision 80](decisions.md)
 | `upkeep-agent lease forget <name>` | Forgets the lease of a member that is gone for good, which this machine said yes to: see [Changing a group](#changing-a-group). Without such a note it changes nothing, and says what it has noted. With the machine's own name, it ends the block of a lease that the machine [knows only from another member](#groups-and-leases), of a job that is not in the config |
 | `upkeep-agent check-config [file]` | Checks the config, as the agent does when it starts, also of a file that is not in place yet |
 | `upkeep-agent key` | Prints this machine's line for the lists of the others, and makes its key if there is none. With `--new` it makes another: see [Keys and the list of machines](#keys-and-the-list-of-machines) |
+| `upkeep-agent check-key <file> <hash>` | Says whether a file that is not in place yet would be this machine's key, with that hash, and changes nothing: for a key that its owner made |
 | `upkeep-agent register --server <name> <hash>` | Puts the Upkeep server's line into this machine's list, makes the machine's key if there is none, and prints the command for the server's machine that lets the agent in. With `--new` also if that server has another key here, which goes, or another server is here, whose line stays |
 | `upkeep-agent add [line]` | Puts a line into this machine's list, such as that of another member of the group, or any number of them from standard input. With `--new` also one that takes the place of every other one of its name |
 
@@ -1574,7 +1575,7 @@ services' own ports.
 4. **The agent only connects out,** from a process that is not root. The only port on its
    machine is the one for Prometheus, if somebody enables it, where the metrics can be
    read and nothing asked. No password is shared between machines.
-5. **Each machine has its own key,** which it makes itself. Whose key is which stands in a file on each machine that needs to know, and the Upkeep server
+5. **Each machine has its own key,** which it makes itself, or which its owner makes and keeps for it ([decision 91](decisions.md)). Whose key is which stands in a file on each machine that needs to know, and the Upkeep server
    can write none of them. So it cannot create an identity or claim to be ldap02.
 6. **Every member protects itself.** A machine goes down only with a yes from each
    other member, signed with a key that only root on that member can read, and checked
@@ -1596,7 +1597,8 @@ With it they can connect as that member while it is down, and say yes for it. Th
 only the peer checks keep one more from going down. They can also keep the group from
 getting the lease, and have the other members blocked, by asking about leases that
 never were. They cannot say yes for a third, call the API or pose as the server. No key ends by itself, so nothing but another key for that machine ends this: see
-[Putting a machine out](#putting-a-machine-out). A key that nobody knows to be stolen works until then.
+[Putting a machine out](#putting-a-machine-out). A key that nobody knows to be stolen works until then. Whoever can read a store in which the owner keeps keys has each
+of them.
 
 **What the server's key can do.** Whoever has it, and can answer at the server's address, is the server for every agent whose list has it: they can start the jobs that each allows, as a hijacked server can. So its copy is
 kept like a password, and after a break-in its line goes from every agent.
@@ -1836,7 +1838,8 @@ which follows the run and exits 0 if it succeeded, had nothing to do or waits fo
 reboot, `watch AGENT RUN`, `abort AGENT RUN --reason TEXT`, `config AGENT` or `config AGENT RUN`, `facts [AGENT]`, with `--job`,
 `agent pause AGENT [--until TIME]`, `agent resume AGENT` and `agent quarantine AGENT [--end [--same-key]]`, each with `--reason TEXT`, and
 `token NAME`, which writes a new token to a file that only its owner can read and
-prints what `server.yaml` needs. For schedules: `schedules`, with each one's next
+prints what `server.yaml` needs. `key agent NAME` and `key server NAME` ask no server: they make
+[a key that its owner keeps](#keys-and-the-list-of-machines). For schedules: `schedules`, with each one's next
 start and whether it is paused, blocked or running; `schedules get`, which writes
 the document to change; `schedules check FILE`, which says what sending it back would change;
 `schedules put FILE --reason TEXT`, which does that and says what changed; `schedules changes`; `schedules coming`; and `schedule runs NAME`,
@@ -1876,9 +1879,16 @@ config. If not, the config cannot be used, also one that is not in place yet. It
 
 By these the machines know each other ([decisions 81 and 82](decisions.md)). There is no CA, and nothing is signed, renewed or revoked.
 
-- **Each machine makes one key:** `sudo upkeep-agent key` makes `/etc/upkeep/agent.key`, root's, and `sudo upkeep-server key` makes `/etc/upkeep/server.key`, the server's user's, both with mode 0600. Neither the
+- **Each machine has one key:** `sudo upkeep-agent key` makes `/etc/upkeep/agent.key`, root's, and `sudo upkeep-server key` makes `/etc/upkeep/server.key`, the server's user's, both with mode 0600. Neither the
   package nor a service makes one. The key is ML-DSA-87.
-- **An agent's key never leaves its machine.** Of the server's, keep a copy where your passwords are: if the server is rebuilt without it, every agent needs a new line. To put it back:
+- **A key is made on its machine, or by its owner** ([decision 91](decisions.md)). `upkeepctl key agent NAME --out FILE` and `upkeepctl key server NAME --out FILE` make one anywhere, and ask nobody. The file is
+  what the machine's own program would have written, is its owner's alone from the start, and takes the place of no other file: if one is there, nothing is written. Standard output has the key's line and nothing else.
+  `--pem FILE`, for a server, also writes what `upkeep-server key --pem` prints for that key. The owner keeps the file in a store of secrets, and a deployment tool puts it on the machine, which so comes back after a rebuild
+  with the key that the others know. Whoever can read the store has every key in it. No program of Upkeep's sends a key anywhere, and the Upkeep server never makes, gets or sends the key of another machine.
+- **`upkeep-agent check-key FILE HASH` and `upkeep-server check-key FILE HASH` check such a file before it is put in place,** as `check-config FILE` checks a config: whether it is a key of that program's kind, for
+  the name in this machine's config, with that hash. The exit code is 0, with one line, if it is; 1 if not, with the reason, which has the name and the hash of the key in the file and nothing else of it; and 2 if the file or the config cannot
+  be read. They change nothing, and look at what is in the file, not at whose it is: `check-config` does that once it is in place. A tool that puts a key in place is not held back as `--new` is, below.
+- **Of the server's key, keep a copy where your passwords are,** unless a store has it: if the server is rebuilt without it, every agent needs a new line. To put it back:
   `sudo install -o upkeep-server -g upkeep-server -m 0600 server.key /etc/upkeep/server.key`.
 - **The file begins with whose key it is,** such as `agent app01.infra.example.com`. The name comes from the config, `agent_name` or the server's `name`, and
   never from the host. If the config has another name, the machine was copied or renamed: the key is not used, and the command says so.

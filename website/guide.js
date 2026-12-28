@@ -14,8 +14,8 @@ const PLACES = {
     "using-schedules",
   "using.html": "find-by-fact first-upkeepctl last-change page page-agents page-others page-runs root-on-the-server upkeepctl using " +
     "using-commands",
-  "running.html": "agent apply-server by-program install move-server need older packages removing retire running server server-agent " +
-    "three-steps upgrades versions whole-backup",
+  "running.html": "agent apply-server by-program install keys-from-a-store move-server need older packages removing retire running server " +
+    "server-agent three-steps upgrades versions whole-backup",
   "access.html": "access audit-log browser-certificate first-token leaves port-443 roles safe second-factor security sign-in token waysin",
   "alerts.html": "backup history journal keep-journal kept metrics no-success watching",
   "keys.html": "certificates changing-keys copied keys machine-keys machines pem rename replace-ca revoke server-crl spare-key",

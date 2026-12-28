@@ -3,7 +3,8 @@
 //
 // check-config exits 0 when the config can be used, 1 when it cannot, and 2 when it was called wrongly or could not
 // read the file, as when it is not run as root. The deployment runs it on every new config before putting it in place: it
-// also refuses one that takes a machine out of the group whose lease this machine said yes to (decision 43).
+// also refuses one that takes a machine out of the group whose lease this machine said yes to (decision 43). check-key is
+// that for a key that the machine's owner made and keeps (decision 91).
 //
 // Two commands are not in the usage, as nobody types them. The units of a job's commands run upkeep-agent unit: see internal/runner. And
 // the package runs upkeep-agent metrics-port: see scrape.Source.Port.
@@ -82,6 +83,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 		}
 		return code
+	case "check-key":
+		if slices.Contains(args, "-h") || slices.Contains(args, "--help") {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		if len(args) != 3 || strings.HasPrefix(args[1], "-") {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		return thisMachine().CheckKey(args[1], args[2], stdout, stderr)
 	case "register", "key", "add":
 		if slices.Contains(args, "-h") || slices.Contains(args, "--help") {
 			fmt.Fprint(stdout, usage)

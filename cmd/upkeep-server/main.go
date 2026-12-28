@@ -4,6 +4,7 @@
 //	upkeep-server daemon               run the server, as the upkeep-server service does
 //	upkeep-server check-config [FILE]  check the config, /etc/upkeep/server.yaml if no FILE is given, or stdin for -
 //	upkeep-server key [--new | --pem]  print this server's line for the agents' lists, and make its key if there is none
+//	upkeep-server check-key FILE HASH  say whether FILE would be this server's key, with that hash, and change nothing
 //	upkeep-server add [LINE] [--new]   put agents' lines into the list of machines, and have the running server read it
 //	upkeep-server backup FILE          write a copy of its database to FILE, also while it runs
 //	upkeep-server restore FILE         put such a copy in place, while it is stopped
@@ -52,6 +53,8 @@ const usage = `Usage:
                                       none
       --new                           make another key in its place: every agent needs the new line then
       --pem                           print what other programs, such as a proxy, trust the server by
+  upkeep-server check-key FILE HASH   say whether FILE would be the server's key, with the hash HASH, and change nothing:
+                                      for a key that was made elsewhere, before it is put in place
   upkeep-server add [LINE]            put an agent's line into ` + machines.Path + `; without LINE, any number of them
                                       from stdin
       --new                           also a line that takes the place of every other one of its name
@@ -124,6 +127,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return scrape.Server.Port(context.Background(), "upkeep-server", stderr)
 	case "ports":
 		return ports(server.DefaultPath, checking())
+	case "check-key":
+		if slices.Contains(args, "-h") || slices.Contains(args, "--help") {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		if len(args) != 3 || strings.HasPrefix(args[1], "-") {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		m := setup.Server(installed, uint32(os.Geteuid())) // it needs neither the key's user nor the server
+		m.Files = checking()
+		return m.CheckKey(args[1], args[2], stdout, stderr)
 	case "key", "add":
 		if slices.Contains(args, "-h") || slices.Contains(args, "--help") {
 			fmt.Fprint(stdout, usage)
