@@ -6,8 +6,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -64,6 +66,8 @@ func TestToken(t *testing.T) {
 // key makes a key for a machine that is not this one: the file as that machine's own program would have written it, for its owner alone, and
 // on stdout the key's line and nothing else. It asks no server, reads no token, and writes over nothing.
 func TestMachineKey(t *testing.T) {
+	old := syscall.Umask(0) // the mode of what it makes is its own, and not the umask's
+	t.Cleanup(func() { syscall.Umask(old) })
 	dir := t.TempDir()
 	t.Setenv("HOME", filepath.Join(dir, "none"))
 	t.Setenv("UPKEEP_SERVER", "https://127.0.0.1:1")
@@ -145,8 +149,14 @@ func TestMachineKey(t *testing.T) {
 			}
 		}
 	}
-	// What is called wrongly makes nothing.
+	// What is called wrongly makes nothing, and neither does a name that has something already, whatever that is: nothing is made where
+	// a link leads, either.
 	out := filepath.Join(dir, "a.key")
+	aside := t.TempDir()
+	byLink, link, to := filepath.Join(aside, "dir"), filepath.Join(aside, "link"), filepath.Join(aside, "to")
+	if err := errors.Join(os.Symlink(dir, byLink), os.Symlink(to, link)); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		args []string
 		code int
@@ -158,6 +168,12 @@ func TestMachineKey(t *testing.T) {
 		{[]string{"key", "agent", app01, "--out", out, "--pem", out + ".pem"}, 2, "upkeepctl key agent: --pem is for key server\n"},
 		{[]string{"key", "server", upkeep01, "--out", out, "--pem", ""}, 2, "upkeepctl key server: --pem is given, and empty\n"},
 		{[]string{"key", "server", upkeep01, "--out", out, "--pem", dir + "/./a.key"}, 2, "upkeepctl key: --out and --pem name the same file, and the key and the certificates are two\n"},
+		{[]string{"key", "server", upkeep01, "--out", out, "--pem", filepath.Join(byLink, "a.key")}, 2, "upkeepctl key: --out and --pem name the same file, and the key and the certificates are two\n"},
+		{[]string{"key", "agent", app01, "--out", link}, 1, "upkeepctl key: " + link + " is a symbolic link, and --out takes a new file, so nothing is written\n"},
+		{[]string{"key", "server", upkeep01, "--out", out, "--pem", link}, 1, "upkeepctl key: " + link + " is a symbolic link, and --pem takes a new file, so nothing is written\n"},
+		{[]string{"key", "agent", app01, "--out", byLink + "/"}, 1, "upkeepctl key: " + byLink + "/ is a directory, and --out takes a new file, so nothing is written\n"},
+		{[]string{"key", "server", upkeep01, "--out", out, "--pem", aside}, 1, "upkeepctl key: " + aside + " is a directory, and --pem takes a new file, so nothing is written\n"},
+		{[]string{"key", "agent", app01, "--out", os.DevNull}, 1, "upkeepctl key: " + os.DevNull + " is not a regular file, and --out takes a new file, so nothing is written\n"},
 		{[]string{"key", "agent", "--out", out}, 2, "upkeepctl key agent: takes 1 arguments\n" + usage},
 		{[]string{"key", "agent", app01, "app02.infra.example.com", "--out", out}, 2, "upkeepctl key agent: takes 1 arguments\n" + usage},
 		{[]string{"key", "agent", app01, "--out", filepath.Join(dir, "none", "a.key")}, 1, "upkeepctl key: open " + filepath.Join(dir, "none", "a.key") + ": no such file or directory\n"},
@@ -167,8 +183,21 @@ func TestMachineKey(t *testing.T) {
 			t.Errorf("%q: %d, %s%s", c.args, code, stdout, stderr)
 		}
 	}
+	// A line that cannot be printed leaves no key that no list could name.
+	for _, args := range [][]string{{"key", "agent", app01, "--out", out}, {"key", "server", upkeep01, "--out", out, "--pem", out + ".pem"}} {
+		var stderr bytes.Buffer
+		if code := run(args, full{}, &stderr); code != 1 || !strings.HasSuffix(stderr.String(), "upkeepctl key: cannot print the key's line, so nothing is kept: no space left on device\n") {
+			t.Errorf("%q with nowhere to print: %d, %s", args, code, &stderr)
+		}
+	}
 	if all, _ := os.ReadDir(dir); len(all) != 0 {
 		t.Errorf("a wrong call made %v", all)
+	}
+	if _, err := os.Lstat(to); err == nil {
+		t.Errorf("a file was made where a link leads")
+	}
+	if all, _ := os.ReadDir(aside); len(all) != 2 {
+		t.Errorf("beside the links there is now %v", all)
 	}
 
 	// The guide's example is what the command prints, with the guide's hash for app01.
@@ -187,6 +216,13 @@ func TestMachineKey(t *testing.T) {
 	if line := strings.TrimSpace(strings.TrimPrefix(shown[command], stderr)); !strings.Contains(list, line+"\n") {
 		t.Errorf("the guide's example prints %q, and its list of machines has\n%s", line, list)
 	}
+}
+
+// full is standard output with no room left.
+type full struct{}
+
+func (full) Write([]byte) (int, error) {
+	return 0, &fs.PathError{Op: "write", Path: "/dev/stdout", Err: syscall.ENOSPC}
 }
 
 // What Getting started shows of the first schedule's run.

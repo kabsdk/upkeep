@@ -267,7 +267,7 @@ func TestGuideKeysFromAStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if code := app01.CheckKey(args[3], k.Hash().String(), &out, &out); code != 0 || out.String() != printed[command] {
+	if code := app01.CheckKey([]string{args[3], k.Hash().String()}, &out, &out); code != 0 || out.String() != printed[command] {
 		t.Errorf("%s: %d, and it prints\n%s\nand the guide shows\n%s", command, code, &out, printed[command])
 	}
 }

@@ -124,20 +124,21 @@ $ for name in "${agents[@]}"; do ssh $name sudo upkeep-agent add &lt;machines; d
     </ul>
   </div>
 
-  <div class="sub" id="keys-from-a-store" data-find="vault secrets encrypted host_vars inventory pre-generated before the machine exists rebuild reinstall same key">
+  <div class="sub" id="keys-from-a-store" data-find="vault secrets encrypted host_vars inventory pre-generated before the machine exists">
     <h3>Keys from a secret store</h3>
     <p>A machine makes its own key when you <a href="#install">register it</a>, and that is the simplest way. If a tool sets up your machines, you can also make each key yourself, before its machine exists, and keep it in the secret store that the tool reads. The tool then sets a machine up, or sets it up again after a rebuild, with the same key, so that nobody has to carry a line to the others. The price is that whoever can read the store has every key in it.</p>
-    <p>Each machine then has two values. The <b>key's file</b> is secret: it goes into the store, and the tool puts it on its machine. The <b>line</b>, which has the machine's name and the hash of its key, is not secret: it goes into <a href="keys.html#machines">the list of machines</a>. The tool writes that list from the lines that you keep, so it has no hashes to collect.</p>
+    <p>Each key then has two values, so the Upkeep server's machine has four if it has an agent too. The <b>key's file</b> is secret: it goes into the store, and the tool puts it on its machine. The <b>line</b>, which has the machine's name and the hash of its key, is not secret: it goes into <a href="keys.html#machines">the list of machines</a>. The tool writes that list from the lines that you keep, so it has no hashes to collect.</p>
     <p><code>upkeepctl key</code> makes both, on the computer where you work. It asks no Upkeep server, and never writes over a file. This is an example, for <code>app01</code>:</p>
 <pre><code>$ upkeepctl key agent app01.infra.example.com --out app01.key
 app01.key is made, for app01.infra.example.com. On that machine it is /etc/upkeep/agent.key, root's, with mode 0600.
 agent app01.infra.example.com sha256//ZeBdPgvLr+TunYR1yY2zdeaMKvRNyG3PZd222/zMAGg=</code></pre>
     <p>Put <code>app01.key</code> into the store, and delete the file. <code>upkeepctl key server</code> does the same for the Upkeep server, and with <code>--pem FILE</code> it also writes <a href="keys.html#pem">the certificate for curl or a proxy</a>.</p>
+    <p><b>A machine that has a key already keeps it.</b> Put its <code>/etc/upkeep/agent.key</code> into the store as it is. Its line, which <code>sudo upkeep-agent key</code> prints, stays.</p>
     <p><b>Let the machine check a key before the tool puts it in place.</b> <code>check-key</code> takes the file and the key's hash, which is the last word of the line, and changes nothing. It exits with 0 if the file is this machine's key and has that hash. If not, it exits with 1 and says why. The machine's name comes from its config, so write the config first:</p>
 <pre><code>app01$ sudo upkeep-agent check-key agent.key.new sha256//ZeBdPgvLr+TunYR1yY2zdeaMKvRNyG3PZd222/zMAGg=
 agent.key.new: ok, the key of the agent app01.infra.example.com with that hash</code></pre>
-    <p>On the server's machine, <code>upkeep-server check-key</code> does the same. See that the tool does not show a key's file in its own output or log, and that it <a href="jobs.html#apply">restarts the agent</a> after it has put a key in place.</p>
-    <p><b>The tool can replace a key that is in use,</b> which <code>key --new</code> refuses. So give a machine another key only while its agent is stopped, no job runs on it, and no member of its group has the lease. The others then need its new line, as under <a href="keys.html#revoke">Replacing a machine's key</a>. If somebody else may have read a key, on its machine or in the store, put another one into the store: see <a href="keys.html#keys">When a key has to change</a>.</p>
+    <p>On the server's machine, <code>upkeep-server check-key</code> does the same. See that the tool does not show a key's file in its own output or log, and that it <a href="jobs.html#apply">restarts the agent</a>, or <a href="#server">the Upkeep server</a>, after it has put a key in place.</p>
+    <p><b>The tool can replace a key that is in use,</b> which <code>key --new</code> refuses. So give a machine another key only while its agent is stopped, no job runs on it, and no member of its group has the lease. The others then need its new line, as under <a href="keys.html#revoke">Replacing a machine's key</a>. If somebody else may have read a key, on its machine or in the store, make another one with <code>upkeepctl key</code> and put it into the store before the tool runs again, because the tool's next run puts the store's key back: see <a href="keys.html#keys">When a key has to change</a>.</p>
   </div>
 
   <div class="sub" id="server-agent" data-find="patch the upkeep server itself">

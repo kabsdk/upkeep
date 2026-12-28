@@ -75,7 +75,7 @@ Read the spec, and the decisions it points to, before changing anything.
 - **Facts never change what the agent does.** Only exit codes do.
 - **Every action is audited**, on the server with who asked and why, and on the agent in the systemd journal.
 - **No secrets** in logs, argv, metrics, the web interface, API or CLI output. A key is made on its machine, or by its owner, who alone
-  copies it: to a store of secrets and to its machine (decision 91). No program of Upkeep's sends a key anywhere, and the Upkeep server
+  copies it: to a secret store and to its machine (decision 91). No program of Upkeep's sends a key anywhere, and the Upkeep server
   never makes, gets or sends the key of another machine.
 - **Each way in takes one kind of credential** (decision 19): agents their machine's key on the agent port; people
   OIDC or an API token on the people port; root its user ID on the local socket, and `upkeep-connect` its own on the

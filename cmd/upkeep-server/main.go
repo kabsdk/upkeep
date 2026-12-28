@@ -132,13 +132,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			fmt.Fprint(stdout, usage)
 			return 0
 		}
-		if len(args) != 3 || strings.HasPrefix(args[1], "-") {
-			fmt.Fprint(stderr, usage)
-			return 2
-		}
 		m := setup.Server(installed, uint32(os.Geteuid())) // it needs neither the key's user nor the server
 		m.Files = checking()
-		return m.CheckKey(args[1], args[2], stdout, stderr)
+		return m.CheckKey(args[1:], stdout, stderr)
 	case "key", "add":
 		if slices.Contains(args, "-h") || slices.Contains(args, "--help") {
 			fmt.Fprint(stdout, usage)

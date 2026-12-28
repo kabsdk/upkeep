@@ -1578,7 +1578,7 @@ services' own ports.
 5. **Each machine has its own key,** which it makes itself, or which its owner makes and keeps for it ([decision 91](decisions.md)). Whose key is which stands in a file on each machine that needs to know, and the Upkeep server
    can write none of them. So it cannot create an identity or claim to be ldap02.
 6. **Every member protects itself.** A machine goes down only with a yes from each
-   other member, signed with a key that only root on that member can read, and checked
+   other member, signed with that member's key, which only root there can read, or whoever can read the secret store that has it, and checked
    against this member's own list and `members`. The Upkeep server passes messages on and cannot
    make one up, and no member can say yes for another.
 7. **Requests cannot be replayed.** Each comes on the agent's own stream, and carries the
@@ -1628,7 +1628,7 @@ read, and never prints them.
   forget its lease on the others, then take it out of the group: see
   [Changing a group](#changing-a-group).
 - **A machine is rebuilt.** It makes a new key, and its new line takes the place of the old one on the server's machine and on
-  each member of its group, whose agents are restarted. If it had the lease
+  each member of its group, whose agents are restarted. With its key from a secret store it has that key again, and another one is made with `upkeepctl key` and put into the store before the deployment tool runs again, because its next run puts the store's key back ([decision 91](decisions.md)). If it had the lease
   when it was lost, it is blocked within minutes after it is back, until somebody has
   looked: see [Groups and leases](#groups-and-leases). Its runs count from 1 again, and
   the older ones are kept as `patch #1.1`: see [Two runs of one name](#jobs-and-steps).
@@ -1883,11 +1883,11 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
   package nor a service makes one. The key is ML-DSA-87.
 - **A key is made on its machine, or by its owner** ([decision 91](decisions.md)). `upkeepctl key agent NAME --out FILE` and `upkeepctl key server NAME --out FILE` make one anywhere, and ask nobody. The file is
   what the machine's own program would have written, is its owner's alone from the start, and takes the place of no other file: if one is there, nothing is written. Standard output has the key's line and nothing else.
-  `--pem FILE`, for a server, also writes what `upkeep-server key --pem` prints for that key. The owner keeps the file in a store of secrets, and a deployment tool puts it on the machine, which so comes back after a rebuild
+  `--pem FILE`, for a server, also writes what `upkeep-server key --pem` prints for that key. The owner keeps the file in a secret store, and a deployment tool puts it on the machine, which so comes back after a rebuild
   with the key that the others know. Whoever can read the store has every key in it. No program of Upkeep's sends a key anywhere, and the Upkeep server never makes, gets or sends the key of another machine.
 - **`upkeep-agent check-key FILE HASH` and `upkeep-server check-key FILE HASH` check such a file before it is put in place,** as `check-config FILE` checks a config: whether it is a key of that program's kind, for
   the name in this machine's config, with that hash. The exit code is 0, with one line, if it is; 1 if not, with the reason, which has the name and the hash of the key in the file and nothing else of it; and 2 if the file or the config cannot
-  be read. They change nothing, and look at what is in the file, not at whose it is: `check-config` does that once it is in place. A tool that puts a key in place is not held back as `--new` is, below.
+  be read. They change nothing, and look at what is in the file, not at whose it is: `check-config` does that once it is in place. For a server, HASH is the hash of the first of its two keys: a file with that key and the second key of another file is taken, and a proxy then refuses the server, as the `--pem` file that was kept does not fit it. A tool that puts a key in place is not held back as `--new` is, below.
 - **Of the server's key, keep a copy where your passwords are,** unless a store has it: if the server is rebuilt without it, every agent needs a new line. To put it back:
   `sudo install -o upkeep-server -g upkeep-server -m 0600 server.key /etc/upkeep/server.key`.
 - **The file begins with whose key it is,** such as `agent app01.infra.example.com`. The name comes from the config, `agent_name` or the server's `name`, and
@@ -1934,7 +1934,7 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
   only travel through the server, so nobody in its group gets the lease from then on.
 - **The list of machines is what lasts.** Once the server's list has another key for the name, or none, the old key is let in no more, and once the members of its group have the new line and are restarted, they believe nothing that is signed with the old one. No other
   machine is touched.
-- **The order:** quarantine it; rebuild it, which makes a new key; put the new line in place of the old one on the server's machine and on each member of its group; end the quarantine. In any other order the old key stays out too, but for the case below.
+- **The order:** quarantine it; rebuild it, which makes a new key; put the new line in place of the old one on the server's machine and on each member of its group; end the quarantine. In any other order the old key stays out too, but for the case below. With keys from a secret store, the new key is made with `upkeepctl key` and put into the store before the deployment tool runs again, because its next run puts the store's key back ([decision 91](decisions.md)).
 - **The server remembers which keys were put out** ([decision 83](decisions.md)). It notes each key that a name has had in its list, and a quarantine puts all of them out, also one that came into the file a moment ago: the server reads it at both ends of a quarantine. The end lets in one key at most, the one that the list has at that moment. The web interface and `upkeepctl agents` show it, with since when it is there.
   - **The key that the list had when the quarantine began** comes back only if whoever ends it says that nobody else can have it, as after a false alarm: a box to tick in the web interface, `--same-key`, `same_key`. Once that quarantine has ended without it, it never does.
   - **All others stay out for good,** also when an old list is put back. Such an agent finishes its handshake and then hears that on its stream, as one that is quarantined does, so `upkeep-agent status` says why. The log, the web interface, `upkeepctl agents`, `add` and `check-config` name the line, and if the old one took the place of a key that counts, that one: then the list is wrong, and not the machine. If the agent had left the list meanwhile, they name none, as nobody should let a retired machine in again.
@@ -1944,7 +1944,7 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
 - **Each line of the server's list that comes, goes or changes** is in its log and in Activity, with the beginning of the key, and with when it had that key before, if it did. What changed while the server was off is there once it starts, but for lines with `none`, which it does not note. The tab *Connection* of an agent's page has its key, and since when.
 - **For good:** its line goes, on the server's machine and on each member of its group. `none` in place of the hash does the same and keeps the name in the list. If its line is the last one in the server's list, only `none` puts it out, as a list without a line that counts changes nothing.
 - **The server itself:** it is turned off, and the agents go on by themselves. A rebuilt one makes a new key. The old `server` line has to go from every agent, in one go: an agent that keeps it takes whoever has the old key for the server. With two `server` lines from the start, of which one is of a key that
-  is kept elsewhere, the agents know the new server already, and only the old line has to go.
+  is kept elsewhere, the agents know the new server already, and only the old line has to go. With the server's key from a secret store, the new one is made with `upkeepctl key server` and put into the store before the deployment tool runs again, because its next run puts the store's key back.
 
 ## Sign-in, monitoring and web interface
 

@@ -3459,6 +3459,8 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   }
   assert.deepEqual(lacks, []);
   assert.equal((await look("three servers"))[0], "groups.html#group-changes"); // a rare word counts for more than a common one
+  // A plain question leads to the key that a machine makes, and not to the keys from a store.
+  for (const [q, to] of [["key", "keys.html#keys"], ["rebuild", "trouble.html#restored"]]) assert.equal((await look(q))[0], to, q);
   await look("when is the lease free");
   for (const m of await found.first().locator("mark").allInnerTexts()) assert.match(m, /^(lease|free)/i); // and small ones for nothing
   const first = await look("renaming");

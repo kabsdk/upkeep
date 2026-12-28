@@ -61,7 +61,7 @@ func TestCheckKey(t *testing.T) {
 		t.Errorf("check-key of an agent's key: %d, %s%s", code, out, errs)
 	}
 	for _, args := range [][]string{{"check-key"}, {"check-key", path}, {"check-key", path, hash, "more"}, {"check-key", "--pem", hash}} {
-		if code, out, errs := do(args...); code != 2 || errs != usage || out != "" {
+		if code, out, errs := do(args...); code != 2 || out != "" || errs != "upkeep-server: check-key takes FILE and HASH, and HASH is the last word of the machine's line\n" {
 			t.Errorf("%q: %d, %s%s", args, code, out, errs)
 		}
 	}

@@ -24,12 +24,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 	"unicode/utf8"
@@ -1323,7 +1325,7 @@ func token(name, role, expires, out string, stdout, stderr io.Writer) int {
 // machineKey makes a key for a machine that is not this one, for whoever keeps the keys of their machines (decision 91): its file as the
 // machine's own program writes it, and on stdout the key's line for the list of machines and nothing else. With pemOut, what other programs
 // trust a server by goes to that file. It asks nobody. Each file is its owner's alone from the start, and none is written over: if one is
-// there already, none is made.
+// there already, none is made. None is kept if the line cannot be printed: no command prints the line of a file that is not on its machine.
 func machineKey(kind keys.Kind, name, out, pemOut string, stdout, stderr io.Writer) int {
 	fail := func(code int, why any) int {
 		fmt.Fprintln(stderr, "upkeepctl key:", why)
@@ -1334,9 +1336,6 @@ func machineKey(kind keys.Kind, name, out, pemOut string, stdout, stderr io.Writ
 	}
 	if out == "" {
 		return fail(2, "--out is the file to write the key to; it is never printed")
-	}
-	if pemOut != "" && filepath.Clean(pemOut) == filepath.Clean(out) {
-		return fail(2, "--out and --pem name the same file, and the key and the certificates are two")
 	}
 	k, err := keys.New(kind, name)
 	var file, certificates []byte
@@ -1350,13 +1349,13 @@ func machineKey(kind keys.Kind, name, out, pemOut string, stdout, stderr io.Writ
 		return fail(1, err)
 	}
 	type made struct {
-		path string
-		data []byte
-		f    *os.File
+		flag, path string
+		data       []byte
+		f          *os.File
 	}
-	files := []*made{{path: out, data: file}}
+	files := []*made{{flag: "--out", path: out, data: file}}
 	if pemOut != "" {
-		files = append(files, &made{path: pemOut, data: certificates})
+		files = append(files, &made{flag: "--pem", path: pemOut, data: certificates})
 	}
 	undo := func() {
 		for _, m := range files {
@@ -1366,19 +1365,48 @@ func machineKey(kind keys.Kind, name, out, pemOut string, stdout, stderr io.Writ
 			}
 		}
 	}
-	for _, m := range files {
-		if m.f, err = os.OpenFile(m.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err != nil {
-			undo()
-			if errors.Is(err, fs.ErrExist) {
-				return fail(1, m.path+" is there already, so nothing is written. If nobody needs what is in it, delete it and run this again, or name another file")
-			}
-			return fail(1, err)
+	reason := func(err error) error {
+		if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
+			return pe.Err
 		}
+		return err
 	}
 	for _, m := range files {
-		if _, err := m.f.Write(m.data); err != nil || m.f.Sync() != nil {
+		if m.f, err = os.OpenFile(m.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			continue
+		}
+		// What is at the name, before the first file goes again: under another spelling it may be that one.
+		there, missing := os.Lstat(m.path)
+		same := false
+		if m != files[0] && missing == nil {
+			first, err := files[0].f.Stat()
+			same = err == nil && os.SameFile(first, there)
+		}
+		undo()
+		switch {
+		case missing != nil: // nothing is there, so it is something else
+			return fail(1, err)
+		case same:
+			return fail(2, "--out and --pem name the same file, and the key and the certificates are two")
+		case there.Mode().IsRegular():
+			return fail(1, m.path+" is there already, so nothing is written. If nobody needs what is in it, delete it and run this again, or name another file")
+		}
+		what := "not a regular file"
+		if there.IsDir() {
+			what = "a directory"
+		} else if there.Mode()&fs.ModeSymlink != 0 {
+			what = "a symbolic link"
+		}
+		return fail(1, fmt.Sprintf("%s is %s, and %s takes a new file, so nothing is written", m.path, what, m.flag))
+	}
+	for _, m := range files {
+		_, err := m.f.Write(m.data)
+		if err == nil {
+			err = m.f.Sync()
+		}
+		if err != nil {
 			undo()
-			return fail(1, "cannot write "+m.path+", so nothing is written")
+			return fail(1, fmt.Sprintf("cannot write %s, so nothing is written: %v", m.path, reason(err)))
 		}
 	}
 	for _, m := range files {
@@ -1388,10 +1416,14 @@ func machineKey(kind keys.Kind, name, out, pemOut string, stdout, stderr io.Writ
 	if kind == keys.Server {
 		where, whose = keys.ServerFile, "the user "+keys.ServerUser+"'s"
 	}
+	signal.Ignore(syscall.SIGPIPE) // or a reader that is gone would end the program at the line, and the files would stay
 	fmt.Fprintf(stderr, "%s is made, for %s. On that machine it is %s, %s, with mode 0600.\n", out, name, where, whose)
 	if pemOut != "" {
 		fmt.Fprintf(stderr, "%s is made: other programs, such as a proxy, trust the Upkeep server by it.\n", pemOut)
 	}
-	fmt.Fprintln(stdout, k.Line())
+	if _, err := fmt.Fprintln(stdout, k.Line()); err != nil {
+		undo()
+		return fail(1, fmt.Sprintf("cannot print the key's line, so nothing is kept: %v", reason(err)))
+	}
 	return 0
 }
