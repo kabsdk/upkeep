@@ -179,7 +179,7 @@ jobs:
 reboot_limit:
   min_uptime: 2h                      # refuse a reboot sooner than this after boot; 0 for none
   window: ""                          # or "02:00-05:00" local time: reboot only inside it
-  boot_timeout: 15m                   # not back by then: down, and alerting; back later, the
+  boot_timeout: 15m                   # at most 1d; not back by then: down, and alerting; back later, the
                                       # run goes on with a warning. Still up by then, with the
                                       # agent still running: blocked
 

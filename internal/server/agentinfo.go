@@ -154,7 +154,7 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 	if out.RebootWindow = c.GetRebootWindow(); out.RebootWindow != "" && !timeWindow.MatchString(out.RebootWindow) {
 		return nil, errors.New("a reboot_limit.window that is not one")
 	}
-	out.BootTimeout = Duration(bt)
+	out.BootTimeout = Duration(min(bt, agentconfig.MaxBootTimeout)) // an agent up to 0.2.0 may have more, and one that somebody broke into
 	if f := c.GetFile(); len(f) <= link.MaxConfigFile {
 		out.File = shown(f, link.MaxConfigFile)
 	}

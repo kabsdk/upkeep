@@ -177,11 +177,11 @@ type RunInfo struct {
 	LeaseTaken int64 `json:"lease_taken,omitempty"`
 	LeaseOver  int64 `json:"lease_over,omitempty"`
 
-	n       uint64 // how many messages of it the store has, as Run gives it
-	changed bool   // once it has ended, whether it may have changed the machine (hasChanged), as Run gives it too
-	// For the store in memory: it only unblocked an agent of version 0.1.0.
-	unblocks bool
-	under    bool // it passed in a schedule's run which has ended
+	n         uint64 // how many messages of it the store has, as Run gives it
+	unchanged bool   // its agent said with its end that it did not change the machine (saysUnchanged), as Run gives it too
+	// For the store in memory: it only unblocked an agent of version 0.1.0, and it may have changed the machine.
+	unblocks, changed bool
+	under             bool // it passed in a schedule's run which has ended
 }
 
 // UseStore makes the server keep the runs' messages in st, which it does in memory if this is not called before Serve.
@@ -702,7 +702,7 @@ func info(run string, msgs []*upkeepv1.RunMsg) RunInfo {
 	for _, m := range msgs {
 		if as := m.GetEvent().GetResult(); ends(r.Result, as) {
 			if r.Result == "" {
-				r.unblocks, r.changed = m.GetEvent().GetUnblocks() != "", hasChanged(m.GetEvent())
+				r.unblocks, r.changed, r.unchanged = m.GetEvent().GetUnblocks() != "", hasChanged(m.GetEvent()), saysUnchanged(m.GetEvent())
 			}
 			r.Ended, r.Result = m.GetAtUnixMs(), as
 		}
@@ -804,11 +804,16 @@ func (s *Server) view() known {
 
 func (s *Server) follow(t Turn) (Turn, string, error) { return s.store.Follow(t) }
 
-// unchanged says whether an agent's run ended as failed without having changed the machine, as hasChanged has it: by what the agent said
-// with the run's end. It is false also when the store cannot say, so that a schedule then takes the failure as one that changed the machine.
-func (s *Server) unchanged(agent, run string) bool {
+// unchanged says whether an agent's run ended as failed, its agent said with that end that the run did not change the machine, and the run
+// began with the config of that hash. It is false also when the agent did not say, and when the store cannot say, so that a schedule then
+// takes the failure as one that changed the machine.
+func (s *Server) unchanged(agent, run, config string) bool {
 	r, ok, err := s.store.Run(agent, run)
-	return err == nil && ok && r.Result == "failed" && !r.changed
+	if err != nil || !ok || r.Result != "failed" || !r.unchanged {
+		return false
+	}
+	began, err := s.store.VersionOf(agent, run)
+	return err == nil && config != "" && began == config
 }
 
 // remindOf is how many runs without an end the server reminds an agent of. An agent runs one job at a time.

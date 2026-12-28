@@ -203,7 +203,9 @@ groups:
       # For a job that runs less often, copy this rule, give it upkeep_job="name" and its own number, and add
       # upkeep_job!="name" to both metrics here. A job that no schedule runs, and that nobody starts, fires this 14 days
       # after its last success, as does one whose schedule is paused. A freeze of 8 days can hold back two starts of a weekly job,
-      # and be enough. A blocked schedule fires UpkeepScheduleBlocked at once.
+      # and be enough. A blocked schedule fires UpkeepScheduleBlocked at once. A run that fails without changing the machine, as at a
+      # pre-check, blocks none, so only this rule tells of a job that fails like that each time: for one that runs every night, a
+      # smaller number tells sooner.
       - alert: UpkeepNoSuccess
         expr: time() - (upkeep_job_last_success_timestamp_seconds{job="upkeep-agent"} or upkeep_job_known_since_timestamp_seconds{job="upkeep-agent"}) > 14 * 86400
         keep_firing_for: 15m # over a reboot
@@ -217,7 +219,8 @@ groups:
             the machine: sudo upkeep-agent status, and the job's last run.
 
       # Set the number to the longest time between two runs of the job that reboots, and a little more: 8 days is for one that
-      # runs every week. A reboot that a step asked for waits for that job's next run, and for the machine's reboot_limit.
+      # runs every week. A reboot that a step asked for waits for that job's next run, and for the machine's reboot_limit. A schedule
+      # that is paused or frozen for longer fires this too.
       - alert: UpkeepRebootPendingLong
         expr: time() - upkeep_reboot_pending_since_timestamp_seconds{job="upkeep-agent"} > 8 * 86400
         labels:
@@ -225,8 +228,7 @@ groups:
         annotations:
           summary: "{{ $labels.instance }} has needed a reboot for {{ $value | humanizeDuration }}"
           description: >-
-            Step {{ $labels.step }} of {{ $labels.upkeep_job }} asked for a reboot more than 8 days ago, and the machine has not
-            rebooted since.
+            Step {{ $labels.step }} of {{ $labels.upkeep_job }} asked for a reboot, and the machine has not rebooted since.
 
       - alert: UpkeepMembersDisagree
         expr: count by (server, group) (count by (server, group, block) (upkeep_agent_info{job="upkeep-agent",group!=""})) > 1

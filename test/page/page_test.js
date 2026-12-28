@@ -127,6 +127,10 @@ test("an agent needs attention for a status that waits for a person, and not for
   const card = (more) => { const x = { ...b, lease: { held: true, run: "patch-5" }, running: { run: "patch-5", job: "patch", started: t }, ...more }; P.setD({ ...known, agents: [a, x] }); return P.nowCard({ name: "web", members: [x.name] }, []).className; };
   assert.deepEqual([card({ status: "down", down_since: t }), card({ status: "lost", lost_since: t })], ["now run", "now bad"]);
   assert.equal(P.status({ ...b, status: "down", down_since: t })[0], "run");
+  const tile = (more) => { const x = { ...b, ...more }; P.setD({ ...known, agents: [a, x] }); return has(P.nowCard({ name: "web", members: [x.name] }, [{ schedule: "web-nightly", n: 7, started: t, settings: { job: "patch" }, agents: [{ agent: x.name, state: "running", run: "patch-5", started: t }] }]), "tl")[0].text; };
+  assert.match(tile({ status: "down", down_since: Date.now() - 2 * 60e3 }), /^b\.example\.comDownrebooting for 2m/);
+  assert.doesNotMatch(tile({ status: "down", down_since: t }), /Waiting/);
+  assert.deepEqual(classes(cell(P.notesOf({ ...b, status: "down", down_since: t }))), ["note"], "the note of a machine that reboots is not a failure's");
 });
 
 test("a tile says who holds the lease, and whose turn is skipped", () => {

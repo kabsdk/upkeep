@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/link"
@@ -106,17 +107,38 @@ func TestAgentConfig(t *testing.T) {
 			t.Errorf("time zone %q: %+v, %v", tz, got, err)
 		}
 	}
-	// A number of milliseconds that a time.Duration cannot hold is not taken for a short one; a long one is taken.
+	// A number of milliseconds that a time.Duration cannot hold is not taken for a short one; a long one is taken, and of a
+	// boot_timeout no more than the agent's check-config lets through: an agent is down, and counted nowhere, for no longer.
 	long := goodConfig()
 	long.BootTimeoutMs, long.Jobs[0].RemoteMinIntervalMs = 400*24*3600000, 400*24*3600000
-	if got, err := agentConfig(long, "", now); err != nil || time.Duration(got.BootTimeout) != 400*24*time.Hour {
+	if got, err := agentConfig(long, "", now); err != nil || time.Duration(got.BootTimeout) != agentconfig.MaxBootTimeout ||
+		time.Duration(got.Jobs[0].RemoteMinInterval) != 400*24*time.Hour {
 		t.Errorf("400 days: %+v, %v", got, err)
+	}
+	long.BootTimeoutMs = agentconfig.MaxBootTimeout.Milliseconds()
+	if got, err := agentConfig(long, "", now); err != nil || time.Duration(got.BootTimeout) != agentconfig.MaxBootTimeout {
+		t.Errorf("a day: %+v, %v", got, err)
 	}
 	for _, ms := range []int64{1 << 62, 1<<63 - 1, -1} {
 		c := goodConfig()
 		c.BootTimeoutMs = ms
 		if _, err := agentConfig(c, "", now); err == nil {
 			t.Errorf("boot_timeout of %d ms was taken", ms)
+		}
+	}
+}
+
+// A boot_timeout that a server up to 0.2.0 stored counts for no more than the longest one either.
+func TestStoredBootTimeout(t *testing.T) {
+	for _, st := range bothStores(t) {
+		for a, d := range map[string]time.Duration{"a.example.com": 87600 * time.Hour, "b.example.com": time.Hour} {
+			if err := st.SaveConfig(a, &AgentConfig{Jobs: []JobInfo{}, BootTimeout: Duration(d)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got, err := st.Configs()
+		if err != nil || time.Duration(got["a.example.com"].BootTimeout) != agentconfig.MaxBootTimeout || time.Duration(got["b.example.com"].BootTimeout) != time.Hour {
+			t.Errorf("%T: %+v, %+v, %v", st, got["a.example.com"], got["b.example.com"], err)
 		}
 	}
 }

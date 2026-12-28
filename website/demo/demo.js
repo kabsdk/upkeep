@@ -1280,7 +1280,8 @@ function ends(g, turn, state, said) {
     g.halt ||= `${turn.agent} failed`;
     // One that failed and did not change the machine, of a job with a step that needs the lease there, leaves the schedule free.
     const a = AGENTS.get(turn.agent), spared = state === "failed" && needs(a, sc.job) && runOf(a, turn.run)?.changed === false;
-    if (!spared) block(run, { agent: turn.agent, run: turn.run, why: state === "lost" ? said : `${turn.run} failed${state === "blocked" ? ", and blocked the agent" : ""}` });
+    if (spared) turn.note = "the run did not change the machine, so " + (stateOf(run.schedule).blocked ? "this failure does not block the schedule" : "the schedule is not blocked, and tries again at its next run");
+    else block(run, { agent: turn.agent, run: turn.run, why: state === "lost" ? said : `${turn.run} failed${state === "blocked" ? ", and blocked the agent" : ""}` });
   }
   drive(g);
   if (free > now()) at(free, () => drive(g));

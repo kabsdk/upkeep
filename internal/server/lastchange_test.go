@@ -138,38 +138,70 @@ func TestLastChangeOfJobs(t *testing.T) {
 	}
 }
 
-// A schedule takes a failure as one that did not change the machine only of a run that ended as failed and of which the agent said so:
-// not of one that the store does not have, that it cannot read, or that blocked the agent afterwards.
+// A schedule takes a failure as one that did not change the machine only of a run that ended as failed, of which the agent said so, and
+// that began with the config that the agent has now. Where the run failed does not count: one whose steps with the lease had nothing to
+// do, and that failed in a step after them, says so too (TestChanged of the jobs). It is not one whose agent did not say, also after a
+// restart of the server, nor one that the store does not have, that it cannot read, or that blocked the agent afterwards.
 func TestUnchanged(t *testing.T) {
-	for _, st := range bothStores(t) {
+	path := filepath.Join(t.TempDir(), DBFile)
+	db, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	check := func(st Store, when string, want map[string]bool) {
+		t.Helper()
 		s := &Server{store: st}
+		for _, run := range []string{"patch-1", "patch-2", "patch-3", "patch-4", "patch-5", "patch-6", "patch-7", "patch-8", "patch-9"} {
+			if got := s.unchanged("a.example.com", run, "1"); got != want[run] {
+				t.Errorf("%T%s: %s did not change the machine: %v, want %v", st, when, run, got, want[run])
+			}
+		}
+		for _, now := range []string{"2", ""} {
+			if s.unchanged("a.example.com", "patch-1", now) || s.unchanged("a.example.com", "patch-9", now) {
+				t.Errorf("%T%s: a run counts for an agent whose config is %q now", st, when, now)
+			}
+		}
+		if s.unchanged("b.example.com", "patch-1", "1") {
+			t.Errorf("%T%s: a run of another agent counts", st, when)
+		}
+	}
+	for _, st := range []Store{db, NewMemoryStore()} {
 		for run, msgs := range map[string][]*upkeepv1.RunMsg{
 			"patch-1": saying(10, "failed", false),
-			"patch-2": saying(20, "failed", true), // after its steps with the lease
+			"patch-2": saying(20, "failed", true), // after a step with the lease did something
 			"patch-3": saying(30, "deferred", false),
 			"patch-4": saying(40, "nothing to do", false),
 			"patch-5": ran(50, "", ""),
 			"patch-6": append(saying(60, "failed", false), event(65, "blocked: nobody knows how its lease ended", "blocked")),
+			"patch-8": ran(80, "failed", ""), // its agent does not say whether it changed the machine, as one that cannot tell
 		} {
-			if _, err := st.Add("a.example.com", run, 1, msgs, ""); err != nil {
+			if _, err := st.Add("a.example.com", run, 1, msgs, "1"); err != nil {
 				t.Fatal(err)
 			}
 		}
-		for run, want := range map[string]bool{"patch-1": true, "patch-2": false, "patch-3": false, "patch-4": false, "patch-5": false, "patch-6": false, "patch-7": false} {
-			if got := s.unchanged("a.example.com", run); got != want {
-				t.Errorf("%T: %s did not change the machine: %v, want %v", st, run, got, want)
-			}
+		if _, err := st.Add("a.example.com", "patch-9", 1, saying(90, "failed", false), ""); err != nil { // nor with which config it began
+			t.Fatal(err)
 		}
-		if s.unchanged("b.example.com", "patch-1") {
-			t.Errorf("%T: a run of another agent counts", st)
+		check(st, "", map[string]bool{"patch-1": true})
+	}
+	// A restart notes changed for the runs that have none, and that is not the agent's word.
+	restart := func(change string) {
+		t.Helper()
+		if _, err := db.db.Exec(change); err != nil {
+			t.Fatal(err)
 		}
-		if st, ok := st.(*SQLStore); ok {
-			st.Close()
-			if s.unchanged("a.example.com", "patch-1") {
-				t.Error("a database that cannot be read says that a run did not change the machine")
-			}
+		db.Close()
+		if db, err = OpenStore(path); err != nil {
+			t.Fatal(err)
 		}
 	}
+	restart(`UPDATE runs SET changed = NULL`)
+	check(db, " after a restart", map[string]bool{"patch-1": true})
+	restart(`ALTER TABLE runs DROP COLUMN unchanged`) // as the server before this one left it
+	check(db, " with the runs of an older server", nil)
+	db.Close()
+	check(db, " that cannot be read", nil)
 }
 
 // When a machine was last changed is what a job that needs the lease did, however often others ran since; and a check that failed is

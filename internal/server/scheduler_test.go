@@ -29,6 +29,7 @@ type fakeFleet struct {
 	n       map[string]int
 	results map[string]string // agent/run → result, "" while it runs
 	idle    map[string]bool   // agent/run → the agent says with its end that the run did not change the machine
+	with    map[string]string // agent/run → the hash of the config that the run began with
 	held    map[string]Held
 	asked   []string // agent job: by: reason
 	news    news
@@ -37,9 +38,9 @@ type fakeFleet struct {
 func newFleet() *fakeFleet {
 	k := lab()
 	f := &fakeFleet{k: k, conn: map[string]bool{}, refuse: map[string]string{}, noReply: map[string]bool{}, busy: map[string]bool{},
-		n: map[string]int{}, results: map[string]string{}, idle: map[string]bool{}}
-	for a := range k.configs {
-		f.conn[a] = true
+		n: map[string]int{}, results: map[string]string{}, idle: map[string]bool{}, with: map[string]string{}}
+	for a, c := range k.configs {
+		f.conn[a], c.FileSHA256 = true, "1"
 	}
 	return f
 }
@@ -63,6 +64,9 @@ func (f *fakeFleet) ask(ctx context.Context, agent, job, by, reason string, may 
 	f.n[agent]++
 	run := fmt.Sprintf("%s-%d", job, f.n[agent])
 	f.results[agent+"/"+run] = ""
+	if c := f.k.configs[agent]; c != nil {
+		f.with[agent+"/"+run] = c.FileSHA256
+	}
 	f.asked = append(f.asked, fmt.Sprintf("%s %s: %s: %s", agent, job, by, reason))
 	return run, 0, nil
 }
@@ -116,10 +120,10 @@ func (f *fakeFleet) follow(t Turn) (Turn, string, error) {
 	return t, f.results[t.Agent+"/"+t.Run], nil
 }
 
-func (f *fakeFleet) unchanged(agent, run string) bool {
+func (f *fakeFleet) unchanged(agent, run, config string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.results[agent+"/"+run] == "failed" && f.idle[agent+"/"+run]
+	return f.results[agent+"/"+run] == "failed" && f.idle[agent+"/"+run] && config != "" && f.with[agent+"/"+run] == config
 }
 
 func (f *fakeFleet) wait(agent, run string) (<-chan struct{}, func()) { return f.news.wait(agent, run) }
@@ -351,8 +355,10 @@ func TestFailureBlocks(t *testing.T) {
 }
 
 // A run that failed and did not change the machine, as its agent says, stops that run of its schedule, and does not block the
-// schedule: the next run starts as if nothing had been (decision 92). The same failure blocks as before when the job has no step
-// with the lease there, when the server does not have the agent's config, and when the run blocked the agent.
+// schedule: the next run starts as if nothing had been (decision 92). The agent's word alone counts, not where the run failed: it says
+// so also of one whose steps with the lease had nothing to do, and that failed in a step after them (TestChanged of the jobs). The
+// same failure blocks as before when the job has no step with the lease there, when the server does not have the agent's config, and
+// when the run blocked the agent.
 func TestFailureThatChangedNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet()
@@ -370,6 +376,9 @@ func TestFailureThatChangedNothing(t *testing.T) {
 		if r.Result != "failed" || r.Ended == 0 || r.Agents[1].Note != "a.example.com failed" || r.Summary != "0 of 3 agents passed; a.example.com failed, b.example.com skipped, c.example.com skipped" {
 			t.Errorf("result %s, b: %s, summary %s", r.Result, r.Agents[1].Note, r.Summary)
 		}
+		if note := r.Agents[0].Note; note != "the run did not change the machine, so the schedule is not blocked, and tries again at its next run" {
+			t.Errorf("a's turn says %q", note)
+		}
 		if st := w.status("lb"); st.Blocked != nil || len(w.s.blocked()) != 0 || told.Load() != before {
 			t.Fatalf("blocked: %+v, and the metrics have %+v", st.Blocked, w.s.blocked())
 		}
@@ -385,7 +394,9 @@ func TestFailureThatChangedNothing(t *testing.T) {
 		time.Sleep(24 * time.Hour)
 		w.expect("lb", 2, "a running, b waiting, c waiting")
 		f.end(t, "a.example.com", "patch-2", "failed")
-		w.expect("lb", 2, "a failed, b skipped, c skipped")
+		if r := w.expect("lb", 2, "a failed, b skipped, c skipped"); r.Agents[0].Note != "" {
+			t.Errorf("a's turn says %q", r.Agents[0].Note)
+		}
 		if b := w.status("lb").Blocked; b == nil || b.Run != 2 {
 			t.Fatalf("not blocked by a run that may have changed the machine: %+v", b)
 		}
@@ -399,9 +410,16 @@ func TestFailureThatChangedNothing(t *testing.T) {
 		}
 		w.expect("lb", 3, "a running, b waiting, c waiting")
 		f.endIdle(t, "a.example.com", "patch-3", "failed")
-		w.expect("lb", 3, "a failed, b skipped, c skipped")
+		if r := w.expect("lb", 3, "a failed, b skipped, c skipped"); r.Agents[0].Note != "the run did not change the machine, so this failure does not block the schedule" {
+			t.Errorf("a's turn says %q", r.Agents[0].Note)
+		}
 		if st := w.status("lb"); st.OnceOff != "" || st.Blocked == nil || len(st.Blocked.Failed) != 1 || st.Blocked.Failed[0].Run != "patch-2" {
 			t.Fatalf("the run that ann asked for is off as %q, and the block is %+v", st.OnceOff, st.Blocked)
+		}
+		// The schedule is blocked still, by the run before, and the log does not say otherwise.
+		w.logs.expect(t, "schedule lb is not blocked by this failure: patch-3 failed on a.example.com, and the agent says that the run did not change the machine")
+		if strings.Count(w.logs.String(), "goes on with its next run") != 1 {
+			t.Errorf("the log says of a schedule that is blocked that it goes on:\n%s", w.logs.String())
 		}
 		time.Sleep(time.Until(at))
 		w.expect("lb", 4, "a running, b waiting, c waiting")
@@ -440,6 +458,39 @@ func TestFailureThatChangedNothing(t *testing.T) {
 		w.expect("lb", 6, "a failed, b skipped, c skipped")
 		if b := w.status("lb").Blocked; b == nil || b.Run != 6 {
 			t.Fatalf("not blocked by the failure of an agent whose config the server does not have: %+v", b)
+		}
+	})
+}
+
+// A failure is spared only if its run began with the config that the agent has now. A run that began while the job had no step with
+// the lease says of itself that it changed nothing, whatever the job has since.
+func TestFailureAfterTheConfigChanged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, stop := newFleet(), true
+		w := newSched(t, f, NewMemoryStore())
+		w.put("kabs", Schedule{Name: "c", Job: "patch", Targets: []string{"c.example.com"}, At: "02:00", StopOnFailure: &stop})
+		time.Sleep(2 * time.Hour)
+		w.expect("c", 1, "c running")
+		f.mu.Lock()
+		f.k.configs["c.example.com"] = &AgentConfig{Jobs: []JobInfo{{Name: "patch", Remote: true, Lease: true}}, FileSHA256: "2"}
+		f.mu.Unlock()
+		f.endIdle(t, "c.example.com", "patch-1", "failed")
+		if r := w.expect("c", 1, "c failed"); r.Agents[0].Note != "" {
+			t.Errorf("c's turn says %q", r.Agents[0].Note)
+		}
+		if b := w.status("c").Blocked; b == nil || b.Run != 1 {
+			t.Fatalf("not blocked by a run that began with another config: %+v", b)
+		}
+		if err := w.s.resumeAnyway("c", "kabs", "x"); err != nil {
+			t.Fatal(err)
+		}
+		// The next run begins with the config that has the step.
+		time.Sleep(24 * time.Hour)
+		w.expect("c", 2, "c running")
+		f.endIdle(t, "c.example.com", "patch-2", "failed")
+		w.expect("c", 2, "c failed")
+		if b := w.status("c").Blocked; b != nil {
+			t.Fatalf("blocked by a run that began with the agent's config: %+v", b)
 		}
 	})
 }

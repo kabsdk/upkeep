@@ -96,8 +96,8 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
 
   <div class="sub" id="no-success" data-find="monthly quarterly">
     <h3>Alerts for jobs that run rarely</h3>
-    <p>The alert <code>UpkeepNoSuccess</code> comes when a job has had no success for 14 days. A job that runs less often needs a rule of its own, and the file of the alerts says how to write it. A job without a schedule, or whose schedule is paused, fires the alert too, and so can a weekly job because of a <a href="schedules.html#freezes">freeze</a>.</p>
-    <p>The alert <code>UpkeepRebootPendingLong</code> comes when a machine has needed a reboot for more than 8 days. If the job that reboots runs less often than every week, set that number in the file to the longest time between two of its runs, and a little more.</p>
+    <p>The alert <code>UpkeepNoSuccess</code> comes when a job has had no success for 14 days. For a job that runs every night you can set a smaller number, and hear sooner of one that fails each time. A job that runs less often needs a rule of its own, and the file of the alerts says how to write it. A job without a schedule, or whose schedule is paused, fires the alert too, and so can a weekly job because of a <a href="schedules.html#freezes">freeze</a>.</p>
+    <p>The alert <code>UpkeepRebootPendingLong</code> comes when a machine has needed a reboot for more than 8 days. If the job that reboots runs less often than every week, set that number in the file to the longest time between two of its runs, and a little more. A schedule that is paused or frozen for longer than that fires it too.</p>
   </div>
 
   <div class="sub" id="backup" data-find="restore save copy database">

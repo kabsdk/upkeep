@@ -643,12 +643,20 @@ func checkUnitDirs(f Files, r *Report) {
 	}
 }
 
+// MaxBootTimeout is the longest boot_timeout, which the Upkeep server takes no more than either. For that long it shows a machine that
+// went down for its job's reboot as one that reboots, and counts it nowhere.
+const MaxBootTimeout = 24 * time.Hour
+
 func checkRebootLimit(c *Config, r *Report) {
 	l := c.RebootLimit
 	if l.MinUptime.Duration < 0 {
 		r.problem("reboot_limit.min_uptime", "cannot be negative")
 	}
 	checkPositive(r, "reboot_limit.boot_timeout", l.BootTimeout)
+	if l.BootTimeout.Duration > MaxBootTimeout {
+		r.problem("reboot_limit.boot_timeout", "%s is too long; at most %s, because nobody is told of a machine that does not come back from its "+
+			"reboot before that is over", l.BootTimeout, Duration{Duration: MaxBootTimeout})
+	}
 	checkWindow(r, "reboot_limit.window", l.Window)
 }
 

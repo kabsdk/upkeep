@@ -114,7 +114,7 @@
     <h3>The last step with the lease</h3>
     <p>As soon as the last step with <code>lease: true</code> has passed, the next member of the group may go. So let that step be a check, such as <code>post-check</code>, which only looks, because it can run many times. Give it a <code>retry</code>, so that it goes on trying while the services start. Let it notice all that matters, such as whether the machine is back in its load balancer.</p>
     <p id="after-the-lease"><b>A check after that step comes too late.</b> The next member may go down before that check has run. If the check then fails, the agent is not blocked, and there is nothing to resume.</p>
-    <p>A step after the lease is only for what does not matter to the other members, such as <a href="#facts">a report</a>. If it fails, so does the run, and its schedule is <a href="reference.html#states">blocked</a>.</p>
+    <p>A step after the lease is only for what does not matter to the other members, such as <a href="#facts">a report</a>. If it fails, so does the run, and its schedule is <a href="reference.html#states">blocked</a>, unless the run had changed nothing.</p>
   </div>
 
   <div class="sub" id="retry" data-find="repeat attempts flapping check fails after reboot too early slow service starting wait">
@@ -263,7 +263,7 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
         run: [/usr/libexec/upkeep/jobs/facts]
         timeout: 5m
         retry: {every: 1m, for: 10m}</code></pre>
-    <p>The run's page shows the facts under the step that reported them. <code>facts-after</code> comes after the lease, so that it cannot block the agent. But if it fails, the schedule is <a href="reference.html#states">blocked</a>. If a number is not worth that, let the script always end with 0.</p>
+    <p>The run's page shows the facts under the step that reported them. <code>facts-after</code> comes after the lease, so that it cannot block the agent. But if it fails after a patch, the schedule is <a href="reference.html#states">blocked</a>. If a number is not worth that, let the script always end with 0.</p>
     <p>The web interface shows the last value of the key <code>summary</code> beside the run, here <code>0 updates pending</code>. If two steps report the same key, the last value counts.</p>
     <p class="muted">A key is a small letter, then small letters, digits, <code>_</code> and <code>.</code>, and a value is plain text of at most 256 bytes. If a line breaks these rules, it is left out, and the run says why.</p>
   </div>

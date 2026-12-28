@@ -491,7 +491,7 @@ run. Besides the limit, that is so when:
 - systemd refuses, or it or its logind cannot be reached for a minute.
 
 **How long a reboot may take** is `boot_timeout`, 15 minutes unless the config says
-otherwise ([decision 30](decisions.md)):
+otherwise, and at most a day ([decision 30](decisions.md)):
 
 - If the machine is back later than that, the run goes on, with a warning that says
   how long it was away. The steps after the reboot say whether the machine is well. In a
@@ -1221,14 +1221,16 @@ so does a lost agent, such as one that is not back from its reboot within its
 So paused means that a person stopped it, and blocked that a failure did. A
 schedule can be both.
 
-A run that failed **before it changed the machine** only ends that run of the
+A run that failed **without changing the machine** only ends that run of the
 schedule ([decision 92](decisions.md)): the rest is skipped, the schedule is not
 blocked, and its next run tries again. That is a run that ended Failed, of which
 the agent said with its end that it did not change the machine, as for the last
 change in the list of agents, and of a job that has a step with the lease on that
-agent, by the config that the server has of it. Such a run failed before that
-step did anything, as at a pre-check. The server's log says that the schedule
-goes on. A job without such a step changes nothing as the agent counts it, so
+agent, by the config that the server has of it, with which the run also began.
+Mostly it failed at a pre-check. A run whose steps with the lease had nothing to
+do, and that failed after them, is one too. An end that does not say whether the
+machine was changed blocks. The agent's turn and the server's log say that the
+failure does not block the schedule. A job without such a step changes nothing as the agent counts it, so
 its failure blocks a schedule that is set to stop.
 
 A person can also stop one run of a schedule: agents that run finish, and no

@@ -594,7 +594,7 @@ function lanesH(items, wait) {
       if (!x.run) return line(x, noted(x));
       const how = x.state === "lost" ? "lost" : x.run.result, P = pieces(x.run, x.config), c = res(how);
       const why = how && !["succeeded", "nothing to do"].includes(how)
-        ? h("div", { class: "why" }, h("a", { href: runHref(x.agent, x.run.run) }, statusS(c)), " ", h("small", {}, how === "lost" ? x.note : stoppedH(x.agent, x.run.run, x.run.text || x.note)), " ", h("a", { href: runHref(x.agent, x.run.run) }, h("u", {}, "See the output")), x.said?.length ? h("pre", { class: "y" }, x.said.join("\n")) : null)
+        ? h("div", { class: "why" }, h("a", { href: runHref(x.agent, x.run.run) }, statusS(c)), " ", h("small", {}, how === "lost" ? x.note : stoppedH(x.agent, x.run.run, x.run.text || x.note)), " ", h("a", { href: runHref(x.agent, x.run.run) }, h("u", {}, "See the output")), x.more ? h("div", {}, h("small", {}, x.more)) : null, x.said?.length ? h("pre", { class: "y" }, x.said.join("\n")) : null)
         : null;
       return line(x, P.length ? laneH(x.run, x.config, S, W, { href: hrefOf(x), named: true, says: x === first }) : h("div", { class: "tk0" }, h("span", { class: "tx" }, x.run.text || c[1])), P.length ? stepsH(P, hrefOf(x)) : null, why);
     }),
@@ -712,7 +712,7 @@ PAGES.agents = {
       put(choice, jobs.map((j) => h("option", { value: j }, j || "Any change")));
       choice.value = job;
     }
-    const off = all.filter(offline), run = all.filter((a) => a.status === "running"), bad = all.filter(needs);
+    const off = all.filter((a) => offline(a) && a.status !== "down"), run = all.filter((a) => a.status === "running"), bad = all.filter(needs);
     const only = (k, v) => listHref(new Map([[k, v], ["sort", job ? "" : q.get("sort")]])), states = (list) => only("status", [...new Set(list.map((a) => C[2].value(a)[0]))].join(","));
     put($("x-sum"), h("span", {}, plural(all.length, "agent")),
       off.length ? h("a", { href: states(off) }, S("bad", off.length + " offline")) : h("span", {}, "none offline"),
@@ -763,7 +763,7 @@ function menuDraw(L, found, q) {
   if (opens || m.querySelectorAll("input").length !== list.length) {
     m.replaceChildren(...flat([
       c.value ? h("div", { class: "mv", role: "group", "aria-label": "Show only" }, list.map(([k, v]) => h("label", {}, h("input", { type: "checkbox", value: k }), v.colour && SHAPES[v.colour] ? S(v.colour, v.text) : h("span", {}, v.text), h("i", {})))) : null,
-      c.k === "ended" && !job ? h("p", { class: "mu" }, "A job that failed, blocked its agent or was deferred stays here until it ends well.") : null,
+      c.k === "ended" && !job ? h("p", { class: "mu" }, "A job that failed or blocked its agent stays here until it ends well.") : null,
       c.value ? h("button", { type: "button", "data-act": "untick" }, "Untick all") : null,
       h("div", { class: "ms", role: "group", "aria-label": "Sort by " + c.title }, c.sort.map((t, i) => h("button", { type: "button", "data-act": "sort", "data-down": i }, `${i ? "↓" : "↑"} ${t}`))),
     ]));
@@ -822,7 +822,7 @@ function notesOf(a, c, said = []) {
   else if (a.key?.out && !a.quarantined) out.push(note("bad", h("b", {}, "The server refuses its key"), ", which a quarantine", a.key.of ? [" of ", agentA(a.key.of)] : null, " put out ", agoH(a.key.out), ". ",
     a.key.newer ? [oldAgainH(a.key), " "] : [a.key.of ? ["Put in the line that ", h("code", {}, "sudo upkeep-agent key"), " prints on that machine. If that has the same key, it needs another one. Once the agent there is stopped: ", toRunH("sudo upkeep-agent key --new")] : ["If the machine is gone for good, take its line out. Else it needs another key. Once the agent there is stopped: ", toRunH("sudo upkeep-agent key --new")]], a.key.of ? guideA("one-key-twice", "If two machines had the same key in the list") : guideA("machine-broken-into", "Somebody has broken into a machine")));
   else if (a.refused) out.push(note(a.connected ? "warn" : "bad", h("b", {}, "The server refused ", a.connected ? "" : "it, or ", "somebody with its name"), " ", agoH(a.refused.at), `, from ${a.refused.from}: ${a.refused.why}.`, guideA("keys", "When a key has to change")));
-  if (a.status === "down") out.push(note("bad", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
+  if (a.status === "down") out.push(note("", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
   if (a.said_at && (a.blocked || a.reboot || a.lease)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
   for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), b.then ? runT(b.run) : run(b.run), ": ", withRun(b.why), " ",
     b.then ? null : h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), resumeH(a, b),
@@ -1372,7 +1372,7 @@ function runDraw() {
     v.refused && !end ? note("warn", h("b", {}, "Not aborted:"), ` ${v.refused}.`) : null,
     end && !lost && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " ", withRun(cap(failed ? why.replace(`Step ${failed.name}: `, "") : why)), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
       here ? [h("br"), "It still blocks the agent. ", resumeH(a, here)] : now ? [h("br"), h("u", {}, runA(a.name, now.run)), " went on with it, and blocks the agent now."] : past ? [h("br"), "It does not block the agent any more."] : null) : null,
-    !end && offline(a) ? note("bad", h("b", {}, "It is not connected."), " The run carries on there, and its output arrives when it is back.") : null);
+    !end && offline(a) ? note(a.status === "down" ? "" : "bad", h("b", {}, "It is not connected."), " The run carries on there, and its output arrives when it is back.") : null);
   // The steps: those it came to, and those of the config that it did not. What the config was in an old run is not known: with
   // a step that the config does not have any more, only the run's own are listed; and a run that passed came to all it had to.
   const cfg = jobIn(v.c, cur.job)?.steps || [], rows = [], had = new Set(v.parts.filter((p) => p.kind === "step").map((p) => p.name));
@@ -1500,23 +1500,24 @@ function boardH(M, N, mini) {
   return h("div", { class: `brd ${mini ? "mini" : ""} ${M.length > 4 ? "many" : ""}`.trim() }, M.map((m) => {
     const key = holds(m), turn = N.flatMap((x) => x.turns.map((t) => ({ ...t, r: x.r }))).find((t) => t.agent === m.name);
     let [c, word, more, why] = status(m);
+    const own = c === "bad" || m.status === "down"; // its status says more than its turn
     if (m.status === "running") {
       const s = stepNow(m.running);
       word = [ic("run"), s ? s.name : "starting"];
       more = key ? ["Holds the lease, ", forH(m.lease.since || m.running.started)] : m.lease ? ["Asks for the lease for ", runT(m.running.run)] : [runT(m.running.run), ", ", forH(m.running.started)];
-    } else if (c !== "bad" && turn && over(turn)) {
+    } else if (!own && turn && over(turn)) {
       const [tc, tw, tm] = res(turn.state);
       word = S(tc, tc === "ok" ? "Done" : tw);
       more = turn.note || tm || (turn.started && turn.ended ? "took " + took(turn.ended - turn.started) : "");
-    } else if (c !== "bad" && turn) {
+    } else if (!own && turn) {
       word = waitsT(m);
       more = "in " + srunT(turn.r.schedule, turn.r.n);
     } else if (c === "on" && !key) {
       more = m.last_out ? ["last had the lease ", agoH(m.last_out)] : null;
     }
     if (key && m.status !== "running") more = [more, more ? ", " : "", m.said_at ? "held the lease when it last said" : ["holds the lease", m.lease.since ? [" for ", forH(m.lease.since)] : null]];
-    if (turn && c !== "bad") why = null; // the turn stands where the status would
-    more = [more, unsaid(m, !!turn && c !== "bad")];
+    if (turn && !own) why = null; // the turn stands where the status would
+    more = [more, unsaid(m, !!turn && !own)];
     return h("a", { class: `tl ${c} ${key ? "key" : ""}`.trim(), href: m.running ? runHref(m.name, m.running.run) : statusHref(m) || agentHref(m.name) }, nameH(m.name), h("span", { class: "w" }, word), h("p", { title: why }, more), key ? ic("key", "ky") : null);
   }));
 }
@@ -1866,7 +1867,7 @@ PAGES.srun = {
       const run = runs.find((x) => x.agent === t.agent && x.run === t.run), lost = t.state === "lost";
       const one = run && lost && !run.ended ? { ...run, ended: t.ended } : run;
       return { agent: t.agent, here: t.agent === p.q.get("agent"), run: one, span: one ? spanOf(one) : t.started ? [t.started, t.ended || Date.now()] : null, config: configs.get(t.agent), said: said.get(t.agent), state: t.state,
-        note: t.state === "waiting" ? waitsT(agentOf(t.agent)) : run && lost ? cap(t.note || "") : `${saysOf(t.state)}${t.note ? ": " + t.note : ""}` };
+        more: t.state === "failed" && t.note ? cap(t.note) + "." : null, note: t.state === "waiting" ? waitsT(agentOf(t.agent)) : run && lost ? cap(t.note || "") : `${saysOf(t.state)}${t.note ? ": " + t.note : ""}` };
     });
     const wait = waitOf(r.settings), scaleIn = (L) => { const on = L.flatMap((x) => (x.span ? [x.span] : [])); return on.length ? scaleOf(on, { wait }) : null; }, scale = scaleIn(items), seen = items.filter((x, i) => few.includes(T[i]));
     put($("x-wt"), scale?.waited ? `${took(scale.to - scale.from - scale.waited)} of work, ${long(scale.waited)} of waiting` : null);
@@ -2341,7 +2342,7 @@ function edDraw() {
     b(i, "up", "Earlier:", "↑", !i), b(i, "down", "Later:", "↓", i === T.length - 1), b(i, "x", "Remove", "×"))));
   $("e-tow").hidden = !e.win;
   $("e-tx").textContent = (e.win ? `Starts at ${e.from}. No agent starts after ${e.to}${isTime(e.to) && e.to < e.from ? " the next day" : ""}; those that are left are skipped.` : `Starts at ${e.from}, and goes on until every agent has had its turn.`) + (D.zone ? ` Server time, ${D.zone}.` : "");
-  $("e-sx").textContent = e.stop ? "The agents that are left are skipped. The schedule goes on by itself once the job has succeeded there. A run that failed before its first step with the lease does not block it." : "The other agents still get their turn, and so does the next run.";
+  $("e-sx").textContent = e.stop ? "The agents that are left are skipped. The schedule goes on by itself once the job has succeeded there. A run that failed without changing the machine does not block it." : "The other agents still get their turn, and so does the next run.";
   const long = (ms) => took(Math.ceil(ms / MIN) * MIN).replace(/ 00[sm]$/, "");
   put($("e-pv"), h("h2", {}, "Next runs", abroad() ? h("small", {}, " your time") : null),
     e.old && st.paused ? note("warn", st.paused.until ? `It is paused until ${at(st.paused.until)}, and starts none of these before that.` : "It is paused, so none of these start until somebody resumes it.") : null,
