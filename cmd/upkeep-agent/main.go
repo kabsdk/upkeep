@@ -233,7 +233,7 @@ func report(path string, r *agentconfig.Report, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// describe lists a job's steps, and says which of them hold the group's lease: a forgotten lease: true shows here.
+// describe lists a job's steps, and says which of them hold the group's lease: a wrong lease: false shows here.
 func describe(j *agentconfig.Job) string {
 	from, to := j.LeaseSteps()
 	names := make([]string, len(j.Steps))

@@ -19,13 +19,13 @@ import (
 const testJobs = `
   patch:
     steps:
-      - {name: pre-check, run: [[/pre-check, a], [/pre-check, b]], timeout: 2m}
+      - {name: pre-check, lease: false, run: [[/pre-check, a], [/pre-check, b]], timeout: 2m}
       - {name: patch, lease: true, run: [/patch]}
       - {name: reboot, lease: true, reboot: if_requested}
       - {name: post-check, lease: true, run: [/post-check], timeout: 2m, retry: {every: 30s, for: 2m}}
   k3s:
     steps:
-      - {name: pre-check, run: [/pre-check]}
+      - {name: pre-check, lease: false, run: [/pre-check]}
       - {name: drain, lease: true, run: [/drain], retry: {every: 1m, for: 5m}}
       - {name: patch, lease: true, run: [[/patch, 1], [/patch, 2]], retry: {every: 1m, for: 5m}}
       - {name: reboot, lease: true, reboot: if_requested}
@@ -33,7 +33,7 @@ const testJobs = `
       - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
   pg:
     steps:
-      - {name: pre-check, run: [/pre-check]}
+      - {name: pre-check, lease: false, run: [/pre-check]}
       - {name: failover, lease: true, run: [[/failover, 1], [/failover, 2]]}
       - {name: check, lease: true, run: [/check]}
       - {name: patch, lease: true, run: [/patch]}
@@ -49,7 +49,7 @@ const testJobs = `
     steps:
       - {name: silence, lease: false, run: [/silence]}
       - {name: hold, lease: false, run: [/hold]}
-      - {name: pre-check, run: [/pre-check]}
+      - {name: pre-check, lease: false, run: [/pre-check]}
       - {name: patch, lease: true, run: [/patch]}
       - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
       - {name: report, lease: false, run: [/report]}
@@ -57,7 +57,7 @@ const testJobs = `
       - {name: release, lease: false, run: [/release]}
   reboot:
     steps:
-      - {name: pre-check, run: [/pre-check]}
+      - {name: pre-check, lease: false, run: [/pre-check]}
       - {name: reboot, lease: true, reboot: always}
       - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
   unchecked:
@@ -65,14 +65,14 @@ const testJobs = `
       - {name: patch, lease: true, run: [/patch]}
   backup:
     steps:
-      - {name: dump, run: [/dump], retry: {every: 10m, for: 1h}}
-      - {name: copy, run: [/copy]}
+      - {name: dump, lease: false, run: [/dump], retry: {every: 10m, for: 1h}}
+      - {name: copy, lease: false, run: [/copy]}
 `
 
 // rebootFirst is a job whose first step with the lease is a reboot.
 const rebootFirst = `  first:
     steps:
-      - {name: pre-check, run: [/pre-check]}
+      - {name: pre-check, lease: false, run: [/pre-check]}
       - {name: reboot, lease: true, reboot: if_requested}
       - {name: patch, lease: true, run: [/patch]}
       - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
@@ -81,7 +81,7 @@ const rebootFirst = `  first:
 // steady is a job with steps that have to go on passing: its last one three times in a row.
 const steady = `  steady:
     steps:
-      - {name: pre-check, run: [/pre-check], retry: {every: 10s, for: 1m, stable: 10s}}
+      - {name: pre-check, lease: false, run: [/pre-check], retry: {every: 10s, for: 1m, stable: 10s}}
       - {name: drain, lease: true, run: [/drain]}
       - {name: patch, lease: true, run: [/patch]}
       - {name: uncordon, lease: true, run: [/uncordon]}

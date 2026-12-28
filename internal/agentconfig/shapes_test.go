@@ -56,15 +56,15 @@ func expand(n *yaml.Node) *yaml.Node {
 func TestMergesWrittenOut(t *testing.T) {
 	const run = checkedRun
 	for name, jobs := range map[string]string{
-		"two sources with parts of one key": "  a: &a\n    remote_limit: {min_interval: 16h}\n    steps: &s [{name: a, " + run + ", retry: {every: 5s}}]\n" +
+		"two sources with parts of one key": "  a: &a\n    remote_limit: {min_interval: 16h}\n    steps: &s [{name: a, lease: false, " + run + ", retry: {every: 5s}}]\n" +
 			"  b: &b\n    remote_limit: {window: \"22:00-06:00\"}\n    steps: *s\n  c:\n    <<: [*a, *b]\n",
-		"own key and a merged part": "  a: &a\n    remote_limit: {min_interval: 16h}\n    steps: [{name: a, " + run + "}]\n" +
+		"own key and a merged part": "  a: &a\n    remote_limit: {min_interval: 16h}\n    steps: [{name: a, lease: false, " + run + "}]\n" +
 			"  c:\n    <<: *a\n    remote_limit: {window: \"22:00-06:00\"}\n",
-		"a merge in a merge": "  a: &a\n    remote: false\n    steps: [{name: a, " + run + "}]\n" +
+		"a merge in a merge": "  a: &a\n    remote: false\n    steps: [{name: a, lease: false, " + run + "}]\n" +
 			"  b: &b\n    <<: *a\n    remote: true\n  c:\n    <<: [*b, *a]\n  d:\n    <<: *b\n    remote_limit: {min_interval: 16h}\n",
-		"steps": "  a:\n    steps:\n      - &one {name: a, " + run + ", timeout: 5m, retry: {every: 5s, for: 10s}}\n" +
+		"steps": "  a:\n    steps:\n      - &one {name: a, lease: false, " + run + ", timeout: 5m, retry: {every: 5s, for: 10s}}\n" +
 			"      - {<<: *one, name: b, retry: {every: 7s}}\n      - {name: c, <<: [{retry: {for: 20s}}, *one]}\n",
-		"the merge key first and last": "  a: &a\n    remote: false\n    steps: [{name: a, " + run + "}]\n  b: {<<: *a, remote: true}\n  c: {remote: true, <<: *a}\n",
+		"the merge key first and last": "  a: &a\n    remote: false\n    steps: [{name: a, lease: false, " + run + "}]\n  b: {<<: *a, remote: true}\n  c: {remote: true, <<: *a}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			text := base[:strings.Index(base, "jobs:")] + "jobs:\n" + jobs
@@ -204,13 +204,13 @@ func TestTags(t *testing.T) {
 func TestNoValueThroughAlias(t *testing.T) {
 	for _, key := range []string{"remote", "remote_limit"} {
 		given := map[string]string{"remote": "false", "remote_limit": "{min_interval: 16h}"}[key]
-		text := base + "  one:\n    <<: {" + key + ": &nothing ~}\n    " + key + ": " + given + "\n    steps: [{name: a, " + checkedRun + "}]\n" +
-			"  two:\n    " + key + ": *nothing\n    steps: [{name: a, " + checkedRun + "}]\n"
+		text := base + "  one:\n    <<: {" + key + ": &nothing ~}\n    " + key + ": " + given + "\n    steps: [{name: a, lease: false, " + checkedRun + "}]\n" +
+			"  two:\n    " + key + ": *nothing\n    steps: [{name: a, lease: false, " + checkedRun + "}]\n"
 		if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), "jobs.two."+key+": has no value") {
 			t.Errorf("%s: got %v", key, err)
 		}
 	}
-	text := base + "  one:\n    <<: {remote: &nothing ~}\n    remote: false\n    steps: [{name: a, " + checkedRun + "}, *nothing]\n"
+	text := base + "  one:\n    <<: {remote: &nothing ~}\n    remote: false\n    steps: [{name: a, lease: false, " + checkedRun + "}, *nothing]\n"
 	if _, err := Parse([]byte(text)); err == nil || !strings.Contains(err.Error(), "jobs.one.steps[1]: has no value") {
 		t.Errorf("a step: got %v", err)
 	}

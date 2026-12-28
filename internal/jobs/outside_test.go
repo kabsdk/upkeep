@@ -40,7 +40,7 @@ func TestWordsStayWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := testConfig(t, "  words:\n    steps:\n      - {name: say, run: "+string(quoted)+"}\n")
+	c := testConfig(t, "  words:\n    steps:\n      - {name: say, lease: false, run: "+string(quoted)+"}\n")
 	r := newRun(runner.RunID{Job: "words", Number: 1}, c.Jobs["words"], "root", "one", time.Now())
 	b, err := json.Marshal(r)
 	if err != nil {

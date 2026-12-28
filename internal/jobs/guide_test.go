@@ -165,7 +165,7 @@ func TestGuideRemoteLimit(t *testing.T) {
 	if !ok {
 		t.Fatal("it has no job")
 	}
-	l := parsed(t, "app01.infra.example.com", "", shown+"steps: [{name: a, run: [/a]}]\n").Jobs["patch"].RemoteLimit
+	l := parsed(t, "app01.infra.example.com", "", shown+"steps: [{name: a, lease: false, run: [/a]}]\n").Jobs["patch"].RemoteLimit
 	if l == nil {
 		t.Fatal("the job has no limit")
 	}
@@ -476,11 +476,13 @@ func TestGuideEndsEarly(t *testing.T) {
 
 // A check that comes after the last step with the lease, as the guide warns: what becomes of the run, of the lease and of app02.
 func TestGuideAfterTheLease(t *testing.T) {
-	const job, mark = `  patch:
+	const job = `  patch:
     steps:
       - name: pre-check
+        lease: false
         run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
       - name: download
+        lease: false
         run: [/usr/libexec/upkeep/jobs/dnf-download]
       - name: patch
         lease: true
@@ -488,20 +490,17 @@ func TestGuideAfterTheLease(t *testing.T) {
       - name: post-check
         lease: false
         run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
-`, "        lease: false\n"
-	unmarked := strings.Replace(job, mark, "", 1)
-	const noCheck = "[patch]: is the last step with the lease."
-	for job, want := range map[string][]string{job: {noCheck}, unmarked: {"[post-check]: runs after the lease is given back", noCheck}} {
-		c := parsed(t, "app01.infra.example.com", appGroup, job)
-		r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
-		other := func(p agentconfig.Problem) bool { return !strings.HasPrefix(p.Field, "jobs") }
-		about := slices.DeleteFunc(slices.Clone(r.Warnings), other)
-		is := func(p agentconfig.Problem, w string) bool {
-			return strings.HasPrefix(p.Field+": "+p.Msg, "jobs.patch.steps"+w)
+`
+	c := parsed(t, "app01.infra.example.com", appGroup, job)
+	r := agentconfig.Check(c, agentconfig.Files{FS: inOrder{c}, Top: "/"})
+	var about []string
+	for _, p := range slices.Concat(r.Problems, r.Warnings) {
+		if strings.HasPrefix(p.Field, "jobs") {
+			about = append(about, p.Field+": "+p.Msg)
 		}
-		if !slices.EqualFunc(about, want, is) || !slices.Equal(slices.DeleteFunc(slices.Clone(r.Problems), other), nil) {
-			t.Errorf("check-config says %+v and %+v", r.Problems, about)
-		}
+	}
+	if len(about) != 1 || !strings.HasPrefix(about[0], "jobs.patch.steps[patch]: is the last step with the lease.") {
+		t.Errorf("check-config says %q", about)
 	}
 	// What the plays below show.
 	guidetest.Says(t, "closing-check", "The next member may go down before that check has run. If the check then fails, the agent is not blocked, and there is nothing to resume.")
@@ -517,48 +516,46 @@ func TestGuideAfterTheLease(t *testing.T) {
 		{"post-check", Failed, begins + " patch shared post-check=1", Succeeded},
 		{"patch", Blocked, begins + " patch=1", Deferred},
 	}
-	for _, job := range []string{job, unmarked} { // the mark is only for check-config
-		for _, p := range plays {
-			t.Run(string(p.as), func(t *testing.T) {
-				synctest.Test(t, func(t *testing.T) {
-					n := both(t, job)
-					defer n.down()
-					one, two := n.all[0], n.all[1]
-					one.cmds.takes, one.cmds.exits[p.fails] = time.Minute, []int{1}
-					patches := func(want Result) {
-						t.Helper()
-						id := two.start("patch")
-						two.Wait()
-						if r := two.read(id); r.Result != want {
-							t.Errorf("app02: %s, want %s", r.Result, want)
+	for _, p := range plays {
+		t.Run(string(p.as), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := both(t, job)
+				defer n.down()
+				one, two := n.all[0], n.all[1]
+				one.cmds.takes, one.cmds.exits[p.fails] = time.Minute, []int{1}
+				patches := func(want Result) {
+					t.Helper()
+					id := two.start("patch")
+					two.Wait()
+					if r := two.read(id); r.Result != want {
+						t.Errorf("app02: %s, want %s", r.Result, want)
+					}
+				}
+				id := one.start("patch")
+				if p.as != Blocked {
+					for range 600 { // app01 is in its post-check then, for a minute
+						if time.Sleep(time.Second); strings.Contains(one.cmds.steps(), "post-check") {
+							break
 						}
 					}
-					id := one.start("patch")
-					if p.as != Blocked {
-						for range 600 { // app01 is in its post-check then, for a minute
-							if time.Sleep(time.Second); strings.Contains(one.cmds.steps(), "post-check") {
-								break
-							}
-						}
-						patches(Succeeded)
-						if _, goesOn := one.Current(); !goesOn {
-							t.Error("app02 did not get the lease before post-check had ended")
-						}
+					patches(Succeeded)
+					if _, goesOn := one.Current(); !goesOn {
+						t.Error("app02 did not get the lease before post-check had ended")
 					}
-					one.Wait()
-					if r := one.read(id); r.Result != p.as || one.cmds.steps() != p.ran || (one.Member().View().Mine != nil) != (p.as == Blocked) || (one.block() != nil) != (p.as == Blocked) {
-						t.Errorf("app01: %s, it ran %s, and has the lease %+v and the block %+v", r.Result, one.cmds.steps(), one.Member().View().Mine, one.block())
-					}
-					patches(p.other)
-					if p.as != Blocked {
-						two.cmds.exits["peer app01"] = []int{1}
-						patches(Deferred)
-						_, err := one.Resume("ann as root", "", false, here)
-						refuses(t, err, "the agent is not blocked, so there is nothing to go on with")
-					}
-				})
+				}
+				one.Wait()
+				if r := one.read(id); r.Result != p.as || one.cmds.steps() != p.ran || (one.Member().View().Mine != nil) != (p.as == Blocked) || (one.block() != nil) != (p.as == Blocked) {
+					t.Errorf("app01: %s, it ran %s, and has the lease %+v and the block %+v", r.Result, one.cmds.steps(), one.Member().View().Mine, one.block())
+				}
+				patches(p.other)
+				if p.as != Blocked {
+					two.cmds.exits["peer app01"] = []int{1}
+					patches(Deferred)
+					_, err := one.Resume("ann as root", "", false, here)
+					refuses(t, err, "the agent is not blocked, so there is nothing to go on with")
+				}
 			})
-		}
+		})
 	}
 }
 
@@ -616,7 +613,9 @@ func TestGuideExitCodes(t *testing.T) {
 	twoCommands := func(job string) string {
 		return strings.Replace(job, "run: [/usr/libexec/upkeep/jobs/dnf-patch]", "run: [[/one], [/two]]", 1)
 	}
-	oneAfter := func(job string) string { return job + "\n      - name: after\n        run: [/after]" }
+	oneAfter := func(job string) string {
+		return job + "\n      - name: after\n        lease: false\n        run: [/after]"
+	}
 	places := map[string][]place{
 		"In a step before the first one with the lease":     {{step: "pre-check"}, {step: "download"}},
 		"In the first step with the lease, or a later step": {{step: "take-out"}, {step: "drained"}, {step: "patch"}, {step: "patch", change: twoCommands}, {step: "patch", before: []int{0}, change: twoCommands}, {step: "put-back"}, {step: "post-check"}, {step: "after", change: oneAfter}},
@@ -855,7 +854,7 @@ func TestGuideAborts(t *testing.T) {
 	guidetest.Says(t, "early", "In a job without the lease, such as a backup, it works in every step.")
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
-		m.cfg = parsed(t, "app01.infra.example.com", "", "  backup: {steps: [{name: dump, run: [/dump]}, {name: copy, run: [/copy]}]}\n"+exampleJob(t))
+		m.cfg = parsed(t, "app01.infra.example.com", "", "  backup: {steps: [{name: dump, lease: false, run: [/dump]}, {name: copy, lease: false, run: [/copy]}]}\n"+exampleJob(t))
 		m.up()
 		defer m.down()
 		id := m.start("backup")
