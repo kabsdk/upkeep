@@ -1026,3 +1026,42 @@ test("the demo sends every other field, so that a new one, or one with another n
   assert.ok(!missing.length, `demo.js never sends these: let it, or put them into NEVER with the reason: ${missing.join(", ")}`);
   assert.deepEqual(NEVER.filter((x) => !unsent.some((f) => x.test(f))), [], "the demo sends all of these now");
 });
+
+test("a run that failed before its first step with the lease ends that run of its schedule, and does not block the schedule", async () => {
+  const d = demo(), go = async (name) => { const [, { run: n }] = await d.asks(`/schedules/${name}/run`); await d.until(async () => (await d.sched(name, n)).ended, 3 * HOUR); return d.sched(name, n); };
+  const states = (r) => r.agents.map((t) => t.state).join(" ");
+  d.outOfDate("app01", "chat01", "game01", "media01");
+  d.machine("app01").trouble.unit = "docker.service"; // its pre-check fails
+  const one = await go("apps"), a = await d.agent("app01");
+  assert.deepEqual([one.result, states(one)], ["failed", "failed skipped skipped skipped skipped"]);
+  assert.deepEqual([(await d.schedule("apps")).blocked, a.status, a.last.result, a.last.run], [undefined, "online", "failed", one.agents[0].run]);
+  assert.ok(!(await d.feed(3)).some((text) => text.startsWith("blocked")), "nothing tells of a block");
+  // The next run tries again. A failure with the lease blocks the agent, and the schedule with it.
+  delete d.machine("app01").trouble.unit;
+  d.machine("chat01").trouble.packages = true;
+  const two = await go("apps"), { blocked } = await d.schedule("apps");
+  assert.deepEqual([two.result, states(two)], ["failed", "succeeded blocked skipped skipped skipped"]);
+  assert.deepEqual([blocked.run, blocked.failed.map((f) => f.agent)], [two.n, [long("chat01")]]);
+});
+
+test("a deferred run does not stay an agent's last run, and one that failed does until its job passes", async () => {
+  const d = demo(), { trouble } = d.machine("storage01"), last = async () => (await d.agent("storage01")).last.run;
+  // ends, of a run that need not be the agent's last one
+  const over = async (r) => { await d.until(async () => (await d.get(`/agents/${long(r.host)}/runs`)).runs.find((x) => x.run === r.run).result, 5 * HOUR); return (await d.says(r)).at(-1); };
+  trouble.resilver = true; // its pre-check says not now
+  const deferred = await d.patch("storage01");
+  assert.match(await over(deferred), /^deferred/);
+  assert.equal(await last(), deferred.run);
+  const looked = await d.run("storage01", "find-updates");
+  await over(looked);
+  assert.equal(await last(), looked.run);
+  Object.assign(trouble, { resilver: false, unit: "nfs-server.service" });
+  const failed = await d.patch("storage01");
+  assert.match(await over(failed), /^failed/);
+  await over(await d.run("storage01", "find-updates"));
+  assert.equal(await last(), failed.run);
+  trouble.unit = "";
+  const passed = await d.patch("storage01");
+  await over(passed);
+  assert.equal(await last(), passed.run);
+});

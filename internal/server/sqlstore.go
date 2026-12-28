@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS runs (
 	result   TEXT NOT NULL DEFAULT '',
 	unblocks INTEGER, -- once it has ended, whether it only unblocked an agent of version 0.1.0; an older server leaves it and the next out
 	changed  INTEGER, -- and whether it may have changed the machine: see hasChanged
+	unchanged INTEGER, -- 1 if its agent said so with its end: changed is 0 also for an end that does not say; a server up to 0.2.0 leaves it out
 	config   TEXT,    -- the hash of the agent's config when it began, or NULL if the agent did not say it
 	schedule TEXT,    -- the schedule's run that it was a turn of, once that has ended
 	turn_of  INTEGER, -- and its number
@@ -237,9 +238,10 @@ func (st *SQLStore) Add(agent, run string, first uint64, msgs []*upkeepv1.RunMsg
 		}
 		if ends(result, e.GetResult()) {
 			result = e.GetResult()
-			// The first end says the last two: what blocks the agent once the run had ended does not know them.
-			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ?, unblocks = coalesce(unblocks, ?), changed = coalesce(changed, ?) WHERE agent = ? AND run = ?`,
-				m.GetAtUnixMs(), result, e.GetUnblocks() != "", hasChanged(e), agent, run); err != nil {
+			// The first end says the last three: what blocks the agent once the run had ended does not know them.
+			if _, err := tx.Exec(`UPDATE runs SET ended = ?, result = ?, unblocks = coalesce(unblocks, ?), changed = coalesce(changed, ?),
+				unchanged = coalesce(unchanged, ?) WHERE agent = ? AND run = ?`, m.GetAtUnixMs(), result, e.GetUnblocks() != "", hasChanged(e), saysUnchanged(e),
+				agent, run); err != nil {
 				return 0, err
 			}
 			if e.GetUnblocks() == "" && slices.Contains(passes, result) {
@@ -349,15 +351,19 @@ func hasChanged(e *upkeepv1.RunEvent) bool {
 
 const idled = "exit code 11 (nothing to do); a reboot is still needed: "
 
+// saysUnchanged says whether an agent said with e, a run's end, that the run did not change the machine. An end that does not say, as of an
+// agent that cannot tell, is not one: hasChanged takes it by its result, which is too little to leave a schedule free (decision 92).
+func saysUnchanged(e *upkeepv1.RunEvent) bool { return e.Changed != nil && !e.GetChanged() }
+
 // changesNoted notes unblocks and changed for the runs that an older server stored, also between two starts of this one, by what their
-// messages say.
+// messages say. Their unchanged stays empty: nothing that was kept says whether the agent said so.
 func changesNoted(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for _, column := range []string{"unblocks", "changed"} {
+	for _, column := range []string{"unblocks", "changed", "unchanged"} {
 		var there bool
 		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('runs') WHERE name = ?)`, column).Scan(&there); err != nil {
 			return err
@@ -422,8 +428,8 @@ func (st *SQLStore) Newest(agent, job string, results ...string) (*RunInfo, erro
 // Run is what the store knows of a run, and whether it has it.
 func (st *SQLStore) Run(agent, run string) (RunInfo, bool, error) {
 	r := RunInfo{Run: run}
-	err := st.db.QueryRow(`SELECT started, ended, result, n FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&r.Started, &r.Ended,
-		&r.Result, &r.n)
+	err := st.db.QueryRow(`SELECT started, ended, result, n, unchanged IS 1 FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&r.Started, &r.Ended,
+		&r.Result, &r.n, &r.unchanged)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunInfo{}, false, nil
 	}

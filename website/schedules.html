@@ -63,6 +63,7 @@
     <p>If the Upkeep server is down for more than a minute after an exact time, that start is <a href="#coming-up">missed</a>. With a window the schedule still starts, if the server is back before the window closes.</p>
     <p><b>A schedule starts at most once a day.</b> It knows days of the week, and not "the second Tuesday" or "once a month". For twice a day, make two schedules of the same job, and ignore the warning that the agents are in both. For every hour, let a timer of systemd on the machine run <code>upkeep-agent run JOB</code> as root.</p>
     <p id="good-night"><b>If the job fails on an agent, the schedule stops.</b> The other agents are skipped, and the schedule is <b id="bad-night">blocked</b>: it starts nothing more until the job has <a href="trouble.html#ends-a-block">succeeded on that agent</a>, or somebody resumes the schedule anyway. After that it starts at its next time, and not at once. What to do in the morning is under <a href="trouble.html#recover">When an agent is blocked</a>.</p>
+    <p>A run can fail without having changed the machine, for example at its <code>pre-check</code>. The other agents are skipped then too, but the schedule is not blocked, and its next run tries again.</p>
     <p>A machine that is not back from its reboot in time counts as a failure too. All other cases are under <a href="reference.html#results">Results</a>.</p>
     <p><b>Each schedule has a switch for stopping after a failure.</b> It is on by default if a step of the job has <code>lease: true</code>, and off for other jobs, such as a backup.</p>
   </div>
@@ -136,7 +137,7 @@ revision 8:
       <tr><td>One machine left out by every schedule</td><td><em>Pause</em> on the agent's page, and choose <em>Until</em></td><td><code>agent pause AGENT --until "2026-12-30 08:00"</code></td></tr>
     </table></div>
     <p>No start that is left out is made up later.</p>
-    <p><b>A start at a time of your own</b> can be outside the days and the window of the schedule. It also comes if the schedule is paused or blocked when you ask. A pause over that time, a freeze or a failure after that drops it, and so does a run that still goes on.</p>
+    <p><b>A start at a time of your own</b> can be outside the days and the window of the schedule. It also comes if the schedule is paused or blocked when you ask. A pause over that time, a freeze or a failure that blocks the schedule after that drops it, and so does a run that still goes on.</p>
     <p id="freezes"><b>A freeze</b> is for all schedules, and for whole days: the first and the last are in it. In the document it stands beside <code>schedules</code>:</p>
 <pre><code>  "freezes": [
     {"from": "2026-12-23", "to": "2027-01-03", "reason": "Christmas"}

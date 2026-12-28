@@ -354,6 +354,7 @@ func TestChanged(t *testing.T) {
 		{"a check before the lease fails", "patch", exits{"pre-check": {1}}, false, false, Failed, false},
 		{"the patch never starts", "patch", exits{"patch": {never}}, false, false, Failed, false},
 		{"a step after the lease fails", "quiet", exits{"report": {1}}, false, false, Failed, true},
+		{"nothing to do, and a step after the lease fails", "quiet", exits{"patch": {11}, "report": {1}}, false, false, Failed, false},
 		{"it rebooted", "reboot", nil, false, false, Succeeded, true},
 		{"it skipped its reboot", "reboot", nil, true, false, RebootPending, false},
 		{"it skipped its reboot, and patched", "first", exits{"pre-check": {10}}, true, false, RebootPending, true},

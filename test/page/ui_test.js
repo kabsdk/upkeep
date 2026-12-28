@@ -2859,11 +2859,14 @@ test("the list for one job says who has it, when it last succeeded there, and le
   assert.ok((await names()).includes("backup01"));
   await pg.click("text=Show all");
   assert.deepEqual([await at(), (await names()).length, await of()], ["#/agents?job=patch", 26, "patch is on all 26 agents."]);
-  // Each column is of that job; and what needs attention is the same, whatever became of its last run.
+  // Each column is of that job; and what needs attention is the same: a status, and not a run that failed, which still stands below the status.
   const next = (host) => pg.innerText(`#x-b tr:has-text("${host}.") td[data-l=Next]`), nextOfPatch = await next("ci01");
+  const fails = () => pg.evaluate(() => { const a = agentOf("chat01.infra.example.com"); a.last = { ...a.last, job: "find-updates", result: "failed" }; redraw(); });
   await go(pg, "#/agents?job=patch&f=needs");
-  await pg.evaluate(() => { const a = agentOf("chat01.infra.example.com"); a.last = { ...a.last, job: "find-updates", result: "failed" }; redraw(); });
-  assert.deepEqual([(await names()).includes("chat01"), (await names()).length + " " + (await pg.innerText("#x-sum a:has-text('attention')")).split(" ")[1]], [true, "3 need"]);
+  await fails();
+  assert.deepEqual([await names(), (await pg.innerText("#x-sum a:has-text('attention')")).split(" ").slice(0, 2).join(" ")], [["backup01"], "1 needs"]);
+  await go(pg, "#/agents?job=patch");
+  await fails();
   assert.match(await pg.innerText('#x-b tr:has-text("chat01.") td[data-l=Status]'), /^Online\s+find-updates failed \d+h ago$/);
   await go(pg, "#/agents?job=find-updates");
   assert.notEqual(await next("ci01"), nextOfPatch);

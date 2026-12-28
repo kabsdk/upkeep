@@ -491,7 +491,7 @@ run. Besides the limit, that is so when:
 - systemd refuses, or it or its logind cannot be reached for a minute.
 
 **How long a reboot may take** is `boot_timeout`, 15 minutes unless the config says
-otherwise ([decision 30](decisions.md)):
+otherwise, and at most a day ([decision 30](decisions.md)):
 
 - If the machine is back later than that, the run goes on, with a warning that says
   how long it was away. The steps after the reboot say whether the machine is well. In a
@@ -1192,7 +1192,7 @@ each by the server's clock:
   next one any more. It can be undone until then. A change of the days or times after which it is not a start any more
   drops the skip, and says so. When the server's zone changes, the skip stays with the start at that time by its clock.
 - **A run at a time of one's own,** one for each schedule, as *Run now* at that time: "schedule lb-nightly, asked for by
-  ann". A pause over its time that was made after it was asked for stops it, and so does a failure of the schedule's job after that, a freeze of that day, or a run that still goes on. It
+  ann". A pause over its time that was made after it was asked for stops it, and so does a failure of the schedule's job that blocks it after that, a freeze of that day, or a run that still goes on. It
   counts for a minute, like an exact time, and is tried again in that minute if it cannot be written down. When it is not made, that is a missed start, with `by` for who had
   asked, and Activity has an alert. A change of the schedule's job drops it, and says so, as the person asked for another job; so does removing the schedule.
 
@@ -1220,6 +1220,18 @@ so does a lost agent, such as one that is not back from its reboot within its
 `boot_timeout`. Deferred, Refused and Aborted do not.
 So paused means that a person stopped it, and blocked that a failure did. A
 schedule can be both.
+
+A run that failed **without changing the machine** only ends that run of the
+schedule ([decision 92](decisions.md)): the rest is skipped, the schedule is not
+blocked, and its next run tries again. That is a run that ended Failed, of which
+the agent said with its end that it did not change the machine, as for the last
+change in the list of agents, and of a job that has a step with the lease on that
+agent, by the config that the server has of it, with which the run also began.
+Mostly it failed at a pre-check. A run whose steps with the lease had nothing to
+do, and that failed after them, is one too. An end that does not say whether the
+machine was changed blocks. The agent's turn and the server's log say that the
+failure does not block the schedule. A job without such a step changes nothing as the agent counts it, so
+its failure blocks a schedule that is set to stop.
 
 A person can also stop one run of a schedule: agents that run finish, and no
 other starts. After that, a person can have the server wait no more for the agents that
@@ -1774,7 +1786,7 @@ It is JSON:
 | Request | What it does | Role |
 |---|---|---|
 | `GET /api/v1/me` | who asks, with which role, by what (`via`: `token`, `sign-in`, `upkeepctl` or `root`), until when (`until`, which root has none of), whether they can change anything now (`changes`), and whether they could after a second factor (`second_factor`) | viewer |
-| `GET /api/v1/agents` | the agents: connected or not, and since when (`connected_since`), a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, its `key` in the list of machines (the `hash`, `since` when it is there, and `out`, since when a quarantine has put it out; `before`, if it is the one from before the quarantine that goes on; `newer`, if an old list was put back: the `key` that the list had after it, and `until` when; `of`, if it is out because of a quarantine of another agent, whose key it was too: which one, and `first`, if the end of that one as a false alarm lets it in again; `also`, the other agents that the end of a false alarm lets in with this one), or that the list has none (`no_key`), and who said last that they are this agent and was refused (`refused`: when, from where and why), for about an hour, what runs now, when the schedules next start its jobs, by themselves or because somebody asked for a run at a time, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed, was blocked or was deferred, the newest that did not pass, or else the newest run; `last_change`, the newest run that may have changed the machine, as its agent said, of the jobs that need the lease (`lease_jobs`), and `nothing_to_do`, the newest since that passed and does not count as a change, but in neither a run that was only to unblock the agent; and what it says of itself: the runs that block it, each with the `step` that failed, or with `then`, what to do if there is no run to resume, the reboot that waits, with the `window` in which it may come and its lease; for one that is not connected as it said last, at `said_at`; `state_unknown`, with why, when the server does not know what a connected agent says of itself; `runs_unknown`, with why, when the server cannot read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it. With `?job=NAME` only the agents whose config has that job, which the answer names as `job`: `last` is that job's newest run, `last_success` its newest that succeeded or had nothing to do, neither a run that was only to unblock the agent, `last_reboot` what became of the reboot that `last` left to do (`waits`, or `done` once the machine has rebooted; missing while the server does not know), `next` has only that job, and `last_change` and `nothing_to_do` are not there; `without` are the agents that do not have it, and `unknown` those whose config the server does not know. Also `list_problem`, `list_lines`, `refused` and `also_quarantined`, as in `GET /api/v1/server` | viewer |
+| `GET /api/v1/agents` | the agents: connected or not, and since when (`connected_since`), a status (quarantined, lost and since when, or `never_connected`, down and since when, blocked, config differs, running, reboot pending, paused, state unknown, runs unknown or online), who `paused` or `quarantined` it, when and why, group, version and the names of its `jobs` as each last said, its `key` in the list of machines (the `hash`, `since` when it is there, and `out`, since when a quarantine has put it out; `before`, if it is the one from before the quarantine that goes on; `newer`, if an old list was put back: the `key` that the list had after it, and `until` when; `of`, if it is out because of a quarantine of another agent, whose key it was too: which one, and `first`, if the end of that one as a false alarm lets it in again; `also`, the other agents that the end of a false alarm lets in with this one), or that the list has none (`no_key`), and who said last that they are this agent and was refused (`refused`: when, from where and why), for about an hour, what runs now, when the schedules next start its jobs, by themselves or because somebody asked for a run at a time, or that they are paused or blocked, for one in a group when it was `last_out`, which is when it last ended the group's lease, and the last run: of each job's last run that passed, failed or was blocked, the newest that did not pass, or else the newest run that ended; `last_change`, the newest run that may have changed the machine, as its agent said, of the jobs that need the lease (`lease_jobs`), and `nothing_to_do`, the newest since that passed and does not count as a change, but in neither a run that was only to unblock the agent; and what it says of itself: the runs that block it, each with the `step` that failed, or with `then`, what to do if there is no run to resume, the reboot that waits, with the `window` in which it may come and its lease; for one that is not connected as it said last, at `said_at`; `state_unknown`, with why, when the server does not know what a connected agent says of itself; `runs_unknown`, with why, when the server cannot read its runs; `differs_in`, the group whose members' configs disagree, with `outside` if only this agent differs, as it says that it is in that group and none of its members names it. With `?job=NAME` only the agents whose config has that job, which the answer names as `job`: `last` is that job's newest run, `last_success` its newest that succeeded or had nothing to do, neither a run that was only to unblock the agent, `last_reboot` what became of the reboot that `last` left to do (`waits`, or `done` once the machine has rebooted; missing while the server does not know), `next` has only that job, and `last_change` and `nothing_to_do` are not there; `without` are the agents that do not have it, and `unknown` those whose config the server does not know. Also `list_problem`, `list_lines`, `refused` and `also_quarantined`, as in `GET /api/v1/server` | viewer |
 | `GET /api/v1/runs` | the runs of all the agents together, 300 at once, the latest first by when they began, without their steps, at most 150 of one agent in 24 hours; with `?number=55` those that are a job's 55th, also `patch-55.1` | viewer |
 | `GET /api/v1/activity` | what happened, 200 things at once, the latest first: runs by when they ended, or began if they go on, connections, alerts and what people did, also what an agent refused or did not answer, at most 50 runs and 50 connections of one agent in 24 hours. A run that passed in a schedule's run is under that one once that has ended, and left out, but with `?agent=` or `?result=`. `/runs` has each. `dropped` says of which kind and agent the server had more than it keeps, with the time since when it has all, for at most 20. Of one `?kind=` (`person`, `run`, `connection` or `alert`) or one `?agent=` | viewer |
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, until when the certificate of `people.tls` is good, what is wrong with its list of machines (`list_problem`, or `list_lines` for each line that is not right or has a key that is put out), and whom it refused in the last hour or so by names that are not in it, or without one (`refused`), and who is quarantined and is not in it (`also_quarantined`) | viewer |
@@ -2046,6 +2058,7 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     - a run is stuck in a step: 30 minutes past the step's limit;
     - an agent is blocked. This stays for 3 days when the machine says nothing any more;
     - a job has not succeeded for 14 days, or since the agent first had it;
+    - a machine has needed a reboot for more than 8 days;
     - a group's members disagree: their group blocks or the keys that they have for each other differ. It names each
       member and its hash;
     - a member has had the lease for 4 hours, such as after work by hand;
@@ -2100,15 +2113,17 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     quarantined, down, lost, blocked, config differs, running,
     reboot pending, paused, state unknown, runs unknown, online. Beside it are the last run that may have changed the machine (decision 69), or
     *never*, *unknown* where the server does not know the agent's jobs, and *none* where none of them needs the lease;
-    and the next job that needs the lease. Below the last change stands what has had nothing to do since. A run that failed, blocked the agent or was
-    deferred comes before it, and under Needs attention, until that job ends well, so a
-    later check does not hide it. One that blocked the agent stays as the last change once the agent is unblocked. Each leads to its run, as does a
+    and the next job that needs the lease. Below the last change stands what has had nothing to do since. A run that failed or blocked the agent
+    comes before it until that job ends well, so a
+    later check does not hide it. **Needs attention** has the agents that wait for a person (decision 92): one that is quarantined, lost,
+    blocked or whose config differs, and one whose state or runs the server does not know. A run that failed does not count there, and neither
+    does a machine that is down for its reboot, which is in the colour of a run, or a reboot that is pending, which is not in a warning's colour. One that blocked the agent stays as the last change once the agent is unblocked. Each leads to its run, as does a
     status that a run caused. Blocked says at which step, and Reboot pending when the machine may reboot. One of the connection leads to
     the agent's connection, and the next time to its schedule.
     With one job chosen above the list, which the address has too, it has only the agents with that job (decision 70): its last run, whatever became of that; its last
     success, by the age of which one can filter; and its next. A last run that left a reboot to do says so, and once the machine has rebooted, *rebooted since*; while
     that reboot waits, *reboot pending* stands below the last success. One that never succeeded is the oldest. Above the list is on how many agents the job is, who
-    does not have it, and who may, as the server does not know the config. What needs attention is the same as without a job, and if that is a run of another job, it
+    does not have it, and who may, as the server does not know the config. What needs attention is the same as without a job. A run of another job that failed, and has not passed since,
     stands below the status.
   - **An agent:** a table of its jobs, like a Jenkins server's: each job with
     its steps under its name, its last run, what it last reported, with the way
@@ -2148,7 +2163,7 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     was in, which leads back.
     The web interface has the last 50 runs of each job of a member and the last 100 of a schedule. It says since when its past runs, and the lease's log, are
     complete, if the server has more.
-    In the list of groups, those come first that run, or have a member that is red or of which the server does not know something.
+    In the list of groups, those come first that need attention: their configs differ, or a member needs it or is not in the server's list of machines. Then come those that run.
   - **Schedules:** those that are blocked first, then those that run, the others by their next start, and last the paused ones. If a last run
     did not pass everywhere, it says on which agents. Above them are the freezes that are not over, and *Freeze…* asks for the days and says which runs that somebody asked for are not made then. Below them are the starts of the next seven days, by `/schedules/coming`. The web interface asks for those
     again when a schedule has changed or has started, and a minute after it did not get them.
@@ -2175,7 +2190,7 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     by text, so that finds only what is loaded, and says so. A run that passed in a schedule's run is on that one's page once it has ended, and in its agent's own list. It has a year, and of each agent at most 5,000 of each kind. For who has scrolled down, what is new waits behind a button. An agent of which there is more in that time than the list has is named. All choices are in the address.
   - Every action asks for a reason, for the audit log. A button that cannot do anything now is
     grey and says why.
-  - A status that needs attention says which run caused it and which rule
+  - A status that a run caused says which run it was and which rule
     applied, such as "patch #11 asked for a reboot, but it may only reboot at
     02:00–05:00".
   - A schedule skips an agent that is paused, quarantined or not connected. One that is blocked is

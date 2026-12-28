@@ -278,6 +278,7 @@ func TestProblems(t *testing.T) {
 			"    steps: [{name: a, " + preCheck + "}, {name: b, reboot: always}]\n", "jobs.x.remote_limit.window", "is not a window"},
 		{"an interval longer than runs are kept", "jobs:\n", "jobs:\n  x:\n    remote_limit: {min_interval: 31d}\n    steps: [{name: a, " + preCheck + "}]\n",
 			"jobs.x.remote_limit.min_interval", "31d is longer than runs.keep, 30d"},
+		{"a reboot that may take weeks", "jobs:", "reboot_limit: {boot_timeout: 1000h}\njobs:", "reboot_limit.boot_timeout", "1000h is too long; at most 1d"},
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
 			"starts and ends at the same time"},
 		{"runs for minutes", "jobs:", "runs: {keep: 30m}\njobs:", "runs.keep", "30m is too short; at least 1d"},

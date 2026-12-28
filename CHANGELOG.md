@@ -4,7 +4,18 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **Before the upgrade:** `reboot_limit.boot_timeout` is a day at most now, and `check-config` refuses more, so that a machine that does not come back from its reboot is called lost within a day.
 - **A machine's key can be made before the machine, and kept in a secret store.** `upkeepctl key agent NAME --out FILE` and `upkeepctl key server NAME --out FILE [--pem FILE]` make the key's file and print its line for the list of machines, without asking a server. `upkeep-agent check-key FILE HASH` and `upkeep-server check-key FILE HASH` say whether such a file would be this machine's key, before a tool puts it in place. So a tool sets a machine up again [with the key that the others know](https://kabsdk.github.io/upkeep/#keys-from-a-store). Whoever can read the store has every key in it. `register` and `key` work as before.
+- **A run that failed without changing the machine does not block its schedule,** as when its `pre-check` fails. The agents after it are skipped in that run as before, and the schedule's next run tries again.
+  A failure after a step with the lease has done something still blocks the schedule, and so do a blocked agent, a lost one, and any failure of a job that has no step with the lease, if its schedule is set to stop. The agent's turn in the schedule's run says that the schedule is not blocked.
+  So `UpkeepScheduleBlocked` does not come for such a failure any more. `UpkeepNoSuccess` does if the job goes on failing, after 14 days as it comes. For a job that runs every night, [a smaller number](https://kabsdk.github.io/upkeep/#no-success) tells sooner.
+  [What to do after such a failure](https://kabsdk.github.io/upkeep/#failed-unblocked) says the same.
+- **A deferred run is not shown as an agent's last run** in the list of agents and in `last` of the API. It is still among the agent's runs, in the schedule's run and in Activity. A run that failed or blocked the agent stays until its job passes, as before.
+- ***Needs attention* counts only an agent that waits for a person:** one that is quarantined, lost or blocked, whose config differs, or whose state or runs the server does not know. A last run that failed is still shown as failed, in red, and does not
+  count any more. Nor does a reboot that is pending, which is not in a warning's colour now, or a machine that is down for its job's reboot, which is in the colour of a run. The filter, the search and the list of one job go by the same.
+- **The number beside *Groups* also counts a group** with a member whose state or runs the server does not know, or which is not in the list of machines.
+- **A new alert, `UpkeepRebootPendingLong`,** for a machine that has needed a reboot for more than 8 days. Give Prometheus the new `alerts.yml`. If your job that reboots runs less often than every week,
+  [set its number](https://kabsdk.github.io/upkeep/#no-success).
 
 ## 0.2.0, 2026-12-27
 

@@ -145,7 +145,7 @@ func TestWordsForTheServer(t *testing.T) {
 				alone = append(alone, m[1])
 			}
 		}
-		if least := map[string]int{"README.md": 4, "monitoring/alerts.yml": 17, "dist/packages/upkeep-server.postinstall": 4}[name]; len(alone) < least {
+		if least := map[string]int{"README.md": 4, "monitoring/alerts.yml": 18, "dist/packages/upkeep-server.postinstall": 4}[name]; len(alone) < least {
 			t.Errorf("%s has %d texts only", name, len(alone))
 		}
 		for _, s := range alone { // there upkeep-server is the package, the service or the command
