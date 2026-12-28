@@ -53,6 +53,8 @@ var endpoints = map[string]string{
 	"GET /api/v1/agents/{agent}/config":                   "viewer",
 	"POST /api/v1/agents/{agent}/pause":                   "operator",
 	"POST /api/v1/agents/{agent}/resume":                  "operator",
+	"POST /api/v1/agents/{agent}/jobs/{job}/pause":        "operator",
+	"POST /api/v1/agents/{agent}/jobs/{job}/resume":       "operator",
 	"POST /api/v1/agents/{agent}/quarantine":              "admin",
 	"POST /api/v1/agents/{agent}/quarantine/end":          "admin",
 }

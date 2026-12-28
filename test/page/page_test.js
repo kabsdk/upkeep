@@ -466,7 +466,7 @@ test("an agent has its whole name where another one has the same first label", (
   assert.deepEqual([...P.twiceIn(["db01", "web01", "db01", "db01"])], ["db01"]);
   P.setD({ ...known, twice: new Set(["db01"]), agents: [a("db01.north.example.com"), a("db01.south.example.com"), a("web01.north.example.com")] });
   assert.deepEqual(["db01.south.example.com", "web01.north.example.com"].map(P.host), ["db01.south.example.com", "web01"]);
-  assert.equal(P.DO.pause("db01.south.example.com").title, "Pause db01.south.example.com?");
+  assert.equal(P.DO.pause("db01.south.example.com").title, "Pause all jobs on db01.south.example.com?");
 });
 
 test("the answer to a quarantine names the other machines that it cuts off, and its end those that it lets in again", () => {
@@ -490,7 +490,7 @@ test("the answer to a quarantine names the other machines that it cuts off, and 
 test("what asks for a reason names a schedule's run as every page does", () => {
   const P = page(), body = (what, ...of) => text([P.DO[what](...of).body]);
   withGroup(P, { st: { going: 6 }, next: { at: t, waits: 6 } });
-  assert.match(body("pause", "lb01.example.com"), /\nSchedule nightly #6 is waiting to run it, and skips it if its turn comes in the pause\.$/);
+  assert.match(body("pause", "lb01.example.com"), /\nSchedule nightly #6 is waiting to run it, and skips it if its turn comes in the pause\.\n/);
   assert.match(body("spause", "nightly"), /\nSchedule nightly #6 is running/);
   assert.match(body("sremove", "nightly"), /Schedule nightly #6 is running now\. What runs on an agent now finishes, and lb01 and lb02 do not start\.$/);
   assert.equal(P.DO.sstop("nightly", 6).title, "Stop schedule nightly #6?");
@@ -516,11 +516,17 @@ test("a start names what is in its way, as the server does, and nothing that is 
 
 test("a pause that ends before a run skips nobody in it, and what is over or is not made is no next start", () => {
   const P = page(), soon = Date.now() + 60_000, past = Date.now() - 1, by = { by: "ann", reason: "x" };
-  const of = (a) => [P.outOf(a, soon), P.waitsT(a)];
+  const of = (a) => [P.outOf(a, "patch", soon), P.waitsT(a, "patch")];
   assert.deepEqual(of({}), ["", "Waiting for its turn"]);
   assert.deepEqual(of({ paused: by }), ["paused", "Will be skipped: it is paused"]);
-  assert.deepEqual([P.outOf({ paused: { ...by, until: soon } }, soon), P.outOf({ paused: { ...by, until: soon + 1 } }, soon)], ["", "paused"]);
-  assert.match(P.waitsT({ paused: { ...by, until: soon } }), /^Waiting for its turn, and skipped if that comes before \S+ \d\d:\d\d$/);
+  assert.deepEqual([P.outOf({ paused: { ...by, until: soon } }, "patch", soon), P.outOf({ paused: { ...by, until: soon + 1 } }, "patch", soon)], ["", "paused"]);
+  assert.match(P.waitsT({ paused: { ...by, until: soon } }, "patch"), /^Waiting for its turn, and skipped if that comes before \S+ \d\d:\d\d$/);
+  // A pause of the job counts too, and of the two the longer one.
+  assert.equal(P.outOf({ paused_jobs: { patch: by } }, "constructor", soon), ""); // which each object has
+  assert.deepEqual([of({ paused_jobs: { restic: by } }), of({ paused_jobs: { patch: by } })], [["", "Waiting for its turn"], ["patch paused", "Will be skipped: patch is paused on it"]]);
+  assert.deepEqual(of({ paused: { ...by, until: soon }, paused_jobs: { patch: by } }), ["patch paused", "Will be skipped: patch is paused on it"]);
+  assert.deepEqual([of({ paused: by, paused_jobs: { patch: { ...by, until: soon } } }), of({ paused: by, paused_jobs: { patch: by } })], [["paused", "Will be skipped: it is paused"], ["paused", "Will be skipped: it is paused"]]);
+  assert.match(P.waitsT({ paused: { ...by, until: soon }, paused_jobs: { patch: { ...by, until: soon + 86_400_000 } } }, "patch"), new RegExp(`skipped if that comes before .*${String(new Date(soon + 86_400_000).getHours()).padStart(2, "0")}:`));
   assert.deepEqual(of({ quarantined: by, paused: { ...by, until: past } }), ["quarantined", "Will be skipped: it is quarantined"]);
   assert.deepEqual([P.soonest({ next: 5, once: { start: 3 } }), P.soonest({ next: 5, once: { start: 3 }, once_off: "paused" }), P.soonest({ once: { start: 3 } })], [3, 5, 3]);
   assert.deepEqual([P.skipsOne({ skipped: { start: soon } }), P.skipsOne({ skipped: { start: past } }), P.skipsOne({})], [true, false, false]);

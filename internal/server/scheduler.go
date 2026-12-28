@@ -484,7 +484,7 @@ func (s *scheduler) saysEnd(name string, st *schedState, now time.Time) {
 	s.saveState(name)
 	if !st.EndSaid {
 		s.log.Warn(fmt.Sprintf("schedule %s is paused again%s, as %s had it: the Upkeep server's clock went back to before that", name, s.untilT(p.Until), p.By), "schedule", name)
-		s.note(Entry{Kind: actAlert, Text: pausedAgain + s.untilT(p.Until) + ", as " + p.By + " had it", Schedule: name})
+		s.note(Entry{Kind: actAlert, Text: clockWentBack + "it is paused again" + s.untilT(p.Until) + ", as " + p.By + " had it", Schedule: name})
 		return
 	}
 	s.log.Info(fmt.Sprintf("the pause of schedule %s ended, as %s had said until when", name, p.By), "schedule", name, "by", p.By, "reason", p.Reason)
@@ -836,9 +836,9 @@ func (s *scheduler) drive(g *going) {
 				break
 			}
 			t := &r.Agents[i]
-			if is, who := s.f.heldOf(t.Agent).word(); is != "" {
-				t.State, t.Note, t.Ended, changed = turnSkipped, "it is "+is+", by "+who.By, now.UnixMilli(), true
-				s.log.Info(fmt.Sprintf("schedule %s #%d skipped %s: it is %s, by %s", sc.Name, r.N, t.Agent, is, who.By),
+			if is, who := s.f.heldOf(t.Agent).word(r.Settings.Job); is != "" {
+				t.State, t.Note, t.Ended, changed = turnSkipped, isT("it", is, r.Settings.Job)+", by "+who.By, now.UnixMilli(), true
+				s.log.Info(fmt.Sprintf("schedule %s #%d skipped %s: %s", sc.Name, r.N, t.Agent, t.Note),
 					"schedule", sc.Name, "run", r.N, "agent", t.Agent)
 				continue
 			}
@@ -982,7 +982,7 @@ func (s *scheduler) ask(g *going, i int, agent string) {
 		if why, _ := s.shut(r, s.now()); why != "" {
 			return errShut
 		}
-		if is, _ := s.f.heldOf(agent).word(); is != "" { // since its turn began: the run looks at it again, and skips it
+		if is, _ := s.f.heldOf(agent).word(r.Settings.Job); is != "" { // since its turn began: the run looks at it again, and skips it
 			return errShut
 		}
 		return nil
@@ -1487,11 +1487,14 @@ func (s *scheduler) try(in []Schedule, freezes []Freeze, name string) Trial {
 	}
 	agents, _ := k.agents(sc)
 	for _, a := range agents {
-		h := s.f.heldOf(a)
-		if is, who := h.word(); is != "" {
+		if is, who := s.f.heldOf(a).word(sc.Job); is != "" {
 			until := "somebody ends that"
-			if h.Quarantined == nil && h.Paused != nil && h.Paused.Until != 0 {
-				until = s.when(h.Paused.Until)
+			if who.Until != 0 {
+				until = s.when(who.Until)
+			}
+			if is == jobPaused { // which the agent's name begins too, as the page writes a warning's first word with a capital
+				t.Warnings = append(t.Warnings, fmt.Sprintf("%s skips %s until %s: %s paused it there", a, sc.Job, until, who.By))
+				continue
 			}
 			t.Warnings = append(t.Warnings, fmt.Sprintf("%s is %s, by %s, and is skipped until %s", a, is, who.By, until))
 		}
@@ -1599,7 +1602,7 @@ func (s *scheduler) pausedBy(p *Pause) string {
 
 // pausedT is that for whoever is about to pass the pause.
 func (s *scheduler) pausedT(p *Pause) string {
-	return fmt.Sprintf("it is paused, by %s on %s%s: %s", p.By, s.when(p.At), s.untilT(p.Until), p.Reason)
+	return fmt.Sprintf("by %s on %s%s: %s", p.By, s.when(p.At), s.untilT(p.Until), p.Reason)
 }
 
 // skip has the schedule skip its next start, which whoever asks has to name, and unskip has it make that one after all. So two who
@@ -1985,7 +1988,7 @@ type NextRun struct {
 	Lease    bool   `json:"lease,omitempty"`  // the job needs the lease on this agent: it can take the machine down
 	At       int64  `json:"at,omitempty"`     // Unix milliseconds of the schedule's next start
 	Frozen   bool   `json:"frozen,omitempty"` // that is after a freeze, which there is now or in which it has one too
-	Off      string `json:"off,omitempty"`    // paused or blocked, while the schedule starts nothing; or agent paused or agent quarantined
+	Off      string `json:"off,omitempty"`    // paused or blocked, while the schedule starts nothing; or job paused, on this agent; or agent paused or agent quarantined
 	Waits    int64  `json:"waits,omitempty"`  // the schedule's run that goes on, in which the agent waits for its turn
 }
 
@@ -2013,19 +2016,22 @@ func (s *scheduler) nextRuns() map[string][]NextRun {
 		will, willPast := s.will(sc)
 		if g != nil { // a run keeps the job and the agents that it began with, whatever the schedule says since
 			for _, t := range g.run.Agents {
-				is, _ := s.f.heldOf(t.Agent).word()
-				if job := g.run.Settings.Job; t.State == turnWaiting && is == "" && (job != sc.Job || !slices.Contains(agents, t.Agent)) {
+				job := g.run.Settings.Job
+				is, _ := s.f.heldOf(t.Agent).word(job)
+				if t.State != turnWaiting || job == sc.Job && slices.Contains(agents, t.Agent) {
+					continue
+				}
+				delete(waits, [2]string{sc.Name, t.Agent})
+				if is == "" {
 					all[t.Agent] = append(all[t.Agent], NextRun{Schedule: sc.Name, Job: job, Lease: lease(t.Agent, job), Waits: g.run.N})
-					delete(waits, [2]string{sc.Name, t.Agent})
 				}
 			}
 		}
 		for _, a := range agents {
 			n := NextRun{Schedule: sc.Name, Job: sc.Job, Lease: lease(a, sc.Job), Waits: waits[[2]string{sc.Name, a}]}
-			h := s.f.heldOf(a)
-			is, _ := h.word()
-			t, past, p := will, willPast, h.Paused
-			if is == "paused" && p.Until != 0 { // in a run that goes on it has its turn if that comes after the pause
+			is, p := s.f.heldOf(a).word(sc.Job)
+			t, past := will, willPast
+			if p != nil && p.Until != 0 { // in a run that goes on it has its turn if that comes after the pause
 				if is = ""; p.covers(t) {
 					t, past = s.first(sc, p.Until)
 					past = cmp.Or(s.frozen.freeze(s.now()), past)
@@ -2034,7 +2040,7 @@ func (s *scheduler) nextRuns() map[string][]NextRun {
 			once := st != nil && st.Once != nil && st.stopsOnce(s.frozen) == "" && !p.covers(time.UnixMilli(st.Once.Start))
 			switch {
 			case is != "":
-				n.Off, n.Waits = "agent "+is, 0
+				n.Off, n.Waits = pick(is == jobPaused, is, "agent "+is), 0
 			case st != nil && st.Blocked != nil:
 				n.Off = "blocked"
 			case st != nil && st.Paused != nil && st.Paused.Until == 0:

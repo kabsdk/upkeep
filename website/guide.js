@@ -10,7 +10,7 @@ const PLACES = {
   "jobs.html": "abort abort-refused after-the-lease apply closing-check contract early exit-codes facts first-script jobs meanwhile more-jobs " +
     "other-system out-of-service reboots remote-limit retry stable step-keys steps three-windows units",
   "groups.html": "after-a-boot around by-hand group-changes group-config groups lease-rules normal-night one-at-a-time the-lease",
-  "schedules.html": "bad-night coming-up despite freezes good-night less-often new-schedule pause-until schedule-file schedules server-zone " +
+  "schedules.html": "add-up bad-night coming-up despite freezes good-night less-often new-schedule pause-until schedule-file schedules server-zone " +
     "using-schedules",
   "using.html": "find-by-fact first-upkeepctl last-change page page-agents page-others page-runs root-on-the-server upkeepctl using " +
     "using-commands",

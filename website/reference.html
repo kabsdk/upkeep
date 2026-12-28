@@ -69,11 +69,11 @@
       <tr><td>Machine</td><td>A computer that Upkeep maintains. The Upkeep server's machine is one too, if it has an agent.</td></tr>
       <tr><td>Missed, skipped</td><td>A schedule's start that <a href="schedules.html#coming-up">could not happen</a>, and an agent that had no turn in a schedule's run.</td></tr>
       <tr><td>Page</td><td>One view in the web interface, such as the page <em>Schedules</em>, or the page of a run.</td></tr>
-      <tr><td>Pause</td><td>A <a href="schedules.html#pause-until">paused</a> schedule starts nothing by itself, and every schedule skips a paused agent.</td></tr>
+      <tr><td>Pause</td><td>A <a href="schedules.html#pause-until">paused</a> schedule starts nothing by itself, and every schedule skips a paused agent, or a job that is paused on it.</td></tr>
       <tr><td>Peer check, shared check</td><td>Commands in a group's config that look whether <a href="groups.html#group-config">each other member works</a>, and whether the service of the whole group does.</td></tr>
       <tr><td>Ports</td><td>The Upkeep server has two: the agent port, 8443, for agents alone, and the people port, 9443, for the web interface, the API and <code>upkeepctl</code>.</td></tr>
       <tr><td>Quarantine</td><td>The Upkeep server refuses an agent, such as after <a href="break-in.html#machine-broken-into">a break-in</a>, until an admin ends that.</td></tr>
-      <tr><td>Resume</td><td>Of a job: to <a href="trouble.html#recover">go on with it</a> after it has blocked its agent. Of a schedule or an agent: to end its pause.</td></tr>
+      <tr><td>Resume</td><td>Of a job: to <a href="trouble.html#recover">go on with it</a> after it has blocked its agent. Of a schedule, an agent or a job on it: to end its pause.</td></tr>
       <tr><td>Role</td><td>What somebody may do in the web interface and with <code>upkeepctl</code>: <a href="access.html#roles">viewer, operator or admin</a>.</td></tr>
       <tr><td>Run</td><td>One job on one agent, with a number, such as <code>app02.infra.example.com › patch #15</code>.</td></tr>
       <tr><td>Schedule</td><td>What <a href="schedules.html#schedules">starts a job by itself</a> on a list of groups and agents. It has runs of its own, such as <code>schedule apps #10</code>.</td></tr>

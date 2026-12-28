@@ -40,7 +40,7 @@ func (w *world) quarantines(agent string) (int, string) {
 	w.t.Helper()
 	r, resp := httptest.NewRequest("POST", "/", strings.NewReader(`{"reason":"a break-in"}`)), httptest.NewRecorder()
 	r.SetPathValue("agent", agent)
-	w.srv.apiHold(true, true)(resp, r, caller{name: "kabs"})
+	w.srv.apiQuarantine(resp, r, caller{name: "kabs"})
 	return resp.Code, strings.TrimSpace(resp.Body.String())
 }
 

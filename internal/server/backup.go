@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -622,11 +623,15 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 				h.Before = noKey
 			}
 		}
-		if p := o.Paused.at(now); p.outlasts(h.Paused.at(now)) {
-			h.Paused, h.EndSaid = p, false
-			still = append(still, a+" is still paused")
+		theirs, ours := o.pauses().at(now), h.pauses().at(now)
+		for _, job := range slices.Sorted(maps.Keys(theirs)) {
+			if p := theirs.of(job); p.outlasts(ours.of(job)) {
+				h.Jobs = maps.Clone(h.Jobs) // has[a] has the same one
+				h.put(job, JobPause{Pause: *p})
+				still = append(still, pick(job == "", a+" is still paused", job+" is still paused on "+a))
+			}
 		}
-		if h != has[a] {
+		if !reflect.DeepEqual(h, has[a]) {
 			if err := st.SaveHeld(a, h); err != nil {
 				return err
 			}
@@ -638,10 +643,10 @@ func settle(fresh string, did *Restored, was decided, now time.Time) (err error)
 		if has[a].Quarantined != nil {
 			out = append(out, a)
 		}
-		if p := has[a].Paused.at(now); p != nil && p.Until != 0 {
-			paused = append(paused, a+" until "+onClock(p.Until))
-		} else if p != nil {
-			paused = append(paused, a)
+		on := has[a].pauses().at(now)
+		for _, job := range slices.Sorted(maps.Keys(on)) {
+			which, until := pick(job == "", a, job+" on "+a), on[job].Until
+			paused = append(paused, which+pick(until != 0, " until "+onClock(until), ""))
 		}
 	}
 

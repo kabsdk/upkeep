@@ -540,6 +540,48 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
   assert.deepEqual([refused[0], refused[1].despite, (await g.does(a + "/jobs/find-updates/run", { reason: "a try", despite: ["pause"] }))[0], (await g.feed())[0]], [409, ["pause"], 201, "asked for a run, despite the pause by visitor"]);
 });
 
+// As in internal/server/job_pause_test.go.
+test("one job is paused on one agent, and only whoever resumes the agent resumes it too", async () => {
+  const d = demo(), a = `/agents/${long("wrk01")}`, job = a + "/jobs/patch", at = d.now() + DAY, of = async (job) => (await d.agent("wrk01")).next.find((x) => x.job === job), schedules = (await d.get("/schedules")).schedules;
+  assert.deepEqual(await d.asks(job + "/resume"), [409, { error: "patch is not paused on it" }]);
+  assert.deepEqual(await d.asks(a + "/jobs/none/pause"), [404, { error: `${long("wrk01")} has no job none` }]);
+  assert.deepEqual(await d.asks(job + "/pause"), [200, { paused: true }]);
+  assert.match((await d.asks(job + "/pause"))[1].error, /^visitor paused it already, on .*; resume it first to change that$/);
+  assert.deepEqual(await d.asks(a + "/resume"), [409, { error: `it is not paused itself, only patch (paused by visitor). To end that: upkeepctl agent resume ${long("wrk01")} --job patch` }]);
+  assert.deepEqual([(await of("patch")).off, (await of("find-updates")).off, (await d.agent("wrk01")).status], ["job paused", undefined, "online"]);
+  assert.match((await d.does("/schedules/check", { schedules, name: "worker" }))[1].warnings.join(), /wrk01\S+ skips patch until somebody ends that: visitor paused it there/);
+  const turn = (await d.get("/schedules/worker/now")).agents.find((x) => x.agent === long("wrk01"));
+  assert.deepEqual([turn.turn, turn.why, turn.text], ["skipped", "job paused", "patch paused by visitor"]);
+  const [, { run: n }] = await d.asks("/schedules/worker/run");
+  await d.until(async () => (await d.turn("worker", n, "wrk01")).state === "skipped", HOUR);
+  assert.equal((await d.turn("worker", n, "wrk01")).note, "patch is paused on it, by visitor");
+  const [status, no] = await d.asks(job + "/run");
+  assert.deepEqual([status, no.despite, /^patch is paused on it, by visitor on /.test(no.error)], [409, ["pause"], true]);
+
+  // The agent's pause and the job's stand beside each other: the end of one is not the end of the other.
+  const [, { jobs }] = await d.does(a + "/pause", { reason: "a disk", until: text(at) });
+  assert.deepEqual([Object.keys(jobs), (await of("patch")).off, (await of("find-updates")).off], [["patch"], "job paused", undefined]);
+  assert.match((await d.asks(a + "/pause"))[1].error, /; resume it first to change that\. That resumes patch \(paused by visitor\) too$/);
+  const both = (await d.asks(job + "/run"))[1];
+  assert.deepEqual([both.despite, both.error.split("; ").map((x) => x.split(", by")[0])], [["pause"], ["it is paused", "patch is paused on it"]]);
+  d.on(at - d.now() + SEC);
+  assert.deepEqual([(await d.agent("wrk01")).paused, Object.keys((await d.agent("wrk01")).paused_jobs)], [undefined, ["patch"]]);
+  await d.asks(a + "/pause");
+  assert.deepEqual((({ paused, agent }) => [paused, agent.by])((await d.asks(job + "/resume"))[1]), [false, "visitor"]); // the agent's own stays
+  assert.match((await d.asks(job + "/resume"))[1].error, /^patch is not paused on it: the whole agent is, by visitor on /);
+  // But whoever resumes the agent resumes all of it.
+  await d.asks(job + "/pause");
+  const [ok, resumed] = await d.asks(a + "/resume");
+  assert.deepEqual([ok, resumed.paused, Object.keys(resumed.jobs), (await d.feed())[0]], [200, false, ["patch"], "resumed the agent, and with it patch (paused by visitor)"]);
+  assert.deepEqual([(await d.agent("wrk01")).paused_jobs, (await of("patch")).off], [undefined, undefined]);
+  // One with an end ends by itself.
+  await d.does(job + "/pause", { reason: "a try", until: text(d.now() + DAY) });
+  assert.ok((await of("patch")).at);
+  d.on(DAY + SEC);
+  assert.ok((await d.get("/activity?kind=person")).entries.some((x) => x.text === "had paused patch on the agent until now"));
+  assert.equal((await d.agent("wrk01")).paused_jobs, undefined);
+});
+
 // As in internal/server/freeze_test.go.
 test("no schedule starts anything in a freeze, and each goes on after it", async () => {
   const d = demo(), of = d.schedule, day0 = Math.floor(d.now() / DAY) * DAY, at = (days, h) => day0 + days * DAY + h * HOUR, day = (n) => text(at(n, 0)).slice(0, 10), days = (from, to) => ({ from: day(from), to: day(to), reason: "a try" });

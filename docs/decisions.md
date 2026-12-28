@@ -1814,7 +1814,8 @@ a pause or a freeze is in [decision 94](#94-a-persons-start-does-not-pass-a-bloc
   and the browser says that it is from the same origin. No token in a form is needed for that. A change with an API token
   is never a browser's, and is not asked.
 - **An agent can be paused:** the schedules skip it, with that as the reason, until a person resumes it. A run that
-  goes on is not touched, and a person can still ask for one. An operator can do it, like pausing a schedule.
+  goes on is not touched, and a person can still ask for one. An operator can do it, like pausing a schedule. One
+  job on it can be paused alone: [decision 95](#95-one-job-can-be-paused-on-one-agent).
 - **An agent can be quarantined:** the server ends its stream and refuses it until an admin ends that. It is the first
   step after a break-in (decision 16), and only an admin can do it, as it takes a machine out of service: in a group, no
   other member gets the lease meanwhile, as each needs a yes from all the others, and those pass through the
@@ -2853,3 +2854,19 @@ A step without `lease: true` ran without the lease, also if the key was only for
 - **What it does not do:** it keeps nobody out. An operator can also end the pause or the freeze. It sees to it that nobody passes one without knowing. Root on the machine is not asked: an agent does not know of pauses and freezes.
 - **After a restore a block is a pause,** whose reason names the failure (decision 53), and it is passed as one: whoever starts something has read that.
 - **Rejected:** no run by hand in a freeze at all. A hole that somebody already uses has to be closed that day, and whoever then has to remove the freeze lets every schedule start.
+
+### 95. One job can be paused on one agent
+
+28 December 2026, the owner asked for it.
+
+Somebody who did not want tonight's update on app01 had to pause all its jobs, and its backup with them, or the schedule, and all other machines with it. Or they had to change the schedule's list, and remember to put app01 back.
+
+- **`agent pause AGENT --job JOB`,** and *Pause patch…* on the page of that job, with a reason and an end if one is wanted, as for an agent. Every schedule skips that job there, and says who paused it. A person's start of the job has to name the pause ([decision 94](#94-a-persons-start-does-not-pass-a-block-a-pause-or-a-freeze-unseen)). It is the same name as for the agent's pause, so whoever passes one of the two passes both, and Activity names both.
+- **Pauses and freezes add up.** The end of one ends no other, as whoever resumes a schedule may not know why somebody else paused a machine.
+- **One exception: whoever resumes an agent that is paused resumes all of it,** also the jobs that were paused on their own, because "resume all jobs" would else leave some that do not run. The dialog names each before, with who, until when and why. The answer, the log and Activity name them after, and `upkeepctl` prints how to pause such a job again. **Rejected:** a request that has to name each pause that it ends. Nothing starts at that moment, so whoever reads the answer can still pause the job again.
+- **An agent that is not paused itself is not resumed.** The answer names the job that is, so that nobody ends a pause that they did not know of. A pause of an agent that ends by its own time ends none of a job either, as no person has looked.
+- **A job's pause that ended by its own time is kept for a day,** in case the clock goes back, and then dropped: a server from before this does not start with one in its database.
+- **It is kept with the agent's pause, by the job's name.** It is refused for a job that the agent's config does not have, and while the server knows no config of the agent. If the job leaves the config later, the pause stays until somebody ends it.
+- **It is no status of the agent,** and nothing that needs attention: its other jobs go on. It is on the agent's page and the job's, in the place of the next start, and in what a schedule would do now.
+- **Rejected:** the pause as an exception in the schedule. There can be several schedules with the same job, and a change of a schedule is a new revision that somebody has to undo.
+- **Rejected:** a button in each row of the agent's jobs. The two did not fit beside each other in a narrow window, and an agent and a schedule have theirs on top of their own page too.

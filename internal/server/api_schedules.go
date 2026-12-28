@@ -71,9 +71,11 @@ func (s *Server) handleSchedules(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/schedules/{name}/resume", s.allow("operator", s.apiPause(false)))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/resume-anyway", s.allow("operator", s.apiResumeAnyway))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/config", s.allow("viewer", s.apiConfig))
-	mux.HandleFunc("POST /api/v1/agents/{agent}/pause", s.allow("operator", s.apiHold(false, true)))
-	mux.HandleFunc("POST /api/v1/agents/{agent}/resume", s.allow("operator", s.apiHold(false, false)))
-	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine", s.allow("admin", s.apiHold(true, true)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/pause", s.allow("operator", s.apiPauseAgent(true)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/resume", s.allow("operator", s.apiPauseAgent(false)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/pause", s.allow("operator", s.apiPauseAgent(true)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/resume", s.allow("operator", s.apiPauseAgent(false)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine", s.allow("admin", s.apiQuarantine))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine/end", s.allow("admin", s.apiEndQuarantine))
 }
 

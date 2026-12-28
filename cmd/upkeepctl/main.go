@@ -56,9 +56,11 @@ const usage = `Usage:
                                                      run that reported it and when, and the value
   upkeepctl config AGENT                             what the agent said of its config: its group and jobs
   upkeepctl config AGENT RUN                         the config file that a run began with, such as patch-15
-  upkeepctl agent pause AGENT --reason TEXT [--until TIME]
-                                                     have the schedules skip the agent, until then or until somebody resumes it
-  upkeepctl agent resume AGENT --reason TEXT         have the schedules include it again
+  upkeepctl agent pause AGENT [--job JOB] --reason TEXT [--until TIME]
+                                                     have the schedules skip the agent, or only that job on it, until then or until
+                                                     somebody resumes it
+  upkeepctl agent resume AGENT [--job JOB] --reason TEXT
+                                                     have the schedules include it again; without --job, all its jobs
   upkeepctl agent quarantine AGENT --reason TEXT [--end [--same-key]]
                                                      drop the agent's connection and refuse it; --end lets it in again
 
@@ -216,8 +218,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case empty != "":
 		fmt.Fprintf(stderr, "upkeepctl %s: --%s is given, and empty\n", cmd, empty)
 		return 2
-	case *job != "" && cmd != "runs" && cmd != "agents" && cmd != "facts", *result != "" && cmd != "runs", *before != "" && cmd != "runs" && cmd != "schedule runs" && cmd != "schedules changes":
-		fmt.Fprintf(stderr, "upkeepctl %s: --job is for runs, agents and facts, --result for runs, and --before for runs, schedule runs and schedules changes\n", cmd)
+	case *job != "" && !slices.Contains([]string{"runs", "agents", "facts", "agent pause", "agent resume"}, cmd), *result != "" && cmd != "runs", *before != "" && cmd != "runs" && cmd != "schedule runs" && cmd != "schedules changes":
+		fmt.Fprintf(stderr, "upkeepctl %s: --job is for runs, agents, facts, agent pause and agent resume, --result for runs, and --before for runs, schedule runs and schedules changes\n", cmd)
 		return 2
 	}
 	which := url.Values{}
@@ -299,7 +301,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if *end {
 			err = c.endQuarantine(pos[0], *why, *sameKey, stdout)
 		} else {
-			err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *until, *why, stdout)
+			err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *job, *until, *why, stdout)
 		}
 	case "runs":
 		err = c.runs(pos[0], which, stdout, stderr)
@@ -861,8 +863,8 @@ func (c *client) endQuarantine(agent, why string, same bool, stdout io.Writer) e
 	return nil
 }
 
-// hold has the schedules skip an agent, or the server refuse it, or ends a pause.
-func (c *client) hold(what, agent, until, why string, stdout io.Writer) error {
+// hold has the schedules skip an agent, or one job on it, or the server refuse the agent, or ends a pause.
+func (c *client) hold(what, agent, job, until, why string, stdout io.Writer) error {
 	path, said := "/"+what, map[string]string{"pause": "the schedules skip %s until somebody resumes it; a run that goes on finishes",
 		"resume": "the schedules include %s again", "quarantine": "the Upkeep server refuses %s until an admin ends that with --end; if its key " +
 			"may be stolen, it needs a new one before that"}[what]
@@ -871,11 +873,32 @@ func (c *client) hold(what, agent, until, why string, stdout io.Writer) error {
 		said = "the schedules skip %s until " + until + " by the Upkeep server's clock, or until somebody resumes it before; a run that goes on finishes"
 		more = map[string]any{"until": until}
 	}
-	var is struct{ Also []string }
-	if err := olderFor("--until", "until", c.postWith("/api/v1/agents/"+url.PathEscape(agent)+path, why, more, &is)); err != nil {
+	whom, flag := agent, "until"
+	if job != "" {
+		path, whom, flag = "/jobs/"+url.PathEscape(job)+path, job+" on "+agent, "job"
+	}
+	var is struct {
+		Also  []string
+		Jobs  map[string]server.Pause
+		Agent *server.Pause
+	}
+	if err := olderFor("--"+flag, flag, c.postWith("/api/v1/agents/"+url.PathEscape(agent)+path, why, more, &is)); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, said+"\n", agent)
+	if is.Agent != nil && what == "resume" {
+		said = "the pause of %s has ended"
+	}
+	fmt.Fprintf(stdout, said+"\n", whom)
+	if is.Agent != nil {
+		fmt.Fprintf(stdout, "%s itself is paused too, %s\n", agent, pausedT(*is.Agent))
+	}
+	for _, j := range slices.Sorted(maps.Keys(is.Jobs)) {
+		if p := pausedT(is.Jobs[j]); what == "pause" {
+			fmt.Fprintf(stdout, "%s is already paused on its own, %s. Resuming %s ends that too\n", j, p, agent)
+		} else {
+			fmt.Fprintf(stdout, "%s was also paused on its own, %s. That has ended too. If it should stay paused: upkeepctl agent pause %s --job %s --reason TEXT\n", j, p, agent, j)
+		}
+	}
 	if len(is.Also) > 0 {
 		fmt.Fprintf(stdout, "%s had the same key in the list of machines, now or before, so the Upkeep server refuses that key there too\n", strings.Join(is.Also, ", "))
 	}
@@ -1011,6 +1034,8 @@ func ofJob(a server.AgentInfo, job string) []string {
 			next = fmt.Sprintf("next now: waiting in schedule %s #%d", n.Schedule, n.Waits)
 		case strings.HasPrefix(n.Off, "agent "):
 			next = "next: none while the " + strings.Replace(n.Off, "agent ", "agent is ", 1)
+		case n.Off == "job paused":
+			next = "next: none while the job is paused on it"
 		case n.Off != "":
 			next = "next: none while schedule " + n.Schedule + " is " + n.Off
 		case n.At > 0:
@@ -1074,7 +1099,10 @@ func says(a server.AgentInfo) []string {
 		parts = append(parts, "a quarantine put its key out, "+k.Hash.Short()+". It needs another one, or its line has to go")
 	}
 	if p := a.Paused; p != nil {
-		also("paused", "paused", "by "+p.By+since(p.At)+untilT(p.Until)+": "+p.Reason)
+		also("paused", "paused", pausedT(*p))
+	}
+	for _, job := range slices.Sorted(maps.Keys(a.PausedJobs)) {
+		parts = append(parts, job+" is paused on it "+pausedT(a.PausedJobs[job]))
 	}
 	refused := ""
 	if r := a.Refused; r != nil {
@@ -1133,6 +1161,11 @@ func since(ms int64) string {
 		return ""
 	}
 	return " since " + stamp(ms)
+}
+
+// pausedT says who paused something, since when, until when and why.
+func pausedT(p server.Pause) string {
+	return "by " + p.By + since(p.At) + untilT(p.Until) + ": " + p.Reason
 }
 
 // untilT is " until" a pause's end, or nothing for one without. It names the zone, as whoever gave the end went by the server's clock.
