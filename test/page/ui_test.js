@@ -2173,16 +2173,33 @@ test("whoever asks for a run hears of a freeze, and whoever freezes days hears o
   await go(pg, "#/schedules/lb-ldap");
   await pg.evaluate(() => send("POST", "/schedules/lb-ldap/run/undo", { reason: "a try", start: stateOf("lb-ldap").once.start }).then(() => look(cur)));
   await press("Run now");
-  await pg.locator("#m-first p", { hasText: "There is a freeze from Wed 23 Dec to Thu 24 Dec: stocktaking. This runs all the same, as a person asks for it." }).waitFor();
+  const way = () => pg.innerText("#m-way"), ok = () => pg.innerText("#m-ok"), stock = "There is a freeze from Wed 23 Dec to Thu 24 Dec: stocktaking.";
+  assert.deepEqual([await way(), await ok()], [stock, "Run anyway"]);
   await pg.selectOption("#m-pick", "own");
-  assert.match(await says(pg, "It starts"), /^It starts today 03:00, whatever its days and window are, and though there is a freeze from Wed 23 Dec to Thu 24 Dec: but not if somebody pauses it or a failure blocks it before that/);
+  assert.match(await says(pg, "It starts"), /^It starts today 03:00, whatever its days and window are: but not if somebody pauses it or a failure blocks it before that/);
+  assert.deepEqual([await way(), await ok()], [stock, "Run anyway"]);
   await pg.fill("#m-time", "2026-12-25T03:00");
   assert.match(await says(pg, "25 Dec"), /^It starts Fri 25 Dec 03:00, whatever its days and window are: but not if somebody pauses it, freezes that day or a failure blocks it before that/);
-  await pg.keyboard.press("Escape");
+  assert.deepEqual([await way(), await ok()], ["", "Run it then"]);
+  // Somebody pauses it while the dialog is open: nothing starts, and it says so, with the time and the reason that it had.
+  await pg.fill("#m-time", "2026-12-24T03:00");
+  await says(pg, "tomorrow");
+  await pg.fill("#m-reason", "it cannot wait");
+  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/pause", { reason: "a new switch" }));
+  await pg.click("#m-ok");
+  await pg.locator("#m-err", { hasText: "Not started: it is paused, by visitor on" }).waitFor();
+  await pg.locator("#m-way", { hasText: "stocktaking" }).waitFor();
+  assert.match(await way(), /^The schedule is paused since today 02:\d\d, by visitor: a new switch\. It stays paused\.\s+There is a freeze from Wed 23 Dec to Thu 24 Dec: stocktaking\.$/);
+  assert.deepEqual([await pg.inputValue("#m-time"), await pg.inputValue("#m-reason"), await ok()], ["2026-12-24T03:00", "it cannot wait", "Run anyway"]);
+  await pg.click("#m-ok");
+  await note.filter({ hasText: "It runs once tomorrow 03:00, asked for by visitor: it cannot wait" }).waitFor();
+  assert.equal(await pg.evaluate(() => api("/activity").then((x) => x.entries[0].text)), "asked for a run of the schedule on 2026-12-24 03:00, despite the pause by visitor and the freeze from 2026-12-23 to 2026-12-24");
   await go(pg, "#/agents/ci01" + M);
   await pg.locator('button[data-act="run"]').first().click();
-  assert.match(await pg.innerText("#m-body"), /There is a freeze from Wed 23 Dec to Thu 24 Dec: stocktaking\. This runs all the same/);
-  await pg.keyboard.press("Escape");
+  assert.deepEqual([await way(), await ok()], [stock, "Run anyway"]);
+  await pg.fill("#m-reason", "it cannot wait");
+  await pg.click("#m-ok");
+  await pg.waitForURL(/#\/agents\/ci01\S*\/runs\//);
   await pg.done();
 });
 test("in a freeze each page says so until it is over, and why nothing runs", async () => {
@@ -2191,7 +2208,7 @@ test("in a freeze each page says so until it is over, and why nothing runs", asy
   assert.ok(waits.length > 1);
   await pg.evaluate(() => send("POST", "/schedules/apps/pause", { reason: "a try" }));
   await pg.locator("#x-acts button", { hasText: "Freeze…" }).click();
-  assert.match(await pg.innerText("#m-body"), /A schedule's run that goes on when the freeze begins finishes on the agents where it has started, and skips those that wait\. Run now works all the same\.$/);
+  assert.match(await pg.innerText("#m-body"), /A schedule's run that goes on when the freeze begins finishes on the agents where it has started, and skips those that wait\. A person can still run something then, despite the freeze\.$/);
   await pg.fill("#m-from", "2026-12-23");
   await says(pg, "schedule apps");
   const cut = /Schedule apps #(\d+) goes on now, and skips (.+)\./.exec(await pg.innerText("#m-says"));
@@ -2269,7 +2286,7 @@ test("the days of a freeze are there again after signing in, and its dialogs do 
   await pg.evaluate("D.zone = 'CEST'; asks('sunskip', 'lb-ldap')");
   assert.match(await pg.innerText("#m-body"), /It starts then after all, unless that day is frozen\.$/);
   await pg.evaluate("asks('run', D.agents[0].name, 'patch')");
-  assert.match(await pg.innerText("#m-body"), /There is a freeze from Wed 23 Dec to Thu 24 Dec, CEST: stocktaking\. This runs all the same/);
+  assert.match(await pg.innerText("#m-body"), /There is a freeze from Wed 23 Dec to Thu 24 Dec, CEST: stocktaking\./);
   await pg.keyboard.press("Escape");
   await go(pg, "#/schedules");
   await pg.locator("#x-acts button", { hasText: "Freeze…" }).click();
@@ -2355,8 +2372,8 @@ test("a run that a person asked for is told from the schedule's own starts, wher
 test("a run that a person asked for and that was not made leaves a note, also on a schedule that is paused", async () => {
   const pg = await open("#/schedules/storage"), post = (what, body) => pg.evaluate(([what, body]) => send("POST", "/schedules/storage/" + what, { reason: "a try", ...body }).then(() => look(cur)), [what, body]);
   await pg.locator("#x-ban .note", { hasText: "Paused" }).waitFor();
-  await post("run");
-  await post("run", { at: "2026-12-23 02:03" });
+  await post("run", { despite: ["pause"] });
+  await post("run", { at: "2026-12-23 02:03", despite: ["pause"] });
   await pg.locator("#x-ban .note", { hasText: "It runs once" }).waitFor();
   await pg.clock.runFor(20_000);
   const note = pg.locator("#x-ban .note.warn", { hasText: "It did not make" });
@@ -2407,6 +2424,15 @@ test("who resumes a blocked schedule that is paused too reads by whom, until whe
   await go(pg, "#/schedules/apps");
   await pg.click("text=Resume anyway…");
   assert.match(await pg.innerText("#m-body"), /since it failed\. The schedule is also paused since today 02:\d\d, until Wed 30 Dec 09:00, by visitor: ann is away\. It stays so\./);
+  await pg.keyboard.press("Escape");
+  // Nobody starts a run of it. An agent that is blocked itself takes no job either, and its page says what to do.
+  const run = pg.locator("#x-acts button", { hasText: "Run now" });
+  assert.deepEqual([await run.isDisabled(), await run.getAttribute("title")], [true, "It is blocked by chat01: run patch there, or resume the schedule anyway"]);
+  assert.match((await pg.locator("#x-ban .bad").innerText()).replace(/\s+/g, " "), /^Blocked since .* chat01\S*: .*\. It is blocked itself, and its page says what to run there No run of it starts, also none by hand, until patch succeeds on it/);
+  // Once root has ended that, the job is asked for from here.
+  await pg.evaluate(() => { const x = agentOf("chat01.infra.example.com"); Object.assign(x, { status: "online", blocked: undefined }); PAGES.schedule.draw(cur, cur.data ?? data); });
+  await pg.locator("#x-ban .bad button", { hasText: "Run patch…" }).click();
+  assert.equal(await pg.innerText("#m-title"), "Run patch on chat01?");
   await pg.done();
 });
 test("the editor says that the next runs are not known while a schedule cannot be saved", async () => {

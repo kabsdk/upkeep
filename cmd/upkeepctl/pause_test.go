@@ -128,8 +128,8 @@ func TestShowsPauseSkipAndRunAt(t *testing.T) {
 	for _, c := range []struct{ args, answer, want string }{
 		{"agents", `{"agents":[{"name":"a.example.com","status":"paused","connected":true,"paused":{"at":946692000000,"by":"ann","reason":"a disk","until":946692000000}}]}`,
 			fmt.Sprintf("%-40s paused by ann since %s until %s: a disk\n", "a.example.com", at, end)},
-		{"schedule runs n", `{"time_zone":"UTC","runs":[{"n":4,"started":946692000000,"asked":946688400000,"by":"ann","reason":"new disks","result":"succeeded"}]}`,
-			"#4     2000-01-01 02:00:00  succeeded  by ann, asked for on 2000-01-01 01:00: new disks\n"},
+		{"schedule runs n", `{"time_zone":"UTC","runs":[{"n":4,"started":946692000000,"asked":946688400000,"frozen":true,"by":"ann","reason":"new disks","result":"succeeded"}]}`,
+			"#4     2000-01-01 02:00:00  succeeded  by ann, asked for on 2000-01-01 01:00, despite a freeze: new disks\n"},
 		{"schedules coming", `{"time_zone":"UTC","days":7,"starts":[{"schedule":"n","job":"patch","at":946692000000,"agents":2,"off":"skipped"},` +
 			`{"schedule":"n","job":"patch","at":946692000000,"agents":2,"by":"ann","overlaps":[{"schedule":"n","at":946688400000}]}]}`,
 			"the next 7 days, times in UTC\nSat 2000-01-01 02:00  n                    patch          on 2 agents, how long it takes is not known\n  starts nothing: somebody had the schedule skip it\n" +
@@ -162,6 +162,7 @@ func TestFreezes(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			io.WriteString(w, refuse)
 		case strings.HasSuffix(r.URL.Path, "/jobs/patch/run"):
+			sent = string(b)
 			io.WriteString(w, `{"run":"patch-5","frozen":{"from":"2026-12-24","to":"2026-12-24","reason":"the move"}}`)
 		default:
 			sent = string(b)
@@ -203,14 +204,31 @@ func TestFreezes(t *testing.T) {
 		}
 	}
 	do(0, "revision 3, times in UTC\na freeze from 2026-12-23 to 2027-01-03, on which no schedule starts anything by itself: Christmas\n", "schedules")
-	do(0, "there is a freeze from 2026-12-23 to 2027-01-03 (Christmas): a run that a person starts runs all the same\n", "schedule", "now", "n")
+	do(0, "there is a freeze from 2026-12-23 to 2027-01-03 (Christmas): a run that a person starts needs --despite-freeze\n", "schedule", "now", "n")
 	do(0, "  starts nothing: it is in a freeze\n", "schedules", "coming")
 	do(0, "  a freeze begins Sat 2000-01-01 03:00: agents that wait then are skipped\nSat 2000-01-01 02:00  l ", "schedules", "coming")
 	do(0, "  it has taken up to 1m0s, so the last agents may not get their turn before a freeze begins, Sat 2000-01-01 03:00\n", "schedules", "coming")
-	do(0, "a.example.com started patch-5\nit is in a freeze on 2026-12-24, the move: that holds back only", "run", "a.example.com", "patch", "--detach", "--reason", "x")
-	do(0, "schedule n #5 started; upkeepctl schedule runs n shows it\nit is in a freeze on 2026-12-24, the move: that holds back only what the schedules start by themselves\n",
-		"schedule", "run", "n", "--reason", "x")
-	do(0, "it is in a freeze on 2026-12-24, the move", "schedule", "run", "n", "--at", "2026-12-24 12:00", "--reason", "x")
+	did := func(want string) {
+		t.Helper()
+		if sent != want {
+			t.Errorf("sent %s, not %s", sent, want)
+		}
+	}
+	do(0, "a.example.com started patch-5\nit runs despite the freeze on 2026-12-24: the move\n", "run", "a.example.com", "patch", "--detach", "--reason", "x", "--despite-freeze")
+	did(`{"despite":["freeze"],"reason":"x"}`)
+	do(0, "schedule n #5 started; upkeepctl schedule runs n shows it\nit runs despite the freeze on 2026-12-24: the move\n", "schedule", "run", "n", "--reason", "x", "--despite-freeze", "--despite-pause")
+	did(`{"despite":["pause","freeze"],"reason":"x"}`)
+	do(0, "it runs despite the freeze on 2026-12-24: the move\n", "schedule", "run", "n", "--at", "2026-12-24 12:00", "--reason", "x", "--despite-pause")
+	did(`{"at":"2026-12-24 12:00","despite":["pause"],"reason":"x"}`)
+	do(2, "--despite-pause and --despite-freeze are for run, and for schedule run without --undo", "schedule", "run", "n", "--undo", "--reason", "x", "--despite-pause")
+	do(2, "--despite-pause and --despite-freeze are for run, and for schedule run without --undo", "schedule", "resume", "n", "--reason", "x", "--despite-freeze")
+	refuse = `{"error":"it is paused, by ann on Mon: a disk; there is a freeze on 2026-12-24: the move","despite":["pause","freeze"]}`
+	do(1, "by ann on Mon: a disk; there is a freeze on 2026-12-24: the move. To start it all the same: --despite-pause --despite-freeze\n", "schedule", "run", "n", "--reason", "x")
+	do(1, "a.example.com did not start patch: it is paused, by ann on Mon: a disk; there is a freeze on 2026-12-24: the move. To start it all the same: --despite-pause --despite-freeze\n",
+		"run", "a.example.com", "patch", "--reason", "x")
+	refuse = `{"error":"the body is not {...}: json: unknown field \"despite\""}`
+	do(1, "the Upkeep server is older than this upkeepctl and does not know --despite-pause and --despite-freeze: update the server", "schedule", "run", "n", "--reason", "x", "--despite-pause")
+	do(1, "does not know --despite-pause and --despite-freeze: update the server", "run", "a.example.com", "patch", "--reason", "x", "--despite-freeze")
 	refuse = `{"error":"the body is not {...}: json: unknown field \"freezes\""}`
 	do(1, "the Upkeep server is older than this upkeepctl and does not know freezes: update the server", "schedules", "put", file, "--reason", "y")
 	do(1, "the Upkeep server is older than this upkeepctl and does not know freezes: update the server", "schedules", "check", file)

@@ -356,16 +356,17 @@ func TestAskAnswers(t *testing.T) {
 			t.Errorf("%.40q: %q, %v", c.answer.Run+c.answer.Refused, run, err)
 		}
 	}
+	body := `{"reason":"a test"}`
 	asks := func(answer *upkeepv1.Answer) string {
 		go func() {
 			q := (<-sess.out).GetRequest()
 			answer.Seq, answer.LastSeq, answer.Job = q.Seq, q.Seq, q.Job
 			sess.asking.answers <- answer
 		}()
-		_, said := pp.ask("POST", "/api/v1/agents/a.example.com/jobs/patch/run", `{"reason":"a test"}`, bearer(opToken))
+		_, said := pp.ask("POST", "/api/v1/agents/a.example.com/jobs/patch/run", body, bearer(opToken))
 		return strings.TrimSpace(said)
 	}
-	// Whoever asks in a freeze hears of that.
+	// Whoever asks in a freeze hears of that, and the agent is not asked unless they say that they pass it.
 	if got := asks(&upkeepv1.Answer{Run: "patch-8"}); got != `{"run":"patch-8"}` {
 		t.Error(got)
 	}
@@ -373,12 +374,20 @@ func TestAskAnswers(t *testing.T) {
 	today := pp.srv.now().In(pp.srv.sched.loc).Format(time.DateOnly)
 	pp.srv.sched.hold(Document{Freezes: []Freeze{{today, today, "the move"}}})
 	pp.srv.sched.mu.Unlock()
+	if code, said := pp.ask("POST", "/api/v1/agents/a.example.com/jobs/patch/run", body, bearer(opToken)); code != http.StatusConflict ||
+		strings.TrimSpace(said) != fmt.Sprintf(`{"error":"there is a freeze on %s: the move","despite":["freeze"]}`, today) {
+		t.Errorf("%d %s", code, said)
+	}
+	body = `{"reason":"a test","despite":["freeze"]}`
 	if got := asks(&upkeepv1.Answer{Run: "patch-9"}); got != fmt.Sprintf(`{"run":"patch-9","frozen":{"from":%[1]q,"to":%[1]q,"reason":"the move"}}`, today) {
 		t.Error(got)
 	}
+	if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{}); a.Entries[0].Text != "asked for a run, despite the freeze on "+today {
+		t.Errorf("%+v", a.Entries[0])
+	}
 	// What a person asked for in vain is found by that.
 	asks(&upkeepv1.Answer{Refused: "it is blocked"})
-	if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"result": {"refused"}}); len(a.Entries) != 1 || !strings.Contains(a.Entries[0].Text, "which the agent refused: it is blocked") {
+	if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"result": {"refused"}}); len(a.Entries) != 1 || !strings.Contains(a.Entries[0].Text, "asked for patch, despite the freeze on "+today+", which the agent refused: it is blocked") {
 		t.Errorf("refused: %+v", a.Entries)
 	}
 }

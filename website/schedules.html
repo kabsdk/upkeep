@@ -27,7 +27,7 @@
     <li><a href="jobs.html">Jobs</a></li>
     <li><a href="groups.html">Groups and the lease</a></li>
     <li><a href="schedules.html" aria-current="page">Schedules</a>
-      <ol><li class="ch"><a href="#using-schedules">Making them</a></li><li><a href="#schedules">How a schedule goes</a></li><li><a href="#new-schedule">Making a schedule</a></li><li><a href="#schedule-file">Schedules in a file</a></li><li><a href="#server-zone">The time zone of schedules</a></li><li class="ch"><a href="#less-often">When a schedule should not start, or did not</a></li><li><a href="#pause-until">Pausing, skipping and freezing</a></li><li><a href="#coming-up">Why a schedule did not start, or skipped an agent</a></li></ol></li>
+      <ol><li class="ch"><a href="#using-schedules">Making them</a></li><li><a href="#schedules">How a schedule goes</a></li><li><a href="#new-schedule">Making a schedule</a></li><li><a href="#schedule-file">Schedules in a file</a></li><li><a href="#server-zone">The time zone of schedules</a></li><li class="ch"><a href="#less-often">When a schedule should not start, or did not</a></li><li><a href="#pause-until">Pausing, skipping and freezing</a></li><li><a href="#despite">Starting something yourself in a pause or a freeze</a></li><li><a href="#coming-up">Why a schedule did not start, or skipped an agent</a></li></ol></li>
     <li><a href="using.html">The web interface and upkeepctl</a></li>
     <li class="part">Look after it</li>
     <li><a href="running.html">Installing and upgrading</a></li>
@@ -137,12 +137,19 @@ revision 8:
       <tr><td>One machine left out by every schedule</td><td><em>Pause</em> on the agent's page, and choose <em>Until</em></td><td><code>agent pause AGENT --until "2026-12-30 08:00"</code></td></tr>
     </table></div>
     <p>No start that is left out is made up later.</p>
-    <p><b>A start at a time of your own</b> can be outside the days and the window of the schedule. It also comes if the schedule is paused or blocked when you ask. A pause over that time, a freeze or a failure that blocks the schedule after that drops it, and so does a run that still goes on.</p>
+    <p><b>A start at a time of your own</b> can be outside the days and the window of the schedule. If somebody pauses the schedule over that time or freezes the day after you have asked, or a failure blocks the schedule, the start is dropped. So it is if another run still goes on then.</p>
     <p id="freezes"><b>A freeze</b> is for all schedules, and for whole days: the first and the last are in it. In the document it stands beside <code>schedules</code>:</p>
 <pre><code>  "freezes": [
     {"from": "2026-12-23", "to": "2027-01-03", "reason": "Christmas"}
   ]</code></pre>
-    <p>What a person starts on a frozen day runs all the same.</p>
+  </div>
+
+  <div class="sub" id="despite" data-find="despite-pause despite-freeze run anyway urgent update start by hand frozen paused blocked schedule refused override">
+    <h3>Starting something yourself in a pause or a freeze</h3>
+    <p>While something is paused, or on a frozen day, you have to say that you mean it. The dialog in the web interface says who paused it and why, or what the freeze is for, and the button is <em>Run anyway</em>. <code>upkeepctl run</code> and <code>upkeepctl schedule run</code> are refused then, and say what to add: <code>--despite-pause</code>, <code>--despite-freeze</code> or both. <em>Activity</em> shows who did this. Do not remove a freeze for one job, because every schedule would start again.</p>
+    <p>A run of a schedule that goes on when a freeze begins skips the agents that still wait. So does one that you have started, unless you added <code>--despite-freeze</code>. An agent that is paused itself is skipped in every run of a schedule. To run the job there, start it on that agent.</p>
+    <p>Nobody can start a run of a <b>blocked</b> schedule. <a href="trouble.html#recover">What ends the block</a> is that the job succeeds where it failed.</p>
+    <p><code>sudo upkeep-agent run</code> on the machine itself starts a job all the same, because an agent does not know of pauses and freezes.</p>
   </div>
 
   <div class="sub" id="coming-up" data-find="late missed skipped dry run what would happen">

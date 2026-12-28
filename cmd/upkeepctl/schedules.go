@@ -309,6 +309,9 @@ func (c *client) schedRuns(name string, which url.Values, stdout, stderr io.Writ
 			if run.Asked != 0 {
 				asked = ", asked for on " + time.UnixMilli(run.Asked).In(loc).Format("2006-01-02 15:04")
 			}
+			if run.Frozen {
+				asked += ", despite a freeze"
+			}
 			who = fmt.Sprintf("by %s%s: %s", run.By, asked, run.Reason)
 		}
 		fmt.Fprintf(stdout, "#%-5d %s  %-10s %s\n", run.N, time.UnixMilli(run.Started).In(loc).Format(time.DateTime), result, who)
@@ -361,11 +364,14 @@ func (c *client) schedNow(name string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "now is outside its %s, %s: a run that a person starts runs all the same\n", r.Outside, its)
 	}
-	if r.Off != "" {
-		fmt.Fprintf(stdout, "the schedule is %s, and stays so\n", r.Off)
+	switch r.Off {
+	case "blocked":
+		fmt.Fprintln(stdout, "the schedule is blocked, so nobody starts a run of it: upkeepctl schedules says by what")
+	case "paused":
+		fmt.Fprintln(stdout, "the schedule is paused: a run that a person starts needs --despite-pause")
 	}
 	if f := r.Frozen; f != nil {
-		fmt.Fprintf(stdout, "there is a freeze %s (%s): a run that a person starts runs all the same\n", f, f.Reason)
+		fmt.Fprintf(stdout, "there is a freeze %s (%s): a run that a person starts needs --despite-freeze\n", f, f.Reason)
 	}
 	for _, n := range r.Notes {
 		fmt.Fprintf(stdout, "it leaves out a group: %s\n", n)
@@ -462,10 +468,10 @@ func (c *client) coming(stdout io.Writer) error {
 	return nil
 }
 
-// inFreeze says to whoever started something that there is a freeze.
+// inFreeze says to whoever started something which freeze it passes.
 func inFreeze(f *server.Freeze, stdout io.Writer) {
 	if f != nil {
-		fmt.Fprintf(stdout, "it is in a freeze %s, %s: that holds back only what the schedules start by themselves\n", f, f.Reason)
+		fmt.Fprintf(stdout, "it runs despite the freeze %s: %s\n", f, f.Reason)
 	}
 }
 
@@ -494,7 +500,7 @@ func (c *client) of(name string) (server.ScheduleStatus, func(int64) string, err
 }
 
 // schedRun starts a run of a schedule now, or has the server start it once at a time, or not do that after all.
-func (c *client) schedRun(name, at, why string, undo bool, stdout io.Writer) error {
+func (c *client) schedRun(name, at, why string, undo bool, despite server.Despite, stdout io.Writer) error {
 	path := "/api/v1/schedules/" + url.PathEscape(name) + "/run"
 	var r server.StartedAnswer
 	switch {
@@ -511,12 +517,12 @@ func (c *client) schedRun(name, at, why string, undo bool, stdout io.Writer) err
 		}
 		fmt.Fprintf(stdout, "schedule %s does not make the run on %s any more that %s had asked for\n", name, on(st.Once.Start), st.Once.By)
 	case at != "":
-		if err := olderFor("--at", "at", c.postWith(path, why, map[string]any{"at": at}, &r)); err != nil {
+		if err := olderFor("--at", "at", c.postDespite(path, why, map[string]any{"at": at}, despite, &r)); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "schedule %s starts once at %s, by the Upkeep server's clock, whatever its days and window are; --undo takes that back\n", name, at)
 	default:
-		if err := c.post(path, why, &r); err != nil {
+		if err := c.postDespite(path, why, nil, despite, &r); err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "schedule %s #%d started; upkeepctl schedule runs %s shows it\n", name, r.Run, name)

@@ -1175,10 +1175,11 @@ that refused or was not asked, the next starts at once.
 runs it had started to their end, and they count. One that it was asking then
 may have started the job, and is lost. It starts no other agent in that run.
 
-**Run now** starts a run at once, outside the days and the window, also while
-the schedule is paused or blocked, as a person asks for it. The agent's job log
-says "asked for by the Upkeep server, for schedule lb-nightly", or "schedule
-lb-nightly, run now by ann", for "schedule lb-nightly #12".
+**Run now** starts a run at once, outside the days and the window. In a pause or a
+freeze it does so only if the request names that ([decision 94](decisions.md)), and while
+the schedule is blocked it does not. The agent's job log says "asked for by the Upkeep
+server, for schedule lb-nightly", or "schedule lb-nightly, run now by ann", for
+"schedule lb-nightly #12".
 
 **What a person can change about the next starts** ([decision 74](decisions.md)), each with a reason, and
 each by the server's clock:
@@ -1191,19 +1192,18 @@ each by the server's clock:
   next one any more. It can be undone until then. A change of the days or times after which it is not a start any more
   drops the skip, and says so. When the server's zone changes, the skip stays with the start at that time by its clock.
 - **A run at a time of one's own,** one for each schedule, as *Run now* at that time: "schedule lb-nightly, asked for by
-  ann". A pause over its time that was made after it was asked for stops it, and so does a failure of the schedule's job that blocks it after that, a freeze of that day, or a run that still goes on. It
+  ann". It passes a pause or a freeze that is there when somebody asks for it only if they name that. A pause over its time that was made after it was asked for stops it, and so does a failure of the schedule's job that blocks it after that, a freeze of that day, or a run that still goes on. It
   counts for a minute, like an exact time, and is tried again in that minute if it cannot be written down. When it is not made, that is a missed start, with `by` for who had
   asked, and Activity has an alert. A change of the schedule's job drops it, and says so, as the person asked for another job; so does removing the schedule.
 
 **In a freeze** no schedule makes a start of its own, which is not a missed one, and `next` is the first one after it. `frozen` is there until it is over,
 and then Activity has an entry. A run that a schedule
 started by itself ends when the freeze begins, as when its window closes: agents that run finish, and those that wait are skipped. So of
-a window over midnight the part before the freeze is used. What a person asks for runs all the same, and the web interface and `upkeepctl` say
-that there is a freeze.
+a window over midnight the part before the freeze is used. A run that a person started ends then too, unless they named the freeze when they asked for it.
 
 A schedule can **wait between two agents**, such as 10 minutes from when one has ended
 until the next starts. That is for what a check cannot see, such as memory that fills
-up, and gives a person the time to pause the schedule. It is the server's, so no
+up, and gives a person the time to stop the run. It is the server's, so no
 safety rests on it: what the next member goes by is the job's last step with the lease.
 
 **When an agent fails** ([decision 23](decisions.md)), the schedule stops,
@@ -1791,7 +1791,7 @@ It is JSON:
 | `GET /api/v1/server` | the server itself: its version, since when it runs, its time zone, how many agents are connected, until when the certificate of `people.tls` is good, what is wrong with its list of machines (`list_problem`, or `list_lines` for each line that is not right or has a key that is put out), and whom it refused in the last hour or so by names that are not in it, or without one (`refused`), and who is quarantined and is not in it (`also_quarantined`) | viewer |
 | `GET /api/v1/groups` | the groups, with their members as most of them say; when they do not all agree on the members or on what they check on each other, what each member's config says; `keys_differ`, the members for whom they do not all have the same key; and `outside`, the agents that say they are in the group and that no other one that says so names. What a quarantined agent last said counts for no group | viewer |
 | `GET /api/v1/agents/{agent}/runs` | an agent's runs, 200 at once, the latest first, each with who asked for it, how it ended, its steps with their times, when it got its group's lease and when it ended it (`lease_taken`, `lease_over`), and its scripts' `summary`; with `?job=NAME` those of that job, and with `?each=N` the last N of each job | viewer |
-| `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "..."}`; answers with the run, and in `frozen` the freeze that there is, or why the agent refused | operator |
+| `POST /api/v1/agents/{agent}/jobs/{job}/run` | ask the agent to run a job, `{"reason": "...", "despite": ["pause", "freeze"]}`, where `despite` names what the start may pass; answers with the run, and in `frozen` the freeze that there is, or why the agent refused. A 409 with a `despite` of its own says which names are missing, as somebody has paused the agent or there is a freeze: then the agent was not asked | operator |
 | `POST /api/v1/agents/{agent}/runs/{run}/abort` | ask the agent to abort a run, `{"reason": "..."}` | operator |
 | `GET /api/v1/agents/{agent}/runs/{run}/messages` | a run's events and output, one JSON object a line, from `?from=N`, or only the last N with `?last=N`; with `?follow=1` also those that come, until it ends | viewer |
 | `GET /api/v1/agents/{agent}/runs/{run}` | a run, as the list has it, the runs of its job right before and after it, `older` and `newer`, and in `schedule_run` the `schedule` and the number `n` of the schedule's run that it was a turn of | viewer |
@@ -1809,12 +1809,12 @@ It is JSON:
 | `POST /api/v1/schedules/check` | what a new document would do, without making it, `{"schedules": [...], "freezes": [...], "name": "..."}`: `what` would change, or the `problems`, and without a `name` all `warnings`; of the schedule called `name` its `warnings`, its `next` starts, why it would no longer be blocked (`unblocks`), and how long its run `usually` takes and `at_most` has taken, in milliseconds, by its agents' last 10 runs of the job | viewer |
 | `GET /api/v1/schedules/changes` | who changed the schedules, when, why and what, 200 changes at once, the latest first | viewer |
 | `GET /api/v1/schedules/coming` | the starts of the next seven days, the soonest first: the job, how many agents, how long it `usually` takes, `off` when the schedule is paused or blocked then, the day is frozen, or that start is skipped, `by` whoever asked for a run at that time, `until` when its window closes or, with `freeze`, a freeze ends its run, `late` when by past runs the last agents would start after that, with how long it takes at `most`, and in `overlaps` the earlier starts, and the runs that go on now, that share an agent with it, or a group whose lease both need, and usually still go on then. If that run is the schedule's own, the start is missed as long as it does. Of more than five overlaps, agents or groups there it gives the first four and how many more there are. A 429 while others ask, a 503 after 10 seconds | viewer |
-| `GET /api/v1/schedules/{name}/now` | what a run would do if it started now: of each agent in the schedule's order its `turn`, which is `runs`, `may` where the server does not know enough, `skipped`, `refused` or `no lease`, with `why` and a `text` for people. With `no lease` its run starts all the same, and ends at the first step that needs the lease, unless it gets that within a minute. `off` says that the schedule is paused or blocked, and `frozen` which freeze there is | viewer |
+| `GET /api/v1/schedules/{name}/now` | what a run would do if it started now: of each agent in the schedule's order its `turn`, which is `runs`, `may` where the server does not know enough, `skipped`, `refused` or `no lease`, with `why` and a `text` for people. With `no lease` its run starts all the same, and ends at the first step that needs the lease, unless it gets that within a minute. `off` says that the schedule is blocked, so that nobody starts a run, or paused, and `frozen` which freeze there is | viewer |
 | `GET /api/v1/schedules/{name}/first` | which time `?from=2026-12-30 08:00` is, by the server's clock, and the schedule's `first` start from then on, whether it is paused or not, the freeze that `first` goes past (`past`), and the one which that time is in (`frozen`) | viewer |
 | `GET /api/v1/time` | which time `?at=2026-12-30 08:00` is, by the server's clock, as Unix milliseconds in `at`; a 400 if it has passed, or no day has it | viewer |
 | `GET /api/v1/schedules/{name}/runs` | a schedule's runs, 100 at once, the latest first, with each agent's turn | viewer |
 | `GET /api/v1/schedules/{name}/runs/{n}` | one of them, and with it the agents' runs that it started, with their steps | viewer |
-| `POST /api/v1/schedules/{name}/run` | start a run now, `{"reason": "..."}`, a 201 with its number; or once at a time, `"at": "2026-12-30 23:00"`, a 202 with its `start`; and in `frozen` the freeze in which that is | operator |
+| `POST /api/v1/schedules/{name}/run` | start a run now, `{"reason": "..."}`, a 201 with its number; or once at a time, `"at": "2026-12-30 23:00"`, a 202 with its `start`; and in `frozen` the freeze in which that is. `despite` as for a job on an agent, for a pause of the schedule and a freeze at that time; a 409 without it if the schedule is blocked | operator |
 | `POST /api/v1/schedules/{name}/run/undo` | undo that somebody asked for the run at that `start`, `{"reason": "...", "start": 1798160400000}` | operator |
 | `POST /api/v1/schedules/{name}/skip`, `skip/undo` | skip the next start, which `start` names as `/schedules` has it, or make it after all; a 409 if it is not the next any more | operator |
 | `POST /api/v1/schedules/{name}/runs/{n}/stop` | stop a run: agents that run finish, and no other starts | operator |
@@ -1844,7 +1844,7 @@ anything yet. One token, or one person signed in, follows at most 16 runs at onc
 hours, and `upkeepctl` asks again from where it was, waiting longer each time
 that nothing came, up to 30 seconds.
 
-`upkeepctl` is its client: `agents`, `runs AGENT`, with `--job` and `--result` as the API has them, `run AGENT JOB --reason TEXT`,
+`upkeepctl` is its client: `agents`, `runs AGENT`, with `--job` and `--result` as the API has them, `run AGENT JOB --reason TEXT [--despite-pause] [--despite-freeze]`,
 which follows the run and exits 0 if it succeeded, had nothing to do or waits for a
 reboot, `watch AGENT RUN`, `abort AGENT RUN --reason TEXT`, `config AGENT` or `config AGENT RUN`, `facts [AGENT]`, with `--job`,
 `agent pause AGENT [--until TIME]`, `agent resume AGENT` and `agent quarantine AGENT [--end [--same-key]]`, each with `--reason TEXT`, and
@@ -1854,7 +1854,7 @@ prints what `server.yaml` needs. `key agent NAME` and `key server NAME` ask no s
 start and whether it is paused, blocked or running; `schedules get`, which writes
 the document to change; `schedules check FILE`, which says what sending it back would change;
 `schedules put FILE --reason TEXT`, which does that and says what changed; `schedules changes`; `schedules coming`; and `schedule runs NAME`,
-`schedule now NAME`, `schedule run NAME [--at TIME | --undo]`, `schedule skip NAME [--undo]`, `schedule stop NAME RUN`, `schedule stop-waiting NAME RUN`, `schedule pause NAME [--until TIME]` and
+`schedule now NAME`, `schedule run NAME [--at TIME | --undo] [--despite-pause] [--despite-freeze]`, `schedule skip NAME [--undo]`, `schedule stop NAME RUN`, `schedule stop-waiting NAME RUN`, `schedule pause NAME [--until TIME]` and
 `schedule resume NAME [--anyway]`, each with `--reason TEXT` but `runs` and `now`. `runs`, `schedules changes` and `schedule runs` take
 `--before`: a run's number for a schedule's runs, else a day such as 2026-12-17, by the clock that the list's times are in, or what the last part of
 the list said. If there is more, or nothing of what was asked for, they say so on stderr. It
@@ -2170,7 +2170,7 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     changed it, when and why. An agent's turn that has no run, such as one
     that was skipped, leads to its line in the schedule's run. *Older* adds runs to the grid, and more of its changes. With more than 40 agents, a
     choice there and on a run shows only those that did not pass. *Run now* says
-    on which agents, where only the steps before the lease, and why not on the others, by `/schedules/{name}/now`. Pause, resume, skip next, run now, edit and duplicate are here.
+    on which agents, where only the steps before the lease, and why not on the others, by `/schedules/{name}/now`. A start in a pause or a freeze says so in bold, and its button is *Run anyway*; while the schedule is blocked there is none, and beside each agent that failed is *Run patch…*, if it would take the job. Pause, resume, skip next, run now, edit and duplicate are here.
     Pausing says what it does to a run that is going on. No end of a pause is chosen before a person does, and the dialog says which start is
     the first after it, by `/schedules/{name}/first`. A blocked schedule
     says which agents failed, where, and what has to happen before it goes

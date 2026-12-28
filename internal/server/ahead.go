@@ -200,7 +200,7 @@ func (s *Server) apiNow(w http.ResponseWriter, r *http.Request, _ caller) {
 	}
 	off, frozen := "", s.sched.frozen.freeze(s.now())
 	if st := s.sched.states[name]; st != nil {
-		off = offOf(st.Paused.at(s.now()), st.Blocked)
+		off = pick(st.Blocked != nil, "blocked", offOf(st.Paused.at(s.now()), nil)) // a block keeps a person from a run, whatever they name
 	}
 	s.sched.mu.Unlock()
 	if err != nil {

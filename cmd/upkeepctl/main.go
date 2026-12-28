@@ -48,7 +48,8 @@ const usage = `Usage:
                                                      success and its next run on each
   upkeepctl runs AGENT [--job JOB] [--result RESULT] [--before DATE]
                                                      an agent's runs, the latest first, such as with --result failed,blocked
-  upkeepctl run AGENT JOB --reason TEXT [--detach]   ask the agent to run a job, and follow it
+  upkeepctl run AGENT JOB --reason TEXT [--detach] [--despite-pause] [--despite-freeze]
+                                                     ask the agent to run a job, and follow it
   upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
   upkeepctl abort AGENT RUN --reason TEXT            ask the agent to abort a run
   upkeepctl facts [AGENT] [--job JOB]                what each job last reported on the agent, or on all: the job, the fact, the
@@ -69,7 +70,7 @@ const usage = `Usage:
   upkeepctl schedule runs NAME [--before RUN]        a schedule's runs, the latest first, with each agent's turn
   upkeepctl schedules coming                         what starts in the next seven days, and what may be in its way
   upkeepctl schedule now NAME                        what a run of the schedule would do now: on which agents, and why not on others
-  upkeepctl schedule run NAME --reason TEXT [--at TIME]
+  upkeepctl schedule run NAME --reason TEXT [--at TIME] [--despite-pause] [--despite-freeze]
                                                      start a run of the schedule now, or once at that time
   upkeepctl schedule run NAME --reason TEXT --undo
                                                      do not start the one that somebody asked for with --at
@@ -104,6 +105,9 @@ Where the Upkeep server is, and how upkeepctl knows it:
 A long list comes a part at a time, and says on stderr which --before gives the next part. A date is a day such as 2026-12-17:
 --before gives what was before it. A TIME for --until and --at is such as "2026-12-30 08:00", by the Upkeep server's clock.
 
+run and schedule run start nothing that somebody has paused, and nothing in a freeze, unless --despite-pause or --despite-freeze
+says that they may. A schedule that is blocked starts nothing either way.
+
 run and watch exit 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise; run --detach and
 abort, 0 once the agent was asked. Any command exits 1 when it fails, and 2 when it was called wrongly, or has no server
 or token that it can use.
@@ -132,6 +136,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	end := fs.Bool("end", false, "end an agent's quarantine")
 	sameKey := fs.Bool("same-key", false, "with --end: nobody else can have the key that the agent had before the quarantine")
 	until := fs.String("until", "", "when the pause ends, by the Upkeep server's clock, such as \"2026-12-30 08:00\"")
+	despitePause := fs.Bool("despite-pause", false, "start it though somebody has paused it")
+	despiteFreeze := fs.Bool("despite-freeze", false, "start it though there is a freeze")
 	at := fs.String("at", "", "when to start the run, by the Upkeep server's clock, such as \"2026-12-30 23:00\"")
 	undo := fs.Bool("undo", false, "make the start that was to be skipped, or do not start the run that was asked for with --at")
 	job := fs.String("job", "", "the runs or the facts of this job only, or the agents that have it")
@@ -198,6 +204,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case *until != "" && cmd != "schedule pause" && cmd != "agent pause", *at != "" && cmd != "schedule run", *undo && cmd != "schedule skip" && cmd != "schedule run":
 		fmt.Fprintf(stderr, "upkeepctl %s: --until is for schedule pause and agent pause, --at for schedule run, and --undo for schedule run and schedule skip\n", cmd)
 		return 2
+	case (*despitePause || *despiteFreeze) && (cmd != "run" && cmd != "schedule run" || *undo):
+		fmt.Fprintf(stderr, "upkeepctl %s: --despite-pause and --despite-freeze are for run, and for schedule run without --undo\n", cmd)
+		return 2
 	case *pemOut != "" && cmd != "key server":
 		fmt.Fprintf(stderr, "upkeepctl %s: --pem is for key server\n", cmd)
 		return 2
@@ -244,6 +253,13 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	var despite server.Despite
+	if *despitePause {
+		despite = append(despite, "pause")
+	}
+	if *despiteFreeze {
+		despite = append(despite, "freeze")
+	}
 	switch cmd {
 	case "agents":
 		err = c.agents(*job, stdout, stderr)
@@ -272,7 +288,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "schedule runs":
 		err = c.schedRuns(pos[0], which, stdout, stderr)
 	case "schedule run":
-		err = c.schedRun(pos[0], *at, *why, *undo, stdout)
+		err = c.schedRun(pos[0], *at, *why, *undo, despite, stdout)
 	case "schedule skip":
 		err = c.schedSkip(pos[0], *why, *undo, stdout)
 	case "schedule pause":
@@ -288,7 +304,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "runs":
 		err = c.runs(pos[0], which, stdout, stderr)
 	case "run":
-		return c.start(pos[0], pos[1], *why, *detach, stdout, stderr)
+		return c.start(pos[0], pos[1], *why, *detach, despite, stdout, stderr)
 	case "watch":
 		var result string
 		result, err = c.follow(pos[0], pos[1], stdout)
@@ -627,8 +643,9 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 			return nil, errEnded
 		}
 		var e struct {
-			Error    string   `json:"error"`
-			Problems []string `json:"problems"`
+			Error    string         `json:"error"`
+			Problems []string       `json:"problems"`
+			Despite  server.Despite `json:"despite"`
 		}
 		_ = decode(io.LimitReader(resp.Body, 1<<20), &e)
 		switch {
@@ -636,6 +653,8 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 			e.Error = "the schedules were not changed:\n  " + strings.Join(e.Problems, "\n  ")
 		case e.Error == "":
 			e.Error = text.Line(resp.Status)
+		case len(e.Despite) > 0:
+			e.Error += ". To start it all the same: --despite-" + strings.Join(e.Despite, " --despite-")
 		}
 		return nil, errors.New(e.Error)
 	}
@@ -786,6 +805,16 @@ func (c *client) get(path string, v any) error {
 }
 
 func (c *client) post(path, why string, v any) error { return c.postWith(path, why, nil, v) }
+
+// postDespite is postWith for a start, which names what it passes.
+func (c *client) postDespite(path, why string, more map[string]any, despite server.Despite, v any) error {
+	if len(despite) == 0 {
+		return c.postWith(path, why, more, v)
+	}
+	all := map[string]any{"despite": despite}
+	maps.Copy(all, more)
+	return olderFor("--despite-pause and --despite-freeze", "despite", c.postWith(path, why, all, v))
+}
 
 // postWith is post with more than the reason, such as until when.
 func (c *client) postWith(path, why string, more map[string]any, v any) error {
@@ -1210,9 +1239,9 @@ func (c *client) runs(agent string, which url.Values, stdout, stderr io.Writer) 
 	return nil
 }
 
-func (c *client) start(agent, job, why string, detach bool, stdout, stderr io.Writer) int {
+func (c *client) start(agent, job, why string, detach bool, despite server.Despite, stdout, stderr io.Writer) int {
 	var r server.AskedAnswer
-	err := c.post(fmt.Sprintf("/api/v1/agents/%s/jobs/%s/run", url.PathEscape(agent), url.PathEscape(job)), why, &r)
+	err := c.postDespite(fmt.Sprintf("/api/v1/agents/%s/jobs/%s/run", url.PathEscape(agent), url.PathEscape(job)), why, nil, despite, &r)
 	if err != nil {
 		fmt.Fprintf(stderr, "upkeepctl: %s did not start %s: %v\n", agent, job, err)
 		return 1
