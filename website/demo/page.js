@@ -390,7 +390,7 @@ function status(a) {
     case "blocked": { const [b] = a.blocked; return ["bad", "Blocked", b.step ? `at ${b.step}, ${runT(b.run)}` : "by " + runT(b.run), b.why]; }
     case "config differs": return ["bad", "Config differs", a.outside ? "its group does not name it" : "from its group"];
     case "running": { const s = stepNow(a.running); return ["run", "Running", [runT(a.running.run), s ? [": ", s.name, " ", forH(s.from)] : null]]; }
-    case "reboot pending": return a.reboot.window ? ["warn", "Reboot pending", "may reboot " + dash(a.reboot.window), `Since ${at(a.reboot.since)}. It may reboot only between ${between(a.reboot.window)}, by the machine's clock.`] : ["warn", "Reboot pending", ["since ", agoH(a.reboot.since)]];
+    case "reboot pending": return a.reboot.window ? ["wait", "Reboot pending", "may reboot " + dash(a.reboot.window), `Since ${at(a.reboot.since)}. It may reboot only between ${between(a.reboot.window)}, by the machine's clock.`] : ["wait", "Reboot pending", ["since ", agoH(a.reboot.since)]];
     case "runs unknown": return ["warn", "Runs unknown", "the server cannot read them", a.runs_unknown];
     case "unlisted": return ["warn", "Unknown", "not in the server's list of machines"];
     case "state unknown": return ["warn", "State unknown", "it may be blocked", a.state_unknown];
@@ -418,9 +418,15 @@ const unsaid = (a, always) => [["state unknown", a.state_unknown, "own state unk
   .map(([, why, says], i) => [i ? ", " : " ", h("small", { class: "unk", title: why }, says)]);
 const unknownOf = (a) => !!(a.state_unknown || a.runs_unknown);
 const offline = (a) => ["lost", "down", "quarantined"].includes(a.status);
-const unmet = (a) => !!a.last && (res(a.last.result)[0] === "bad" || a.last.result === "deferred");
-const needs = (a) => ["bad", "warn"].includes(status(a)[0]) || unmet(a) || unknownOf(a);
-// The last run that may have changed the machine, or before it that of any job which did not pass and has not since. Of one job, its last.
+// Its last run failed or blocked it, and that job has not passed since.
+const unmet = (a) => !!a.last && res(a.last.result)[0] === "bad";
+// An agent needs attention while its status is one that waits for a person, or the server does not know something of it. A run that
+// failed is shown, and is over; a reboot waits for its time.
+const needs = (a) => ["bad", "warn"].includes(status(a)[0]) || unknownOf(a);
+// A member of a group as an agent, also one that the server's list of machines does not have.
+const memberOf = (m) => agentOf(m) || { name: m, status: "unlisted" };
+const groupNeeds = (g) => !!g.differ || g.members.some((m) => needs(memberOf(m)));
+// The last run that may have changed the machine, or before it that of any job which failed and has not passed since. Of one job, its last.
 const changeOf = (a) => (unmet(a) ? a.last : a.last_change);
 const endOf = (a, job) => (job ? a.last : changeOf(a));
 const noEnd = (a, job) => (a.runs_unknown || !a.version ? "unknown" : job || a.lease_jobs ? "never" : "none"); // only its config says which jobs would
@@ -435,9 +441,9 @@ function lastH(a, job) {
     below[0] ? h("div", {}, h("small", {}, h("a", { href: runHref(a.name, below[0].run) }, below[1], below[0].job, below[2], agoH(below[0].ended)))) : null];
 }
 // When the job last succeeded, and that its reboot is still to come: until then a newer run is not a success.
-const successH = (a, job) => [a.last_success ? h("a", { href: runHref(a.name, a.last_success.run) }, agoH(a.last_success.ended)) : h("small", {}, noEnd(a, job)), a.last_reboot === "waits" || (a.reboot && jobOf(a.reboot.run) === job) ? h("div", {}, h("small", { class: "s warn" }, "reboot pending")) : null];
+const successH = (a, job) => [a.last_success ? h("a", { href: runHref(a.name, a.last_success.run) }, agoH(a.last_success.ended)) : h("small", {}, noEnd(a, job)), a.last_reboot === "waits" || (a.reboot && jobOf(a.reboot.run) === job) ? h("div", {}, h("small", { class: "s wait" }, "reboot pending")) : null];
 
-// Why an agent needs attention for a run of another job than the list is of.
+// A run of another job than the list is of that failed, and has not passed since.
 const otherH = (a) => {
   const { last, name } = agentOf(a.name) || {};
   return last && unmet({ last }) && last.run !== a.last?.run && statusHref(a) !== runHref(name, last.run) ? h("div", {}, h("small", {}, h("a", { href: runHref(name, last.run) }, `${last.job} ${res(last.result)[1].toLowerCase()} `, agoH(last.ended)))) : null;
@@ -623,7 +629,7 @@ const th = (...titles) => h("thead", {}, h("tr", {}, titles.map((t) => h("th", {
 
 // ---------- agents ----------
 const LIST = { menu: null, kept: null }; // kept: the values of the open menu, which keep their places
-const RANK = { bad: 0, warn: 1, run: 2, idle: 3, on: 4 };
+const RANK = { bad: 0, warn: 1, run: 2, wait: 3, idle: 4, on: 5 };
 const slug = (x) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 // value is what an agent has in the column: [key, text, order, colour]. The column's menu lists
@@ -633,9 +639,9 @@ const endedIn = (r, job, w = res(r.result)[1]) => (job ? w : `${w} ${r.job}`);
 const colsFor = (job) => [
   { k: "name", title: "Agent", tip: "Sort", by: (a) => a.name, sort: ["A to Z", "Z to A"] },
   { k: "group", title: "Group", by: (a) => a.group || "~", sort: ["A to Z", "Z to A"], value: (a) => (a.group ? [a.group, a.group, a.group] : ["single", "single", "~"]) },
-  { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unknownOf(a) ? 1 : unmet(agentOf(a.name) || a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
+  { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unknownOf(a) ? 1 : 9), sort: ["Worst first", "Best first"],
     value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : w; return [slug(l), l, RANK[c], c]; } },
-  { k: "ended", sort: ["Newest first", "Oldest first"], ...(job ? { title: "Last run", said: Object.fromEntries(Object.keys(RESULT).map((r) => [slug(saysOf(r)), saysOf(r)])) } : { title: "Last change", tip: "Sort by the last run that may have changed the machine, and filter. A run that did not pass, of any job, stands above that until the job passes." }),
+  { k: "ended", sort: ["Newest first", "Oldest first"], ...(job ? { title: "Last run", said: Object.fromEntries(Object.keys(RESULT).map((r) => [slug(saysOf(r)), saysOf(r)])) } : { title: "Last change", tip: "Sort by the last run that may have changed the machine, and filter. A run that failed, of any job, stands above that until the job passes." }),
     by: (a) => { const r = job ? a.last : a.last_change; return r ? -r.ended : Infinity; },
     value: (a) => { const r = endOf(a, job), none = noEnd(a, job); if (!r) return [none, none, none === "unknown" ? 1 : 9]; const [c, w, since] = asChange(a, r), l = endedIn(r, job, job ? saysOf(r.result) : w); return since ? [`unblocked-${r.job}`, `${l}, ${since}`, 2, c] : [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
   job ? { k: "success", title: "Last success", tip: "Sort and filter. This is the last run that succeeded or had nothing to do. One that left a reboot to do is not here: nothing has checked the machine after that.", sort: ["Newest first", "Oldest first"], said: AGES,
@@ -826,7 +832,7 @@ function notesOf(a, c, said = []) {
   else if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), ` have ${differsT(a.differs_in)}.`), " None of them can take the lease until they are the same.", guideA("lease-rules", "How the lease works")));
   // A step that reboots needs the lease, which nobody gets who is blocked or whose group's configs differ.
   const does = a.blocked || a.differs_in ? [] : (c?.config?.jobs || []).filter((j) => j.reboot), past = (a.running?.steps || []).slice(0, -1).map((s) => s.name), when = a.reboot?.window ? `, between ${between(a.reboot.window)} by the machine's clock` : "";
-  if (a.reboot) out.push(note("warn", h("b", {}, "Reboot pending", a.reboot.since ? " since " + at(a.reboot.since) : "", "."), " Step " + a.reboot.step + " of ", run(a.reboot.run), " asked for it.", does.some((j) => j.name === a.running?.job && j.steps?.some((s) => s.reboot && !past.includes(s.name))) ? [" ", run(a.running.run), `, which runs now, can do it${when}.`]
+  if (a.reboot) out.push(note("", h("b", {}, "Reboot pending", a.reboot.since ? " since " + at(a.reboot.since) : "", "."), " Step " + a.reboot.step + " of ", run(a.reboot.run), " asked for it.", does.some((j) => j.name === a.running?.job && j.steps?.some((s) => s.reboot && !past.includes(s.name))) ? [" ", run(a.running.run), `, which runs now, can do it${when}.`]
     : does.length ? ` The next run of ${and(does.map((j) => j.name), "or")} can do it${when}.` : when ? ` It may reboot only${when.slice(1)}.` : "", guideA("reboots", "Reboots")));
   if (a.lease && !a.lease.held && !a.said_at) out.push(note("", "It asks for the group's lease for ", run(a.lease.run), a.lease.waits ? ": " + a.lease.waits : ""));
   if (a.state_unknown) out.push(note("warn", h("b", {}, "Its own state is unknown:"), " " + a.state_unknown));
@@ -1453,7 +1459,7 @@ let older = 12; // how many past runs a group's page lists
 const goingIn = (g, going) => going.map((r) => ({ r, turns: r.agents.filter((t) => g.members.includes(t.agent)) })).filter((x) => x.turns.some((t) => ["waiting", "asking", "running"].includes(t.state)));
 const loadGoing = async () => (await Promise.all(D.status.filter((s) => s.going).map((s) => srunsOf(s.name)))).map((L) => L.find((r) => !r.ended)).filter(Boolean);
 function nowCard(g, going, mini) {
-  const M = g.members.map((m) => agentOf(m) || { name: m, status: "unlisted" }), N = goingIn(g, going);
+  const M = g.members.map(memberOf), N = goingIn(g, going);
   const holder = M.find((m) => holds(m) && !m.said_at) || M.find(holds), stuck = holder && (holder.status === "blocked" || offline(holder)) ? holder : null;
   const alone = M.filter((m) => m.running && !N.some((x) => x.turns.some((t) => t.agent === m.name && t.run === m.running.run)));
   // Those that may have the lease without the server knowing it: not connected and silent since, or of a state it does not know.
@@ -1520,7 +1526,7 @@ PAGES.groups = {
   load: loadGoing,
   frame: () => [h("header", { class: "hd" }, h("h1", {}, "Groups"), h("small", {}, "Only the member that holds the lease may go down.")), h("div", { id: "x-gs" })],
   draw: (p, going) => {
-    const order = (g) => (g.differ || g.members.map(agentOf).some((a) => a && (status(a)[0] === "bad" || unknownOf(a))) ? 0 : g.members.some((m) => agentOf(m)?.running) || goingIn(g, going).length ? 1 : 2);
+    const order = (g) => (groupNeeds(g) ? 0 : g.members.some((m) => agentOf(m)?.running) || goingIn(g, going).length ? 1 : 2);
     put($("x-gs"), D.groups.length ? [...D.groups].sort((a, b) => order(a) - order(b) || compare(a.name, b.name)).map((g) => [nowCard(g, going, true)]) : h("p", { class: "none" }, "No agent has said that it is in a group."));
   },
 };
@@ -2335,7 +2341,7 @@ function edDraw() {
     b(i, "up", "Earlier:", "↑", !i), b(i, "down", "Later:", "↓", i === T.length - 1), b(i, "x", "Remove", "×"))));
   $("e-tow").hidden = !e.win;
   $("e-tx").textContent = (e.win ? `Starts at ${e.from}. No agent starts after ${e.to}${isTime(e.to) && e.to < e.from ? " the next day" : ""}; those that are left are skipped.` : `Starts at ${e.from}, and goes on until every agent has had its turn.`) + (D.zone ? ` Server time, ${D.zone}.` : "");
-  $("e-sx").textContent = e.stop ? "The agents that are left are skipped. The schedule goes on by itself once the job has succeeded there." : "The other agents still get their turn, and so does the next run.";
+  $("e-sx").textContent = e.stop ? "The agents that are left are skipped. The schedule goes on by itself once the job has succeeded there. A run that failed before its first step with the lease does not block it." : "The other agents still get their turn, and so does the next run.";
   const long = (ms) => took(Math.ceil(ms / MIN) * MIN).replace(/ 00[sm]$/, "");
   put($("e-pv"), h("h2", {}, "Next runs", abroad() ? h("small", {}, " your time") : null),
     e.old && st.paused ? note("warn", st.paused.until ? `It is paused until ${at(st.paused.until)}, and starts none of these before that.` : "It is paused, so none of these start until somebody resumes it.") : null,
@@ -2768,7 +2774,7 @@ function fresh() {
   put($("up"), ...(D.list.list_problem ? [ic("bad"), "List of machines cannot be used"] : D.list.list_lines ? [ic("warn"), "List of machines: ", plural(D.list.list_lines.length, "line"), " to look at"] : [ic("ok"), "Server up"]));
   const badge = (id, n, what) => { $(id).textContent = n || ""; $(id).title = `${n} ${what}`; };
   badge("n-agents", D.agents.filter(needs).length, "need attention");
-  badge("n-groups", D.groups.filter((g) => g.differ || g.members.some((m) => agentOf(m) && status(agentOf(m))[0] === "bad")).length, "need attention");
+  badge("n-groups", D.groups.filter(groupNeeds).length, "need attention");
   badge("n-schedules", D.status.filter((s) => s.blocked).length, "blocked");
 }
 function stale(e) {

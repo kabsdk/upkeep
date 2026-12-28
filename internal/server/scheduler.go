@@ -100,7 +100,7 @@ type Chosen struct {
 	Planned
 	Paused bool `json:"paused,omitempty"` // whether somebody has paused the schedule since, over its time
 	Frozen bool `json:"frozen,omitempty"` // whether that day was frozen when they asked, and has been since
-	Failed bool `json:"failed,omitempty"` // whether the schedule's job has failed since
+	Failed bool `json:"failed,omitempty"` // whether a failure of the schedule's job has blocked it since
 }
 
 // Block is why a schedule starts no run: the agents on which its job failed. It goes when the job has succeeded on each,
@@ -199,6 +199,8 @@ type fleet interface {
 	view() known
 	// follow is a turn with the name that its run has now, as another one may have taken it, and the run's result, "" until it has ended.
 	follow(t Turn) (now Turn, result string, err error)
+	// unchanged says whether an agent's run ended as failed, and did not change the machine, as its agent said with that end (hasChanged).
+	unchanged(agent, run string) bool
 	wait(agent, run string) (<-chan struct{}, func())
 	// endPauses ends the agents' pauses that have come to their end, and says when the next one does.
 	endPauses(now time.Time) (next time.Time)
@@ -1112,9 +1114,22 @@ func (s *scheduler) ended(g *going, e turnEnd) {
 				why = "nobody knows how " + t.Run + " ended: the agent has lost what it kept of it"
 			}
 		}
-		s.block(r, Failure{Agent: t.Agent, Run: t.Run, Why: why})
+		if s.spares(t, sc.Job) {
+			s.log.Info(fmt.Sprintf("schedule %s is not blocked, and goes on with its next run: %s failed on %s, and the agent says that "+
+				"the run did not change the machine", r.Schedule, t.Run, t.Agent), "schedule", r.Schedule, "run", r.N, "agent", t.Agent)
+		} else {
+			s.block(r, Failure{Agent: t.Agent, Run: t.Run, Why: why})
+		}
 	}
 	s.saveRun(r)
+}
+
+// spares says whether a turn that failed leaves its schedule free (decision 92): the job has a step with the lease on that agent, by the
+// config that the server has of it, and the agent said that the run did not change the machine, so no such step had done anything.
+// A job without such a step never changes the machine, as the agent counts it, and its failure blocks as before.
+func (s *scheduler) spares(t *Turn, job string) bool {
+	j := s.f.view().configs[t.Agent].job(job)
+	return t.State == "failed" && j != nil && j.Lease && s.f.unchanged(t.Agent, t.Run)
 }
 
 // block blocks a schedule after a failure in its run, if the schedule is still there. Called with s.mu held.

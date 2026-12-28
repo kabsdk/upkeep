@@ -422,8 +422,8 @@ func (st *SQLStore) Newest(agent, job string, results ...string) (*RunInfo, erro
 // Run is what the store knows of a run, and whether it has it.
 func (st *SQLStore) Run(agent, run string) (RunInfo, bool, error) {
 	r := RunInfo{Run: run}
-	err := st.db.QueryRow(`SELECT started, ended, result, n FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&r.Started, &r.Ended,
-		&r.Result, &r.n)
+	err := st.db.QueryRow(`SELECT started, ended, result, n, result != '' AND changed IS NOT 0 FROM runs WHERE agent = ? AND run = ?`, agent, run).Scan(&r.Started, &r.Ended,
+		&r.Result, &r.n, &r.changed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RunInfo{}, false, nil
 	}

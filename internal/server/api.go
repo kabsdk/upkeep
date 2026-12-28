@@ -169,9 +169,9 @@ type AgentInfo struct {
 	Group   string   `json:"group,omitempty"`   // as the agent last said
 	Version string   `json:"version,omitempty"` // the agent's, as its last Hello said
 	Running *RunInfo `json:"running,omitempty"` // its latest run, while that has not ended
-	// Its last run: of its jobs' last runs that passed (succeeded, nothing to do, reboot pending), failed, were blocked or
-	// were deferred, the newest that did not pass; or else its newest run that ended. An aborted run does not end a
-	// failure's place.
+	// Its last run: of its jobs' last runs that passed (succeeded, nothing to do, reboot pending), failed or were blocked, the
+	// newest that did not pass; or else its newest run that ended. An aborted or deferred run does not end a failure's place,
+	// and does not stay itself (decision 92).
 	//
 	// Where only the agents that have one job are asked for, that job's: the newest run that ended, and the newest that succeeded or had
 	// nothing to do. Neither is one of version 0.1.0 that only unblocked the agent. Then Next has only that job, and there is no LastChange or NothingToDo.
@@ -716,9 +716,9 @@ func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
 
 // stays are the results that stay an agent's last run until its job passes, so that a later run of another job does not
 // hide them (the spec's UI, Agents); passes are those that end that, as the scheduler counts them. Another, such as
-// aborted, does neither.
+// aborted or deferred, does neither: nothing broke (decision 92).
 var (
-	stays  = map[string]bool{"failed": true, "blocked": true, "deferred": true}
+	stays  = map[string]bool{"failed": true, "blocked": true}
 	passes = []string{"succeeded", "nothing to do", "reboot pending"}
 	// As UpkeepNoSuccess counts them: once the machine has rebooted, nobody has checked it after that.
 	successes = []string{"succeeded", "nothing to do"}

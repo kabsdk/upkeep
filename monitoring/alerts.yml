@@ -216,6 +216,18 @@ groups:
             waits for a reboot does not count. The next run that succeeds ends this alert. On
             the machine: sudo upkeep-agent status, and the job's last run.
 
+      # Set the number to the longest time between two runs of the job that reboots, and a little more: 8 days is for one that
+      # runs every week. A reboot that a step asked for waits for that job's next run, and for the machine's reboot_limit.
+      - alert: UpkeepRebootPendingLong
+        expr: time() - upkeep_reboot_pending_since_timestamp_seconds{job="upkeep-agent"} > 8 * 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} has needed a reboot for {{ $value | humanizeDuration }}"
+          description: >-
+            Step {{ $labels.step }} of {{ $labels.upkeep_job }} asked for a reboot more than 8 days ago, and the machine has not
+            rebooted since.
+
       - alert: UpkeepMembersDisagree
         expr: count by (server, group) (count by (server, group, block) (upkeep_agent_info{job="upkeep-agent",group!=""})) > 1
         for: 15m

@@ -70,6 +70,7 @@
         that and <a href="running.html#apply-server">restart the server</a></td></tr>
       <tr><td><b>Online</b></td><td>None of the others</td><td>Nothing</td></tr>
     </table></div>
+    <p><em>Needs attention</em>, above the list of agents, counts those that wait for a person: Quarantined, Down, Lost, Blocked, Config differs, State unknown and Runs unknown. A last run that failed stands in its row in red, and does not count: it is over. A reboot that is pending does not count either, and <a href="#alerts">an alert</a> tells of one that has waited for more than 8 days.</p>
   </div>
 
   <div class="sub" id="recover" data-find="agent blocked group is blocked machine blocked unblock repair rollback revert undo fix broken bad update package upgrade broke website wrong check patching failed job failed run again site down after update service does not start">
@@ -114,8 +115,8 @@ app01$ sudo systemctl start nginx</code></pre>
 patch #8 succeeded after 1m1s</code></pre>
     <p>Now the lease is free, and so is the schedule. <code>app02</code> gets the updates at the schedule's next time. To have them there at once, start the job yourself: <code>upkeepctl run app02.infra.example.com patch --reason TEXT</code>.</p>
     <p><b>If you have done a part of the job yourself,</b> name the step to begin at. If you have installed the updates, <code>sudo upkeep-agent resume --from-step reboot</code> leaves out <code>patch</code>. It always reboots the machine, even if no update needs it. If you have rebooted it too, name <code>post-check</code>.</p>
-    <p id="failed-unblocked"><b>If the job has failed without blocking the agent,</b> as when <code>pre-check</code> fails, there is nothing to resume, but the schedule is blocked all the same. Repair what failed, and run the job there again: <code>upkeepctl run app01.infra.example.com patch --reason TEXT</code>. That is a whole patch, and may reboot <code>app01</code> at once. After it has succeeded, the schedule is free.</p>
-    <p>If the updates are installed already, that run ends as <i>nothing to do</i>. This does not free the schedule, because nothing has shown that the updates are good. If you know that they are, or if the patch can wait until the next night, free the schedule yourself: <code>upkeepctl schedule resume app-nightly --anyway --reason TEXT</code>.</p>
+    <p id="failed-unblocked"><b>If the job has failed without blocking the agent,</b> there is nothing to resume. If it failed before its first step with the lease, as when <code>pre-check</code> fails, the machine is as it was, and the schedule is not blocked. The agents after it were skipped in that run, and the next run tries all of them again. Repair what failed before that. To patch <code>app01</code> sooner, run the job there: <code>upkeepctl run app01.infra.example.com patch --reason TEXT</code>. That is a whole patch, and may reboot <code>app01</code> at once.</p>
+    <p>If a step after those with the lease has failed, or the job has no step with the lease, the schedule is blocked. Repair what failed, and run the job there again, with the same command. After it has succeeded, the schedule is free. If the updates are installed already, that run ends as <i>nothing to do</i>. This does not free the schedule, because nothing has shown that the updates are good. If you know that they are, or if the patch can wait until the next night, free the schedule yourself: <code>upkeepctl schedule resume app-nightly --anyway --reason TEXT</code>.</p>
     <p><b>If it goes otherwise:</b></p>
     <ul>
       <li><b>The check is wrong, and not the machine.</b> Repair it on every machine that has it, or the next one is blocked too. A script needs no restart, but after a change of the agent's config, <a href="jobs.html#apply">restart the agent</a>. If the check is in the block <code>group</code>, resume only after every member has the new block. <code>app01</code> keeps the lease meanwhile.</li>
@@ -266,6 +267,7 @@ patch #8 succeeded after 1m1s</code></pre>
       <tr><td><code>UpkeepStepStuck</code></td><td><a href="#stuck">A job hangs</a></td></tr>
       <tr><td><code>UpkeepBlocked</code>, <code>UpkeepScheduleBlocked</code></td><td><a href="#recover">When an agent is blocked</a></td></tr>
       <tr><td><code>UpkeepNoSuccess</code></td><td><code>sudo upkeep-agent status</code> says how its last run ended. If it was Deferred, see <a href="#deferred">Refused or Deferred</a>. If the job is meant to run rarely, see <a href="alerts.html#no-success">Alerts for jobs that run rarely</a></td></tr>
+      <tr><td><code>UpkeepRebootPendingLong</code></td><td>The run that asked for the reboot says why it has not come: see <a href="jobs.html#reboots">Reboots</a>. If the job that reboots runs less often than every week, see <a href="alerts.html#no-success">Alerts for jobs that run rarely</a></td></tr>
       <tr><td><code>UpkeepMembersDisagree</code></td><td><a href="groups.html#lease-rules">How the lease works</a></td></tr>
       <tr><td><code>UpkeepLeaseHeldLong</code>, <code>UpkeepLeaseNotedLong</code></td><td><a href="#no-lease">The machine does not get the lease</a></td></tr>
       <tr><td><code>UpkeepCertificateExpires</code></td><td><a href="access.html#browser-certificate">A certificate for browsers</a></td></tr>

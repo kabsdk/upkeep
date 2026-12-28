@@ -138,8 +138,42 @@ func TestLastChangeOfJobs(t *testing.T) {
 	}
 }
 
+// A schedule takes a failure as one that did not change the machine only of a run that ended as failed and of which the agent said so:
+// not of one that the store does not have, that it cannot read, or that blocked the agent afterwards.
+func TestUnchanged(t *testing.T) {
+	for _, st := range bothStores(t) {
+		s := &Server{store: st}
+		for run, msgs := range map[string][]*upkeepv1.RunMsg{
+			"patch-1": saying(10, "failed", false),
+			"patch-2": saying(20, "failed", true), // after its steps with the lease
+			"patch-3": saying(30, "deferred", false),
+			"patch-4": saying(40, "nothing to do", false),
+			"patch-5": ran(50, "", ""),
+			"patch-6": append(saying(60, "failed", false), event(65, "blocked: nobody knows how its lease ended", "blocked")),
+		} {
+			if _, err := st.Add("a.example.com", run, 1, msgs, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for run, want := range map[string]bool{"patch-1": true, "patch-2": false, "patch-3": false, "patch-4": false, "patch-5": false, "patch-6": false, "patch-7": false} {
+			if got := s.unchanged("a.example.com", run); got != want {
+				t.Errorf("%T: %s did not change the machine: %v, want %v", st, run, got, want)
+			}
+		}
+		if s.unchanged("b.example.com", "patch-1") {
+			t.Errorf("%T: a run of another agent counts", st)
+		}
+		if st, ok := st.(*SQLStore); ok {
+			st.Close()
+			if s.unchanged("a.example.com", "patch-1") {
+				t.Error("a database that cannot be read says that a run did not change the machine")
+			}
+		}
+	}
+}
+
 // When a machine was last changed is what a job that needs the lease did, however often others ran since; and a check that failed is
-// still what the agent's last run says, until it passes.
+// still what the agent's last run says, until it passes. A run that was deferred does not stay so: the next run of any job takes its place.
 func TestLastChange(t *testing.T) {
 	jobs := []JobInfo{{Name: "patch", Lease: true}, {Name: "reboot", Lease: true}, {Name: "find-updates"}}
 	for _, c := range []struct {
@@ -169,6 +203,12 @@ func TestLastChange(t *testing.T) {
 			"patch-2": saying(20, "reboot pending", false), "patch-3": saying(30, "reboot pending", false)}, "patch-3", "patch-1", "patch-3"},
 		{"failed once it had patched", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": saying(10, "succeeded", true),
 			"patch-2": saying(20, "failed", true), "patch-3": saying(30, "nothing to do", false)}, "patch-3", "patch-2", "patch-3"},
+		{"deferred, and another job ran since", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "patch-2": ran(20, "deferred", ""),
+			"find-updates-1": ran(30, "succeeded", "")}, "find-updates-1", "patch-1", ""},
+		{"deferred last", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "find-updates-1": ran(20, "succeeded", ""),
+			"patch-2": ran(30, "deferred", "")}, "patch-2", "patch-1", ""},
+		{"failed, and deferred since", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "failed", ""), "patch-2": ran(20, "deferred", ""),
+			"find-updates-1": ran(30, "succeeded", "")}, "patch-1", "", ""},
 		{"no job needs the lease", &AgentConfig{Jobs: jobs[2:]}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
 		{"the Upkeep server does not know its jobs", nil, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
 	} {
@@ -201,6 +241,12 @@ func TestLastChange(t *testing.T) {
 				case x.got != nil && x.got.Job != jobOf(x.want):
 					t.Errorf("%s has job %q", x.what, x.got.Job)
 				}
+			}
+			// What does not stay as the last run is still among the agent's runs.
+			var all struct{ Runs []RunInfo }
+			_, body = pp.get("GET", "/api/v1/agents/a.example.com/runs", "op-token-of-at-least-32-characters")
+			if err := json.Unmarshal([]byte(body), &all); err != nil || len(all.Runs) != len(c.runs) {
+				t.Errorf("%d of its %d runs: %v %s", len(all.Runs), len(c.runs), err, body)
 			}
 			var need []string
 			if c.cfg != nil && len(c.cfg.Jobs) > 1 {

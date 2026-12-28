@@ -177,10 +177,11 @@ type RunInfo struct {
 	LeaseTaken int64 `json:"lease_taken,omitempty"`
 	LeaseOver  int64 `json:"lease_over,omitempty"`
 
-	n uint64 // how many messages of it the store has, as Run gives it
-	// For the store in memory: it only unblocked an agent of version 0.1.0, and it may have changed the machine.
-	unblocks, changed bool
-	under             bool // it passed in a schedule's run which has ended
+	n       uint64 // how many messages of it the store has, as Run gives it
+	changed bool   // once it has ended, whether it may have changed the machine (hasChanged), as Run gives it too
+	// For the store in memory: it only unblocked an agent of version 0.1.0.
+	unblocks bool
+	under    bool // it passed in a schedule's run which has ended
 }
 
 // UseStore makes the server keep the runs' messages in st, which it does in memory if this is not called before Serve.
@@ -802,6 +803,13 @@ func (s *Server) view() known {
 }
 
 func (s *Server) follow(t Turn) (Turn, string, error) { return s.store.Follow(t) }
+
+// unchanged says whether an agent's run ended as failed without having changed the machine, as hasChanged has it: by what the agent said
+// with the run's end. It is false also when the store cannot say, so that a schedule then takes the failure as one that changed the machine.
+func (s *Server) unchanged(agent, run string) bool {
+	r, ok, err := s.store.Run(agent, run)
+	return err == nil && ok && r.Result == "failed" && !r.changed
+}
 
 // remindOf is how many runs without an end the server reminds an agent of. An agent runs one job at a time.
 const remindOf = 10

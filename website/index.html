@@ -232,7 +232,7 @@
     <h3>Schedules</h3>
     <p>A <b>schedule</b> starts a job by itself, for example <code>patch</code> on the group of <code>app01</code> and <code>app02</code>. It takes the machines one after the other.</p>
     <p>It starts at an <b>exact time</b>, such as every night at 01:00, or in a <b>time window</b>, such as 01:00 to 05:00.</p>
-    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. The schedule is <b>blocked</b> now: it starts nothing more until the job has succeeded on <code>app01</code>, for example after a <code>resume</code>, or until you <a href="trouble.html#ends-a-block">free the schedule</a> yourself. Then it goes on at its next time.</p>
+    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. If the pre-check or the download failed, nothing was changed, and the schedule tries again at its next time. If a later step failed, the schedule is <b>blocked</b>: it starts nothing more until the job has succeeded on <code>app01</code>, for example after a <code>resume</code>, or until you <a href="trouble.html#ends-a-block">free the schedule</a> yourself. Then it goes on at its next time.</p>
   </div>
 
   <div class="sub" id="who" data-find="remote shell">

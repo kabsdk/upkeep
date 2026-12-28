@@ -1268,7 +1268,7 @@ function misses(a) {
   });
 }
 
-const FAILED = ["failed", "blocked", "lost"], PASSED = ["succeeded", "nothing to do", "reboot pending"];
+const FAILED = ["failed", "blocked", "lost"], PASSED = ["succeeded", "nothing to do", "reboot pending"], STAYS = ["failed", "blocked"]; // STAYS: as an agent's last run, until its job passes
 function ends(g, turn, state, said) {
   if (!g.active.has(turn)) return; // it was lost, and its run has ended all the same
   const { run } = g, sc = run.settings, free = now() + (turn.run || state === "lost" ? long(sc.wait) || 0 : 0);
@@ -1278,7 +1278,9 @@ function ends(g, turn, state, said) {
   if (turn.group) g.groups[turn.group] = free;
   if (FAILED.includes(state) && sc.stop_on_failure) {
     g.halt ||= `${turn.agent} failed`;
-    block(run, { agent: turn.agent, run: turn.run, why: state === "lost" ? said : `${turn.run} failed${state === "blocked" ? ", and blocked the agent" : ""}` });
+    // One that failed and did not change the machine, of a job with a step that needs the lease there, leaves the schedule free.
+    const a = AGENTS.get(turn.agent), spared = state === "failed" && needs(a, sc.job) && runOf(a, turn.run)?.changed === false;
+    if (!spared) block(run, { agent: turn.agent, run: turn.run, why: state === "lost" ? said : `${turn.run} failed${state === "blocked" ? ", and blocked the agent" : ""}` });
   }
   drive(g);
   if (free > now()) at(free, () => drive(g));
@@ -1522,10 +1524,10 @@ function coming() {
 }
 
 function agentInfo(a) {
-  const said = a.connected ? a : a.said, latest = a.runs.at(-1), running = latest && !latest.result ? latest : undefined, newest = {}; // of each job, the last run that passed or stays
-  for (const r of a.runs) if (r.result) newest[r.job] = r;
+  const said = a.connected ? a : a.said, latest = a.runs.at(-1), running = latest && !latest.result ? latest : undefined, decided = {}, ended = {}; // of each job, the last run that passed or stays, and the last that ended
+  for (const r of a.runs) if (r.result) (STAYS.includes(r.result) || PASSED.includes(r.result) ? [decided, ended] : [ended]).forEach((of) => { of[r.job] = r; });
   const leased = Object.keys(a.jobs).filter((j) => needs(a, j)), done = a.runs.filter((r) => r.result && leased.includes(r.job)).reverse(), change = done.find((r) => r.changed ?? ["succeeded", "reboot pending", "blocked"].includes(r.result)), idle = done.find((r) => r === change || PASSED.includes(r.result));
-  const lasts = Object.values(newest).sort((x, y) => y.started - x.started), last = lasts.find((r) => ["failed", "blocked", "deferred"].includes(r.result)) || lasts[0];
+  const newest = (of) => Object.values(of).sort((x, y) => y.started - x.started), last = newest(decided).find((r) => STAYS.includes(r.result)) || newest(ended)[0];
   const { quarantined, paused } = a, away = !quarantined && !a.connected, down = downFor(a);
   const status = quarantined ? "quarantined" : down ? "down" : away ? "lost" : a.blocked.length ? "blocked" : differ(a.group) ? "config differs" : running ? "running" : a.reboot ? "reboot pending" : paused ? "paused" : "online";
   return {

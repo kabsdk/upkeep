@@ -494,7 +494,9 @@ Decided by the owner, 15 December 2026.
   is not back from its reboot within its `boot_timeout`: the schedule does not
   wait for it any longer. Deferred, Refused and Aborted are not: nothing broke.
 - **The schedule is then blocked, not paused.** It stays enabled, with the
-  same settings and revision, and starts no run.
+  same settings and revision, and starts no run. Changed by decision 92: a run
+  that failed before it changed the machine ends that run of the schedule, and
+  does not block it.
   - **Paused** always means that a person stopped it, and only a person
     resumes it. Changed by decision 74: or its end does, if that person chose one.
   - **Blocked** always means that something failed, as it does for an agent.
@@ -1469,7 +1471,7 @@ with its output, live while it runs. It changes nothing yet.
   run beside it, green or red. The last run is, of each job's last run that passed,
   failed, was blocked or was deferred, the newest that did not pass, or else the newest run,
   as the spec says, so that a check that passed later does not hide a failed patch, and an
-  aborted run of the job does not either. Blocked, reboot pending and the rest of the
+  aborted run of the job does not either. Changed by decision 92: a deferred run does not stay. Blocked, reboot pending and the rest of the
   spec's statuses need the agent to tell the server its state; that is the next piece of
   work, so the page claims nothing that it cannot back up.
 - **A group** is as its members say in their configs: its members are as most of them
@@ -2367,7 +2369,7 @@ was not there.
   - An older agent does not say it, so there the server goes by the result, and by the words for a patch that had nothing to do.
   - A script that exits 10 as long as a reboot is needed, as the `dnf-patch` in the guide does, changed the machine each time, as far as the agent can tell.
 - **A run that had nothing to change stands below the last change,** or a machine that is up to date would look like one that nobody patches.
-- **A run that failed, was blocked or was deferred comes first,** of any job, as before: a check that failed is news too, until it passes. The last change stands below it, and the list's order goes by that, or a machine
+- **A run that failed, was blocked or was deferred comes first,** of any job, as before: a check that failed is news too, until it passes. Changed by decision 92: a deferred run does not. The last change stands below it, and the list's order goes by that, or a machine
   whose search for updates fails each night would look like the one that was changed last. An aborted run is not there: it never began a step with the lease.
 - **A resumed run is a change if it did more than the last step.** The run that blocked the agent is one too, and stays there as *Blocked, unblocked since*, with its own time, until another run changes the machine.
   A run of 0.1.0 that only unblocked the agent is none. The server keeps which those were, and finds it for older ones in what they said first.
@@ -2379,7 +2381,7 @@ was not there.
 24 December 2026, the owner. Who has not been patched for 30 days, who has the job at all, and where it never succeeded: the page answered none of these.
 
 - **It is the same list with a choice above it,** and no page of its own. The status, the group and what was typed stay as they were chosen, and *Needs attention* means the same as without a job: a list that hid a failed search for updates behind *patch* would have
-  fewer agents than the number above it says.
+  fewer agents than the number above it says. Changed by decision 92: a run that failed does not count there any more. One of another job still stands below the status.
 - **"Success" is the word of `UpkeepNoSuccess`:** a run that succeeded or had nothing to do. "Passed" is three results elsewhere, with *reboot pending*, and nobody has checked the machine after that one.
   - A run's result stays *reboot pending* also once the machine has booted. So the last success keeps its time, with *reboot pending* below it while the agent waits for that, and *rebooted since* beside the last run after it.
   - The server says which of the two, as `last_reboot`, or neither. An agent names only the run that asked for a reboot first, which may be another job's; and of one that it has not heard since it started, the server does not know.
@@ -2798,3 +2800,19 @@ An owner who sets machines up with a deployment tool wants the key of a machine 
   - A tool that writes the file is not asked what `key --new` asks: whether a run goes on, or a lease is open. The guide says what its owner has to see to.
 - **What stays:** the Upkeep server never makes, gets or sends the key of another machine, and never writes a list of machines. No program of Upkeep's sends a key anywhere: `upkeepctl key` asks nobody. Neither the package nor a service makes a key, and the list alone says whose keys count.
 - **Why:** a machine that is set up again comes back with the key that the others know, and nobody carries a line. The owner asked for it.
+
+### 92. A problem is what is wrong now and waits for a person
+
+Decided by the owner, 28 December 2026.
+
+Root had asked for the lease by hand on ldap02 while ldap01 had it. Five days later ldap02's row still said *Deferred* and counted under *Needs attention*, though the machine had been patched since. Only taking the lease by hand and giving it back ended that. An old result is history: it may be shown as failed, and nobody should need a command to make it go away.
+
+- **A deferred run does not stay as an agent's last run.** Nothing broke, as [decision 23](#23-a-failure-stops-the-schedule) has it for a schedule, so the next run that ends takes its place. One that failed or blocked the agent stays until its job passes, as in [decision 69](#69-the-list-of-agents-says-when-a-machine-was-last-changed): that says what the last try of the job came to. The deferred run is still among the agent's runs and in Activity.
+- **An agent needs attention for its status, and not for a past run.** Lost, never connected, down, quarantined, blocked, config differs, state unknown and runs unknown, and a group's member that is not in the server's list of machines: each is wrong now and stays so until a person acts. A last run that failed is over. Its row says *Failed* in red as before, and the agent does not count: a number that includes what nobody has to do anything about is not read. The filter, the groups, the list of one job and the search go by the same.
+- **A reboot that waits is not a warning.** It waits for its window or for the job's next run, and both come by themselves. The status still says *Reboot pending* and when the machine may reboot, in the colour of a turn that waits.
+- **A run that failed before it changed the machine ends that run of its schedule, and does not block the schedule.** The agent says with a run's end whether the run may have changed the machine (decision 69). One that ended *failed* without that, of a job that has a step with the lease on that agent, failed before that step did anything, such as at its pre-check. The machine is as it was, so the next run tries again. The rest of that run is skipped as before: what stopped one agent may stop the next. The server's log says that the schedule is not blocked, and why.
+  - A failure that may have changed the machine, a blocked agent and a lost one block the schedule as before.
+  - So does a failure of a job that has no step with the lease, if its schedule is set to stop. The agent counts no change in such a job, so that says nothing of what the run did.
+  - A block that the schedule already has stays.
+- **An alert tells of a reboot that has waited too long:** `UpkeepRebootPendingLong`, after 8 days as it comes, for a job that reboots every week. No metric is new. A job that keeps failing before the lease, or is deferred each time, is told by `UpkeepNoSuccess`.
+- **What it does not do:** it hides no run that failed. That is in the list of agents, on the agent's page, in the schedule's run and in Activity. And the page does not say what has waited too long: an alert does, with a number that whoever runs Upkeep sets.

@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { boardH, valuesH, reportersOf, reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { boardH, valuesH, reportersOf, reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, groupNeeds, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -99,6 +99,30 @@ test("a tile says that its member's state is unknown, also where a turn stands i
   assert.equal(tile("waiting"), "b.example.comBlockedby patch #1 own state unknown, runs unknown");
   P.setD({ ...known, agents: [a, unknown] });
   assert.deepEqual(P.nowCard({ name: "lb", members: [unknown.name] }, []).find((x) => x.tag === "p" && x.attrs.title).map((x) => x.attrs.title), ["it has not said it"]);
+});
+
+test("an agent needs attention for a status that waits for a person, and not for a run that failed or a reboot that waits", () => {
+  const P = page(), run = (result) => ({ run: "patch-4", job: "patch", started: t, ended: t + 1000, result }), col = P.colsOf(new Map()).find((c) => c.k === "status");
+  const b = { name: "b.example.com", connected: true, version: "1", jobs: ["patch"], lease_jobs: ["patch"], status: "online" };
+  const stuck = [{ status: "lost", lost_since: t }, { status: "lost", never_connected: true }, { status: "down", down_since: t }, { status: "quarantined", quarantined: { by: "ann" } }, { status: "blocked", blocked: [{ run: "patch-4", why: "x" }] },
+    { status: "config differs" }, { status: "unlisted" }, { status: "state unknown", state_unknown: "x" }, { status: "runs unknown", runs_unknown: "x" }];
+  const reboot = { status: "reboot pending", reboot: { run: "patch-4", step: "patch", since: t, window: "02:00-05:00" } };
+  const well = [{}, { last: run("failed") }, { last: run("blocked") }, { last: run("deferred") }, reboot, { ...reboot, last: run("failed") }, { status: "paused", paused: { by: "ann" } }, { status: "running", running: { run: "patch-5", job: "patch", started: t } }];
+  const lists = (more) => { const x = { ...b, ...more }; P.setD({ ...known, agents: [a, x], groups: [{ name: "web", members: [x.name] }] }); return [P.needs(x), P.passes(x, new Map([["f", "needs"]])), P.groupNeeds(P.D().groups[0]), col.by(x) <= 1]; };
+  for (const more of stuck) assert.deepEqual(lists(more), [true, true, true, true], more.status + (more.never_connected ? ", never connected" : ""));
+  for (const more of well) assert.deepEqual(lists(more), [false, false, false, false], JSON.stringify(more));
+  P.setD({ ...known, agents: [a] });
+  assert.deepEqual([[a.name], [a.name, "nobody.example.com"]].map((members) => P.groupNeeds({ name: "web", members })), [false, true], "a member that the list does not have");
+  assert.ok(P.groupNeeds({ name: "web", members: [a.name], differ: [{ agent: a.name }] }));
+  // The run that failed is still in the row, in the colour of a failure, and the reboot in none of a warning.
+  const cell = (kids) => { const n = new Node_("td"); n.append(...[kids].flat(Infinity).filter(Boolean)); return n; }, classes = (n) => n.find((x) => /(^| )(s|note)( |$)/.test(x.className || "")).map((x) => x.className);
+  assert.deepEqual(classes(cell(P.lastH({ ...b, last: run("failed") }))), ["s bad"]);
+  assert.match(cell(P.lastH({ ...b, last: run("failed") })).text, /^Failed\s*patch, /);
+  assert.deepEqual(classes(cell(P.statusH({ ...b, ...reboot }, true))), ["s wait"]);
+  assert.deepEqual(classes(cell(P.successH({ ...b, ...reboot }, "patch"))), ["s wait"]);
+  assert.deepEqual(classes(cell(P.notesOf({ ...b, ...reboot }))), ["note"]);
+  assert.ok(col.by({ ...b, status: "running", running: run() }) < col.by({ ...b, ...reboot }) && col.by({ ...b, ...reboot }) < col.by({ ...b, status: "paused", paused: { by: "ann" } }), "what runs, then what waits, then what is paused");
+  assert.equal(col.value({ ...b, ...reboot })[3], "wait");
 });
 
 test("a tile says who holds the lease, and whose turn is skipped", () => {
@@ -652,7 +676,7 @@ test("a status says what somebody needs to know next, and its note what to do", 
 
   const reboot = { run: "patch-11", step: "patch", since: t }, jobs = (...L) => ({ config: { jobs: L.map((x) => ({ name: x.toLowerCase(), reboot: x !== x.toLowerCase() })) } });
   const inWindow = b({ status: "reboot pending", reboot: { ...reboot, window: "02:00-05:00" } });
-  assert.deepEqual(S(inWindow).slice(0, 3), ["warn", "Reboot pending", "may reboot 02:00–05:00"]);
+  assert.deepEqual(S(inWindow).slice(0, 3), ["wait", "Reboot pending", "may reboot 02:00–05:00"]);
   assert.match(S(inWindow)[3], /^Since .*\. It may reboot only between 02:00 and 05:00, by the machine's clock\.$/);
   assert.match(S(b({ status: "reboot pending", reboot }))[2], /^since /);
   assert.match(says(inWindow, jobs("PATCH", "find", "REBOOT")), /asked for it\. The next run of patch or reboot can do it, between 02:00 and 05:00 by the machine's clock\. Guide: Reboots$/);
@@ -736,7 +760,8 @@ test("the last change is the machine's, or a run of any job that did not pass, a
     [{ last: run("find-updates", 9, "failed", 72 * H), nothing_to_do: idle }, "Failed find-updates, 3 days ago | last change: patch, 2 days ago", "failed-find-updates", ["find-updates-9", "patch-4"]],
     [{ last: run("find-updates", 9, "aborted", 2 * H) }, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]],
     [{ last: run("patch", 9, "failed", 2 * H), last_change: run("patch", 9, "failed", 2 * H) }, "Failed patch, 2h ago", "failed-patch", ["patch-9"]], // after its steps with the lease
-    [{ last: run("find-updates", 9, "deferred", 2 * H), last_change: undefined }, "Deferred find-updates, 2h ago", "deferred-find-updates", ["find-updates-9"]],
+    [{ last: run("find-updates", 9, "deferred", 2 * H) }, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]], // nothing broke
+    [{ last: run("find-updates", 9, "deferred", 2 * H), last_change: undefined }, "never", "never", []],
     [{ last_change: run("patch", 4, "blocked", 48 * H) }, "Blocked patch, 2 days ago, unblocked since", "unblocked-patch", ["patch-4"]],
     [{ last: run("patch", 4, "blocked", 48 * H), last_change: run("patch", 4, "blocked", 48 * H) }, "Blocked patch, 2 days ago", "blocked-patch", ["patch-4"]],
     [{ last_change: undefined }, "never", "never", []],
@@ -803,11 +828,11 @@ test("for one job the list says its last run, its last success and its next, and
   assert.ok(P.passes(x, new Map([["success", "never"]])), "a list of any change has no such column");
   assert.deepEqual([P.saidOf(col.ended, left), P.saidOf(col.ended, "failed")], ["Succeeded, reboot pending", "Failed"]);
 
-  // What another job's run does to an agent is in its row, and in the order.
+  // Another job's run that failed is in the agent's row, and not in the order: its status says what is wrong now.
   const other = { run: "find-updates-9", job: "find-updates", started: 1, ended: Date.now() - 2 * 3600e3, result: "failed" }, row = (more, all) => { P.setD({ ...known, agents: [{ ...x, last: other, ...more, ...all }] }); return [says([P.otherH({ ...x, ...more })]), col.status.by({ ...x, ...more })]; };
-  assert.deepEqual(row({}), ["find-updates failed 2h ago", 1.5]);
+  assert.deepEqual(row({}), ["find-updates failed 2h ago", 5]);
   assert.deepEqual(row({ status: "blocked", blocked: [{ run: "find-updates-9", why: "x" }] })[0], "", "the status says it");
-  assert.deepEqual([row({ last: other })[0], row({}, { last: ok }), row({}, { last: { ...other, result: "succeeded" } })], ["", ["", 4], ["", 4]]);
+  assert.deepEqual([row({ last: other })[0], row({}, { last: ok }), row({}, { last: { ...other, result: "succeeded" } }), row({}, { last: { ...other, result: "deferred" } })], ["", ["", 5], ["", 5], ["", 5]]);
 });
 
 test("tries that say the same are folded, but for the first and the last, by what the agent says", () => {
