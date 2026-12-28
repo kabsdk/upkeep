@@ -72,7 +72,7 @@
           <li>See that <code>sudo upkeepctl agents</code> on the server's machine still calls the machine quarantined. If not, do step 1 again.</li>
         </ul></li>
       <li><b>In a group of three or more,</b> let the others go on without it. On each, run <code>sudo upkeep-agent lease forget NAME</code> with its name, take it out of <code>members</code>, and restart the agent. Leave a group of two as it is, because <code>app02</code> should not go down while <code>app01</code> is being rebuilt.</li>
-      <li><b>Rebuild it,</b> and <a href="running.html#install">install the agent as on a new machine</a>. Never put the old key's file back: the server refuses every key that the machine has had until now.</li>
+      <li><b>Rebuild it,</b> and <a href="running.html#install">install the agent as on a new machine</a>. Never put the old key's file back: the server refuses every key that the machine has had until now. With <a href="running.html#keys-from-a-store">keys from a secret store</a>, make the new key with <code>upkeepctl key</code> and put it into the store before the tool that sets up your machines runs again, because its next run puts the store's key back.</li>
       <li><b>Give the others its new line.</b> <code>register</code> prints the commands. They need <code>--new</code> here, because the others still have the old line:
 <pre><code>upkeep01$ sudo upkeep-server add --new agent app01.infra.example.com HASH
 app02$ sudo upkeep-agent add --new agent app01.infra.example.com HASH
@@ -94,7 +94,7 @@ app01$ sudo upkeep-agent lease release</code></pre></li>
       <li><b>Turn the Upkeep server's machine off,</b> or cut its network. Runs that have started finish, and nothing new starts.</li>
       <li><b>Rebuild it,</b> and install the packages. <b>Do not start the server before step 6,</b> whatever a command prints. Write <code>server.yaml</code>, or take a copy from before the break-in, without its <a href="access.html#token"><code>tokens</code></a>, which the intruder has seen. If the server listens on port 443, <a href="access.html#port-443">give it that right</a> again. Then make another key:
 <pre><code>upkeep01$ sudo upkeep-server key</code></pre>
-        Never use the old key's file or its copy. If you have <a href="keys.html#spare-key">a spare key</a> that was never on this machine, put that one there instead, without the restart.</li>
+        Never use the old key's file or its copy. If you have <a href="keys.html#spare-key">a spare key</a> that was never on this machine, put that one there instead, without the restart. With <a href="running.html#keys-from-a-store">keys from a secret store</a>, make the new key with <code>upkeepctl key server</code> and put it into the store before the tool that sets up your machines runs again, because its next run puts the store's key back.</li>
       <li><b>Put the new line on every agent's machine,</b> in one go. The server's <code>key</code> has printed the hash:
 <pre><code>app01$ sudo upkeep-agent register --new --server upkeep01.infra.example.com HASH
 app01$ sudo systemctl restart upkeep-agent</code></pre>

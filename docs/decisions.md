@@ -364,9 +364,10 @@ a schedule, or root on the machine), and how it ended, in the journal, as
 
 Decided 14 December 2026: it follows from decision 18. Changed 25 December by
 [decision 82](#82-the-connection-and-the-lease-go-by-the-keys-and-there-are-no-certificates): until then the deployment had a CA, which signed what the
-machines asked for. Now it carries one line from each machine to those that have to know it.
+machines asked for. Now it carries one line from each machine to those that have to know it. Changed 28 December by
+[decision 91](#91-a-key-is-made-on-its-machine-or-by-its-owner): the owner may make a machine's key, and keep it.
 
-Each machine makes its key, which never leaves it, and prints a line with its name and the key's hash. The
+Each machine makes its key and prints a line with its name and the key's hash, or its owner makes the key for it and has the line from then. The
 deployment, or a person, puts that line in `/etc/upkeep/machines` on the Upkeep server and on the other members of the
 machine's group, and the server's line on every agent. Nothing else is trusted.
 
@@ -925,6 +926,7 @@ blocked.
 Proposed with increment 6, as "Each certificate is good for one thing". The rest of it was how `upkeep-ca` signed two certificates for each agent, and revoked them. That is gone since 25 December 2026 (decision 82), and here is what still holds.
 
 - **The machine makes its key.** Keys that are made where the deployment runs, and copied, would be in two places, and in whatever the deployment logs.
+  Since [decision 91](#91-a-key-is-made-on-its-machine-or-by-its-owner) its owner may make it too, at that price.
 - **A key that is missing or cannot be used is a warning,** not a refused config.
   The agent still runs root's jobs. It just cannot connect, and the others do not take its
   lease messages. A key that others can read is not used at all.
@@ -2551,7 +2553,8 @@ took the same ones. Two names for one thing had to be explained wherever one of 
 
 ### 81. A machine is known by its key, and a list says whose keys count
 
-25 December 2026, the owner. What it is for is in [decision 82](#82-the-connection-and-the-lease-go-by-the-keys-and-there-are-no-certificates).
+25 December 2026, the owner. What it is for is in [decision 82](#82-the-connection-and-the-lease-go-by-the-keys-and-there-are-no-certificates). Changed 28 December by
+[decision 91](#91-a-key-is-made-on-its-machine-or-by-its-owner): an agent's key may have a copy too, in its owner's store.
 
 A CA with a key to guard, a request, a signature and an installation for each machine, a renewal each year, and a list of what is revoked were most of what somebody had to do and to understand before the first job ran. Upkeep has one server and a list of its machines anyway, and a deployment that reaches all of them.
 What the CA said, "this key is app01's", that list can say itself.
@@ -2565,7 +2568,7 @@ What the CA said, "this key is app01's", that list can say itself.
 - **What is wrong with a line is a warning,** and stops no other line. A tool that refuses the whole file for one machine would keep a revocation from the others.
 - **`register` and `add` instead of a join code.** That is one command on each side, with one line to copy: `upkeep-agent register --server NAME HASH` makes the agent's key too, and prints the server's command, `upkeep-server add agent NAME HASH`. Nothing in it is secret, so nothing in it can leak.
 - **Another key for a name needs `--new`,** which is what a person sees who is about to let a stranger in under a known name. It leaves no other key of that name, or a stolen one would stay beside the one that takes its place. Each line is taken from the terminal of the machine that it is about.
-- **Only the server's key has a copy elsewhere,** where its owner keeps passwords. Without it, a server that is rebuilt has another key, and every agent needs a new line. An agent's key is never copied: a machine that is rebuilt makes another, and only the server and its
+- **Only the server's key has a copy elsewhere,** where its owner keeps passwords. Without it, a server that is rebuilt has another key, and every agent needs a new line. An agent's key had none until [decision 91](#91-a-key-is-made-on-its-machine-or-by-its-owner): a machine that is rebuilt without one makes another, and only the server and its
   group need the new line.
 - **Neither the package nor a service makes a key.** An image with Upkeep in it would give all its machines one.
 - **Rejected:**
@@ -2585,7 +2588,7 @@ What the CA said, "this key is app01's", that list can say itself.
   both signatures, and neither can be taken for the other.
 - **A connection ends as a whole,** and not only its stream, when a newer one of that agent has finished its handshake, in a quarantine, and when its line goes. On one that stayed open, whoever was put out could begin another stream. The newer one is the one that began later, as whoever was in `upkeep-connect` may have a signed handshake left. There are no session tickets, with which a connection begins without showing the key again.
 - **The agents' port takes only key exchanges that a quantum computer does not break.** Whoever records a connection today could read it then.
-- **A lease message names the key of its receiver,** so an old one is worth nothing to a machine that was rebuilt since. The group's hash is of the members and their keys, so two that have different keys for a third do not give each other the lease.
+- **A lease message names the key of its receiver,** so an old one is worth nothing to a machine that was rebuilt since with another key. With the same key, from a secret store, it counts again ([decision 91](#91-a-key-is-made-on-its-machine-or-by-its-owner)). The group's hash is of the members and their keys, so two that have different keys for a third do not give each other the lease.
 - **The server takes a changed list while it runs, and an agent only when it starts.** That puts a machine out within 30 seconds, and root's process stays without one more file to watch. The server takes it when two looks a second apart see the same, as whatever writes it may be in the middle. A list that is gone or has no line that counts changes nothing: a
   full disk would put out every machine at once. So an agent whose line is the only one in the list is put out with `none`.
 - **Who is not let in is on the page,** with the reason and the address, and without a line to paste. Whoever reaches the port can show any name and key, and nobody should copy one from there. The machine itself prints its line.
@@ -2776,3 +2779,22 @@ The limits of [decision 46](#46-the-page-and-how-people-sign-in-to-it-before-the
   - Fewer requests on an HTTP/2 connection. With 16 the review still filled the memory, as Go keeps a closed HTTP/2 connection for up to two minutes, and the places do not count those.
   - A count of all requests at once, beside the places. Strangers could then use it up, and keep people out: the places make room by closing the oldest connection, and a request cannot be closed like that.
   - One stream for all tabs, through a shared worker. It is much code for a case that a closed stream solves.
+
+### 91. A key is made on its machine, or by its owner
+
+28 December 2026, the owner. It changes a rule of [decision 81](#81-a-machine-is-known-by-its-key-and-a-list-says-whose-keys-count), by which an agent's key never left the machine that made it.
+
+An owner who sets machines up with a deployment tool wants the key of a machine to be there before the machine is, and to keep it, encrypted, with the machine's other settings. Then the tool sets a machine up, or sets it up again after a rebuild, and nobody carries a line from that machine to the others.
+
+- **Both ways count.** A machine makes its key with `register` or `key`, as before, and the guide leads with that. Or its owner makes the key anywhere, with `upkeepctl key agent NAME --out FILE` or `upkeepctl key server NAME --out FILE`, or takes the file of a key that a machine has made, keeps the file in a secret store, and has a tool put it on the machine. The file is what the machine's own program would have written, and the command prints the line that the machine would print.
+- **`check-key FILE HASH` answers before the file is in place:** whether it is a key of this program's kind, for the name in this machine's config, with that hash. It changes nothing, so a tool asks it about a file in a directory of its own, as it asks `check-config`.
+- **What it costs:**
+  - Whoever can read the store has every key in it, and can say yes to a lease in each of those groups. A key on its machine is only root's there.
+  - With `key server`, the Upkeep server's key is in the store too. Whoever reads the store can then be the Upkeep server for every agent, and start each job that a config allows, if they can answer at its address. With the members' keys they can also give themselves every yes, so "the server cannot give the lease" rests on the store then.
+  - A key in a store outlives its machine. A rebuild does not end it, so after a break-in the store needs another one. A quarantine puts the old one out all the same ([decision 83](#83-the-server-remembers-which-keys-were-put-out)).
+  - The key is in two places, and in whatever the tool shows or logs of the files that it writes.
+  - The key is also on the computer on which `upkeepctl key` ran, until its file is deleted there.
+  - An old lease message counts again for a machine that is rebuilt with the same key. The machine has lost what it knew of its leases, so it may take a lease of its own that was long over as open, say no to the others, and stay blocked until somebody looks. It stops jobs and never takes two machines down.
+  - A tool that writes the file is not asked what `key --new` asks: whether a run goes on, or a lease is open. The guide says what its owner has to see to.
+- **What stays:** the Upkeep server never makes, gets or sends the key of another machine, and never writes a list of machines. No program of Upkeep's sends a key anywhere: `upkeepctl key` asks nobody. Neither the package nor a service makes a key, and the list alone says whose keys count.
+- **Why:** a machine that is set up again comes back with the key that the others know, and nobody carries a line. The owner asked for it.

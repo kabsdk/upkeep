@@ -101,7 +101,7 @@ func TestReadRefuses(t *testing.T) {
 		"a server's with P-256":    {"server " + upkeep01 + "\n" + block(k.Main) + block(p256), Server, upkeep01, "it does not have the keys of an Upkeep server"},
 		"a server's the wrong way": {"server " + upkeep01 + "\n" + block(p384) + block(k.Main), Server, upkeep01, "is not an ML-DSA-87 key"},
 		"a server's with three":    {"server " + upkeep01 + "\n" + two + block(p384), Server, upkeep01, "it does not have the keys of an Upkeep server"},
-		"far too long":             {string(agent) + strings.Repeat("\n", maxFile), Agent, app01, "is not a key's file"},
+		"far too long":             {string(agent) + strings.Repeat("\n", MaxFile), Agent, app01, "is not a key's file"},
 	} {
 		got, err := Read([]byte(c.file), c.kind, c.is)
 		if got != nil || err == nil || !strings.Contains(err.Error(), c.want) {

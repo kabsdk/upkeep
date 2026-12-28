@@ -241,6 +241,37 @@ func TestGuideRename(t *testing.T) {
 	}
 }
 
+// A key from a secret store: check-key says of a key that was made for app01 what the guide shows, for the hash that the guide's upkeepctl key printed.
+func TestGuideKeysFromAStore(t *testing.T) {
+	files, _, _ := guidetest.Console(t, "first-agent-config")
+	_, printed, order := guidetest.Console(t, "keys-from-a-store")
+	if len(order) != 2 {
+		t.Fatalf("the guide's commands are %q", order)
+	}
+	command := order[1]
+	args := strings.Fields(command)
+	if len(args) != 5 || strings.Join(args[:3], " ") != "sudo upkeep-agent check-key" || !strings.HasSuffix(strings.TrimSpace(printed[order[0]]), " "+args[4]) {
+		t.Fatalf("the guide checks with %q, after\n%s", command, printed[order[0]])
+	}
+	app01 := newMachine(t, keys.Agent, files["/etc/upkeep/agent.yaml"].Text)
+	k, err := keys.New(keys.Agent, "app01.infra.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := k.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(args[3], data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := app01.CheckKey([]string{args[3], k.Hash().String()}, &out, &out); code != 0 || out.String() != printed[command] {
+		t.Errorf("%s: %d, and it prints\n%s\nand the guide shows\n%s", command, code, &out, printed[command])
+	}
+}
+
 // The spare key goes back with the owner and the mode that a copy of the server's key gets, as key says it when the file is gone.
 func TestGuideSpareKey(t *testing.T) {
 	m := newMachine(t, keys.Server, "version: 1\nname: upkeep01.infra.example.com\n")

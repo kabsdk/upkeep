@@ -3,9 +3,6 @@
 package setup
 
 import (
-	"bytes"
-	"crypto/tls"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -134,15 +131,29 @@ type named struct {
 	members []string // the others in its group
 }
 
+// nameField is the key of the config that has the machine's name.
+func (m Machine) nameField() string {
+	if m.Kind == keys.Server {
+		return "name"
+	}
+	return "agent_name"
+}
+
+// whose is named, for a command that cannot do without the name.
+func (m Machine) whose() (named, error) {
+	n, err := m.named()
+	if err == nil && n.name == "" {
+		err = fmt.Errorf("there is no %s yet, and this machine's name comes from there: write it first", m.Config)
+	}
+	return n, err
+}
+
 func (m Machine) named() (n named, err error) {
 	data, err := m.Files.ReadFile(m.Config)
 	if errors.Is(err, agentconfig.ErrNotExist) {
 		return n, nil
 	}
-	field := "agent_name"
-	if m.Kind == keys.Server {
-		field = "name"
-	}
+	field := m.nameField()
 	var root yaml.Node
 	if err == nil && (yaml.Unmarshal(data, &root) != nil || len(root.Content) != 1) {
 		err = errors.New("it cannot be read")
@@ -256,10 +267,7 @@ func (m Machine) newKey(another bool, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%s: %v\n", m.Program, err)
 		return 1
 	}
-	n, err := m.named()
-	if err == nil && n.name == "" {
-		err = fmt.Errorf("there is no %s yet, and this machine's name comes from there: write it first", m.Config)
-	}
+	n, err := m.whose()
 	if err != nil {
 		fail(err)
 		return 2
@@ -321,21 +329,15 @@ func (m Machine) pem(stdout, stderr io.Writer) int {
 	if err == nil && k == nil {
 		err = fmt.Errorf("there is no key yet: sudo %s key", m.Program)
 	}
-	var out bytes.Buffer
+	var out []byte
 	if err == nil {
-		for _, certificate := range []func() (tls.Certificate, error){k.Certificate, k.OtherCertificate} {
-			c, cerr := certificate()
-			if err = cerr; err != nil {
-				break
-			}
-			pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: c.Certificate[0]})
-		}
+		out, err = k.PEM()
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", m.Program, err)
 		return 1
 	}
-	stdout.Write(out.Bytes())
+	stdout.Write(out)
 	return 0
 }
 

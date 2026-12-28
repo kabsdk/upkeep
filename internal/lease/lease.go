@@ -136,7 +136,7 @@ type Message struct {
 	Block string `json:"block"` // the hash of the sender's group block
 	From  string `json:"from"`
 	To    string `json:"to"`
-	// The receiver's key, so that a message to a machine from before it was rebuilt says nothing to it now.
+	// The receiver's key, so that a message to a machine from before it was rebuilt with another key says nothing to it now.
 	ToKey keys.Hash `json:"to_key"`
 	Lease Lease     `json:"lease"` // the one that it is about; for Yes and No the one that was asked for
 	// Ask: the IDs that the same lease had before: see State.Instead.

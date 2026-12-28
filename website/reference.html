@@ -118,6 +118,7 @@
       <tr><td>Agents and runs</td><td><code>agents</code>, <code>run</code>, <code>watch</code>, <a href="jobs.html#abort"><code>abort</code></a>, <code>runs</code>, <a href="using.html#find-by-fact"><code>facts</code></a>, <code>config</code>, <a href="schedules.html#pause-until"><code>agent pause</code>, <code>agent resume</code></a>, <a href="break-in.html#machine-broken-into"><code>agent quarantine</code></a></td></tr>
       <tr><td><span id="schedule-commands"><a href="schedules.html#using-schedules">Schedules</a></span></td><td><code>schedules</code>, <a href="schedules.html#coming-up"><code>schedules coming</code></a>, <a href="schedules.html#schedule-file"><code>schedules get</code>, <code>schedules check</code>, <code>schedules put</code></a>, <code>schedules changes</code>, <code>schedule runs</code>, <code>schedule now</code>, <a href="schedules.html#pause-until"><code>schedule run</code>, <code>schedule skip</code>, <code>schedule pause</code>, <code>schedule resume</code></a>, <a href="schedules.html#coming-up"><code>schedule stop</code>, <code>schedule stop-waiting</code></a></td></tr>
       <tr><td>Signing in</td><td><a href="using.html#first-upkeepctl"><code>sign-in</code>, <code>sign-out</code></a>, <a href="access.html#token"><code>token</code></a></td></tr>
+      <tr><td>Keys that you keep</td><td><a href="running.html#keys-from-a-store"><code>key agent</code>, <code>key server</code></a>, which ask no server</td></tr>
     </table></div>
   </div>
 
@@ -132,6 +133,7 @@
       <tr><td><code>lease</code>, <a href="groups.html#by-hand"><code>lease take</code>, <code>lease release</code></a>, <a href="running.html#retire"><code>lease forget</code></a></td><td>See who has the group's lease, take it to work by hand, or forget that of a machine that is gone for good, or <a href="trouble.html#unknown-lease">one that nobody here knows</a></td></tr>
       <tr><td><a href="#check-config"><code>check-config</code></a></td><td>Check the config</td></tr>
       <tr><td><a href="keys.html#changing-keys"><code>key</code>, <code>register</code>, <code>add</code></a></td><td>This machine's key, and whose keys it accepts</td></tr>
+      <tr><td><a href="running.html#keys-from-a-store"><code>check-key</code></a></td><td>Check a key that was made elsewhere, before it is put in place</td></tr>
     </table></div>
     <p><b>Ctrl+C only stops the watching,</b> and so does a lost connection. The job goes on.</p>
     <p id="machine-exit-codes"><b>Exit codes for a script:</b> 0 is also for a run that waits for a reboot or had nothing to do. <code>run</code> also ends with 1 if the run was deferred or aborted, and <code>abort</code> if the run did not end as Aborted. After Ctrl+C the code is 130. <code>--help</code> has the others.</p>
@@ -145,6 +147,7 @@
       <tr><td><a href="running.html#server"><code>check-config</code></a></td><td>Check the config, the key and the list of machines</td></tr>
       <tr><td><code>key</code>, <a href="keys.html#replace-ca"><code>key --new</code></a>, <a href="keys.html#pem"><code>key --pem</code></a></td><td>The server's line, another key, or what other programs need</td></tr>
       <tr><td><a href="keys.html#machines"><code>add</code></a></td><td>Let an agent in</td></tr>
+      <tr><td><a href="running.html#keys-from-a-store"><code>check-key</code></a></td><td>Check a key that was made elsewhere, before it is put in place</td></tr>
       <tr><td><a href="alerts.html#backup"><code>backup</code></a>, <a href="trouble.html#restore"><code>restore</code></a></td><td>Copy the database, or put a copy back</td></tr>
     </table></div>
     <p>They exit with 0 if all is well, with 1 if not, and with 2 if they were called wrongly or cannot read their input or config.</p>

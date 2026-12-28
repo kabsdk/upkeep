@@ -6,8 +6,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -59,6 +61,168 @@ func TestToken(t *testing.T) {
 	if code := run([]string{"token", "kabs", "--out", out + "2"}, &stdout, &stderr); code != 2 {
 		t.Error("a token without an end was made")
 	}
+}
+
+// key makes a key for a machine that is not this one: the file as that machine's own program would have written it, for its owner alone, and
+// on stdout the key's line and nothing else. It asks no server, reads no token, and writes over nothing.
+func TestMachineKey(t *testing.T) {
+	old := syscall.Umask(0) // the mode of what it makes is its own, and not the umask's
+	t.Cleanup(func() { syscall.Umask(old) })
+	dir := t.TempDir()
+	t.Setenv("HOME", filepath.Join(dir, "none"))
+	t.Setenv("UPKEEP_SERVER", "https://127.0.0.1:1")
+	t.Setenv("UPKEEP_TOKEN_FILE", "") // with which anything that asks a server stops
+	do := func(args ...string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		code := run(args, &stdout, &stderr)
+		if strings.Contains(stdout.String()+stderr.String(), "PRIVATE") {
+			t.Errorf("%q says a key", args)
+		}
+		return code, stdout.String(), stderr.String()
+	}
+	const app01, upkeep01 = "app01.infra.example.com", "upkeep01.infra.example.com"
+	for _, c := range []struct {
+		kind  keys.Kind
+		name  string
+		pem   bool
+		where string
+	}{
+		{keys.Agent, app01, false, "/etc/upkeep/agent.key, root's, with mode 0600"},
+		{keys.Server, upkeep01, false, "/etc/upkeep/server.key, the user upkeep-server's, with mode 0600"},
+		{keys.Server, upkeep01, true, "/etc/upkeep/server.key, the user upkeep-server's, with mode 0600"},
+	} {
+		out, certs := filepath.Join(t.TempDir(), "made.key"), filepath.Join(t.TempDir(), "made.pem")
+		args, also := []string{"key", string(c.kind), c.name, "--out", out}, ""
+		if c.pem {
+			args, also = append(args, "--pem", certs), certs+" is made: other programs, such as a proxy, trust the Upkeep server by it.\n"
+		}
+		code, stdout, stderr := do(args...)
+		if code != 0 || stderr != out+" is made, for "+c.name+". On that machine it is "+c.where+".\n"+also {
+			t.Fatalf("%q: %d, %s", args, code, stderr)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, err := keys.Read(data, c.kind, c.name)
+		if err != nil {
+			t.Fatalf("%q: the machine would not take the file: %v", args, err)
+		}
+		if again, err := k.File(); err != nil || !bytes.Equal(again, data) {
+			t.Errorf("%q: the file is not as the machine's own program writes it: %v", args, err)
+		}
+		if stdout != k.Line()+"\n" || !strings.HasPrefix(stdout, string(c.kind)+" "+c.name+" sha256//") {
+			t.Errorf("%q prints %q, and the line of the key in the file is %q", args, stdout, k.Line())
+		}
+		made := []string{out}
+		if c.pem {
+			made = append(made, certs)
+			want, err := k.PEM()
+			if got, _ := os.ReadFile(certs); err != nil || !bytes.Equal(got, want) || bytes.Count(got, []byte("BEGIN CERTIFICATE")) != 2 {
+				t.Errorf("%q: %s is not what upkeep-server key --pem prints for that key: %v", args, certs, err)
+			}
+		}
+		for _, f := range made {
+			if fi, err := os.Stat(f); err != nil || fi.Mode() != 0o600 {
+				t.Errorf("%q: %s has mode %v, %v", args, f, fi.Mode(), err)
+			}
+		}
+		// A file that is there stays as it is, whichever of the two it is, and then the other is not made.
+		for _, there := range made {
+			other := filepath.Join(t.TempDir(), "other")
+			again := []string{"key", string(c.kind), c.name, "--out", there}
+			if there == certs {
+				again = []string{"key", string(c.kind), c.name, "--out", other, "--pem", certs}
+			} else if c.pem {
+				again = append(again, "--pem", other)
+			}
+			was, _ := os.ReadFile(there)
+			code, stdout, stderr := do(again...)
+			if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "upkeepctl key: "+there+" is there already, so nothing is written. ") {
+				t.Errorf("%q: %d, %s%s", again, code, stdout, stderr)
+			}
+			if now, _ := os.ReadFile(there); !bytes.Equal(now, was) {
+				t.Errorf("%q wrote over %s", again, there)
+			}
+			if _, err := os.Lstat(other); err == nil {
+				t.Errorf("%q made %s all the same", again, other)
+			}
+		}
+	}
+	// What is called wrongly makes nothing, and neither does a name that has something already, whatever that is: nothing is made where
+	// a link leads, either.
+	out := filepath.Join(dir, "a.key")
+	aside := t.TempDir()
+	byLink, link, to := filepath.Join(aside, "dir"), filepath.Join(aside, "link"), filepath.Join(aside, "to")
+	if err := errors.Join(os.Symlink(dir, byLink), os.Symlink(to, link)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args []string
+		code int
+		says string
+	}{
+		{[]string{"key", "agent", app01}, 2, "upkeepctl key: --out is the file to write the key to; it is never printed\n"},
+		{[]string{"key", "agent", "app01", "--out", out}, 2, "upkeepctl key: \"app01\" is not a full name; use the full DNS name, such as app01.infra.example.com\n"},
+		{[]string{"key", "server", "Upkeep01.infra.example.com", "--out", out}, 2, "upkeepctl key: \"Upkeep01.infra.example.com\" has capital letters; write the name in lower case, as everywhere else in Upkeep\n"},
+		{[]string{"key", "agent", app01, "--out", out, "--pem", out + ".pem"}, 2, "upkeepctl key agent: --pem is for key server\n"},
+		{[]string{"key", "server", upkeep01, "--out", out, "--pem", ""}, 2, "upkeepctl key server: --pem is given, and empty\n"},
+		{[]string{"key", "server", upkeep01, "--out", out, "--pem", dir + "/./a.key"}, 2, "upkeepctl key: --out and --pem name the same file, and the key and the certificates are two\n"},
+		{[]string{"key", "server", upkeep01, "--out", out, "--pem", filepath.Join(byLink, "a.key")}, 2, "upkeepctl key: --out and --pem name the same file, and the key and the certificates are two\n"},
+		{[]string{"key", "agent", app01, "--out", link}, 1, "upkeepctl key: " + link + " is a symbolic link, and --out takes a new file, so nothing is written\n"},
+		{[]string{"key", "server", upkeep01, "--out", out, "--pem", link}, 1, "upkeepctl key: " + link + " is a symbolic link, and --pem takes a new file, so nothing is written\n"},
+		{[]string{"key", "agent", app01, "--out", byLink + "/"}, 1, "upkeepctl key: " + byLink + "/ is a directory, and --out takes a new file, so nothing is written\n"},
+		{[]string{"key", "server", upkeep01, "--out", out, "--pem", aside}, 1, "upkeepctl key: " + aside + " is a directory, and --pem takes a new file, so nothing is written\n"},
+		{[]string{"key", "agent", app01, "--out", os.DevNull}, 1, "upkeepctl key: " + os.DevNull + " is not a regular file, and --out takes a new file, so nothing is written\n"},
+		{[]string{"key", "agent", "--out", out}, 2, "upkeepctl key agent: takes 1 arguments\n" + usage},
+		{[]string{"key", "agent", app01, "app02.infra.example.com", "--out", out}, 2, "upkeepctl key agent: takes 1 arguments\n" + usage},
+		{[]string{"key", "agent", app01, "--out", filepath.Join(dir, "none", "a.key")}, 1, "upkeepctl key: open " + filepath.Join(dir, "none", "a.key") + ": no such file or directory\n"},
+		{[]string{"key", "server", upkeep01, "--out", out, "--pem", filepath.Join(dir, "none", "a.pem")}, 1, "upkeepctl key: open " + filepath.Join(dir, "none", "a.pem") + ": no such file or directory\n"},
+	} {
+		if code, stdout, stderr := do(c.args...); code != c.code || stdout != "" || stderr != c.says {
+			t.Errorf("%q: %d, %s%s", c.args, code, stdout, stderr)
+		}
+	}
+	// A line that cannot be printed leaves no key that no list could name.
+	for _, args := range [][]string{{"key", "agent", app01, "--out", out}, {"key", "server", upkeep01, "--out", out, "--pem", out + ".pem"}} {
+		var stderr bytes.Buffer
+		if code := run(args, full{}, &stderr); code != 1 || !strings.HasSuffix(stderr.String(), "upkeepctl key: cannot print the key's line, so nothing is kept: no space left on device\n") {
+			t.Errorf("%q with nowhere to print: %d, %s", args, code, &stderr)
+		}
+	}
+	if all, _ := os.ReadDir(dir); len(all) != 0 {
+		t.Errorf("a wrong call made %v", all)
+	}
+	if _, err := os.Lstat(to); err == nil {
+		t.Errorf("a file was made where a link leads")
+	}
+	if all, _ := os.ReadDir(aside); len(all) != 2 {
+		t.Errorf("beside the links there is now %v", all)
+	}
+
+	// The guide's example is what the command prints, with the guide's hash for app01.
+	_, shown, order := guidetest.Console(t, "keys-from-a-store")
+	const command = "upkeepctl key agent app01.infra.example.com --out app01.key"
+	if len(order) == 0 || order[0] != command {
+		t.Fatalf("the guide's commands are %q", order)
+	}
+	list := guidetest.Shown(guidetest.Section(t, "machines"))
+	t.Chdir(t.TempDir())
+	code, stdout, stderr := do(strings.Fields(command)[1:]...)
+	hash := regexp.MustCompile(`sha256//[A-Za-z0-9+/]{43}=`)
+	if got := stderr + hash.ReplaceAllString(stdout, hash.FindString(shown[command])); code != 0 || got != shown[command] {
+		t.Errorf("%s prints\n%s\nand the guide shows\n%s", command, got, shown[command])
+	}
+	if line := strings.TrimSpace(strings.TrimPrefix(shown[command], stderr)); !strings.Contains(list, line+"\n") {
+		t.Errorf("the guide's example prints %q, and its list of machines has\n%s", line, list)
+	}
+}
+
+// full is standard output with no room left.
+type full struct{}
+
+func (full) Write([]byte) (int, error) {
+	return 0, &fs.PathError{Op: "write", Path: "/dev/stdout", Err: syscall.ENOSPC}
 }
 
 // What Getting started shows of the first schedule's run.

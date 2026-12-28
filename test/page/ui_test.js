@@ -3446,7 +3446,7 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   const lacks = [];
   // Words of the text, words that the text does not use, and commands. What is named has to be among the first three.
   for (const [q, to] of [["lease", "reference.html#words"], ["rename", "keys.html#rename"], ["boot_timeout", "jobs.html#reboots"], ["read-only", "access.html#roles"], ["cron", "schedules.html#schedules"], ["rollback", "running.html#older"], ["uninstall", "running.html#removing"],
-    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#pause-until"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"],
+    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#pause-until"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"], ["vault", "running.html#keys-from-a-store"], ["same key after a rebuild", "running.html#keys-from-a-store"],
     // As people type it: in words of their own, some of which no page has.
     ["what happens when a maintenance window ends", "schedules.html#schedules"], ["databases before web servers", "schedules.html#schedules"], ["alert when patching fails", "alerts.html#metrics"], ["laptop stolen", "break-in.html#token-stolen"], ["colleague left", "access.html#leaves"],
     ["job stuck", "trouble.html#stuck"], ["nothing ran last night", "trouble.html#not-started"], ["always deferred", "trouble.html#deferred"], ["both servers down", "trouble.html#both-down"], ["bad update broke the website", "trouble.html#recover"], ["restore vm", "trouble.html#restored"],
@@ -3459,6 +3459,8 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   }
   assert.deepEqual(lacks, []);
   assert.equal((await look("three servers"))[0], "groups.html#group-changes"); // a rare word counts for more than a common one
+  // A plain question leads to the key that a machine makes, and not to the keys from a store.
+  for (const [q, to] of [["key", "keys.html#keys"], ["rebuild", "trouble.html#restored"]]) assert.equal((await look(q))[0], to, q);
   await look("when is the lease free");
   for (const m of await found.first().locator("mark").allInnerTexts()) assert.match(m, /^(lease|free)/i); // and small ones for nothing
   const first = await look("renaming");
