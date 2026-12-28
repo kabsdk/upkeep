@@ -111,7 +111,8 @@ test("the demo answers each GET as the server does", async () => {
     for (const { agent } of runs) most(runs.filter((r) => r.agent === agent), limits.foundOfOne, "/find of " + agent);
     for (const { name } of agents) {
       const at = `/agents/${name}`;
-      await get("/agents/{agent}/config", at + "/config");
+      const { text: shown } = await get("/agents/{agent}/config", at + "/config"), says = (what) => shown?.match(what)?.length;
+      assert.equal(says(/^ {8}lease: (true|false)$/gm), says(/^ {6}- name: /gm), `${name}: check-config refuses a step that does not say lease`);
       const { facts } = await get("/agents/{agent}/facts", at + "/facts");
       for (const { job, key } of facts.filter((f, i) => !i || f.key === "updates.pending")) most((await get("/agents/{agent}/jobs/{job}/facts/{key}", `${at}/jobs/${job}/facts/${key}`)).values, limits.factRunsLimit, key);
       const { runs } = await get("/agents/{agent}/runs", at + "/runs");

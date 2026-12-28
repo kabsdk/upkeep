@@ -82,10 +82,12 @@ jobs:
   check:
     steps:
       - name: list
+        lease: false
         run: [/usr/libexec/upkeep/jobs/dnf-check]
   patch:
     steps:
       - name: pre-check
+        lease: false
         run: [/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"]
       - name: patch
         lease: true
@@ -212,9 +214,9 @@ func TestProblems(t *testing.T) {
 			"upkeep_server.address", "no valid port"},
 		{"a capital in a job name", "  check:", "  Check:", "jobs.Check", "is not a valid job name"},
 		{"a job with nothing to do", dnfCheck, "", "jobs.check.steps[list]", "does nothing"},
-		{"a job with no steps", "    steps:\n      - name: list\n" + dnfCheck, "    steps: []\n", "jobs.check", "no steps"},
-		{"a job without steps", "    steps:\n      - name: list\n" + dnfCheck, "    remote: false\n", "jobs.check", "no steps"},
-		{"a step with no name", "- name: list\n        run:", "- run:", "jobs.check.steps[0].name", "missing"},
+		{"a job with no steps", "    steps:\n      - name: list\n        lease: false\n" + dnfCheck, "    steps: []\n", "jobs.check", "no steps"},
+		{"a job without steps", "    steps:\n      - name: list\n        lease: false\n" + dnfCheck, "    remote: false\n", "jobs.check", "no steps"},
+		{"a step with no name", "- name: list\n        lease: false\n        run:", "- lease: false\n        run:", "jobs.check.steps[0].name", "missing"},
 		{"a capital in a step's name", "name: list", "name: List", "jobs.check.steps[0].name", "is not a valid step name"},
 		{"a space in a step's name", "name: list", "name: find updates", "jobs.check.steps[0].name", "is not a valid step name"},
 		{"a long step name", "name: list", "name: " + strings.Repeat("a", 33), "jobs.check.steps[0].name", "up to 31"},
@@ -225,9 +227,11 @@ func TestProblems(t *testing.T) {
 			"not both"},
 		{"a reboot without the lease", "      - name: reboot\n        lease: true\n", "      - name: reboot\n",
 			"jobs.patch.steps[reboot].lease", "a reboot takes the machine down"},
-		{"a step without the lease between two with it", "      - name: reboot\n", "      - name: look\n" + dnfPatch + "      - name: reboot\n",
+		{"a reboot that says it needs no lease", "      - name: reboot\n        lease: true\n", "      - name: reboot\n        lease: false\n",
+			"jobs.patch.steps[reboot].lease", "a reboot takes the machine down"},
+		{"a step without the lease between two with it", "      - name: reboot\n", "      - name: look\n        lease: false\n" + dnfPatch + "      - name: reboot\n",
 			"jobs.patch.steps[look].lease", "as the steps before and after it have"},
-		{"if_requested with nothing to request it", "        run: [/usr/libexec/upkeep/jobs/dnf-check]\n",
+		{"if_requested with nothing to request it", "        lease: false\n        run: [/usr/libexec/upkeep/jobs/dnf-check]\n",
 			"        lease: true\n        reboot: if_requested\n", "jobs.check.steps[list].reboot", "needs an earlier step with run"},
 		{"an unknown reboot", "reboot: if_requested", "reboot: sometimes", "jobs.patch.steps[reboot].reboot", "is not known"},
 		{"reboot: never", "reboot: if_requested", "reboot: never", "jobs.patch.steps[reboot].reboot", "use if_requested or always"},
@@ -270,13 +274,13 @@ func TestProblems(t *testing.T) {
 		{"waiting for days", "jobs:", "connection: {reconnect_max: 25h}\njobs:", "connection.reconnect_max", "25h; it is from 1s to 1h"},
 		{"a window without minutes", "jobs:", "reboot_limit: {window: 2-5}\njobs:", "reboot_limit.window",
 			"is not a window"},
-		{"a server that may start it never and at times", "jobs:\n", "jobs:\n  x:\n    remote: false\n    remote_limit: {min_interval: 1h}\n    steps: [{name: a, " +
+		{"a server that may start it never and at times", "jobs:\n", "jobs:\n  x:\n    remote: false\n    remote_limit: {min_interval: 1h}\n    steps: [{name: a, lease: false, " +
 			preCheck + "}]\n", "jobs.x.remote_limit", "has no effect beside remote: false"},
-		{"a server's window without minutes", "jobs:\n", "jobs:\n  x:\n    remote_limit: {window: 2-5}\n    steps: [{name: a, " + preCheck + "}]\n",
+		{"a server's window without minutes", "jobs:\n", "jobs:\n  x:\n    remote_limit: {window: 2-5}\n    steps: [{name: a, lease: false, " + preCheck + "}]\n",
 			"jobs.x.remote_limit.window", "is not a window"},
 		{"such a window beside the one for reboots", "jobs:\n", "reboot_limit: {window: \"02:00-05:00\"}\njobs:\n  x:\n    remote_limit: {window: 2-5}\n" +
-			"    steps: [{name: a, " + preCheck + "}, {name: b, reboot: always}]\n", "jobs.x.remote_limit.window", "is not a window"},
-		{"an interval longer than runs are kept", "jobs:\n", "jobs:\n  x:\n    remote_limit: {min_interval: 31d}\n    steps: [{name: a, " + preCheck + "}]\n",
+			"    steps: [{name: a, lease: false, " + preCheck + "}, {name: b, reboot: always}]\n", "jobs.x.remote_limit.window", "is not a window"},
+		{"an interval longer than runs are kept", "jobs:\n", "jobs:\n  x:\n    remote_limit: {min_interval: 31d}\n    steps: [{name: a, lease: false, " + preCheck + "}]\n",
 			"jobs.x.remote_limit.min_interval", "31d is longer than runs.keep, 30d"},
 		{"a reboot that may take weeks", "jobs:", "reboot_limit: {boot_timeout: 1000h}\njobs:", "reboot_limit.boot_timeout", "1000h is too long; at most 1d"},
 		{"an empty window", "jobs:", "reboot_limit: {window: \"02:00-02:00\"}\njobs:", "reboot_limit.window",
@@ -430,7 +434,7 @@ const (
 
 // TestSteps: jobs that pass, each with the warnings it gets, and one that does not.
 func TestSteps(t *testing.T) {
-	const last, forgotten = "is the last step with the lease. After it the agent takes it that the machine is well", "runs after the lease is given back"
+	const last = "is the last step with the lease. After it the agent takes it that the machine is well"
 	const reboot = "nothing checks this machine after the reboot"
 	type warnings map[string]string // by step
 	for _, tc := range []struct {
@@ -442,34 +446,30 @@ func TestSteps(t *testing.T) {
 		{"drained, then patched", steps("{name: drain, lease: true, "+drain+"}", "{name: look, lease: true, "+tcp+"}",
 			"{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: always}", "{name: uncordon, lease: true, "+back+", "+again+"}",
 			"{name: post-check, lease: true, "+tcp+", "+again+"}", "{name: report, lease: false, "+tcp+"}"), true, 0, 6, nil},
-		{"never with the lease", steps("{name: dump, " + patch + "}"), true, 0, 0, nil},
+		{"never with the lease", steps("{name: dump, lease: false, " + patch + "}"), true, 0, 0, nil},
 		{"it ends with the reboot, in a group", steps("{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}"), true, 0, 2,
 			warnings{"reboot": reboot + ". Let the last step with the lease be a check, with retry: the next member may go down after it"}},
 		{"it ends with the reboot, on a single", steps("{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}"), false, 0, 2,
 			warnings{"reboot": reboot}},
 		{"only a patch, in a group", steps("{name: patch, lease: true, " + patch + ", " + again + "}"), true, 0, 1, warnings{"patch": last}},
 		{"only a patch, on a single", steps("{name: patch, lease: true, " + patch + ", " + again + "}"), false, 0, 1, warnings{"patch": last}},
-		{"the check comes after the lease", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}", "{name: post-check, "+tcp+"}"),
-			true, 0, 2, warnings{"post-check": forgotten, "restart": "otherwise put a check with lease: true after it"}},
-		{"the same, on a single", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}", "{name: post-check, "+tcp+"}"),
-			false, 0, 2, warnings{"post-check": forgotten}},
+		{"the check comes after the lease", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}", "{name: post-check, lease: false, "+tcp+"}"),
+			true, 0, 2, warnings{"restart": "otherwise put a check with lease: true after it"}},
 		{"the last step with the lease has one try", steps("{name: patch, lease: true, "+patch+"}", "{name: restart, lease: true, "+back+"}"), true, 0, 2,
 			warnings{"restart": "If it is a check, give it retry, such as {every: 30s, for: 1h}, and a timeout, such as 2m; otherwise put a check with lease: true after it"}},
-		{"a try that hangs uses up the time for tries", steps("{name: a, lease: false, "+tcp+", retry: {every: 30s}}", "{name: b, "+tcp+", timeout: 14m, retry: {every: 61s, for: 15m}}",
-			"{name: c, "+tcp+", timeout: 14m, retry: {every: 1m, for: 15m}}"), true, 0, 0,
+		{"a try that hangs uses up the time for tries", steps("{name: a, lease: false, "+tcp+", retry: {every: 30s}}", "{name: b, lease: false, "+tcp+", timeout: 14m, retry: {every: 61s, for: 15m}}",
+			"{name: c, lease: false, "+tcp+", timeout: 14m, retry: {every: 1m, for: 15m}}"), true, 0, 0,
 			warnings{"a": "is not tried again if it hangs: one try may take 1h, its timeout, and retry starts none later than 1h after the step began", "b": "one try may take 14m"}},
 		{"one try after a reboot", steps("{name: reboot, lease: true, reboot: always}", "{name: uncordon, lease: true, "+back+"}",
 			"{name: post-check, lease: true, "+tcp+", "+again+"}"), true, 0, 3,
 			warnings{"uncordon": "runs right after a reboot, when services may still be starting, and has one try"}},
-		{"a patch without the lease", steps("{name: patch, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}", "{name: post-check, lease: true, "+tcp+", "+again+"}"),
-			true, 1, 3, warnings{"reboot": "only steps without the lease can ask for this reboot"}},
-		{"only a look at whether it needs a reboot", steps("{name: look, lease: false, "+tcp+"}", "{name: reboot, lease: true, reboot: if_requested}",
-			"{name: post-check, lease: true, "+tcp+", "+again+"}"), true, 1, 3, nil},
-		{"a second program on a line of its own", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, /usr/libexec/upkeep/jobs/dnf-check]}"), true, 0, 0,
+		{"a patch without the lease", steps("{name: patch, lease: false, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}", "{name: post-check, lease: true, "+tcp+", "+again+"}"),
+			true, 1, 3, nil},
+		{"a second program on a line of its own", steps("{name: look, lease: false, run: [/usr/libexec/upkeep/checks/tcp, /usr/libexec/upkeep/jobs/dnf-check]}"), true, 0, 0,
 			warnings{"look": "/usr/libexec/upkeep/jobs/dnf-check is a program too, and here it is only an argument of /usr/libexec/upkeep/checks/tcp"}},
-		{"a program as an option's value", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, --use, \"/usr/libexec/upkeep/jobs/dnf-check -9\", -p, /usr/libexec/upkeep/jobs/dnf-check]}"),
+		{"a program as an option's value", steps("{name: look, lease: false, run: [/usr/libexec/upkeep/checks/tcp, --use, \"/usr/libexec/upkeep/jobs/dnf-check -9\", -p, /usr/libexec/upkeep/jobs/dnf-check]}"),
 			true, 0, 0, nil},
-		{"an argument that others can write", steps("{name: look, run: [/usr/libexec/upkeep/checks/tcp, /opt/venv/bin/python]}"), true, 0, 0,
+		{"an argument that others can write", steps("{name: look, lease: false, run: [/usr/libexec/upkeep/checks/tcp, /opt/venv/bin/python]}"), true, 0, 0,
 			warnings{"look": "If /usr/libexec/upkeep/checks/tcp runs it, it runs as root, and /opt/venv/bin/python: directory /opt/venv is writable"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -506,12 +506,52 @@ func TestSteps(t *testing.T) {
 func TestOneProblemPerMistake(t *testing.T) {
 	for name, y := range map[string]string{
 		"a reboot": strings.Replace(base, "      - name: reboot\n        lease: true\n", "      - name: reboot\n", 1),
-		"a step between two with the lease": steps("{name: drain, lease: true, "+drain+"}", "{name: patch, lease: true, "+patch+"}", "{name: uncordon, "+back+"}",
+		"a step between two with the lease": steps("{name: drain, lease: true, "+drain+"}", "{name: patch, lease: true, "+patch+"}", "{name: uncordon, lease: false, "+back+"}",
 			"{name: post-check, lease: true, "+tcp+"}"),
+		"the check at the end, which does not say": steps("{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}", "{name: post-check, "+tcp+", "+again+"}") + group,
 		"run and reboot": steps("{name: both, lease: true, reboot: always, "+patch+", timeout: 0s}", "{name: post-check, lease: true, "+tcp+", "+again+"}"),
 	} {
 		if r := checkYAML(t, y); len(r.Problems) != 1 {
 			t.Errorf("%s: got %v, want one problem", name, r.Problems)
+		}
+	}
+}
+
+// TestEveryStepSaysLease: a step that does not say whether it needs the lease is refused, wherever in the job it is, in a group and on a single.
+func TestEveryStepSaysLease(t *testing.T) {
+	const said, silent = "lease: false, ", ""
+	job := func(dump, drain, uncordon string) string {
+		return steps("{name: dump, "+dump+tcp+"}", "{name: drain, "+drain+back+"}", "{name: patch, lease: true, "+patch+"}",
+			"{name: post-check, lease: true, "+tcp+", "+again+"}", "{name: uncordon, "+uncordon+back+"}")
+	}
+	for name, tc := range map[string]struct {
+		yaml string
+		want []string
+	}{
+		"all say it":                      {job(said, said, said), nil},
+		"the one before the lease":        {job(said, silent, said), []string{"drain"}},
+		"the one after the lease":         {job(said, said, silent), []string{"uncordon"}},
+		"several":                         {job(silent, silent, silent), []string{"dump", "drain", "uncordon"}},
+		"a job that never needs it":       {steps("{name: dump, "+tcp+"}", "{name: copy, lease: false, "+tcp+"}"), []string{"dump"}},
+		"one between two with the lease":  {steps("{name: drain, lease: true, "+drain+"}", "{name: patch, "+patch+"}", "{name: post-check, lease: true, "+tcp+", "+again+"}"), []string{"patch"}},
+		"a program that is not there too": {steps("{name: dump, run: [/usr/libexec/upkeep/jobs/gone]}"), []string{"dump", "dump"}},
+	} {
+		for _, members := range []string{"", group} {
+			var got []string
+			for _, p := range checkYAML(t, tc.yaml+members).Problems {
+				step, field, _ := strings.Cut(strings.TrimPrefix(p.Field, "jobs.job.steps["), "].")
+				got = append(got, step)
+				const asks = "is missing. Write lease: true if this machine may be down or half changed in this step, as when it is patched or put back in service, " +
+					"or if the step checks afterwards that it works; lease: false if not, as in a check before the change"
+				if field == "lease" && step != "patch" && p.Msg != asks {
+					t.Errorf("%s: %v", name, p)
+				}
+			}
+			slices.Sort(got)
+			slices.Sort(tc.want)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%s, in a group %t: problems with %q, want %q", name, members != "", got, tc.want)
+			}
 		}
 	}
 }
@@ -544,7 +584,7 @@ func TestParseErrors(t *testing.T) {
 			"run: /usr/libexec/upkeep/jobs/dnf-check --all", 1), "a string is never split into words"},
 		{"a command as a string in a list", strings.Replace(base, preCheck, `run: ["/usr/libexec/upkeep/checks/tcp 127.0.0.1:443"]`, 1),
 			`jobs.patch.steps[pre-check].run: a command is a list, the program and then its arguments, never a string: write it as ` +
-				`[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"], and several commands as a list of such lists (line 12)`},
+				`[/usr/libexec/upkeep/checks/tcp, "127.0.0.1:443"], and several commands as a list of such lists (line 14)`},
 		{"commands written as strings, one per line", strings.Replace(base, preCheck,
 			"run:\n          - /usr/libexec/upkeep/checks/tcp 127.0.0.1:636\n          - /usr/libexec/upkeep/checks/unit-active slapd.service", 1),
 			`jobs.patch.steps[pre-check].run: a command is a list, the program and then its arguments, never a string: write it as ` +
@@ -557,10 +597,10 @@ func TestParseErrors(t *testing.T) {
 			"group.peer_check: this is one command, and a list of commands is needed: write it as " +
 				"- [/usr/libexec/upkeep/checks/tcp, \"{peer}:443\"]"},
 		{"a typo with a list for its value", strings.Replace(base, dnfCheck,
-			"        rnu: [/usr/libexec/upkeep/jobs/dnf-check]\n", 1), "jobs.check.steps[list]: unknown key rnu; did you mean run? (line 8)"},
-		{"a command straight under the job", strings.Replace(base, "    steps:\n      - name: list\n"+dnfCheck,
+			"        rnu: [/usr/libexec/upkeep/jobs/dnf-check]\n", 1), "jobs.check.steps[list]: unknown key rnu; did you mean run? (line 9)"},
+		{"a command straight under the job", strings.Replace(base, "    steps:\n      - name: list\n        lease: false\n"+dnfCheck,
 			"    run: [/usr/libexec/upkeep/jobs/dnf-check]\n", 1), "jobs.check: unknown key run; it belongs to a step, in the list under steps (line 6)"},
-		{"steps that are not a list", strings.Replace(base, "    steps:\n      - name: list\n"+dnfCheck,
+		{"steps that are not a list", strings.Replace(base, "    steps:\n      - name: list\n        lease: false\n"+dnfCheck,
 			"    steps:\n      list:\n"+dnfCheck, 1), "jobs.check.steps: expected a list of steps, each with a name and run or reboot, got keys and their values"},
 		{"a retry that is a number", strings.Replace(base, "retry: {every: 30s, for: 15m}", "retry: 3", 1),
 			"jobs.patch.steps[post-check].retry: expected how often to try again and for how long, such as {every: 30s, for: 1h}, got the number 3"},
@@ -569,23 +609,27 @@ func TestParseErrors(t *testing.T) {
 				"and once somebody has repaired the machine, sudo upkeep-agent resume goes on with it."},
 		{"an empty reboot", strings.Replace(base, "reboot: if_requested", `reboot: ""`, 1),
 			"jobs.patch.steps[reboot].reboot: is empty; give a value, or leave the key out"},
+		{"a lease with no value", strings.Replace(base, "lease: false", "lease:", 1), "jobs.check.steps[list].lease: has no value; write true or false (line 8)"},
+		{"an empty lease", strings.Replace(base, "lease: false", `lease: ""`, 1), "jobs.check.steps[list].lease: has no value; write true or false (line 8)"},
+		{"a lease that a merge brings", strings.Replace(base, "      - name: patch\n", "      - {<<: {lease: false}, name: drain, "+preCheck+"}\n      - name: patch\n", 1),
+			"jobs.patch.steps[drain].lease: comes from another step, through a merge key (<<). Write lease: true or lease: false in this step itself (line 15)"},
 		{"a typo in the second step of that name", strings.Replace(strings.Replace(base, "- name: patch", "- name: pre-check", 1), "lease: true", "leas: true", 1),
 			"jobs.patch.steps[1]: unknown key leas"},
-		{"an empty step", strings.Replace(base, "      - name: list\n"+dnfCheck, "      -\n", 1), "jobs.check.steps[0]: has no value"},
-		{"a step that is a name", strings.Replace(base, "      - name: list\n"+dnfCheck, "      - list\n", 1),
+		{"an empty step", strings.Replace(base, "      - name: list\n        lease: false\n"+dnfCheck, "      -\n", 1), "jobs.check.steps[0]: has no value"},
+		{"a step that is a name", strings.Replace(base, "      - name: list\n        lease: false\n"+dnfCheck, "      - list\n", 1),
 			`jobs.check.steps[0]: expected a step: its keys, such as name and run, got "list"`},
 		{"a list for the first key of a block", strings.Replace(base, "upkeep_server: {name: upkeep01.infra.example.com}",
 			"upkeep_server:\n  name: [upkeep01.infra.example.com]", 1), "upkeep_server.name: expected a single value, got a list (line 4)"},
 		{"an alias to a string where a command goes", "checks:\n  - &tcp [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"]\n" +
-			strings.Replace(base, "name: pre-check\n        "+preCheck, "name: pre-check\n        run: [*tcp, x]", 1),
+			strings.Replace(base, "name: pre-check\n        lease: false\n        "+preCheck, "name: pre-check\n        lease: false\n        run: [*tcp, x]", 1),
 			"jobs.patch.steps[pre-check].run[1]: a command is a list"},
-		{"an alias that names no anchor", strings.Replace(base, preCheck, "run: *chekcs", 1), "line 12: what begins with * is an alias, and this one names no anchor"},
+		{"an alias that names no anchor", strings.Replace(base, preCheck, "run: *chekcs", 1), "line 14: what begins with * is an alias, and this one names no anchor"},
 		{"a merge key with a list", strings.Replace(base, "  check:\n    steps:", "  check:\n    <<: [x]\n    steps:", 1),
 			"jobs.check: a merge key (<<) takes keys and their values, an alias of them, or a list of those (line 6)"},
 		{"a key given twice beside a merge key", strings.Replace(mergeConfig, "    remote: false\n", "    remote: false\n    remote: false\n", 1),
-			"jobs.again.remote: the key remote is given twice, here and on line 28 (line 29)"},
+			"jobs.again.remote: the key remote is given twice, here and on line 30 (line 31)"},
 		{"two merge keys", strings.Replace(mergeConfig, "    <<: *check\n", "    <<: *check\n    <<: *check\n", 1),
-			"jobs.again: a second merge key (<<), after the one on line 27; give one, with a list of what it merges: <<: [*a, *b] (line 28)"},
+			"jobs.again: a second merge key (<<), after the one on line 29; give one, with a list of what it merges: <<: [*a, *b] (line 30)"},
 		{"a list in a merge list", strings.Replace(mergeConfig, "    <<: *check\n", "    <<: [[*check]]\n", 1),
 			"jobs.again: a merge key (<<) takes keys and their values, an alias of them, or a list of those"},
 		{"a list as a job's name", base + "  ? [x, y]\n  : {steps: []}\n", "jobs: a key is a single value, not a list or keys"},
@@ -613,20 +657,20 @@ func TestParseErrors(t *testing.T) {
 			`version: expected a number, got "1"; write it without quotes`},
 		{"not a boolean", strings.Replace(base, "lease: true", "lease: maybe", 1),
 			`jobs.patch.steps[patch].lease: expected true or false, got "maybe"`},
-		{"a job indented too little", strings.Replace(base, "  check:\n    steps:\n      - name: list\n"+dnfCheck, "  check:\n  - name: list\n", 1),
+		{"a job indented too little", strings.Replace(base, "  check:\n    steps:\n      - name: list\n        lease: false\n"+dnfCheck, "  check:\n  - name: list\n", 1),
 			"jobs.check: expected a job: its steps, under the key steps, got a list; is it indented one level too little?"},
 		{"a typo in a step", strings.Replace(base, "lease: true", "leas: true", 1),
-			"jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 14)"},
+			"jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 16)"},
 		{"a setting that is gone", "metrics: {textfile: /var/lib/prometheus/node-exporter/upkeep.prom}\n" + base,
 			"unknown key metrics; there is no such setting any more: take it out. Prometheus scrapes the agent once upkeep-metrics.socket is enabled (line 1)"},
 		{"a typo at the top", base + "check_timeot: 2m\n", "unknown key check_timeot; did you mean check_timeout?"},
 		{"a key that is nothing like another", base + "colour: blue\n", "unknown key colour; the keys here are version, "},
 		{"a tab", strings.Replace(base, dnfCheck, "\trun: [x]\n", 1),
-			"line 8 has a tab; indent with spaces, never tabs"},
+			"line 9 has a tab; indent with spaces, never tabs"},
 		{"an emptied group", base + "group:\n", "group: has no value; leave the key out for a single agent"},
 		{"a run with no value", strings.Replace(base, preCheck, "run:", 1),
 			"jobs.patch.steps[pre-check].run: has no value; give one, or leave the key out"},
-		{"an empty job", strings.Replace(base, "  check:\n    steps:\n      - name: list\n"+dnfCheck, "  check:\n", 1),
+		{"an empty job", strings.Replace(base, "  check:\n    steps:\n      - name: list\n        lease: false\n"+dnfCheck, "  check:\n", 1),
 			"jobs.check: has no value"},
 		{"a part of a command that is nothing", strings.Replace(base, `"127.0.0.1:443"]`, `~]`, 1),
 			"jobs.patch.steps[pre-check].run[1]: has no value; if you mean the text, quote it"},
@@ -925,8 +969,8 @@ func FuzzParse(f *testing.F) {
 	} {
 		f.Add([]byte(seed))
 	}
-	f.Add([]byte("checks:\n  - &tcp [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"]\n" + base + "  x:\n    steps:\n      - {name: x, run: [*tcp, *tcp]}\n"))
-	f.Add([]byte("checks: &all\n  - [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"]\n" + base + "  x:\n    steps:\n      - {name: x, run: *all}\n"))
+	f.Add([]byte("checks:\n  - &tcp [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"]\n" + base + "  x:\n    steps:\n      - {name: x, lease: false, run: [*tcp, *tcp]}\n"))
+	f.Add([]byte("checks: &all\n  - [/usr/libexec/upkeep/checks/tcp, \"127.0.0.1:443\"]\n" + base + "  x:\n    steps:\n      - {name: x, lease: false, run: *all}\n"))
 	files := machineFS().files()
 	f.Fuzz(func(t *testing.T, data []byte) {
 		c, err := Parse(data)

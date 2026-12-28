@@ -91,6 +91,7 @@ by it, but cannot change it, and can only ask for a job by its name.
 patch:
   steps:
     - name: pre-check
+      lease: false
       run: *checks
       timeout: 2m
     - name: patch
@@ -115,7 +116,7 @@ after it, and a machine with nothing to drain has no step for it.
 | `name` | A lower-case letter, then up to 31 lower-case letters, digits and hyphens; its own within the job. Shown everywhere |
 | `run` | One command, or a list of commands that run in order. The step fails at the first that fails |
 | `reboot` | Instead of `run`: `always`, or `if_requested`, when an earlier step exited 10. At most one in a job |
-| `lease: true` | The machine may be down or half changed in this step, or the step checks that it is healthy again. `lease: false` says that a step does not need it, where `check-config` asks |
+| `lease` | Every step has it. `true`: the machine may be down or half changed in this step, or the step checks that it is healthy again. `false`: none of that |
 | `timeout` | For one try of the step, all its commands together. 1 hour. With `retry`, give it a much shorter one, such as `2m` for a check: a try that hangs takes all of it, and `check-config` warns if that leaves no time for another |
 | `retry` | Try the step again when it fails, from its first command, such as `{every: 30s, for: 1h}`: 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting. With `stable: 5m` beside them, the step also has to go on passing for that long: see below |
 
@@ -123,10 +124,10 @@ after it, and a machine with nothing to drain has no step for it.
 the machine down. The agent takes the lease before the first step with
 `lease: true` and holds it until the last one has passed, so every step in
 between has the mark too. A reboot always needs it. Upkeep cannot know that a
-script is dangerous: if the mark is forgotten on a step that takes the
-machine down, two members can go down at once. `check-config` and the web interface show
-each job's steps and which of them hold the lease, and `check-config` asks
-where a mark looks forgotten. On a single there is no lease to take, and the
+script is dangerous, so every step has to say `lease: true` or `lease: false`, and
+`check-config` refuses one that does not ([decision 93](decisions.md)). It cannot find a wrong
+answer: with `lease: false` on a step that takes the machine down, two members can go down at
+once. `check-config` and the web interface show each job's steps and which of them hold the lease. On a single there is no lease to take, and the
 mark says the same: from here the machine may be down. Below, a single "has
 the lease" from its first step with the mark until the last one has passed.
 
@@ -957,7 +958,7 @@ time it runs, so a machine that changed under an unchanged config is found.
 
 - **Refused:** an unknown or duplicate key, a key with no value, a second YAML
   document, a YAML tag such as `!secret` or `!!binary`, a value that does not parse, a
-  command written as a string, a step that does nothing or has another step's name, a
+  command written as a string, a step that does nothing, has another step's name or does not say whether it needs the lease, a
   reboot without the lease or with nothing that could ask for it, a step without the lease between two
   that have it, a second reboot in a job, a reboot with a `timeout` or a `retry`, a job of a group whose last step with the lease is a reboot, a
   job named `lease`, which `upkeep-agent lease` has for itself, an `undo`, which version 0.1.0
@@ -991,9 +992,7 @@ time it runs, so a machine that changed under an unchanged config is found.
   `upkeep-metrics`, a directory above the
   installed config that others can write, and an argument that is a program,
   which may have been meant as a second command, or a file that others can write. Also a
-  step with one try right after a reboot, and what looks like a forgotten `lease: true`:
-  a step after the lease is over, and a reboot that only steps without the lease could
-  ask for. `lease: false` on the step answers the question. And a last step with the lease that
+  step with one try right after a reboot. And a last step with the lease that
   does not look like a check: one without `retry`, the only one, and on a single a reboot. And a
   group without a `peer_check`, or with one that has no `{peer}` and so checks no
   member; `peer_check: []` says that there is none on purpose. And a `retry` that is too
@@ -1451,7 +1450,7 @@ machine rebooted unless it was down. It keeps to what the lease relies on, above
 
 The lease cannot know everything. It is only as good as:
 
-- **The marks.** A step that takes the machine down without `lease: true` asks
+- **The marks.** A step that takes the machine down and says `lease: false` asks
   nobody.
 - **The checks.** Upkeep only knows that a machine is healthy from the checks you
   wrote.

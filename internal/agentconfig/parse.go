@@ -243,6 +243,9 @@ func isLeaf(t reflect.Type) bool {
 	return false
 }
 
+// saysNothing is about a step's key lease without a value. It cannot be left out.
+const saysNothing = "has no value; write true or false"
+
 // mapping checks keys and their values, for a struct (the keys are its fields) or a map (any key).
 func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 	if n.Kind != yaml.MappingNode {
@@ -281,9 +284,16 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 			w.add(path, at, k, "unknown key "+text.Key(k.Value)+msg)
 			continue
 		}
+		says := t == stepType && k.Value == "lease" // which every step says itself (decision 93)
+		if says && !slices.Contains(n.Content, k) {
+			w.add(p, at, n, "comes from another step, through a merge key (<<). Write lease: true or lease: false in this step itself")
+			continue
+		}
 		if isNull(resolveAlias(v)) {
 			msg := "has no value; give one, or leave the key out"
-			if p == "group" {
+			if says {
+				msg = saysNothing
+			} else if p == "group" {
 				msg = "has no value; leave the key out for a single agent, or give the group's name and members"
 			} else if ex, ok := required[p]; ok {
 				msg = "has no value; give one, such as " + ex
@@ -292,7 +302,11 @@ func (w *walker) mapping(n *yaml.Node, t reflect.Type, path string, at use) {
 			continue
 		}
 		if r := resolveAlias(v); (t == stepType || t == reflect.TypeFor[RemoteLimit]()) && r.Kind == yaml.ScalarNode && r.Value == "" {
-			w.add(p, at, k, "is empty; give a value, or leave the key out")
+			msg := "is empty; give a value, or leave the key out"
+			if says {
+				msg = saysNothing
+			}
+			w.add(p, at, k, msg)
 			continue
 		}
 		w.check(v, vt, p, at)

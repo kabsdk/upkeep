@@ -145,13 +145,13 @@ jobs:
       - {name: check, lease: true, run: [/usr/bin/upkeep-agent, version], timeout: 5s, retry: {every: 1s, for: 30s}}
   slow:
     steps:
-      - {name: sleep, run: [/usr/bin/sleep, "15"]}
+      - {name: sleep, lease: false, run: [/usr/bin/sleep, "15"]}
   waits:
     steps:
       - {name: check, lease: true, run: [/usr/bin/test, -e, /root/well], timeout: 5s, retry: {every: 20s, for: 5m}}
   backup:
     steps:
-      - {name: backup, run: [/usr/bin/upkeep-server, backup, /root/nightly.db]}
+      - {name: backup, lease: false, run: [/usr/bin/upkeep-server, backup, /root/nightly.db]}
 connection: {reconnect_max: 5s}
 EOF
 docker exec -i "$name" sh -c 'cat >/etc/upkeep/server.yaml && chmod 0644 /etc/upkeep/server.yaml' <<EOF

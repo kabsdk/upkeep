@@ -2,7 +2,6 @@ package agentconfig
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -49,35 +48,6 @@ func TestShortestTimeout(t *testing.T) {
 			r := slipReport(strings.Replace(x.doc, "500us", "1ms", 1))
 			if !r.OK() {
 				t.Errorf("1ms boundary rejected: %v", r.Problems)
-			}
-		})
-	}
-}
-
-func TestRebootAskedForWithoutLease(t *testing.T) {
-	// The pre-check is explicitly read-only. Only the patch's mark is missing.
-	noMark := strings.Replace(base, "        lease: true\n"+dnfPatch, dnfPatch, 1) + group
-	explicit := strings.Replace(noMark, preCheck, "lease: false\n        "+preCheck, 1)
-	for _, x := range []struct {
-		name, doc   string
-		wantWarning bool
-	}{
-		{"both_omitted", noMark, true},
-		{"only_patch_omitted", explicit, true},
-		{"all_explicit", strings.Replace(explicit, dnfPatch, "        lease: false\n"+dnfPatch, 1), false},
-		{"patch_protected", strings.Replace(explicit, dnfPatch, "        lease: true\n"+dnfPatch, 1), false},
-	} {
-		t.Run(x.name, func(t *testing.T) {
-			r := slipReport(x.doc)
-			if !r.OK() {
-				t.Fatal(r.Problems)
-			}
-			found := slices.ContainsFunc(r.Warnings, func(p Problem) bool {
-				return (p.Field == "jobs.patch.steps[reboot]" || p.Field == "jobs.patch.steps[patch]") && strings.Contains(p.Msg, "lease")
-			})
-			if found != x.wantWarning {
-				first, _ := r.Config.Jobs["patch"].LeaseSteps()
-				t.Errorf("first protected step=%s, want lease warning=%t, got warnings=%v", r.Config.Jobs["patch"].Steps[first].Name, x.wantWarning, r.Warnings)
 			}
 		})
 	}

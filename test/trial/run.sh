@@ -263,7 +263,7 @@ agent_yaml() { # agent_yaml MACHINE
 	echo "  patch:"
 	echo "    steps:"
 	if [ "$1" = upkeep ]; then
-		echo '      - {name: check, run: [/usr/bin/curl, -sf, -o, /dev/null, --max-time, "2", "http://localhost:8080/"]}'
+		echo '      - {name: check, lease: false, run: [/usr/bin/curl, -sf, -o, /dev/null, --max-time, "2", "http://localhost:8080/"]}'
 	else
 		echo "      - {name: stop, lease: true, run: [/usr/libexec/trial/stop]}"
 		echo "      - {name: reboot, lease: true, reboot: if_requested}"

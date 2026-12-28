@@ -391,6 +391,7 @@ jobs:
   patch:
     steps:
       - name: pre-check
+        lease: false
         run: [/usr/local/libexec/pg-ready]
       - name: failover
         lease: true
@@ -425,12 +426,12 @@ jobs:
 - **Why:** the owner knows which steps are dangerous, and the output says
   "failover", not "drain". A phase nobody needs is gone.
 - **The risk, and what limits it.** With fixed phases, a patch always needed
-  the lease. Now a forgotten `lease: true` lets two members go down at once,
-  and Upkeep cannot know that a script is dangerous. So `check-config` refuses
-  a reboot without the lease and a gap between two steps that have it. It
-  asks wherever a mark looks forgotten, until the step says `lease: true` or
-  `lease: false`, and warns when nothing checks the machine before the lease
-  goes back. It prints each job's
+  the lease. Now a step that takes the machine down without `lease: true` lets two members
+  go down at once, and Upkeep cannot know that a script is dangerous. So `check-config` refuses
+  a reboot without the lease, a gap between two steps that have it, and since
+  28 December 2026 every step that does not say whether it needs the lease
+  ([decision 93](#93-every-step-says-whether-it-needs-the-lease)). It warns when nothing checks the
+  machine before the lease goes back. It prints each job's
   steps with those that hold the lease, the deployment can show that whenever a
   config changes, and the UI marks them.
 - **Rejected:** the owner's names inside Upkeep's own sections (`drain`,
@@ -2819,3 +2820,15 @@ Root had asked for the lease by hand on ldap02 while ldap01 had it. Five days la
   - A block that the schedule already has stays.
 - **An alert tells of a reboot that has waited too long:** `UpkeepRebootPendingLong`, after 8 days as it comes, for a job that reboots every week. No metric is new. A job that fails each time without changing anything, or is deferred each time, is told by `UpkeepNoSuccess`, after 14 days as it comes. Whoever has a job that runs every night can set a smaller number. **Rejected:** a block at the second such failure in a row, which is one more state to explain and to end.
 - **What it does not do:** it hides no run that failed. That is in the list of agents, on the agent's page, in the schedule's run and in Activity. And the page does not say what has waited too long: an alert does, with a number that whoever runs Upkeep sets.
+
+### 93. Every step says whether it needs the lease
+
+Decided by the owner, 28 December 2026.
+
+A step without `lease: true` ran without the lease, also if the key was only forgotten. `check-config` asked in two places where that could be guessed: at a step after the last one with the lease, and at a reboot that only steps without it could ask for. But a job of a group in which no step had the key passed with "ok", and so did a `drain` before the first step with the lease. Two members could then be down at once, and a group is there to prevent that.
+
+- **A step says `lease: true` or `lease: false`, and `check-config` refuses one that says neither.** Only the owner knows the answer, so Upkeep asks for it. This also goes for a machine that is in no group: there the key decides whether a failure blocks the agent. And it goes for a step that is built from another one with a merge key (`<<`): it would take over the other's answer, and nobody would see that it was never asked.
+- **The two guesses are gone.** They were warnings, which nobody sees when a tool deploys the config, and there is nothing left to guess.
+- **What it does not catch** is a wrong answer. `check-config` prints each job's steps with those that hold the lease, as before.
+- **What it costs:** a line for each step, and every config from before needs it. 0.2.0 reads `lease: false` already, so the line can be there before the upgrade.
+- **Rejected:** `true` for a step that does not say. A failed `pre-check` would then block the agent, and a backup would ask every member of the group for the lease.

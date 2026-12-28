@@ -98,10 +98,10 @@ func TestStartsWithoutTheLease(t *testing.T) {
 		m := newMachine(t)
 		m.cfg = testConfig(t, `  harmless:
     steps:
-      - {name: look, run: [/look]}
+      - {name: look, lease: false, run: [/look]}
   other:
     steps:
-      - {name: look, run: [/look]}
+      - {name: look, lease: false, run: [/look]}
 `)
 		m.up()
 		defer m.down()
@@ -254,7 +254,7 @@ func TestStartsAfterManyRunsWithNothingToDo(t *testing.T) {
 		m := newMachine(t)
 		m.cfg = testConfig(t, `  by-day:
     steps:
-      - {name: pre-check, run: [/pre-check]}
+      - {name: pre-check, lease: false, run: [/pre-check]}
       - {name: patch, lease: true, run: [/patch]}
       - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
 `)

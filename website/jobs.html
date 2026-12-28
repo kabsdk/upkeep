@@ -59,14 +59,14 @@
       <li><b>Each step that can take the machine down, or leave it half changed, has <code>lease: true</code>.</b> In a <a href="groups.html#groups">group</a>, only one member at a time is in these steps, so a bad update breaks the service on one machine, and not on all.</li>
       <li><b>The <a href="#closing-check">last step with the lease</a> is a check.</b> It decides whether the machine works again, and so whether the next member may go.</li>
     </ol>
-    <p class="warn">Only you know which steps can take the machine down. If you forget <code>lease: true</code> on one of them, two members of a group can be down at once. <a href="reference.html#check-config">check-config</a> asks where it looks forgotten, but cannot know.</p>
+    <p class="warn">Only you know which steps can take the machine down. So each step has to say <code>lease: true</code> or <code>lease: false</code>, and <a href="reference.html#check-config">check-config</a> refuses one that does not. It cannot notice a wrong answer: with <code>lease: false</code> on a step that takes the machine down, two members of a group can be down at once.</p>
     <p id="step-keys">A step can have these keys:</p>
 <div class="tw"><table>
       <tr><th>Key</th><th>What it says</th></tr>
       <tr><td><code>name</code></td><td>A small letter, then up to 31 small letters, digits and hyphens. No two steps of a job have the same name</td></tr>
       <tr><td><code>run</code></td><td>The command: a program and its arguments. Or a list of commands, which run in their order</td></tr>
       <tr><td><code>reboot</code></td><td>A reboot, in place of <code>run</code>. <code>always</code>, or <code>if_requested</code>: only if an earlier step ended with exit code 10</td></tr>
-      <tr><td><code>lease: true</code></td><td>The machine can be down or half changed in this step, or the step checks whether it works again. If the step fails, the agent is <a href="#early">blocked</a>, even on a machine without a group</td></tr>
+      <tr><td><code>lease</code></td><td>Every step has it. <code>true</code>: the machine can be down or half changed in this step, or the step checks whether it works again. If the step fails, the agent is <a href="#early">blocked</a>, even on a machine without a group. <code>false</code>: none of that, as in a check before the change, a download or a report</td></tr>
       <tr><td><code>timeout</code></td><td>How long one try of the step may take, with all its commands. After that the agent stops it. <b>Without it, an hour.</b> So give a longer step more time, such as <code>4h</code></td></tr>
       <tr><td><code>retry</code></td><td><a href="#retry">Try again</a> if the step fails. Without it, a failure is final</td></tr>
     </table></div>
@@ -128,7 +128,7 @@
     <h3>When a run ends early</h3>
     <p>What a failure leaves behind depends on where the run is:</p>
     <ul>
-      <li><b>Before the first step with <code>lease: true</code>,</b> no step has run that can change the machine, if you have marked them all. The run ends, and you can start the job again at any time.</li>
+      <li><b>Before the first step with <code>lease: true</code>,</b> no step has run that can change the machine, if none of them has a wrong <code>lease: false</code>. The run ends, and you can start the job again at any time.</li>
       <li><b>From the first step with the lease to the last,</b> the machine may be half changed. If a step fails, the agent is <b>blocked</b>. It waits for a person, who repairs the machine and runs <a href="trouble.html#recover"><code>upkeep-agent resume</code></a>.</li>
       <li><b>After the last step with the lease,</b> a failure does not block the agent any more.</li>
     </ul>
@@ -143,7 +143,7 @@
     <p>The agent reads its config, its key and its list of machines only when it starts. Write the change into a copy, and put that in the file's place only if its check passes. Then restart the agent:</p>
 <pre><code>app01$ sudo upkeep-agent check-config agent.yaml.new &amp;&amp; sudo install -m 0640 agent.yaml.new /etc/upkeep/agent.yaml
 app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code></pre>
-    <p>The check shows which steps have the lease, so look there for a <code>lease: true</code> that is missing.</p>
+    <p>The check lists the steps that run with the lease, so look whether one is missing there.</p>
     <p class="warn"><b>Put a time, a file mode and words such as <code>on</code> in quotes</b> where they are an argument or a name. Otherwise some tools change them: <code>22:00</code> becomes the number 1320.</p>
     <p id="meanwhile"><b>A job that runs meanwhile goes on,</b> with the steps, commands and timeouts that it began with. But it starts each script as it is at that moment. So if a script is to take other arguments, give the new one another name, and delete the old one when no run uses it any more.</p>
   </div>
@@ -199,9 +199,11 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
 <pre><code>  patch:
     steps:
       - name: pre-check
+        lease: false
         run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
         timeout: 2m
       - name: download
+        lease: false
         run: [/usr/libexec/upkeep/jobs/dnf-download]
       - name: take-out                    <span class="c"># from here on, a failure blocks the agent</span>
         lease: true
@@ -255,6 +257,7 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
     <p class="warn"><b>Report every key in every run,</b> even if it is 0. Otherwise the old value stays, as <em>Not reported since</em>, and a search for it still finds the machine.</p>
     <p>To see what a patch has changed, run the script before and after it:</p>
 <pre><code>      - name: facts-before          <span class="c"># after pre-check</span>
+        lease: false
         run: [/usr/libexec/upkeep/jobs/facts]
         timeout: 5m
       …

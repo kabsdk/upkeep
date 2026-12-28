@@ -109,7 +109,7 @@ func (j *Job) EndsWithCheck() bool {
 // Step is one step of a job: commands to run, or the reboot.
 type Step struct {
 	Name    string   `yaml:"name"`
-	Lease   *bool    `yaml:"lease"`   // true: only with the group's lease; nil is false, and Check asks where that looks forgotten
+	Lease   *bool    `yaml:"lease"`   // true: only with the group's lease; nil is a config that does not say, which Check refuses
 	Run     Run      `yaml:"run"`     // one command, or a list of them
 	Reboot  Reboot   `yaml:"reboot"`  // instead of run; the agent reboots by itself
 	Timeout Duration `yaml:"timeout"` // for one try of the step, all its commands together

@@ -120,6 +120,7 @@ upkeep01$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
   backup-upkeep:
     steps:
       - name: backup
+        lease: false
         run: [/usr/bin/upkeep-server, backup, /var/backups/upkeep.db]
         timeout: 15m</code></pre>
     <p>If it fails one night, the next night tries again. To hear of it, copy the rule <code>UpkeepNoSuccess</code> in the <a href="trouble.html#alerts">alerts</a>, with <code>upkeep_job="backup-upkeep"</code> and 2 days instead of 14. How to use a copy is under <a href="trouble.html#restore">Putting the server's database back</a>.</p>

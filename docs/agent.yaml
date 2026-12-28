@@ -96,7 +96,10 @@ checks: &checks
 #            reboots by itself, within reboot_limit, and carries on afterwards.
 #            If it cannot reboot now, only the reboot is skipped.
 #
-# And, if you need them:
+# Each step also says whether it needs the lease. ONLY YOU KNOW that, so
+# check-config refuses a step that does not say it. It cannot find a wrong
+# answer: with lease: false on a step that takes the machine down, two members
+# can go down at once.
 #   lease: true   The machine may be down or half changed in this step, or the
 #                 step checks that it is healthy again. In a group, the agent
 #                 takes the lease before the first step with this mark, and
@@ -105,16 +108,16 @@ checks: &checks
 #                 does every step between two that have it. On a single agent
 #                 there is no lease to take, but the mark still decides what a
 #                 failure means: see below.
-#                 ONLY YOU KNOW which steps need it. Forget it on a step that
-#                 takes the machine down, and two members can go down at once.
-#                 Where the mark looks forgotten, check-config asks, until the
-#                 step says lease: true or lease: false.
 #                 Let the last step with the lease be a check, with retry: it
 #                 decides whether the next member may go. In a group it cannot
 #                 be a reboot.
 #                 Once the first step with the lease has begun, nobody can
 #                 abort the run. So put what can say "not now", such as a
 #                 download, into a step before it.
+#   lease: false  Any other step, such as a check before the change, a download
+#                 or a report.
+#
+# And, if you need them:
 #   timeout: 1h   For one try of the step, all its commands together. With
 #                 retry, give it a much shorter one, such as 2m for a check: a
 #                 try that hangs takes all of it.
@@ -154,9 +157,11 @@ jobs:
     remote_limit: {window: "22:00-06:00", min_interval: 16h}
     steps:
       - name: pre-check
+        lease: false
         run: *checks
         timeout: 2m
       - name: download                    # without the lease: it can fail or have nothing to do
+        lease: false
         run: [/usr/libexec/upkeep/jobs/dnf-download]
         timeout: 30m
       - name: patch

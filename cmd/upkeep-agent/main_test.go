@@ -54,11 +54,13 @@ jobs:
   find-updates:
     steps:
       - name: list
+        lease: false
         run: [@/jobs/dnf-check]
   patch:
     remote_limit: {window: "22:00-06:00", min_interval: 16h}
     steps:
       - name: pre-check
+        lease: false
         run: [@/checks/tcp, "127.0.0.1:443"]
       - name: patch
         lease: true
@@ -78,6 +80,7 @@ jobs:
     remote: false
     steps:
       - name: list
+        lease: false
         run: [@/jobs/dnf-check]
 group:
   name: web
@@ -258,7 +261,7 @@ func TestCheckConfigParseProblems(t *testing.T) {
 	}
 	want := path + ": 2 problems; the agent cannot use it\n" +
 		"  version: expected a number, got \"1\"; write it without quotes (line 1)\n" +
-		"  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 15)\n"
+		"  jobs.patch.steps[patch]: unknown key leas; did you mean lease? (line 17)\n"
 	if errs.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", errs.String(), want)
 	}

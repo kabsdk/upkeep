@@ -184,7 +184,7 @@ function yaml(a) {
     lines.push(`  ${job}:`, "    steps:");
     for (const s of steps) {
       lines.push(`      - name: ${s.name}`);
-      if (s.lease) lines.push("        lease: true");
+      lines.push(`        lease: ${!!s.lease}`);
       if (s.reboot) lines.push(`        reboot: ${s.reboot}`);
       else if (s.run.length === 1) lines.push(`        run: ${argv(s.run[0])}`);
       else lines.push("        run:", ...s.run.map((c) => `          - ${argv(c)}`));
