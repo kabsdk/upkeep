@@ -522,8 +522,9 @@ test("a pause that ends before a run skips nobody in it, and what is over or is 
   assert.deepEqual([P.outOf({ paused: { ...by, until: soon } }, "patch", soon), P.outOf({ paused: { ...by, until: soon + 1 } }, "patch", soon)], ["", "paused"]);
   assert.match(P.waitsT({ paused: { ...by, until: soon } }, "patch"), /^Waiting for its turn, and skipped if that comes before \S+ \d\d:\d\d$/);
   // A pause of the job counts too, and of the two the longer one.
-  assert.deepEqual([of({ paused_jobs: { restic: by } }), of({ paused_jobs: { patch: by } })], [["", "Waiting for its turn"], ["paused", "Will be skipped: patch is paused on it"]]);
-  assert.deepEqual(of({ paused: { ...by, until: soon }, paused_jobs: { patch: by } }), ["paused", "Will be skipped: patch is paused on it"]);
+  assert.equal(P.outOf({ paused_jobs: { patch: by } }, "constructor", soon), ""); // which each object has
+  assert.deepEqual([of({ paused_jobs: { restic: by } }), of({ paused_jobs: { patch: by } })], [["", "Waiting for its turn"], ["patch paused", "Will be skipped: patch is paused on it"]]);
+  assert.deepEqual(of({ paused: { ...by, until: soon }, paused_jobs: { patch: by } }), ["patch paused", "Will be skipped: patch is paused on it"]);
   assert.deepEqual([of({ paused: by, paused_jobs: { patch: { ...by, until: soon } } }), of({ paused: by, paused_jobs: { patch: by } })], [["paused", "Will be skipped: it is paused"], ["paused", "Will be skipped: it is paused"]]);
   assert.match(P.waitsT({ paused: { ...by, until: soon }, paused_jobs: { patch: { ...by, until: soon + 86_400_000 } } }, "patch"), new RegExp(`skipped if that comes before .*${String(new Date(soon + 86_400_000).getHours()).padStart(2, "0")}:`));
   assert.deepEqual(of({ quarantined: by, paused: { ...by, until: past } }), ["quarantined", "Will be skipped: it is quarantined"]);

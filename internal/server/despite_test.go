@@ -121,19 +121,9 @@ func TestDespiteFreezeLater(t *testing.T) {
 
 // Somebody may pause an agent while the server gets to it, in a schedule's run and for a person's own.
 func TestPauseWhileAsking(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newFleet()
-		w := newSched(t, f, NewMemoryStore())
-		w.put("kabs", backupIn("23:00-02:00"))
-		w.s.mu.Lock()
-		g := w.s.newGoing(&SchedRun{Schedule: "n", N: 1, By: "bob", Settings: backupIn("23:00-02:00"), Agents: []Turn{{Agent: "c.example.com", State: turnAsking}}})
-		w.s.mu.Unlock()
-		f.holds(map[string]Held{"c.example.com": {Paused: &Pause{Action: Action{By: "ann", Reason: "a disk"}}}})
-		w.s.ask(g, 0, "c.example.com")
-		if e := <-g.ended; e.state != turnWaiting || len(f.running()) != 0 { // and at its next turn it is skipped
-			t.Errorf("%+v, %v", e, f.running())
-		}
-	})
+	for _, h := range []Held{{Paused: &Pause{Action: Action{By: "ann", Reason: "a disk"}}}, {Jobs: JobPauses{"backup": pausedJob("ann", 0)}}} {
+		pauseWhileAsking(t, h)
+	}
 	pp := newPeople(t, "a.example.com")
 	pp.scheduled()
 	sess := &session{name: "a.example.com", ctx: t.Context(), out: make(chan *upkeepv1.ServerMsg, 1)}
@@ -155,4 +145,24 @@ func TestPauseWhileAsking(t *testing.T) {
 	if body := <-said; !strings.Contains(body, `"error":"it is paused, by `) || !strings.HasSuffix(strings.TrimSpace(body), `: a disk","despite":["pause"]}`) || len(sess.out) != 0 {
 		t.Errorf("%s, and %d requests", body, len(sess.out))
 	}
+}
+
+func pauseWhileAsking(t *testing.T, h Held) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFleet()
+		w := newSched(t, f, NewMemoryStore())
+		w.put("kabs", backupIn("23:00-02:00"))
+		w.s.mu.Lock()
+		g := w.s.newGoing(&SchedRun{Schedule: "n", N: 1, By: "bob", Settings: backupIn("23:00-02:00"), Agents: []Turn{{Agent: "c.example.com", State: turnAsking}}})
+		w.s.mu.Unlock()
+		f.holds(map[string]Held{"c.example.com": h})
+		go w.s.ask(g, 0, "c.example.com")
+		synctest.Wait() // it follows what it starts for as long as that runs
+		if len(g.ended) == 0 {
+			t.Fatalf("it runs: %v", f.running())
+		}
+		if e := <-g.ended; e.state != turnWaiting || len(f.running()) != 0 { // and at its next turn it is skipped
+			t.Errorf("%+v, %v", e, f.running())
+		}
+	})
 }

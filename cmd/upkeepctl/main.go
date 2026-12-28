@@ -878,13 +878,20 @@ func (c *client) hold(what, agent, job, until, why string, stdout io.Writer) err
 		path, whom, flag = "/jobs/"+url.PathEscape(job)+path, job+" on "+agent, "job"
 	}
 	var is struct {
-		Also []string
-		Jobs map[string]server.Pause
+		Also  []string
+		Jobs  map[string]server.Pause
+		Agent *server.Pause
 	}
 	if err := olderFor("--"+flag, flag, c.postWith("/api/v1/agents/"+url.PathEscape(agent)+path, why, more, &is)); err != nil {
 		return err
 	}
+	if is.Agent != nil && what == "resume" {
+		said = "the pause of %s has ended"
+	}
 	fmt.Fprintf(stdout, said+"\n", whom)
+	if is.Agent != nil {
+		fmt.Fprintf(stdout, "%s itself is paused too, %s\n", agent, pausedT(*is.Agent))
+	}
 	for _, j := range slices.Sorted(maps.Keys(is.Jobs)) {
 		if p := pausedT(is.Jobs[j]); what == "pause" {
 			fmt.Fprintf(stdout, "%s is already paused on its own, %s. Resuming %s ends that too\n", j, p, agent)

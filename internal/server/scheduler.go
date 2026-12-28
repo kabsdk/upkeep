@@ -1492,7 +1492,11 @@ func (s *scheduler) try(in []Schedule, freezes []Freeze, name string) Trial {
 			if who.Until != 0 {
 				until = s.when(who.Until)
 			}
-			t.Warnings = append(t.Warnings, fmt.Sprintf("%s, by %s, and is skipped until %s", isT(a, is, sc.Job), who.By, until))
+			if is == jobPaused { // which the agent's name begins too, as the page writes a warning's first word with a capital
+				t.Warnings = append(t.Warnings, fmt.Sprintf("%s skips %s until %s: %s paused it there", a, sc.Job, until, who.By))
+				continue
+			}
+			t.Warnings = append(t.Warnings, fmt.Sprintf("%s is %s, by %s, and is skipped until %s", a, is, who.By, until))
 		}
 	}
 	if slices.Contains(unskips, name) {
@@ -2014,9 +2018,12 @@ func (s *scheduler) nextRuns() map[string][]NextRun {
 			for _, t := range g.run.Agents {
 				job := g.run.Settings.Job
 				is, _ := s.f.heldOf(t.Agent).word(job)
-				if t.State == turnWaiting && is == "" && (job != sc.Job || !slices.Contains(agents, t.Agent)) {
+				if t.State != turnWaiting || job == sc.Job && slices.Contains(agents, t.Agent) {
+					continue
+				}
+				delete(waits, [2]string{sc.Name, t.Agent})
+				if is == "" {
 					all[t.Agent] = append(all[t.Agent], NextRun{Schedule: sc.Name, Job: job, Lease: lease(t.Agent, job), Waits: g.run.N})
-					delete(waits, [2]string{sc.Name, t.Agent})
 				}
 			}
 		}

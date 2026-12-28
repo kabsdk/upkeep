@@ -238,7 +238,7 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
     <p>If <code>patch</code> fails, the machine stays out until somebody has looked at it. Then there are two ways on:</p>
     <ul>
       <li><code>sudo upkeep-agent resume</code> runs <code>patch</code> again, and then every step after it, so <code>put-back</code> too.</li>
-      <li><code>sudo upkeep-agent resume --from-step put-back</code> leaves out <code>patch</code> and <code>reboot</code>. Use it if you have done their work by hand, or want the machine to serve without this update. In the second case, first <a href="trouble.html#hold-back">pause the schedule</a>, or <code>app02</code> gets the update that you have left out here.</li>
+      <li><code>sudo upkeep-agent resume --from-step put-back</code> leaves out <code>patch</code> and <code>reboot</code>. Use it if you have done their work by hand, or want the machine to serve without this update. In the second case, first <a href="trouble.html#hold-back">pause the job on <code>app02</code></a>, or it gets the update that you have left out here.</li>
     </ul>
   </div>
 

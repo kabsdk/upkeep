@@ -95,7 +95,7 @@ nginx: [emerg] unknown directive "locaton" in /etc/nginx/conf.d/status.conf:3
 …
 app01$ sudo sed -i s/locaton/location/ /etc/nginx/conf.d/status.conf
 app01$ sudo systemctl start nginx</code></pre>
-    <p id="hold-back"><b>3. Decide about the next night.</b> After the job has succeeded on <code>app01</code>, the schedule installs the same <b>package updates</b> on <code>app02</code>. If <code>app02</code> has the same fault, repair it there too. If you do not want the updates there yet, pause the schedule for some days now: <code>upkeepctl schedule pause app-nightly --until "2027-01-04 08:00" --reason TEXT</code>.</p>
+    <p id="hold-back"><b>3. Decide about the next night.</b> After the job has succeeded on <code>app01</code>, the schedule installs the same <b>package updates</b> on <code>app02</code>. If <code>app02</code> has the same fault, repair it there too. If you do not want the updates there yet, pause the job on <code>app02</code> for some days now: <code>upkeepctl agent pause app02.infra.example.com --job patch --until "2027-01-04 08:00" --reason TEXT</code>.</p>
     <p><b>If one of the updates is bad,</b> leave it out in the package manager, because Upkeep cannot hold a package back. With dnf, first go back to the old version on <code>app01</code>, such as with <code>sudo dnf downgrade nginx</code>. Then write a line such as <code>excludepkgs=nginx*</code> under <code>[main]</code> into <code>/etc/dnf/dnf.conf</code>, on both machines, until there is a better version.</p>
     <p><b>4. Have the job go on.</b> <code>resume</code> runs the step that failed again, and then every step after it:</p>
 <pre><code>app01$ sudo upkeep-agent resume

@@ -78,13 +78,13 @@ func (j JobPauses) plain() map[string]Pause {
 	return all
 }
 
-// String names them, each with who paused it.
+// String names all of them, each with who paused it: Activity and the log have no other word of those that ended with the agent's.
 func (j JobPauses) String() string {
 	var each []string
 	for _, job := range slices.Sorted(maps.Keys(j)) {
 		each = append(each, job+" (paused by "+j[job].By+")")
 	}
-	return someOf(each)
+	return allOf(each)
 }
 
 // nothing says whether h holds nothing back.
@@ -214,12 +214,16 @@ const clockWentBack = "the Upkeep server's clock went back, and "
 
 // endPauses says of the agents' pauses that have come to their end that they have, once, or that they hold again, and when the next one ends.
 func (s *Server) endPauses(now time.Time) (next time.Time) {
+	// A job's pause is not kept for long after its end: an older server does not start with one.
+	gone := func(job string, p JobPause) bool {
+		return job != "" && p.EndSaid && now.UnixMilli()-p.Until > (24*time.Hour).Milliseconds()
+	}
 	s.mu.Lock()
-	var turned [][2]string // agent and job
+	turned := map[string][]string{} // each agent's jobs
 	for a, h := range s.held {
 		for job, p := range h.pauses() {
-			if p.EndSaid != p.over(now) {
-				turned = append(turned, [2]string{a, job})
+			if p.EndSaid != p.over(now) || gone(job, p) {
+				turned[a] = append(turned[a], job)
 			}
 			if p.Until != 0 && !p.over(now) {
 				next = sooner(next, time.UnixMilli(p.Until))
@@ -227,34 +231,46 @@ func (s *Server) endPauses(now time.Time) (next time.Time) {
 		}
 	}
 	s.mu.Unlock()
-	slices.SortFunc(turned, func(a, b [2]string) int { return slices.Compare(a[:], b[:]) })
-	for _, t := range turned {
-		a, job := t[0], t[1]
-		var p JobPause
-		err := s.hold(a, func(h *Held) error {
-			if p = h.pauses()[job]; p.EndSaid == p.over(now) {
-				return errConflict // somebody was faster
+	for _, a := range slices.Sorted(maps.Keys(turned)) {
+		say := JobPauses{}
+		err := s.hold(a, func(h *Held) error { // which is one write for all of them
+			on := h.pauses()
+			for _, job := range turned[a] {
+				switch p, ok := on[job]; {
+				case !ok: // somebody was faster
+				case gone(job, p):
+					delete(h.Jobs, job)
+				case p.EndSaid != p.over(now):
+					p.EndSaid = !p.EndSaid
+					h.put(job, p)
+					say[job] = p
+				}
 			}
-			p.EndSaid = !p.EndSaid
-			h.put(job, p)
 			return nil
 		})
 		if err != nil {
 			continue // it counts all the same, and the next look says so
 		}
-		is, what, whose := "paused", "the agent", "its pause"
-		if job != "" {
-			is, what, whose = jobPaused, job+" on the agent", "the pause of "+job
+		for _, job := range slices.Sorted(maps.Keys(say)) {
+			s.sayEnd(a, job, say[job], now)
 		}
-		if !p.over(now) {
-			s.log.Warn(fmt.Sprintf("%s again%s, as %s had it: the Upkeep server's clock went back to before that", isT(a, is, job), s.sched.untilT(p.Until), p.By), "agent", a)
-			s.note(Entry{Kind: actAlert, Text: clockWentBack + isT("it", is, job) + " again" + s.sched.untilT(p.Until) + ", as " + p.By + " had it", Agent: a})
-			continue
-		}
-		s.log.Info(fmt.Sprintf("%s: %s ended, as %s had said until when", a, whose, p.By), "agent", a, "by", p.By, "reason", p.Reason)
-		s.note(Entry{At: p.Until, Kind: actPerson, Text: "had paused " + what + " until now", By: p.By, Reason: p.Reason, Agent: a})
 	}
 	return next
+}
+
+// sayEnd says that the pause of an agent or of a job on it has ended, or that it holds again.
+func (s *Server) sayEnd(a, job string, p JobPause, now time.Time) {
+	is, what, whose := "paused", "the agent", "its pause"
+	if job != "" {
+		is, what, whose = jobPaused, job+" on the agent", "the pause of "+job
+	}
+	if !p.over(now) {
+		s.log.Warn(fmt.Sprintf("%s again%s, as %s had it: the Upkeep server's clock went back to before that", isT(a, is, job), s.sched.untilT(p.Until), p.By), "agent", a)
+		s.note(Entry{Kind: actAlert, Text: clockWentBack + isT("it", is, job) + " again" + s.sched.untilT(p.Until) + ", as " + p.By + " had it", Agent: a})
+		return
+	}
+	s.log.Info(fmt.Sprintf("%s: %s ended, as %s had said until when", a, whose, p.By), "agent", a, "by", p.By, "reason", p.Reason)
+	s.note(Entry{At: p.Until, Kind: actPerson, Text: "had paused " + what + " until now", By: p.By, Reason: p.Reason, Agent: a})
 }
 
 // jobPaused is what holds a job back that is paused on an agent, if the agent itself is not, or not for as long.
@@ -476,7 +492,8 @@ func (s *Server) knowNow() {
 type PausedAnswer struct {
 	Paused bool `json:"paused"`
 	// For the whole agent: the jobs that are paused on their own too, or whose pauses its resume has ended with it.
-	Jobs map[string]Pause `json:"jobs,omitempty"`
+	Jobs  map[string]Pause `json:"jobs,omitempty"`
+	Agent *Pause           `json:"agent,omitempty"` // for one job: the agent's own pause, which stays
 }
 
 // apiPauseAgent has the schedules skip an agent, or only the job on it that the path names, or ends that. No pause ends another one, but for this:
@@ -498,17 +515,25 @@ func (s *Server) apiPauseAgent(begin bool) handler {
 			return
 		}
 		job := r.PathValue("job")
-		if c, _ := s.configOf(a); job != "" && begin && c != nil && c.job(job) == nil || job != "" && !jobName.MatchString(job) {
+		switch c, why := s.configOf(a); {
+		case job == "" || !begin && jobName.MatchString(job):
+		case begin && c == nil:
+			fail(w, http.StatusConflict, noConfig(a, why))
+			return
+		case !begin || c.job(job) == nil:
 			fail(w, http.StatusNotFound, fmt.Sprintf("%s has no job %s", a, short(job)))
 			return
 		}
 		now := s.now()
 		var jobs JobPauses // that are paused on their own, for the whole agent
+		var agent *Pause   // the agent's own, for a job
 		err := s.hold(a, func(h *Held) error {
 			on := h.pauses().at(now)
 			p := on.of(job)
 			if job == "" {
 				jobs = h.Jobs.at(now)
+			} else {
+				agent = on.of("")
 			}
 			switch {
 			case begin && p != nil:
@@ -541,24 +566,27 @@ func (s *Server) apiPauseAgent(begin bool) handler {
 		if until != 0 {
 			s.sched.look()
 		}
-		reply(w, http.StatusOK, PausedAnswer{begin, jobs.plain()})
+		reply(w, http.StatusOK, PausedAnswer{begin, jobs.plain(), agent})
 	}
 }
 
 // notPaused is why nothing can be resumed there: neither the agent, for the job "", nor the job on it. on are the pauses that there are.
 func (s *Server) notPaused(agent, job string, on JobPauses) string {
+	why := "it is not paused"
 	if job == "" && len(on) > 0 {
-		return "it is not paused itself, only " + on.String() + ": resume that job"
+		if job = "JOB"; len(on) == 1 {
+			job = slices.Collect(maps.Keys(on))[0]
+		}
+		return why + " itself, only " + on.String() + ". To end that: upkeepctl agent resume " + agent + " --job " + job
 	}
-	if job == "" {
-		return "it is not paused"
+	if job != "" {
+		why = job + " is not paused on it"
 	}
-	why := job + " is not paused on it"
 	if p := on.of(""); p != nil {
 		return why + ": the whole agent is, " + s.sched.pausedT(p)
 	}
-	if st := s.statusFor(agent); st != nil && slices.ContainsFunc(st.blocked, func(b BlockInfo) bool { return strings.HasPrefix(b.Run, job+"-") }) {
-		return why + ". It blocked the agent, which only root on that machine can end: sudo upkeep-agent resume " + job
+	if st := s.statusFor(agent); st != nil && len(st.blocked) > 0 {
+		return why + ". The agent is blocked, which only root on that machine can end: sudo upkeep-agent resume"
 	}
 	return why
 }

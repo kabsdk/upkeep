@@ -307,10 +307,15 @@ func someOf(L []string) string {
 	if more > 0 {
 		return fmt.Sprintf("%s and %d more", strings.Join(few, ", "), more)
 	}
-	if n := len(few) - 1; n > 0 {
-		return strings.Join(few[:n], ", ") + " and " + few[n]
+	return allOf(few)
+}
+
+// allOf is these names.
+func allOf(L []string) string {
+	if n := len(L) - 1; n > 0 {
+		return strings.Join(L[:n], ", ") + " and " + L[n]
 	}
-	return strings.Join(few, "")
+	return strings.Join(L, "")
 }
 
 // apiComing gives the starts of the next seven days, the soonest first.

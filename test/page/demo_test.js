@@ -547,9 +547,9 @@ test("one job is paused on one agent, and only whoever resumes the agent resumes
   assert.deepEqual(await d.asks(a + "/jobs/none/pause"), [404, { error: `${long("wrk01")} has no job none` }]);
   assert.deepEqual(await d.asks(job + "/pause"), [200, { paused: true }]);
   assert.match((await d.asks(job + "/pause"))[1].error, /^visitor paused it already, on .*; resume it first to change that$/);
-  assert.deepEqual(await d.asks(a + "/resume"), [409, { error: "it is not paused itself, only patch (paused by visitor): resume that job" }]);
+  assert.deepEqual(await d.asks(a + "/resume"), [409, { error: `it is not paused itself, only patch (paused by visitor). To end that: upkeepctl agent resume ${long("wrk01")} --job patch` }]);
   assert.deepEqual([(await of("patch")).off, (await of("find-updates")).off, (await d.agent("wrk01")).status], ["job paused", undefined, "online"]);
-  assert.match((await d.does("/schedules/check", { schedules, name: "worker" }))[1].warnings.join(), /patch is paused on wrk01\S+, by visitor, and is skipped until somebody ends that/);
+  assert.match((await d.does("/schedules/check", { schedules, name: "worker" }))[1].warnings.join(), /wrk01\S+ skips patch until somebody ends that: visitor paused it there/);
   const turn = (await d.get("/schedules/worker/now")).agents.find((x) => x.agent === long("wrk01"));
   assert.deepEqual([turn.turn, turn.why, turn.text], ["skipped", "job paused", "patch paused by visitor"]);
   const [, { run: n }] = await d.asks("/schedules/worker/run");
@@ -567,7 +567,7 @@ test("one job is paused on one agent, and only whoever resumes the agent resumes
   d.on(at - d.now() + SEC);
   assert.deepEqual([(await d.agent("wrk01")).paused, Object.keys((await d.agent("wrk01")).paused_jobs)], [undefined, ["patch"]]);
   await d.asks(a + "/pause");
-  assert.deepEqual(await d.asks(job + "/resume"), [200, { paused: false }]);
+  assert.deepEqual((({ paused, agent }) => [paused, agent.by])((await d.asks(job + "/resume"))[1]), [false, "visitor"]); // the agent's own stays
   assert.match((await d.asks(job + "/resume"))[1].error, /^patch is not paused on it: the whole agent is, by visitor on /);
   // But whoever resumes the agent resumes all of it.
   await d.asks(job + "/pause");

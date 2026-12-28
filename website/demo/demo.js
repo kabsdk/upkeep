@@ -1133,7 +1133,10 @@ function trial(given, ofFreezes, name) {
   for (let t = nextStart(sc, now()); next.length < 4; t = nextStart(sc, t)) if (!(paused?.until && covers(paused, t)) && !freezeAt(t, f.freezes) && !skips(st, t)) next.push(t);
   const { usually, at_most, last } = takes(sc);
   return { what, schedule: sc, next, unblocks: (was && blocked && left(blocked.failed, was, sc).why) || undefined, usually: usually || undefined, at_most: at_most || undefined, warnings: [...f.over, ...all.filter((w) => w.of === name).map((w) => w.text),
-    ...agentsOf(sc).filter((a) => held(a, sc.job)).map((a) => `${held(a, sc.job, a.name)}, and is skipped until ${!a.quarantined && pauseOf(a, sc.job).until ? when(pauseOf(a, sc.job).until) : "somebody ends that"}`),
+    ...agentsOf(sc).filter((a) => held(a, sc.job)).map((a) => {
+      const p = a.quarantined ? undefined : pauseOf(a, sc.job), until = p?.until ? when(p.until) : "somebody ends that";
+      return p && p !== a.paused ? `${a.name} skips ${sc.job} until ${until}: ${p.by} paused it there` : `${held(a, sc.job, a.name)}, and is skipped until ${until}`;
+    }),
     ...(unskips(st, sc) ? [`${skipped.by} had it skip the start on ${when(skipped.start)}, which it does not have any more, so it skips none`] : []),
     ...(was && st.once && was.job !== sc.job ? [`${st.once.by} asked for a run on ${when(st.once.start)}, of the job as it was: that is not made then`] : was && st.once && was.targets.join() !== sc.targets.join() ? [`${st.once.by} asked for a run on ${when(st.once.start)}: that runs on these agents then too`] : []),
     ...(sc.window && last >= open(sc) ? ["going by past runs, it can last longer than the window, and the last agents may not get their turn"] : [])] };
@@ -1756,17 +1759,18 @@ const untilOf = (body) => timeOf(body, "until", "2026-12-30 08:00");
 const pauses = (begin) => (body, name, job) => {
   const a = known(name), reason = reasonOf(body), until = begin ? untilOf(body) : undefined, is = job ? a.paused_jobs?.[job] : a.paused, jobs = job ? undefined : a.paused_jobs;
   const each = Object.keys(jobs || {}).sort().map((j) => `${j} (paused by ${jobs[j].by})`), them = each.length > 1 ? each.slice(0, -1).join(", ") + " and " + each.at(-1) : each[0];
+  const blocked = a.blocked.length ? ". The agent is blocked, which only root on that machine can end: sudo upkeep-agent resume" : "";
   if (job && !(begin ? a.jobs[job] : NAME.test(job))) throw no(404, `${name} has no job ${job}`);
   if (begin && is) throw already("paused", is, them ? `. That resumes ${them} too` : "");
-  if (!begin && !is) throw conflict(job ? `${job} is not paused on it` + (a.paused ? `: the whole agent is, by ${a.paused.by} on ${when(a.paused.at)}${untilT(a.paused.until)}: ${a.paused.reason}` : a.blocked.some((b) => b.run.startsWith(job + "-")) ? `. It blocked the agent, which only root on that machine can end: sudo upkeep-agent resume ${job}` : "")
-    : them ? `it is not paused itself, only ${them}: resume that job` : "it is not paused");
+  if (!begin && !is) throw conflict(job ? `${job} is not paused on it` + (a.paused ? `: the whole agent is, by ${a.paused.by} on ${when(a.paused.at)}${untilT(a.paused.until)}: ${a.paused.reason}` : blocked)
+    : them ? `it is not paused itself, only ${them}. To end that: upkeepctl agent resume ${name} --job ${each.length === 1 ? Object.keys(jobs)[0] : "JOB"}` : "it is not paused" + blocked);
   const p = begin ? { at: now(), by: YOU, reason, until } : undefined;
   if (!job) [a.paused, a.paused_jobs] = [p, begin ? jobs : undefined];
   else if (begin) a.paused_jobs = { ...a.paused_jobs, [job]: p };
   else drop(a, job);
   note({ kind: "person", text: `${begin ? "paused" : "resumed"} ${job ? job + " on " : ""}the agent${untilT(until)}${!begin && them ? ", and with it " + them : ""}`, by: YOU, reason, agent: name });
   wait();
-  return { paused: begin, jobs };
+  return { paused: begin, jobs, agent: job ? a.paused : undefined };
 };
 // quarantine has the server refuse an agent.
 const quarantine = (body, name) => {

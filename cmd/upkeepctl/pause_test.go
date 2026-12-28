@@ -268,6 +268,8 @@ func TestPauseOneJob(t *testing.T) {
 		{"agent pause a.example.com --job patch --until 2000-01-01_09:00", `{"paused":true}`, 0, `jobs/patch/pause {"reason":"x","until":"2000-01-01 09:00"}`,
 			"the schedules skip patch on a.example.com until 2000-01-01 09:00 by the Upkeep server's clock, or until somebody resumes it before; a run that goes on finishes\n"},
 		{"agent resume a.example.com --job patch", `{"paused":false}`, 0, `jobs/patch/resume {"reason":"x"}`, "the schedules include patch on a.example.com again\n"},
+		{"agent resume a.example.com --job patch", `{"paused":false,"agent":{"at":0,"by":"bob","reason":"a move"}}`, 0, `jobs/patch/resume {"reason":"x"}`,
+			"the pause of patch on a.example.com has ended\na.example.com itself is paused too, by bob: a move\n"},
 		{"agent pause a.example.com", `{"paused":true,` + both, 0, `pause {"reason":"x"}`, "the schedules skip a.example.com until somebody resumes it; a run that goes on finishes\n" +
 			"patch is already paused on its own, by ann until " + until + ": a kernel. Resuming a.example.com ends that too\n" +
 			"restic is already paused on its own, by bob: a move. Resuming a.example.com ends that too\n"},

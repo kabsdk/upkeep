@@ -3228,10 +3228,19 @@ test("one job is paused on one agent from its page, and the dialog of the agent 
 
   await go(pg, media);
   assert.match(await flat("#x-ban"), /Schedules skip patch on it since today \S+, by visitor: a bad kernel/);
-  assert.match(await flat("#x-jb tr:has(a.jn:text-is('patch'))"), /the job is paused Run…$/);
+  assert.match(await flat("#x-jb tr:has(a.jn:text-is('patch'))"), /patch is paused Run…$/);
   pg.wrong.push(...(await pg.evaluate(amiss)));
-  assert.match(await press("Pause all jobs", "Pause", "a disk"), /patch is paused on its own already\. That goes on when this pause ends by itself, and ends too if somebody resumes all jobs\. To pause one job alone, open that job\./);
+  assert.match(await press("Pause all jobs", "Pause", "a disk"), /patch is paused on its own already\. Resume all jobs ends that too\. To pause one job alone, open that job\./);
   await pg.locator("#x-ban .note", { hasText: "Schedules skip it" }).waitFor();
+  await go(pg, "#/agents?q=patch+paused");
+  await pg.locator("#x-b tr", { hasText: "media01" }).waitFor();
+  assert.equal(await pg.locator("#x-b tr").count(), 1); // the search finds a job's pause
+  await go(pg, media + "/jobs/find-updates");
+  await acts.filter({ hasText: "Pause find-updates…" }).click();
+  assert.match(await flat("#dlg"), /^Pause find-updates on media01\? Schedules skip find-updates on media01 until then\. media01 itself is paused too since today \S+, by visitor: a disk\./);
+  await pg.selectOption("#m-pick", { index: 1 });
+  assert.match(await says(pg, "This pause"), /^This pause ends tomorrow \d\d:\d\d\.$/); // the agent's own goes on
+  await pg.keyboard.press("Escape");
   await go(pg, patch);
   await acts.filter({ hasText: "End pause…" }).click();
   assert.match(await flat("#dlg"), /^End the pause of patch on media01\? media01 itself stays paused since today \S+, by visitor: a disk\./);

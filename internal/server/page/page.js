@@ -451,7 +451,7 @@ const otherH = (a) => {
 
 // The next time that the schedules start a job of the agent that needs the lease, or one job.
 const nextOf = (a, job) => (a.next || []).find((n) => (job ? n.job === job : n.lease));
-const offHere = (n) => (/^(agent|job) /.test(n?.off) ? `the ${n.off.replace(" ", " is ")}` : ""); // on this agent alone: that it is paused or quarantined, or the job is paused on it
+const offHere = (n) => (n?.off === "job paused" ? `${n.job} is paused` : /^agent /.test(n?.off) ? `the ${n.off.replace(" ", " is ")}` : ""); // on this agent alone: that it is paused or quarantined, or the job is paused on it
 const offH = (n) => h("small", {}, offHere(n) || h("a", { class: n.off === "blocked" ? "s bad" : "", href: schedHref(n.schedule) }, `schedule ${n.schedule} is ${n.off}`));
 const stuck = (a, job, n) => a.status === "blocked" && (!job || !!n?.lease);
 function nextH(a, job, n = nextOf(a, job)) {
@@ -654,7 +654,7 @@ const colsFor = (job) => [
       if (stuck(a, job, n)) return ["blocked", "not while blocked", 1e15];
       if (n?.waits) return ["now", "now", 0];
       if (n?.at) return [dayKey(n.at), day(n.at), dayStart(n.at)];
-      if (offHere(n)) return [n.off.replace(" ", "-"), offHere(n), 2.5e15];
+      if (offHere(n)) return [n.off.replace(" ", "-"), n.off === "job paused" ? "the job is paused" : offHere(n), 2.5e15];
       return n?.off === "blocked" ? ["schedule-blocked", "schedule is blocked", 2e15, "bad"] : n?.off ? ["schedule-paused", "schedule is paused", 3e15] : ["none", job ? "not scheduled" : "none", 4e15];
     } },
 ].filter(Boolean);
@@ -673,7 +673,7 @@ const listHref = (q, path = "agents") => { const s = [...q].filter(([, v]) => v)
 // The order of the list, which is there too: ?sort=ended, or ?sort=-ended for the other way round.
 const orderIn = (q) => { const [, down, k] = /^(-?)(.*)$/.exec(q.get("sort") || ""), C = colsOf(q), c = C.find((c) => c.k === k); return [c || C[0], !!c && down === "-"]; };
 const words = (s) => s.toLowerCase().split(/\s+/).filter(Boolean);
-const hay = (a) => `${a.name} ${a.group ? "group " + a.group : "single"} ${status(a)[1]} ${a.status} ${offline(a) ? "offline" : ""}`.toLowerCase();
+const hay = (a) => `${a.name} ${a.group ? "group " + a.group : "single"} ${status(a)[1]} ${a.status} ${offline(a) ? "offline" : ""} ${pausedJobs(a).map((j) => j + " paused").join(" ")}`.toLowerCase();
 const passes = (a, q, but) => (q.get("f") !== "needs" || needs(agentOf(a.name) || a)) && colsOf(q).every((c) => { const T = ticked(q, c.k); return !c.value || c.k === but || !T.length || T.includes(c.value(a)[0]); });
 
 // A run, with the ones of its job right before and after it: null while the server does not have it.
@@ -807,8 +807,9 @@ function refilter(change, again) { // again: the server has to be asked for some
 const pausedT = (p) => ` since ${at(p.at)}${p.until ? `, until ${at(p.until)}${yours()}` : ""}, by ${p.by}: ${p.reason}`;
 
 const pausedJobs = (a) => Object.keys(a.paused_jobs || {}).sort(); // those that somebody paused on their own
+const pausedAlone = (a, j) => (Object.hasOwn(a.paused_jobs || {}, j) ? a.paused_jobs[j] : undefined); // a job can have the name constructor
 // pauseOf is the pause that has the schedules skip job j on the agent: the agent's or the job's, whichever is longer.
-const pauseOf = (a, j) => { const p = a.paused, q = a.paused_jobs?.[j]; return q && (!p || (p.until && !(q.until <= p.until))) ? q : p; };
+const pauseOf = (a, j) => { const p = a.paused, q = pausedAlone(a, j); return q && (!p || (p.until && !(q.until <= p.until))) ? q : p; };
 
 // What the members of a group have that differs: their configs, or each other's keys.
 const configsDiffer = (g) => (g.differ || []).some((m) => m.group !== g.name || [[m.members, g.members], [m.peer_check, g.differ[0].peer_check], [m.shared_check, g.differ[0].shared_check]].some(([x, y]) => String(x) !== String(y)));
@@ -1042,7 +1043,7 @@ PAGES.job = {
     const a = agentOf(p.agent), job = jobIn(c, p.job), W = width() - 46 - 128 - 72 - 176 - 76;
     put($("x-st"), h("span", {}, "on ", agentA(a.name)), h("span", {}, statusH(a, true)), h("span", {}, h("small", {}, "next "), nextH(a, p.job)));
     put($("x-ban"), notesOf(a, c, said, p.job));
-    put($("x-acts"), byHand(p.job) ? null : [runBtn(a, c, p.job, `Run ${p.job}…`), a.paused_jobs?.[p.job] ? btn("End pause…", "resume", { a: a.name, j: p.job }, barred()) : btn(`Pause ${p.job}…`, "pause", { a: a.name, j: p.job }, barred())]);
+    put($("x-acts"), byHand(p.job) ? null : [runBtn(a, c, p.job, `Run ${p.job}…`), pausedAlone(a, p.job) ? btn("End pause…", "resume", { a: a.name, j: p.job }, barred()) : btn(`Pause ${p.job}…`, "pause", { a: a.name, j: p.job }, barred())]);
     const steps = job?.steps || [], key = c.config?.group && steps.some((s) => s.lease);
     put($("x-fl"), steps.length ? h("ol", { class: "flow", "aria-label": "Its steps" }, h("li", { class: "h" }, "Steps"), steps.map((s) => h("li", { class: key && s.lease ? "k" : null }, h("span", {}, s.name, s.reboot === "if_requested" ? h("em", {}, " if needed") : null)))) : null,
       key ? h("p", { class: "lg" }, h("i", {}), "while it holds the lease of group ", groupA(c.config.group)) : !job && byHand(p.job) ? h("p", { class: "mu mt" }, cap(byHand(p.job)) + ".") : null);
@@ -1498,7 +1499,7 @@ function schedulesH(g, M) {
   }));
 }
 // Why a run of job j that begins at t skips the agent, or "".
-const outOf = (a, j, t) => { const p = pauseOf(a, j); return a.quarantined ? "quarantined" : p && !(p.until <= t) ? "paused" : ""; };
+const outOf = (a, j, t) => { const p = pauseOf(a, j); return a.quarantined ? "quarantined" : p && !(p.until <= t) ? (p === a.paused ? "paused" : j + " paused") : ""; };
 function waitsT(a, j) {
   const p = a && pauseOf(a, j);
   if (!a || !outOf(a, j)) return "Waiting for its turn";
@@ -1949,7 +1950,7 @@ const runBtn = (a, c, j, label, size) => btn(label, "run", { a: a.name, j }, run
 // What goes on, for whoever is about to pause something: a pause stops no run.
 function goesOn(s) {
   const st = stateOf(s), left = D.agents.filter((a) => (a.next || []).some((n) => n.schedule === s && n.waits && !pauseOf(a, n.job))).map((a) => host(a.name));
-  return st.going ? h("p", {}, h("b", {}, `${cap(srunT(s, st.going))} is running now and carries on.`), left.length ? ` It will still run on ${left.length > 6 ? plural(left.length, "agent") : and(left)}. To keep one out, pause that agent.` : "") : null;
+  return st.going ? h("p", {}, h("b", {}, `${cap(srunT(s, st.going))} is running now and carries on.`), left.length ? ` It will still run on ${left.length > 6 ? plural(left.length, "agent") : and(left)}. To keep one out, pause the job on that agent.` : "") : null;
 }
 // What a schedule's run does when the schedule is deleted: it stops.
 function endsNow(s) {
@@ -1973,7 +1974,7 @@ const onServer = (t) => { try { return new Intl.DateTimeFormat("sv-SE", { timeZo
 const DO = {
   run: (a, j) => {
     const g = agentOf(a).group, on = agentOf(a).running, steps = jobIn(CONFIGS.get(a), j)?.steps || [], holder = D.agents.find((x) => x.group === g && x.name !== a && holds(x));
-    return { title: `Run ${j} on ${host(a)}?`, ok: `Run ${j}`, path: `/agents/${enc(a)}/jobs/${enc(j)}/run`, way: [agentOf(a).paused && pauseWay(host(a), agentOf(a).paused), agentOf(a).paused_jobs?.[j] && pauseWay(`${j} on ${host(a)}`, agentOf(a).paused_jobs[j]), D.frozen && freezeWay(D.frozen)].filter(Boolean), then: ({ run }) => { location.hash = runHref(a, run); },
+    return { title: `Run ${j} on ${host(a)}?`, ok: `Run ${j}`, path: `/agents/${enc(a)}/jobs/${enc(j)}/run`, way: [agentOf(a).paused && pauseWay(host(a), agentOf(a).paused), pausedAlone(agentOf(a), j) && pauseWay(`${j} on ${host(a)}`, pausedAlone(agentOf(a), j)), D.frozen && freezeWay(D.frozen)].filter(Boolean), then: ({ run }) => { location.hash = runHref(a, run); },
       body: [steps.length ? h("p", {}, steps.map(stepName).join(" → ")) : null, on ? h("p", {}, h("b", {}, `${runT(on.run)} is running on it.`), " It refuses another one until that has ended.") : null, g && steps.some((s) => s.lease) ? h("p", { class: "mu" }, `It needs the lease of group ${g}${holder ? `, which ${host(holder.name)} holds now` : ""}.`) : null] };
   },
   abort: (a, r) => {
@@ -1983,14 +1984,14 @@ const DO = {
   // Of job j on the agent, or of all its jobs.
   pause: (a, j) => {
     const x = agentOf(a), w = (x.next || []).find((n) => n.waits && (!j || n.job === j)), on = x.running && (!j || x.running.job === j) ? x.running.run : "", own = j ? [] : pausedJobs(x), path = j ? agentDo(a, `jobs/${enc(j)}/pause`) : agentDo(a, "pause");
-    return { title: `Pause ${j || "all jobs"} on ${host(a)}?`, ok: "Pause", path, said: "Paused", when: { ...UNTIL, says: async (t) => `Schedules include it again from ${at((await api("/time?at=" + enc(t))).at)}${yours()}.` },
-      body: [h("p", {}, j ? `Schedules skip ${j} on ${host(a)} until then. Its other jobs go on.` : "Schedules skip it until then."), on ? h("p", {}, h("b", {}, `${runT(on)} is running on it now and finishes.`)) : w ? h("p", {}, h("b", {}, `${cap(srunT(w.schedule, w.waits))} is waiting to run it, and skips it if its turn comes in the pause.`)) : null,
-        own.length ? h("p", {}, h("b", {}, `${and(own)} ${own.length > 1 ? "are" : "is"} paused on ${own.length > 1 ? "their" : "its"} own already.`), " That goes on when this pause ends by itself, and ends too if somebody resumes all jobs.") : null, j ? null : h("p", { class: "mu" }, "To pause one job alone, open that job.")] };
+    return { title: `Pause ${j || "all jobs"} on ${host(a)}?`, ok: "Pause", path, said: "Paused", when: { ...UNTIL, says: async (t) => `${j && x.paused ? "This pause ends" : "Schedules include it again from"} ${at((await api("/time?at=" + enc(t))).at)}${yours()}.` },
+      body: [h("p", {}, j ? `Schedules skip ${j} on ${host(a)} until then.${x.paused ? "" : " Its other jobs go on."}` : "Schedules skip it until then."), j && x.paused ? h("p", {}, h("b", {}, `${host(a)} itself is paused too`), dot(pausedT(x.paused))) : null, on ? h("p", {}, h("b", {}, `${runT(on)} is running on it now and finishes.`)) : w ? h("p", {}, h("b", {}, `${cap(srunT(w.schedule, w.waits))} is waiting to run it, and skips it if its turn comes in the pause.`)) : null,
+        own.length ? h("p", {}, h("b", {}, `${and(own)} ${own.length > 1 ? "are" : "is"} paused on ${own.length > 1 ? "their" : "its"} own already.`), ` Resume all jobs ends ${own.length > 1 ? "those" : "that"} too.`) : null, j ? null : h("p", { class: "mu" }, "To pause one job alone, open that job.")] };
   },
   resume: (a, j) => {
     const x = agentOf(a), own = j ? [] : pausedJobs(x), path = j ? agentDo(a, `jobs/${enc(j)}/resume`) : agentDo(a, "resume");
-    return { title: j ? `End the pause of ${j} on ${host(a)}?` : `Resume all jobs on ${host(a)}?`, ok: j ? "End pause" : "Resume", path, said: ({ jobs }) => (jobs ? `Resumed, and ${and(Object.keys(jobs).sort())} with it` : "Resumed"),
-      body: [h("p", {}, j && x.paused ? [h("b", {}, `${host(a)} itself stays paused`), dot(pausedT(x.paused))] : `Schedules include ${j || "it"} again.`),
+    return { title: j ? `End the pause of ${j} on ${host(a)}?` : `Resume all jobs on ${host(a)}?`, ok: j ? "End pause" : "Resume", path, said: ({ jobs }) => (j ? "Pause ended" : jobs ? `Resumed, and ${and(Object.keys(jobs).sort())} with it` : "Resumed"),
+      body: [h("p", {}, j && x.paused ? [h("b", {}, `${host(a)} itself stays paused`), dot(pausedT(x.paused))] : `Schedules include ${j || "it"} again.${x.status === "blocked" ? " The agent stays blocked." : ""}`),
         own.map((o) => h("p", {}, h("b", {}, `${o} is also paused on its own`), dot(pausedT(x.paused_jobs[o])), " That ends too."))] };
   },
   quarantine: (a) => ({ title: `Quarantine ${host(a)}?`, ok: "Quarantine", path: agentDo(a, "quarantine"), said: ({ also }) => (also?.length ? `Quarantined. ${also.map(host).join(", ")} had the same key, and the server refuses that there too` : "Quarantined"),
