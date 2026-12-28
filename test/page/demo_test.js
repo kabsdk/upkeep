@@ -1059,7 +1059,7 @@ test("a run that failed before its first step with the lease ends that run of it
   assert.deepEqual([two.result, states(two)], ["failed", "succeeded blocked skipped skipped skipped"]);
   assert.deepEqual([blocked.run, blocked.failed.map((f) => f.agent)], [two.n, [long("chat01")]]);
   // From then on nobody starts a run of it, whatever they name.
-  assert.deepEqual(await d.does("/schedules/apps/run", { reason: "a try", despite: ["pause", "freeze"] }), [409, { error: `it is blocked by the failure on ${long("chat01")}, so it starts nothing. patch has to succeed there, or somebody resumes the schedule anyway` }]);
+  assert.deepEqual(await d.does("/schedules/apps/run", { reason: "a try", despite: ["pause", "freeze"] }), [409, { error: `it is blocked by the failure on ${long("chat01")}. patch has to succeed there: sudo upkeep-agent resume if the agent is blocked too, else upkeepctl run AGENT patch. Or somebody resumes the schedule anyway: upkeepctl schedule resume apps --anyway` }]);
   assert.equal((await d.get("/schedules/apps/now")).off, "blocked");
 });
 

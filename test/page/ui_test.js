@@ -2427,8 +2427,8 @@ test("who resumes a blocked schedule that is paused too reads by whom, until whe
   await pg.keyboard.press("Escape");
   // Nobody starts a run of it. An agent that is blocked itself takes no job either, and its page says what to do.
   const run = pg.locator("#x-acts button", { hasText: "Run now" });
-  assert.deepEqual([await run.isDisabled(), await run.getAttribute("title")], [true, "It is blocked by chat01: run patch there, or resume the schedule anyway"]);
-  assert.match((await pg.locator("#x-ban .bad").innerText()).replace(/\s+/g, " "), /^Blocked since .* chat01\S*: .*\. It is blocked itself, and its page says what to run there No run of it starts, also none by hand, until patch succeeds on it/);
+  assert.deepEqual([await run.isDisabled(), await run.getAttribute("title")], [true, "The schedule is blocked by chat01. The note below says what to do"]);
+  assert.match((await pg.locator("#x-ban .bad").innerText()).replace(/\s+/g, " "), /^Blocked since .* chat01\S*: .*\. The agent's page says what to run there Nobody can start a run of the schedule until patch succeeds on chat01/);
   // Once root has ended that, the job is asked for from here.
   await pg.evaluate(() => { const x = agentOf("chat01.infra.example.com"); Object.assign(x, { status: "online", blocked: undefined }); PAGES.schedule.draw(cur, cur.data ?? data); });
   await pg.locator("#x-ban .bad button", { hasText: "Run patch…" }).click();

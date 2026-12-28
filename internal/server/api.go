@@ -1151,6 +1151,9 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 		return err
 	})
 	asked := func(what, result string) {
+		if passed != "" {
+			s.log.Info(fmt.Sprintf("%s: %s asked for %s%s", a, who.name, job, passed), "agent", a, "job", job, "by", who.name, "reason", why)
+		}
 		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a, Run: run, Result: result})
 	}
 	var refused Refused

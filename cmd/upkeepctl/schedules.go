@@ -310,7 +310,7 @@ func (c *client) schedRuns(name string, which url.Values, stdout, stderr io.Writ
 				asked = ", asked for on " + time.UnixMilli(run.Asked).In(loc).Format("2006-01-02 15:04")
 			}
 			if run.Frozen {
-				asked += ", despite a freeze"
+				asked += ", also in a freeze"
 			}
 			who = fmt.Sprintf("by %s%s: %s", run.By, asked, run.Reason)
 		}
@@ -370,7 +370,7 @@ func (c *client) schedNow(name string, stdout io.Writer) error {
 	case "paused":
 		fmt.Fprintln(stdout, "the schedule is paused: a run that a person starts needs --despite-pause")
 	}
-	if f := r.Frozen; f != nil {
+	if f := r.Frozen; f != nil && r.Off != "blocked" {
 		fmt.Fprintf(stdout, "there is a freeze %s (%s): a run that a person starts needs --despite-freeze\n", f, f.Reason)
 	}
 	for _, n := range r.Notes {
@@ -518,12 +518,12 @@ func (c *client) schedRun(name, at, why string, undo bool, despite server.Despit
 		fmt.Fprintf(stdout, "schedule %s does not make the run on %s any more that %s had asked for\n", name, on(st.Once.Start), st.Once.By)
 	case at != "":
 		if err := olderFor("--at", "at", c.postDespite(path, why, map[string]any{"at": at}, despite, &r)); err != nil {
-			return err
+			return fmt.Errorf("schedule %s does not start at %s: %w", name, at, err)
 		}
 		fmt.Fprintf(stdout, "schedule %s starts once at %s, by the Upkeep server's clock, whatever its days and window are; --undo takes that back\n", name, at)
 	default:
 		if err := c.postDespite(path, why, nil, despite, &r); err != nil {
-			return err
+			return fmt.Errorf("schedule %s did not start: %w", name, err)
 		}
 		fmt.Fprintf(stdout, "schedule %s #%d started; upkeepctl schedule runs %s shows it\n", name, r.Run, name)
 	}

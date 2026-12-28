@@ -736,7 +736,7 @@ func TestFreezeSaysWhatItCuts(t *testing.T) {
 		{"today", "", nil, Freeze{"2000-01-01", "2000-01-02", "x"}, "changed n: schedule n #1 skips a.example.com and b.example.com, because of the freeze"},
 		{"tomorrow", "", nil, Freeze{"2000-01-02", "2000-01-02", "x"}, ""},
 		{"by a person", "ann", nil, Freeze{"2000-01-01", "2000-01-02", "x"}, "changed n: schedule n #1 skips a.example.com and b.example.com, because of the freeze"},
-		{"by a person, despite a freeze", "ann", Despite{aFreeze}, Freeze{"2000-01-01", "2000-01-02", "x"}, ""},
+		{"by a person, who named a freeze that there was not", "ann", Despite{aFreeze}, Freeze{"2000-01-01", "2000-01-02", "x"}, "changed n: schedule n #1 skips a.example.com and b.example.com, because of the freeze"},
 	} {
 		t.Run(x.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

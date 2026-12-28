@@ -1768,7 +1768,7 @@ PAGES.schedule = {
     const sc = D.doc.find((x) => x.name === p.schedule);
     const [R, C] = await Promise.all([listOf(p, "sruns", `/schedules/${enc(p.schedule)}/runs`, []).catch((e) => { if (e.status === 404) return null; throw e; }), changesIn(p)]);
     if (!sc && !R?.all.length && !changesOf(C.all, p.schedule).length) throw new Error(`There is no schedule ${p.schedule}.`);
-    for (const a of failedOf(p.schedule).slice(0, 10)) await config(a).catch(() => null); // whether it takes the job from here
+    await Promise.all(failedOf(p.schedule).slice(0, 10).map((a) => config(a).catch(() => null))); // whether it takes the job from here
     return { sc, R, C };
   },
   frame: (p) => [crumbs(h("a", { href: "#/schedules" }, "Schedules")), h("header", { class: "hd" }, h("div", {}, h("h1", {}, p.schedule), h("div", { class: "sub", id: "x-d" })), h("div", { class: "acts", id: "x-acts" })), h("div", { id: "x-ban" }),
@@ -1778,11 +1778,11 @@ PAGES.schedule = {
     put($("x-d"), sc ? [h("span", {}, h("small", {}, "job "), sc.job), h("span", {}, whenH(sc)), h("span", {}, `${sc.at_once || 1} at a time${sc.wait ? `, ${sc.wait} between two` : ""}`), h("span", {}, st.going || st.blocked || st.paused ? null : h("small", {}, "next "), whenNext(st, { here: true })), st.going && soonest(st) < Infinity && !st.blocked && !st.paused ? h("span", {}, h("small", {}, "next "), nextT(st, true)) : null, sc.stop_on_failure === false ? h("small", {}, "continues if an agent fails") : null] : null);
     put($("x-acts"), sc ? [st.paused ? btn("Resume", "sresume", { s: sc.name }, barred()) : btn("Pause", "spause", { s: sc.name }, barred()),
       btn("Skip next…", "sskip", { s: sc.name }, barred() || skipWhy(st)),
-      btn("Run now…", "srun", { s: sc.name }, barred() || (st.blocked ? `It is blocked by ${blockedBy(st)}: run ${sc.job} there, or resume the schedule anyway` : "") || (st.going && st.once ? `It is running now, and takes one run at another time: ${onceT(sc.name)}` : "")), linkBtn("Edit", schedHref(sc.name) + "/edit"), linkBtn("Duplicate", "#/new-schedule?of=" + enc(sc.name))] : null);
+      btn("Run now…", "srun", { s: sc.name }, barred() || (st.blocked ? `The schedule is blocked by ${blockedBy(st)}. The note below says what to do` : "") || (st.going && st.once ? `It is running now, and takes one run at another time: ${onceT(sc.name)}` : "")), linkBtn("Edit", schedHref(sc.name) + "/edit"), linkBtn("Duplicate", "#/new-schedule?of=" + enc(sc.name))] : null);
     put($("x-ban"),
       sc ? null : note("", h("b", {}, "Removed."), changes[0] ? ` ${at(changes[0].at)}, by ${changes[0].by}: ${changes[0].reason}` : ""),
       st.blocked ? noteWith(sc ? btn("Resume anyway…", "sanyway", { s: sc.name }, barred(), "sm") : null, "bad", h("b", {}, "Blocked"), " since " + at(st.blocked.at), h("ul", {}, st.blocked.failed.map((f) => h("li", {}, agentA(f.agent), ": ", f.why, f.run ? [". ", h("a", { href: runHref(f.agent, f.run) }, h("u", {}, "See the output"))] : null, sc ? againH(f.agent, sc.job) : null))),
-        `No run of it starts, also none by hand, until ${sc ? sc.job : "its job"} succeeds on ${st.blocked.failed.length === 1 ? "it" : "each"}, resumed or in a new run. One with nothing to do or a reboot pending is not enough.`) : null,
+        `Nobody can start a run of the schedule until ${sc ? sc.job : "its job"} succeeds on ${st.blocked.failed.length === 1 ? blockedBy(st) : "each"}, resumed or in a new run. One with nothing to do or a reboot pending is not enough.`) : null,
       st.paused ? note("", h("b", {}, "Paused"), pausedT(st.paused), st.paused.until && st.next && !st.blocked && !st.frozen ? h("p", {}, `By itself it starts again ${at(st.next)}${yours()}.`) : null) : null,
       sc && st.frozen ? note("", h("b", {}, `Freeze ${freezeT(st.frozen)}`), `: ${dot(st.frozen.reason)}`, st.next && !st.blocked && (!st.paused || st.paused.until) ? ` By itself it starts again ${at(st.next)}${yours()}.` : "") : null,
       sc && skipsOne(st) ? noteWith(btn("Undo", "sunskip", { s: sc.name }, barred(), "sm"), "", h("b", {}, `It skips its start ${at(st.skipped.start)}${yours()}`), `, by ${st.skipped.by}: ${st.skipped.reason}`) : null,
@@ -1908,7 +1908,7 @@ const failedOf = (s) => (stateOf(s).blocked?.failed || []).map((f) => f.agent).f
 // againH is how to have the job succeed on an agent that blocks a schedule: from here if the agent would take it, or on the machine if it is blocked itself.
 function againH(a, j) {
   const x = agentOf(a), c = CONFIGS.get(a);
-  if (x?.status === "blocked") return ". It is blocked itself, and its page says what to run there";
+  if (x?.status === "blocked") return ". The agent's page says what to run there";
   return x && c && !runWhy(x, c, j) ? [" ", runBtn(x, c, j, `Run ${j}…`, "sm")] : null;
 }
 // nowH is what a run of schedule s would do now, as the server says it: who runs its job, by name, and then the others, each with its
@@ -1931,7 +1931,7 @@ function nowH(s, x) {
     x.off === "blocked" ? h("p", {}, h("b", {}, "The schedule is blocked,"), " so no run of it starts.") : null,
     h("p", { class: "mu" }, "Each agent decides at its turn, by what is so then.")];
 }
-const inFreezeT = (r) => (r.frozen ? ", despite a freeze" : ""); // of a run that no freeze ends
+const inFreezeT = (r) => (r.frozen ? ", also in a freeze" : ""); // of a run that no freeze ends
 // What a start would pass, as the API names it, and what the dialog says of it.
 const pauseWay = (what, p) => ["pause", h("b", {}, `${what} is paused`), dot(pausedT(p)), " It stays paused."];
 const freezeWay = (f) => ["freeze", h("b", {}, `There is a freeze ${freezeT(f)}`), ": " + dot(f.reason)];

@@ -385,6 +385,9 @@ func TestAskAnswers(t *testing.T) {
 	if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{}); a.Entries[0].Text != "asked for a run, despite the freeze on "+today {
 		t.Errorf("%+v", a.Entries[0])
 	}
+	if l := pp.logs.String(); !strings.Contains(l, " asked for patch, despite the freeze on "+today) {
+		t.Errorf("the log: %s", l)
+	}
 	// What a person asked for in vain is found by that.
 	asks(&upkeepv1.Answer{Refused: "it is blocked"})
 	if a := ask[ActivityAnswer](t, pp, "/activity", url.Values{"result": {"refused"}}); len(a.Entries) != 1 || !strings.Contains(a.Entries[0].Text, "asked for patch, despite the freeze on "+today+", which the agent refused: it is blocked") {

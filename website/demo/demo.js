@@ -1825,10 +1825,13 @@ const DOES = {
     return { blocked: false };
   }],
   "POST /schedules/{name}/run": ["operator", (body, name) => {
-    const reason = reasonOf(body), start = timeOf(body, "at", "2026-12-30 23:00"), sc = schedule(name), st = stateOf(name), said = { by: YOU, reason, schedule: name }, frozen = body.despite?.includes("freeze") || false;
+    const reason = reasonOf(body), start = timeOf(body, "at", "2026-12-30 23:00"), sc = schedule(name), st = stateOf(name), said = { by: YOU, reason, schedule: name };
+    let frozen; // they named a freeze that there is, that day or the next: of a later one they know nothing
     const may = (t) => {
-      if (st.blocked) throw conflict(`it is blocked by the failure on ${failedOn(st)}, so it starts nothing. ${sc.job} has to succeed there, or somebody resumes the schedule anyway`);
-      return passes(body, covers(st.paused, t) && st.paused, freezeAt(t));
+      if (st.blocked) throw conflict(`it is blocked by the failure on ${failedOn(st)}. ${sc.job} has to succeed there: sudo upkeep-agent resume if the agent is blocked too, else upkeepctl run AGENT ${sc.job}. Or somebody resumes the schedule anyway: upkeepctl schedule resume ${name} --anyway`);
+      const freeze = freezeAt(t) || (body.despite?.includes("freeze") && freezeAt(t + DAY)), passed = passes(body, covers(st.paused, t) && st.paused, freeze);
+      frozen = !!freeze;
+      return passed;
     };
     if (start) {
       if (st.once) throw conflict(`${st.once.by} asked for a run of it on ${when(st.once.start)} already: ${st.once.reason}. It takes one at a time; undo that first`);
@@ -1840,7 +1843,7 @@ const DOES = {
       return [202, { start, frozen: freezeAt(start) }];
     }
     if (GOING[name]) throw conflict(`${srunT(name, GOING[name].run.n)} still goes on`);
-    return [201, { run: begin(sc, undefined, YOU, reason, { frozen, passed: may(now()) }).n, frozen: freezeAt(now()) }];
+    return [201, { run: begin(sc, undefined, YOU, reason, { passed: may(now()), frozen }).n, frozen: freezeAt(now()) }];
   }],
   "POST /schedules/{name}/run/undo": ["operator", withStart((sc, st, start) => {
     if (st.once?.start !== start) throw conflict(`nobody asked for a run of it on ${when(start)}, or somebody undid that`);

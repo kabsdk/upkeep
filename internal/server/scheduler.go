@@ -87,7 +87,7 @@ type Planned struct {
 	Action
 	Start  int64  `json:"start"` // Unix milliseconds
 	frozen bool   // of a run that it starts: SchedRun.Frozen
-	passed string // and what that passes, for Activity
+	passed string // and what that passes, for Activity and the log
 }
 
 // Skip is a start that a schedule skips.
@@ -101,7 +101,7 @@ type Skip struct {
 type Chosen struct {
 	Planned
 	Paused bool `json:"paused,omitempty"` // whether somebody has paused the schedule since, over its time
-	Frozen bool `json:"frozen,omitempty"` // whether they asked for it despite a freeze
+	Frozen bool `json:"frozen,omitempty"` // whether they named a freeze that there was, that day or the next
 	Failed bool `json:"failed,omitempty"` // whether a failure of the schedule's job has blocked it since
 }
 
@@ -131,7 +131,7 @@ type SchedRun struct {
 	By       string   `json:"by,omitempty"` // who started it by hand; nobody for a start of the schedule
 	Reason   string   `json:"reason,omitempty"`
 	Asked    int64    `json:"asked,omitempty"`  // when they asked for it, if it was for a time that they chose
-	Frozen   bool     `json:"frozen,omitempty"` // whether they asked for it despite a freeze, so that none ends it
+	Frozen   bool     `json:"frozen,omitempty"` // whether they named a freeze that there was, so that none ends it
 	From     int64    `json:"from,omitempty"`   // the start that it is for, such as when its window opens
 	Until    int64    `json:"until,omitempty"`  // no agent starts after this, when its window closes
 	Settings Schedule `json:"settings"`
@@ -780,7 +780,7 @@ func (s *scheduler) begin(sc Schedule, asked *Planned, from, until time.Time) (*
 	s.going[sc.Name] = g
 	who := "at its time"
 	if by != "" {
-		who = "by " + by
+		who = "by " + by + asked.passed
 	}
 	s.log.Info(fmt.Sprintf("schedule %s #%d started %s: %s on %d agents", sc.Name, r.N, who, sc.Job, len(r.Agents)),
 		"schedule", sc.Name, "run", r.N, "by", by, "reason", reason)
@@ -1299,7 +1299,7 @@ func (s *scheduler) put(base int64, in []Schedule, freezes []Freeze, by, reason 
 		if slices.Contains(unplans, sc.Name) {
 			st.Once, states[sc.Name] = nil, st
 		} else if o := st.Once; o != nil && o.Frozen && held.at(time.UnixMilli(o.Start)) == nil && held.at(time.UnixMilli(o.Start).Add(24*time.Hour)) == nil {
-			// They passed one that day, or the day after, which the run may reach. Of a later one they know nothing.
+			// As in mayStart: of a later one they know nothing.
 			known := *o
 			known.Frozen = false
 			st.Once, states[sc.Name] = &known, st
@@ -1686,12 +1686,12 @@ func (s *scheduler) planOr(name string, start int64, undo bool, by, reason strin
 		return fmt.Errorf("%w: %s asked for a run of it on %s already: %s. It takes one at a time; undo that first", errConflict, st.Once.By,
 			s.when(st.Once.Start), st.Once.Reason)
 	default:
-		passed, err := s.mayStart(sc, time.UnixMilli(start), despite)
+		passed, frozen, err := s.mayStart(sc, time.UnixMilli(start), despite)
 		if err != nil {
 			return err
 		}
 		text = "asked for a run of the schedule on " + s.when(start) + passed
-		st.Once = &Chosen{Planned: Planned{Action: Action{At: s.now().UnixMilli(), By: by, Reason: reason}, Start: start}, Frozen: despite.has(aFreeze)}
+		st.Once = &Chosen{Planned: Planned{Action: Action{At: s.now().UnixMilli(), By: by, Reason: reason}, Start: start}, Frozen: frozen}
 	}
 	if err := s.decide(name, st); err != nil {
 		return err
@@ -1809,11 +1809,11 @@ func (s *scheduler) runNow(name, by, reason string, despite ...string) (*SchedRu
 	if g := s.going[name]; g != nil {
 		return nil, fmt.Errorf("%w: schedule %s #%d still goes on", errConflict, name, g.run.N)
 	}
-	passed, err := s.mayStart(sc, s.now(), despite)
+	passed, frozen, err := s.mayStart(sc, s.now(), despite)
 	if err != nil {
 		return nil, err
 	}
-	return s.begin(sc, &Planned{Action: Action{By: by, Reason: reason}, frozen: Despite(despite).has(aFreeze), passed: passed}, time.Time{}, time.Time{})
+	return s.begin(sc, &Planned{Action: Action{By: by, Reason: reason}, frozen: frozen, passed: passed}, time.Time{}, time.Time{})
 }
 
 // stop stops a schedule's run: the agents that run finish, and no other starts. With forget, of a run that is stopped, the

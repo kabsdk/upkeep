@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -15,11 +16,12 @@ import (
 // A person's run of a schedule passes a pause and a freeze only if the request names each, and a block never. What it passes stands in Activity.
 func TestDespite(t *testing.T) {
 	guidetest.Says(t, "despite", "you have to say that you mean it.", "are refused then, and say what to add: --despite-pause, --despite-freeze or both. Activity shows who did this.",
-		"Nobody can start a run of a blocked schedule. What ends the block is that the job succeeds where it failed.")
+		"Nobody can start a run of a blocked schedule. First end the block.")
 	const paused, frozen = "it is paused, by ann on 2000-01-01 00:00 until 2000-01-01 12:00: a disk", "there is a freeze on 2000-01-01: the move"
 	for _, x := range []struct {
 		name            string
 		pause, freeze   bool
+		tomorrow        bool   // is frozen
 		at              string // or now
 		despite         Despite
 		missing         Despite
@@ -27,6 +29,9 @@ func TestDespite(t *testing.T) {
 	}{
 		{name: "nothing in the way", activity: "ran the schedule now"},
 		{name: "a name for nothing", despite: Despite{aFreeze, aPause}, activity: "ran the schedule now"},
+		{name: "tomorrow's freeze, unsaid", tomorrow: true, activity: "ran the schedule now"},
+		{name: "tomorrow's freeze", tomorrow: true, despite: Despite{aFreeze}, activity: "ran the schedule now, despite the freeze on 2000-01-02"},
+		{name: "a run before the freeze", tomorrow: true, at: "2000-01-01 23:59", despite: Despite{aFreeze}, activity: "asked for a run of the schedule on 2000-01-01 23:59, despite the freeze on 2000-01-02"},
 		{name: "a pause", pause: true, missing: Despite{aPause}, error: paused},
 		{name: "a freeze", freeze: true, missing: Despite{aFreeze}, error: frozen},
 		{name: "both", pause: true, freeze: true, missing: Despite{aPause, aFreeze}, error: paused + "; " + frozen},
@@ -46,6 +51,9 @@ func TestDespite(t *testing.T) {
 				w.put("kabs", backupIn("23:00-23:30"))
 				if x.freeze {
 					w.freeze(Freeze{"2000-01-01", "2000-01-01", "the move"})
+				}
+				if x.tomorrow {
+					w.freeze(Freeze{"2000-01-02", "2000-01-02", "the move"})
 				}
 				if x.pause {
 					w.must(w.s.pause("n", true, clockOn(t, "2000-01-01 12:00"), "ann", "a disk"))
@@ -72,10 +80,43 @@ func TestDespite(t *testing.T) {
 				if !strings.Contains(w.said(), "bob "+x.activity+": a hole") {
 					t.Errorf("Activity does not say %q:\n%s", x.activity, w.said())
 				}
-				w.logs.expect(t, "bob")
+				_, passed, _ := strings.Cut(x.activity, ", despite ")
+				w.logs.expect(t, "bob"+pick(x.at == "", "", " asked for a run of the schedule on "+x.at)+pick(passed == "", "", ", despite "+passed))
+				w.s.mu.Lock()
+				once := w.s.state("n").Once
+				w.s.mu.Unlock()
+				is := once != nil && once.Frozen || once == nil && w.run("n", 1).Frozen
+				if named := x.despite.has(aFreeze) && (x.freeze || x.tomorrow); is != named {
+					t.Errorf("no freeze ends it: %t", is)
+				}
 			})
 		})
 	}
+}
+
+// A run for later that passes a freeze is made in it, and one that may reach the freeze of the next day goes on, also if the schedules change meanwhile.
+func TestDespiteFreezeLater(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newSched(t, newFleet(), NewMemoryStore())
+		sc := Schedule{Name: "n", Job: "backup", Targets: []string{"c.example.com", "a.example.com"}, At: "03:00", Days: []string{"fri"}}
+		w.put("kabs", sc)
+		w.freeze(Freeze{"2000-01-02", "2000-01-02", "the move"})
+		for i, at := range []string{"2000-01-01 23:50", "2000-01-02 10:00"} {
+			w.must(w.s.plan("n", clockOn(t, at), "bob", "a hole", aFreeze))
+			sc.Window, sc.At = "03:00-04:00", ""
+			sc.Wait = []string{"1m", "2m"}[i]
+			w.put("kabs", sc)
+			w.sleepTo(at)
+			w.expect("n", int64(i+1), "c running, a waiting")
+			w.sleepTo(at[:11] + []string{"23:59", "10:10"}[i])
+			time.Sleep(10 * time.Minute)
+			w.f.end(t, "c.example.com", fmt.Sprintf("backup-%d", i+1), "succeeded")
+			time.Sleep(5 * time.Minute)
+			w.expect("n", int64(i+1), "c succeeded, a running")
+			w.f.end(t, "a.example.com", fmt.Sprintf("backup-%d", i+1), "succeeded")
+			w.expect("n", int64(i+1), "c succeeded, a succeeded")
+		}
+	})
 }
 
 // Somebody may pause an agent while the server gets to it, in a schedule's run and for a person's own.

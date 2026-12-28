@@ -402,7 +402,7 @@ func TestFailureThatChangedNothing(t *testing.T) {
 		}
 		// Nobody starts a run of it then, now or for later. Its job on a is what ends the block, or somebody resumes it anyway.
 		at := time.Date(2000, 1, 2, 5, 0, 0, 0, time.UTC)
-		no := "it is blocked by the failure on a.example.com, so it starts nothing. patch has to succeed there, or somebody resumes the schedule anyway"
+		no := "it is blocked by the failure on a.example.com. patch has to succeed there: sudo upkeep-agent resume if the agent is blocked too, else upkeepctl run AGENT patch. Or somebody resumes the schedule anyway: upkeepctl schedule resume lb --anyway"
 		if _, err := w.s.runNow("lb", "ann", "x", aPause, aFreeze); !errors.Is(err, errConflict) || !strings.HasSuffix(err.Error(), no) {
 			t.Errorf("run now: %v", err)
 		}
