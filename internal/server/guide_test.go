@@ -48,13 +48,13 @@ func TestGuideFailedNight(t *testing.T) {
 
 // What a schedule does after each result of its job, in the guide's table of the results.
 func TestGuideResults(t *testing.T) {
-	const failed = "Starts no more agents in that run. If the run failed before a step with the lease did anything, the machine is as it was, " +
-		"and the next run tries again. If it failed later, or the job has no such step, the schedule is blocked. Neither, if it is set to continue if an agent fails"
+	const failed = "Starts no more agents in that run. If the run did not change the machine, as after a failed pre-check, the next run tries again. " +
+		"If it did, or the job has no step with the lease, the schedule is blocked. A schedule that is set to continue goes on with the next agent, and is not blocked"
 	does := map[string]string{ // what the next agent does then
 		"Goes on with the next agent": "b running",
 		"Goes on with the next agent, and does not ask this one again in the same run": "b running",
 		"As after Deferred": "b running",
-		failed:              "b skipped", // here it failed later
+		failed:              "b skipped", // here it changed the machine
 		"Starts no more agents and is blocked, unless it is set to continue if an agent fails": "b skipped",
 		"As after Blocked": "b skipped",
 	}
@@ -184,7 +184,7 @@ func TestGuideTimes(t *testing.T) {
 
 // The guide's job with its check after the last step with the lease: the agent is not blocked when that fails, and the schedule is.
 func TestGuideAfterTheLease(t *testing.T) {
-	guidetest.Says(t, "closing-check", "If it fails, so does the run, and its schedule is blocked.")
+	guidetest.Says(t, "closing-check", "If it fails, so does the run, and its schedule is blocked, unless the run had changed nothing.")
 	synctest.Test(t, func(t *testing.T) {
 		f := newFleet()
 		w := newSched(t, f, NewMemoryStore())
