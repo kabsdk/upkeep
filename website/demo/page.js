@@ -386,7 +386,7 @@ function status(a) {
     case "quarantined": return ["bad", "Quarantined", "by " + a.quarantined.by];
     case "paused": return a.paused.until ? ["idle", "Paused", "until " + at(a.paused.until), `By ${a.paused.by}: ${a.paused.reason}`] : ["idle", "Paused", "by " + a.paused.by];
     case "lost": return a.never_connected ? ["bad", "Never connected", null] : ["bad", "Lost", a.lost_since ? agoH(a.lost_since) : null];
-    case "down": return ["bad", "Down", ["rebooting for ", forH(a.down_since)]];
+    case "down": return ["run", "Down", ["rebooting for ", forH(a.down_since)]];
     case "blocked": { const [b] = a.blocked; return ["bad", "Blocked", b.step ? `at ${b.step}, ${runT(b.run)}` : "by " + runT(b.run), b.why]; }
     case "config differs": return ["bad", "Config differs", a.outside ? "its group does not name it" : "from its group"];
     case "running": { const s = stepNow(a.running); return ["run", "Running", [runT(a.running.run), s ? [": ", s.name, " ", forH(s.from)] : null]]; }
@@ -1460,7 +1460,7 @@ const goingIn = (g, going) => going.map((r) => ({ r, turns: r.agents.filter((t) 
 const loadGoing = async () => (await Promise.all(D.status.filter((s) => s.going).map((s) => srunsOf(s.name)))).map((L) => L.find((r) => !r.ended)).filter(Boolean);
 function nowCard(g, going, mini) {
   const M = g.members.map(memberOf), N = goingIn(g, going);
-  const holder = M.find((m) => holds(m) && !m.said_at) || M.find(holds), stuck = holder && (holder.status === "blocked" || offline(holder)) ? holder : null;
+  const holder = M.find((m) => holds(m) && !m.said_at) || M.find(holds), stuck = holder && ["blocked", "lost", "quarantined"].includes(holder.status) ? holder : null;
   const alone = M.filter((m) => m.running && !N.some((x) => x.turns.some((t) => t.agent === m.name && t.run === m.running.run)));
   // Those that may have the lease without the server knowing it: not connected and silent since, or of a state it does not know.
   const unsure = M.filter((m) => (!m.connected && !m.said_at) || m.state_unknown);

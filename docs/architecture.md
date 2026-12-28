@@ -2113,9 +2113,9 @@ By these the machines know each other ([decisions 81 and 82](decisions.md)). The
     *never*, *unknown* where the server does not know the agent's jobs, and *none* where none of them needs the lease;
     and the next job that needs the lease. Below the last change stands what has had nothing to do since. A run that failed or blocked the agent
     comes before it until that job ends well, so a
-    later check does not hide it. **Needs attention** has the agents that wait for a person (decision 92): one that is quarantined, down, lost,
+    later check does not hide it. **Needs attention** has the agents that wait for a person (decision 92): one that is quarantined, lost,
     blocked or whose config differs, and one whose state or runs the server does not know. A run that failed does not count there, and neither
-    does a reboot that is pending, which is not in a warning's colour. One that blocked the agent stays as the last change once the agent is unblocked. Each leads to its run, as does a
+    does a machine that is down for its reboot, which is in the colour of a run, or a reboot that is pending, which is not in a warning's colour. One that blocked the agent stays as the last change once the agent is unblocked. Each leads to its run, as does a
     status that a run caused. Blocked says at which step, and Reboot pending when the machine may reboot. One of the connection leads to
     the agent's connection, and the next time to its schedule.
     With one job chosen above the list, which the address has too, it has only the agents with that job (decision 70): its last run, whatever became of that; its last

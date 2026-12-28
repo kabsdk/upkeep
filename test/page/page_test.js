@@ -104,10 +104,10 @@ test("a tile says that its member's state is unknown, also where a turn stands i
 test("an agent needs attention for a status that waits for a person, and not for a run that failed or a reboot that waits", () => {
   const P = page(), run = (result) => ({ run: "patch-4", job: "patch", started: t, ended: t + 1000, result }), col = P.colsOf(new Map()).find((c) => c.k === "status");
   const b = { name: "b.example.com", connected: true, version: "1", jobs: ["patch"], lease_jobs: ["patch"], status: "online" };
-  const stuck = [{ status: "lost", lost_since: t }, { status: "lost", never_connected: true }, { status: "down", down_since: t }, { status: "quarantined", quarantined: { by: "ann" } }, { status: "blocked", blocked: [{ run: "patch-4", why: "x" }] },
+  const stuck = [{ status: "lost", lost_since: t }, { status: "lost", never_connected: true }, { status: "quarantined", quarantined: { by: "ann" } }, { status: "blocked", blocked: [{ run: "patch-4", why: "x" }] },
     { status: "config differs" }, { status: "unlisted" }, { status: "state unknown", state_unknown: "x" }, { status: "runs unknown", runs_unknown: "x" }];
   const reboot = { status: "reboot pending", reboot: { run: "patch-4", step: "patch", since: t, window: "02:00-05:00" } };
-  const well = [{}, { last: run("failed") }, { last: run("blocked") }, { last: run("deferred") }, reboot, { ...reboot, last: run("failed") }, { status: "paused", paused: { by: "ann" } }, { status: "running", running: { run: "patch-5", job: "patch", started: t } }];
+  const well = [{}, { last: run("failed") }, { last: run("blocked") }, { last: run("deferred") }, reboot, { ...reboot, last: run("failed") }, { status: "paused", paused: { by: "ann" } }, { status: "running", running: { run: "patch-5", job: "patch", started: t } }, { status: "down", down_since: t }];
   const lists = (more) => { const x = { ...b, ...more }; P.setD({ ...known, agents: [a, x], groups: [{ name: "web", members: [x.name] }] }); return [P.needs(x), P.passes(x, new Map([["f", "needs"]])), P.groupNeeds(P.D().groups[0]), col.by(x) <= 1]; };
   for (const more of stuck) assert.deepEqual(lists(more), [true, true, true, true], more.status + (more.never_connected ? ", never connected" : ""));
   for (const more of well) assert.deepEqual(lists(more), [false, false, false, false], JSON.stringify(more));
@@ -123,6 +123,10 @@ test("an agent needs attention for a status that waits for a person, and not for
   assert.deepEqual(classes(cell(P.notesOf({ ...b, ...reboot }))), ["note"]);
   assert.ok(col.by({ ...b, status: "running", running: run() }) < col.by({ ...b, ...reboot }) && col.by({ ...b, ...reboot }) < col.by({ ...b, status: "paused", paused: { by: "ann" } }), "what runs, then what waits, then what is paused");
   assert.equal(col.value({ ...b, ...reboot })[3], "wait");
+  // A holder that is down for its reboot leaves its group's card in the colour of a run. One that is lost has it in a failure's.
+  const card = (more) => { const x = { ...b, lease: { held: true, run: "patch-5" }, running: { run: "patch-5", job: "patch", started: t }, ...more }; P.setD({ ...known, agents: [a, x] }); return P.nowCard({ name: "web", members: [x.name] }, []).className; };
+  assert.deepEqual([card({ status: "down", down_since: t }), card({ status: "lost", lost_since: t })], ["now run", "now bad"]);
+  assert.equal(P.status({ ...b, status: "down", down_since: t })[0], "run");
 });
 
 test("a tile says who holds the lease, and whose turn is skipped", () => {
