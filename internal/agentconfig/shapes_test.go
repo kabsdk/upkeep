@@ -63,7 +63,7 @@ func TestMergesWrittenOut(t *testing.T) {
 		"a merge in a merge": "  a: &a\n    remote: false\n    steps: [{name: a, lease: false, " + run + "}]\n" +
 			"  b: &b\n    <<: *a\n    remote: true\n  c:\n    <<: [*b, *a]\n  d:\n    <<: *b\n    remote_limit: {min_interval: 16h}\n",
 		"steps": "  a:\n    steps:\n      - &one {name: a, lease: false, " + run + ", timeout: 5m, retry: {every: 5s, for: 10s}}\n" +
-			"      - {<<: *one, name: b, retry: {every: 7s}}\n      - {name: c, <<: [{retry: {for: 20s}}, *one]}\n",
+			"      - {<<: *one, name: b, lease: false, retry: {every: 7s}}\n      - {name: c, lease: false, <<: [{retry: {for: 20s}}, *one]}\n",
 		"the merge key first and last": "  a: &a\n    remote: false\n    steps: [{name: a, lease: false, " + run + "}]\n  b: {<<: *a, remote: true}\n  c: {remote: true, <<: *a}\n",
 	} {
 		t.Run(name, func(t *testing.T) {

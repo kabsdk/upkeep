@@ -128,7 +128,7 @@
     <h3>When a run ends early</h3>
     <p>What a failure leaves behind depends on where the run is:</p>
     <ul>
-      <li><b>Before the first step with <code>lease: true</code>,</b> no step has run that can change the machine, if you have marked them all. The run ends, and you can start the job again at any time.</li>
+      <li><b>Before the first step with <code>lease: true</code>,</b> no step has run that can change the machine, if none of them has a wrong <code>lease: false</code>. The run ends, and you can start the job again at any time.</li>
       <li><b>From the first step with the lease to the last,</b> the machine may be half changed. If a step fails, the agent is <b>blocked</b>. It waits for a person, who repairs the machine and runs <a href="trouble.html#recover"><code>upkeep-agent resume</code></a>.</li>
       <li><b>After the last step with the lease,</b> a failure does not block the agent any more.</li>
     </ul>

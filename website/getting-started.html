@@ -272,7 +272,7 @@ EOF</code></pre>
 <div class="tw"><table>
       <tr><th>Key</th><th>What it says</th></tr>
       <tr><td><code>timeout</code></td><td>How long one try of the step may take. Without it, an hour.</td></tr>
-      <tr><td><code>lease: true</code></td><td>The machine can be down in this step, and with <code>lease: false</code> it cannot. Each step has to say one of them. <code>app01</code> is in no group yet, so nobody is asked. But a failure in a step with <code>lease: true</code> blocks the agent all the same.</td></tr>
+      <tr><td><code>lease</code></td><td><code>true</code>: the machine can be down in this step, or the step checks whether it works again. <code>false</code>: none of that. Each step has to say one of them. <code>app01</code> is in no group yet, so nobody is asked. But a failure in a step with <code>lease: true</code> blocks the agent all the same.</td></tr>
       <tr><td><code>reboot: if_requested</code></td><td>Reboot, if a script before this step ended with exit code 10.</td></tr>
       <tr><td><code>retry</code></td><td>If the step fails, try again every 30 seconds, for up to 10 minutes. A web server needs a moment after a boot.</td></tr>
     </table></div>

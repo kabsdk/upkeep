@@ -227,6 +227,8 @@ func TestProblems(t *testing.T) {
 			"not both"},
 		{"a reboot without the lease", "      - name: reboot\n        lease: true\n", "      - name: reboot\n",
 			"jobs.patch.steps[reboot].lease", "a reboot takes the machine down"},
+		{"a reboot that says it needs no lease", "      - name: reboot\n        lease: true\n", "      - name: reboot\n        lease: false\n",
+			"jobs.patch.steps[reboot].lease", "a reboot takes the machine down"},
 		{"a step without the lease between two with it", "      - name: reboot\n", "      - name: look\n        lease: false\n" + dnfPatch + "      - name: reboot\n",
 			"jobs.patch.steps[look].lease", "as the steps before and after it have"},
 		{"if_requested with nothing to request it", "        lease: false\n        run: [/usr/libexec/upkeep/jobs/dnf-check]\n",
@@ -506,6 +508,7 @@ func TestOneProblemPerMistake(t *testing.T) {
 		"a reboot": strings.Replace(base, "      - name: reboot\n        lease: true\n", "      - name: reboot\n", 1),
 		"a step between two with the lease": steps("{name: drain, lease: true, "+drain+"}", "{name: patch, lease: true, "+patch+"}", "{name: uncordon, lease: false, "+back+"}",
 			"{name: post-check, lease: true, "+tcp+"}"),
+		"the check at the end, which does not say": steps("{name: patch, lease: true, "+patch+"}", "{name: reboot, lease: true, reboot: if_requested}", "{name: post-check, "+tcp+", "+again+"}") + group,
 		"run and reboot": steps("{name: both, lease: true, reboot: always, "+patch+", timeout: 0s}", "{name: post-check, lease: true, "+tcp+", "+again+"}"),
 	} {
 		if r := checkYAML(t, y); len(r.Problems) != 1 {
@@ -538,8 +541,10 @@ func TestEveryStepSaysLease(t *testing.T) {
 			for _, p := range checkYAML(t, tc.yaml+members).Problems {
 				step, field, _ := strings.Cut(strings.TrimPrefix(p.Field, "jobs.job.steps["), "].")
 				got = append(got, step)
-				if field == "lease" && !strings.Contains(p.Msg, "lease: true") {
-					t.Errorf("%s: %v does not say what to write", name, p)
+				const asks = "is missing. Write lease: true if this machine may be down or half changed in this step, as when it is patched or put back in service, " +
+					"or if the step checks afterwards that it works; lease: false if not, as in a check before the change"
+				if field == "lease" && step != "patch" && p.Msg != asks {
+					t.Errorf("%s: %v", name, p)
 				}
 			}
 			slices.Sort(got)
@@ -604,6 +609,10 @@ func TestParseErrors(t *testing.T) {
 				"and once somebody has repaired the machine, sudo upkeep-agent resume goes on with it."},
 		{"an empty reboot", strings.Replace(base, "reboot: if_requested", `reboot: ""`, 1),
 			"jobs.patch.steps[reboot].reboot: is empty; give a value, or leave the key out"},
+		{"a lease with no value", strings.Replace(base, "lease: false", "lease:", 1), "jobs.check.steps[list].lease: has no value; write true or false (line 8)"},
+		{"an empty lease", strings.Replace(base, "lease: false", `lease: ""`, 1), "jobs.check.steps[list].lease: has no value; write true or false (line 8)"},
+		{"a lease that a merge brings", strings.Replace(base, "      - name: patch\n", "      - {<<: {lease: false}, name: drain, "+preCheck+"}\n      - name: patch\n", 1),
+			"jobs.patch.steps[drain].lease: comes from another step, through a merge key (<<). Write lease: true or lease: false in this step itself (line 15)"},
 		{"a typo in the second step of that name", strings.Replace(strings.Replace(base, "- name: patch", "- name: pre-check", 1), "lease: true", "leas: true", 1),
 			"jobs.patch.steps[1]: unknown key leas"},
 		{"an empty step", strings.Replace(base, "      - name: list\n        lease: false\n"+dnfCheck, "      -\n", 1), "jobs.check.steps[0]: has no value"},

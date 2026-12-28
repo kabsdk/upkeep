@@ -402,7 +402,7 @@ const (
 // How a run of the guide's job for a load balancer ends early, and what still runs then.
 func TestGuideEndsEarly(t *testing.T) {
 	const (
-		before = "Before the first step with lease: true, no step has run that can change the machine, if you have marked them all. The run ends, and you can start the job again at any time."
+		before = "Before the first step with lease: true, no step has run that can change the machine, if none of them has a wrong lease: false. The run ends, and you can start the job again at any time."
 		within = "From the first step with the lease to the last, the machine may be half changed. If a step fails, the agent is blocked."
 		stops  = "That stops the step at once, and the run ends as Aborted, which is no failure. It works until the first step with the lease has begun."
 		code11 = "the run ends: Nothing to do"

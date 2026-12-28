@@ -2827,7 +2827,7 @@ Decided by the owner, 28 December 2026.
 
 A step without `lease: true` ran without the lease, also if the key was only forgotten. `check-config` asked in two places where that could be guessed: at a step after the last one with the lease, and at a reboot that only steps without it could ask for. But a job of a group in which no step had the key passed with "ok", and so did a `drain` before the first step with the lease. Two members could then be down at once, and a group is there to prevent that.
 
-- **A step says `lease: true` or `lease: false`, and `check-config` refuses one that says neither.** Only the owner knows the answer, so Upkeep asks for it. This also goes for a machine that is in no group: there the key decides whether a failure blocks the agent.
+- **A step says `lease: true` or `lease: false`, and `check-config` refuses one that says neither.** Only the owner knows the answer, so Upkeep asks for it. This also goes for a machine that is in no group: there the key decides whether a failure blocks the agent. And it goes for a step that is built from another one with a merge key (`<<`): it would take over the other's answer, and nobody would see that it was never asked.
 - **The two guesses are gone.** They were warnings, which nobody sees when a tool deploys the config, and there is nothing left to guess.
 - **What it does not catch** is a wrong answer. `check-config` prints each job's steps with those that hold the lease, as before.
 - **What it costs:** a line for each step, and every config from before needs it. 0.2.0 reads `lease: false` already, so the line can be there before the upgrade.

@@ -453,6 +453,7 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 // only warns if the last one with the lease does not look like a check.
 func checkLease(c *Config, r *Report, fields []string, j *Job) {
 	from, to := j.LeaseSteps()
+	unsaid := false // whether one after the last with the lease does not say, and may be the check that is missed below
 	for i, s := range j.Steps {
 		switch {
 		case s.Reboot != "": // checkReboot tells about a reboot
@@ -460,11 +461,12 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 			r.problem(fields[i]+".lease", "needs lease: true, as the steps before and after it have; the agent holds the "+
 				"lease from the first to the last of them")
 		case s.Lease == nil:
-			r.problem(fields[i]+".lease", "is missing, and only you know the answer: lease: true if the step may take this machine down or leave "+
-				"it half changed, or checks that it is well again; lease: false if not")
+			unsaid = unsaid || i >= to
+			r.problem(fields[i]+".lease", "is missing. Write lease: true if this machine may be down or half changed in this step, as when it is patched "+
+				"or put back in service, or if the step checks afterwards that it works; lease: false if not, as in a check before the change")
 		}
 	}
-	if to == 0 {
+	if to == 0 || unsaid {
 		return
 	}
 	last := j.Steps[to-1]
