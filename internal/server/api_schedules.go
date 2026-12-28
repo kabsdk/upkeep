@@ -429,6 +429,7 @@ func clone(r *SchedRun) *SchedRun {
 // schedFail answers a scheduler's error.
 func schedFail(w http.ResponseWriter, name string, err error) {
 	switch {
+	case failInTheWay(w, err):
 	case errors.Is(err, errNoSchedule):
 		fail(w, http.StatusNotFound, fmt.Sprintf("there is no schedule %s", short(name)))
 	case errors.Is(err, errConflict):
@@ -443,9 +444,14 @@ func schedFail(w http.ResponseWriter, name string, err error) {
 func (s *Server) apiRunNow(w http.ResponseWriter, r *http.Request, who caller) {
 	var body struct {
 		given
-		At clockText `json:"at"`
+		At      clockText `json:"at"`
+		Despite Despite   `json:"despite"`
 	}
-	if !body.read(w, r, &body, `{"reason": "...", "at": "2026-12-30 23:00"}, where at may be left out`) {
+	if !body.read(w, r, &body, `{"reason": "...", "at": "2026-12-30 23:00", "despite": ["pause", "freeze"]}, where at and despite may be left out`) {
+		return
+	}
+	if why := body.Despite.wrong(); why != "" {
+		fail(w, http.StatusBadRequest, why)
 		return
 	}
 	if body.At != "" {
@@ -454,14 +460,14 @@ func (s *Server) apiRunNow(w http.ResponseWriter, r *http.Request, who caller) {
 			fail(w, http.StatusBadRequest, "at: "+err.Error())
 			return
 		}
-		if err := s.sched.plan(r.PathValue("name"), start, who.name, body.Reason); err != nil {
+		if err := s.sched.plan(r.PathValue("name"), start, who.name, body.Reason, body.Despite...); err != nil {
 			schedFail(w, r.PathValue("name"), err)
 			return
 		}
 		reply(w, http.StatusAccepted, StartedAnswer{Start: start, Frozen: s.sched.freezeAt(time.UnixMilli(start))})
 		return
 	}
-	run, err := s.sched.runNow(r.PathValue("name"), who.name, body.Reason)
+	run, err := s.sched.runNow(r.PathValue("name"), who.name, body.Reason, body.Despite...)
 	if err != nil {
 		schedFail(w, r.PathValue("name"), err)
 		return

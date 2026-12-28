@@ -893,7 +893,7 @@ func TestAhead(t *testing.T) {
 			`{"agent":"a.example.com","turn":"runs"},{"agent":"b.example.com","turn":"refused","why":"too soon","text":"too soon after patch #4","from":946692000000},{"agent":"c.example.com","turn":"runs"},` +
 			`{"agent":"d.example.com","turn":"no lease","why":"member","text":"no lease while b.example.com is quarantined"}]}`,
 			"as it is now, schedule apps runs patch on 2 of 4 agents, 2 at a time; each decides at its turn\n" +
-				"now is outside its window, 02:00-05:00: a run that a person starts runs all the same\nthe schedule is paused, and stays so\nit leaves out a group: group:x: nobody is in it\n" +
+				"now is outside its window, 02:00-05:00: a run that a person starts runs all the same\nthe schedule is paused: a run that a person starts needs --despite-pause\nit leaves out a group: group:x: nobody is in it\n" +
 				"a run that gets no lease does its first steps, up to the one that needs it, and goes on if it comes within a minute\n" +
 				fmt.Sprintf("%-40s no lease  no lease while b.example.com is quarantined\n%-40s refused   too soon after patch #4, until Sat 2000-01-01 02:00\n%-40s runs\n%-40s runs\n", "d.example.com", "b.example.com", "a.example.com", "c.example.com")},
 		{"schedule now apps", "/api/v1/schedules/apps/now", `{"time_zone":"UTC","at":1,"job":"patch","at_once":1,"runs":1,"outside":"days","days":["mon","tue"],"window":"02:00-05:00","agents":[{"agent":"a.example.com","turn":"runs"}]}`,

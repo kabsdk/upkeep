@@ -500,7 +500,11 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
 
   // A pause that comes after it stops it, and one that was there does not. A run that still goes on is in its way.
   await F("tools", "pause");
-  await F("tools", "run", { at: text(f.now() + 10 * MIN) });
+  const no = await F("tools", "run", { at: text(f.now() + 10 * MIN) });
+  assert.deepEqual([no[0], no[1].despite, await F("tools", "run", { despite: ["freeze"] })], [409, ["pause"], no]);
+  assert.match(no[1].error, /^it is paused, by visitor on \S+ \d\d:\d\d: a try$/);
+  assert.equal((await F("tools", "run", { at: text(f.now() + 10 * MIN), despite: ["pause"] }))[0], 202);
+  assert.match((await f.feed())[0], /^asked for a run of the schedule on \S+ \d\d:\d\d, despite the pause by visitor$/);
   await F("lb-ldap", "run", { at: text(f.now() + 10 * MIN) });
   f.on(SEC);
   await F("lb-ldap", "pause");
@@ -530,6 +534,10 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
   assert.ok((await g.agent("wrk03")).next.find((x) => x.schedule === "worker").waits);
   g.on(end - g.now() + SEC);
   assert.deepEqual([(await g.agent("wrk01")).status, (await g.feed(1))[0]], ["online", "had paused the agent until now"]);
+  // Until then whoever runs a job on it has to say so.
+  await g.does(a + "/pause", { reason: "a try" });
+  const refused = await g.asks(a + "/jobs/find-updates/run");
+  assert.deepEqual([refused[0], refused[1].despite, (await g.does(a + "/jobs/find-updates/run", { reason: "a try", despite: ["pause"] }))[0], (await g.feed())[0]], [409, ["pause"], 201, "asked for a run, despite the pause by visitor"]);
 });
 
 // As in internal/server/freeze_test.go.
@@ -560,15 +568,21 @@ test("no schedule starts anything in a freeze, and each goes on after it", async
   const first = async (h) => { const { first: t, past, frozen } = await d.get("/schedules/worker/first?from=" + encodeURIComponent(text(at(3, h)))); return [t, past, frozen]; };
   assert.deepEqual([await first(1), await first(-47), (await d.get("/schedules/worker/now")).frozen], [[at(7, 2), days(2, 5), days(2, 5)], [at(7, 2), days(2, 5), undefined], undefined]);
 
-  // In it nothing starts by itself, which is no missed start, and what a person asks for then does.
+  // In it nothing starts by itself, which is no missed start, and what a person asks for then does if they say so.
   d.on(at(3, 13) - d.now());
   const then = await of("worker");
   assert.deepEqual([then.runs, then.missed], [runs, { start: at(3, 12), why: "that day was frozen after visitor had asked for it", by: "visitor" }]);
   assert.deepEqual((await d.get("/activity?kind=alert")).entries.filter((e) => e.schedule === "worker" && e.at > at(2, 0)).map((e) => e.text), ["did not make the run that visitor had asked for: that day was frozen after visitor had asked for it"]);
   assert.deepEqual((await d.get("/schedules/worker/now")).frozen, days(2, 5));
-  assert.deepEqual(await d.does("/schedules/worker/run", { reason: "a try", at: text(at(3, 14)) }), [202, { start: at(3, 14), frozen: days(2, 5) }]);
+  const no = [409, { error: `there is a freeze from ${day(2)} to ${day(5)}: a try`, despite: ["freeze"] }], despite = ["freeze"], job = `/agents/${long("app01")}/jobs/find-updates/run`;
+  for (const [path, more] of [["/schedules/worker/run", { at: text(at(3, 14)) }], ["/schedules/db/run"], ["/schedules/db/run", { despite: ["pause"] }], [job]]) assert.deepEqual(await d.does(path, { reason: "a try", ...more }), no, path);
+  assert.deepEqual(await d.does("/schedules/db/run", { reason: "a try", despite: ["block"] }), [400, { error: "despite: block is neither pause nor freeze" }]);
+  assert.deepEqual(await d.does("/schedules/worker/run", { reason: "a try", at: text(at(3, 14)), despite }), [202, { start: at(3, 14), frozen: days(2, 5) }]);
   assert.equal((await of("worker")).once_off, undefined);
-  assert.deepEqual(await d.asks("/schedules/db/run"), [201, { run: (await of("db")).runs, frozen: days(2, 5) }]);
+  assert.deepEqual(await d.does("/schedules/db/run", { reason: "a try", despite }), [201, { run: (await of("db")).runs, frozen: days(2, 5) }]);
+  assert.equal((await d.does(job, { reason: "a try", despite }))[0], 201);
+  assert.deepEqual(await d.feed(3), ["asked for a run", "ran the schedule now", `asked for a run of the schedule on ${text(at(3, 14))}`].map((x) => `${x}, despite the freeze from ${day(2)} to ${day(5)}`));
+  assert.deepEqual([(await d.sched("db", (await of("db")).runs)).frozen, (await d.get("/schedules/db/runs")).runs[0].frozen], [true, true]);
   d.on(HOUR + SEC);
   assert.equal((await of("worker")).runs, runs + 1);
   d.on(at(7, 3) - d.now());
@@ -601,10 +615,11 @@ test("no schedule starts anything in a freeze, and each goes on after it", async
   const { revision, schedules } = await e.get("/schedules"), waits = (await e.sched("apps", own.apps)).agents.filter((t) => t.state === "waiting").map((t) => t.agent);
   const [, cuts] = await e.does("/schedules", { revision, schedules, freezes: [days(0, 0)], reason: "a try" }, "PUT");
   assert.ok(waits.length > 1);
-  assert.deepEqual(cuts.what.filter((x) => /apps|k3s/.test(x)), [`changed apps: schedule apps #${own.apps} skips ${waits.slice(0, -1).join(", ")} and ${waits.at(-1)}, because of the freeze`]);
-  assert.deepEqual([(await e.get("/schedules")).frozen, (await e.asks(`/agents/${long("wrk04")}/jobs/find-updates/run`))[1].frozen], [days(0, 0), days(0, 0)]);
+  assert.deepEqual(cuts.what.filter((x) => /apps|k3s/.test(x)), [`changed apps: schedule apps #${own.apps} skips ${waits.slice(0, -1).join(", ")} and ${waits.at(-1)}, because of the freeze`,
+    `changed k3s: schedule k3s #${(await e.schedule("k3s")).runs} skips ${long("k3s02")} and ${long("k3s03")}, because of the freeze`]);
+  assert.deepEqual([(await e.get("/schedules")).frozen, (await e.does(`/agents/${long("wrk04")}/jobs/find-updates/run`, { reason: "a try", despite: ["freeze"] }))[1].frozen], [days(0, 0), days(0, 0)]);
   assert.deepEqual([...new Set((await e.sched("apps", own.apps)).agents.filter((t) => t.state === "skipped").map((t) => t.note))], [`a freeze began, on ${day(0)}: a try`]);
-  assert.ok((await e.sched("k3s", (await e.schedule("k3s")).runs)).agents.some((t) => t.state === "waiting"));
+  assert.ok(!(await e.sched("k3s", (await e.schedule("k3s")).runs)).agents.some((t) => t.state === "waiting"));
 });
 
 test("a schedule is paused, run, stopped and changed", async () => {
@@ -1043,6 +1058,25 @@ test("a run that failed before its first step with the lease ends that run of it
   const two = await go("apps"), { blocked } = await d.schedule("apps");
   assert.deepEqual([two.result, states(two)], ["failed", "succeeded blocked skipped skipped skipped"]);
   assert.deepEqual([blocked.run, blocked.failed.map((f) => f.agent)], [two.n, [long("chat01")]]);
+  // From then on nobody starts a run of it, whatever they name.
+  assert.deepEqual(await d.does("/schedules/apps/run", { reason: "a try", despite: ["pause", "freeze"] }), [409, { error: `it is blocked by the failure on ${long("chat01")}. patch has to succeed there: sudo upkeep-agent resume if the agent is blocked too, else upkeepctl run AGENT patch. Or somebody resumes the schedule anyway: upkeepctl schedule resume apps --anyway` }]);
+  assert.equal((await d.get("/schedules/apps/now")).off, "blocked");
+});
+
+test("a freeze ends a run that a person started, unless they said that it passes the freeze", async () => {
+  for (const despite of [[], ["freeze"]]) {
+    const d = demo(), day0 = Math.floor(d.now() / DAY) * DAY, day = text(day0 + DAY).slice(0, 10), { revision, schedules } = await d.get("/schedules");
+    const over = { name: "over", job: "patch", targets: [long("wrk01"), long("wrk02")], at: "12:00", at_once: 1 };
+    assert.equal((await d.does("/schedules", { revision, schedules: [...schedules, over], freezes: [{ from: day, to: day, reason: "a try" }], reason: "a try" }, "PUT"))[0], 200);
+    d.on(day0 + DAY - MIN - d.now());
+    d.outOfDate("wrk01", "wrk02");
+    const [status, { run: n }] = await d.does("/schedules/over/run", { reason: "a try", despite });
+    assert.equal(status, 201);
+    d.on(2 * MIN);
+    const { agents } = await d.sched("over", n);
+    if (despite.length) assert.notEqual(agents[1].state, "skipped", agents[1].note);
+    else assert.deepEqual([agents[1].state, agents[1].note], ["skipped", `a freeze began, on ${day}: a try`]);
+  }
 });
 
 test("a deferred run does not stay an agent's last run, and one that failed does until its job passes", async () => {

@@ -748,6 +748,7 @@
      "by?": "string",
      "ended?": "int",
      "from?": "int",
+     "frozen?": "bool",
      "n": "int",
      "notes?": [
       "string"
@@ -800,6 +801,7 @@
     "by?": "string",
     "ended?": "int",
     "from?": "int",
+    "frozen?": "bool",
     "n": "int",
     "notes?": [
      "string"

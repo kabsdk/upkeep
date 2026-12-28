@@ -1125,11 +1125,18 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 	if !ok {
 		return
 	}
-	why, ok := reason(w, r)
-	if !ok {
+	var body struct {
+		given
+		Despite Despite `json:"despite"`
+	}
+	if !body.read(w, r, &body, `{"reason": "...", "despite": ["pause", "freeze"]}, where despite may be left out`) {
 		return
 	}
-	job := r.PathValue("job")
+	why, job := body.Reason, r.PathValue("job")
+	if wrong := body.Despite.wrong(); wrong != "" {
+		fail(w, http.StatusBadRequest, wrong)
+		return
+	}
 	if !jobName.MatchString(job) {
 		fail(w, http.StatusNotFound, fmt.Sprintf("%s is not a job's name, such as patch", short(job)))
 		return
@@ -1138,24 +1145,32 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 		s.tooOften(w, r, who, "runs and aborts on one agent", ofOneRun)
 		return
 	}
-	run, err := s.Ask(r.Context(), a, job, who.name, why)
+	passed := ""
+	run, _, err := s.ask(r.Context(), a, job, who.name, why, func() (err error) { // right before the agent is asked: it may have been paused since
+		passed, err = s.mayRun(a, body.Despite)
+		return err
+	})
 	asked := func(what, result string) {
+		if passed != "" {
+			s.log.Info(fmt.Sprintf("%s: %s asked for %s%s", a, who.name, job, passed), "agent", a, "job", job, "by", who.name, "reason", why)
+		}
 		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a, Run: run, Result: result})
 	}
 	var refused Refused
 	switch {
+	case failInTheWay(w, err):
 	case errors.As(err, &refused):
-		asked("asked for "+job+", which the agent refused: "+refused.Why, "refused")
+		asked("asked for "+job+passed+", which the agent refused: "+refused.Why, "refused")
 		fail(w, http.StatusConflict, refused.Why)
 	case errors.Is(err, ErrNotConnected):
 		fail(w, http.StatusServiceUnavailable, s.away(a))
 	case err != nil:
 		s.log.Warn(fmt.Sprintf("asked %s for %s, for %s, and it may not have started: %v", a, job, who.name, err), "agent", a, "job", job,
 			"by", who.name, "reason", why)
-		asked("asked for "+job+", and it may not have started: "+err.Error(), "")
+		asked("asked for "+job+passed+", and it may not have started: "+err.Error(), "")
 		fail(w, http.StatusBadGateway, err.Error())
 	default:
-		asked("asked for a run", "")
+		asked("asked for a run"+passed, "")
 		reply(w, http.StatusCreated, AskedAnswer{run, s.sched.freezeAt(s.now())})
 	}
 }

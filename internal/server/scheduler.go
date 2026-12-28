@@ -85,7 +85,9 @@ func (p *Pause) outlasts(o *Pause) bool {
 // Planned is what a person said of one start: that the schedule skips it, or that it makes it, though it is not one of its own.
 type Planned struct {
 	Action
-	Start int64 `json:"start"` // Unix milliseconds
+	Start  int64  `json:"start"` // Unix milliseconds
+	frozen bool   // of a run that it starts: SchedRun.Frozen
+	passed string // and what that passes, for Activity and the log
 }
 
 // Skip is a start that a schedule skips.
@@ -99,7 +101,7 @@ type Skip struct {
 type Chosen struct {
 	Planned
 	Paused bool `json:"paused,omitempty"` // whether somebody has paused the schedule since, over its time
-	Frozen bool `json:"frozen,omitempty"` // whether that day was frozen when they asked, and has been since
+	Frozen bool `json:"frozen,omitempty"` // whether they named a freeze that there was, that day or the next
 	Failed bool `json:"failed,omitempty"` // whether a failure of the schedule's job has blocked it since
 }
 
@@ -128,9 +130,10 @@ type SchedRun struct {
 	Summary  string   `json:"summary,omitempty"`
 	By       string   `json:"by,omitempty"` // who started it by hand; nobody for a start of the schedule
 	Reason   string   `json:"reason,omitempty"`
-	Asked    int64    `json:"asked,omitempty"` // when they asked for it, if it was for a time that they chose
-	From     int64    `json:"from,omitempty"`  // the start that it is for, such as when its window opens
-	Until    int64    `json:"until,omitempty"` // no agent starts after this, when its window closes
+	Asked    int64    `json:"asked,omitempty"`  // when they asked for it, if it was for a time that they chose
+	Frozen   bool     `json:"frozen,omitempty"` // whether they named a freeze that there was, so that none ends it
+	From     int64    `json:"from,omitempty"`   // the start that it is for, such as when its window opens
+	Until    int64    `json:"until,omitempty"`  // no agent starts after this, when its window closes
 	Settings Schedule `json:"settings"`
 	Notes    []string `json:"notes,omitempty"` // what it could not say of its targets, such as a group that nobody is in
 	Stopped  *Action  `json:"stopped,omitempty"`
@@ -505,7 +508,9 @@ func (s *scheduler) dueOnce(sc Schedule, now time.Time) {
 	case g != nil:
 		why = fmt.Sprintf("schedule %s #%d still went on", sc.Name, g.run.N)
 	default:
-		_, err := s.begin(sc, &o.Planned, time.Time{}, time.Time{})
+		asked := o.Planned
+		asked.frozen = o.Frozen
+		_, err := s.begin(sc, &asked, time.Time{}, time.Time{})
 		if err != nil && s.unmade[sc.Name] == "" {
 			s.unmade[sc.Name] = err.Error()
 			s.log.Error(fmt.Sprintf("schedule %s does not start yet: %v", sc.Name, err), "schedule", sc.Name)
@@ -737,7 +742,7 @@ func (s *scheduler) begin(sc Schedule, asked *Planned, from, until time.Time) (*
 	st := *s.state(sc.Name)
 	by, reason, how, since := "", "", "ran the schedule now", int64(0)
 	if asked != nil {
-		by, reason = asked.By, asked.Reason
+		by, reason, how = asked.By, asked.Reason, how+asked.passed
 		if asked.Start != 0 {
 			st.Once, how, since = nil, "had asked for this run at this time", asked.At
 		}
@@ -745,6 +750,9 @@ func (s *scheduler) begin(sc Schedule, asked *Planned, from, until time.Time) (*
 	st.Runs++
 	st.LastStart = now.UnixMilli()
 	r := &SchedRun{Schedule: sc.Name, N: st.Runs, Started: now.UnixMilli(), By: by, Reason: reason, Asked: since, Settings: sc, Agents: []Turn{}}
+	if asked != nil {
+		r.Frozen = asked.frozen
+	}
 	if !from.IsZero() {
 		st.Served, r.From = from.UnixMilli(), from.UnixMilli()
 	}
@@ -772,7 +780,7 @@ func (s *scheduler) begin(sc Schedule, asked *Planned, from, until time.Time) (*
 	s.going[sc.Name] = g
 	who := "at its time"
 	if by != "" {
-		who = "by " + by
+		who = "by " + by + asked.passed
 	}
 	s.log.Info(fmt.Sprintf("schedule %s #%d started %s: %s on %d agents", sc.Name, r.N, who, sc.Job, len(r.Agents)),
 		"schedule", sc.Name, "run", r.N, "by", by, "reason", reason)
@@ -899,10 +907,10 @@ func inUse(g *going, slot int) bool {
 	return false
 }
 
-// shut is SchedRun.shut, and a freeze ends a run that the schedule started by itself as the end of its window does. It goes by the clock
+// shut is SchedRun.shut, and a freeze ends a run as the end of its window does, unless a person said that it passes the freeze. It goes by the clock
 // at each turn, as somebody can add a freeze while the run goes on. Called with s.mu held.
 func (s *scheduler) shut(r *SchedRun, now time.Time) (why string, over bool) {
-	if why, over = r.shut(now); why == "" && r.By == "" {
+	if why, over = r.shut(now); why == "" && !r.Frozen {
 		if f := s.frozen.at(now); f != nil {
 			return fmt.Sprintf("a freeze began, %s: %s", f, f.Reason), true
 		}
@@ -972,6 +980,9 @@ func (s *scheduler) ask(g *going, i int, agent string) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if why, _ := s.shut(r, s.now()); why != "" {
+			return errShut
+		}
+		if is, _ := s.f.heldOf(agent).word(); is != "" { // since its turn began: the run looks at it again, and skips it
 			return errShut
 		}
 		return nil
@@ -1116,7 +1127,7 @@ func (s *scheduler) ended(g *going, e turnEnd) {
 			}
 		}
 		if s.spares(t, sc.Job) {
-			// Another failure may have blocked it, in this run or before it, and that block stays.
+			// Another failure of this run may have blocked it, and that block stays.
 			free, next := "is not blocked, and goes on with its next run", "the schedule is not blocked, and tries again at its next run"
 			if st := s.states[r.Schedule]; st != nil && st.Blocked != nil {
 				free, next = "is not blocked by this failure", "this failure does not block the schedule"
@@ -1287,7 +1298,8 @@ func (s *scheduler) put(base int64, in []Schedule, freezes []Freeze, by, reason 
 		}
 		if slices.Contains(unplans, sc.Name) {
 			st.Once, states[sc.Name] = nil, st
-		} else if o := st.Once; o != nil && o.Frozen && held.at(time.UnixMilli(o.Start)) == nil { // of a later one whoever asked knows nothing
+		} else if o := st.Once; o != nil && o.Frozen && held.at(time.UnixMilli(o.Start)) == nil && held.at(time.UnixMilli(o.Start).Add(24*time.Hour)) == nil {
+			// As in mayStart: of a later one they know nothing.
 			known := *o
 			known.Frozen = false
 			st.Once, states[sc.Name] = &known, st
@@ -1368,7 +1380,7 @@ func (s *scheduler) changes(next Document, now time.Time) (what, unskips, unplan
 		}
 	}
 	for _, sc := range next.Schedules {
-		if g := s.going[sc.Name]; g != nil && g.run.By == "" && frozen.at(now) != nil {
+		if g := s.going[sc.Name]; g != nil && !g.run.Frozen && frozen.at(now) != nil {
 			var left []string
 			for _, t := range g.run.Agents {
 				if t.State == turnWaiting {
@@ -1580,9 +1592,14 @@ func (s *scheduler) untilT(until int64) string {
 	return " until " + s.when(until)
 }
 
-// pausedBy says who paused it, when, until when and why.
+// pausedBy says who paused it already, when, until when and why.
 func (s *scheduler) pausedBy(p *Pause) string {
 	return fmt.Sprintf("%s paused it already, on %s%s: %s", p.By, s.when(p.At), s.untilT(p.Until), p.Reason)
+}
+
+// pausedT is that for whoever is about to pass the pause.
+func (s *scheduler) pausedT(p *Pause) string {
+	return fmt.Sprintf("it is paused, by %s on %s%s: %s", p.By, s.when(p.At), s.untilT(p.Until), p.Reason)
 }
 
 // skip has the schedule skip its next start, which whoever asks has to name, and unskip has it make that one after all. So two who
@@ -1639,21 +1656,22 @@ func (s *scheduler) skipOr(name string, start int64, undo bool, by, reason strin
 }
 
 // plan has the schedule start a run once at a time that a person chose, and unplan has it not do that after all.
-func (s *scheduler) plan(name string, start int64, by, reason string) error {
-	return s.planOr(name, start, false, by, reason)
+func (s *scheduler) plan(name string, start int64, by, reason string, despite ...string) error {
+	return s.planOr(name, start, false, by, reason, despite)
 }
 
 func (s *scheduler) unplan(name string, start int64, by, reason string) error {
-	return s.planOr(name, start, true, by, reason)
+	return s.planOr(name, start, true, by, reason, nil)
 }
 
-func (s *scheduler) planOr(name string, start int64, undo bool, by, reason string) error {
+func (s *scheduler) planOr(name string, start int64, undo bool, by, reason string, despite Despite) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx == nil {
 		return errNotStarted
 	}
-	if _, err := s.schedule(name); err != nil {
+	sc, err := s.schedule(name)
+	if err != nil {
 		return err
 	}
 	st := *s.state(name)
@@ -1668,8 +1686,12 @@ func (s *scheduler) planOr(name string, start int64, undo bool, by, reason strin
 		return fmt.Errorf("%w: %s asked for a run of it on %s already: %s. It takes one at a time; undo that first", errConflict, st.Once.By,
 			s.when(st.Once.Start), st.Once.Reason)
 	default:
-		text = "asked for a run of the schedule on " + s.when(start)
-		st.Once = &Chosen{Planned: Planned{Action: Action{At: s.now().UnixMilli(), By: by, Reason: reason}, Start: start}, Frozen: s.frozen.at(time.UnixMilli(start)) != nil}
+		passed, frozen, err := s.mayStart(sc, time.UnixMilli(start), despite)
+		if err != nil {
+			return err
+		}
+		text = "asked for a run of the schedule on " + s.when(start) + passed
+		st.Once = &Chosen{Planned: Planned{Action: Action{At: s.now().UnixMilli(), By: by, Reason: reason}, Start: start}, Frozen: frozen}
 	}
 	if err := s.decide(name, st); err != nil {
 		return err
@@ -1772,9 +1794,9 @@ func failedOn(b *Block) string {
 	return strings.Join(agents, ", ")
 }
 
-// runNow starts a run of a schedule at once, outside its days and window, also while it is paused or blocked: a person
-// asks for it. Not while one goes on.
-func (s *scheduler) runNow(name, by, reason string) (*SchedRun, error) {
+// runNow starts a run of a schedule at once, outside its days and window, as a person asks for it. Not while one goes on or the schedule is
+// blocked, and despite a pause or a freeze only if they say so.
+func (s *scheduler) runNow(name, by, reason string, despite ...string) (*SchedRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ctx == nil {
@@ -1787,7 +1809,11 @@ func (s *scheduler) runNow(name, by, reason string) (*SchedRun, error) {
 	if g := s.going[name]; g != nil {
 		return nil, fmt.Errorf("%w: schedule %s #%d still goes on", errConflict, name, g.run.N)
 	}
-	return s.begin(sc, &Planned{Action: Action{By: by, Reason: reason}}, time.Time{}, time.Time{})
+	passed, frozen, err := s.mayStart(sc, s.now(), despite)
+	if err != nil {
+		return nil, err
+	}
+	return s.begin(sc, &Planned{Action: Action{By: by, Reason: reason}, frozen: frozen, passed: passed}, time.Time{}, time.Time{})
 }
 
 // stop stops a schedule's run: the agents that run finish, and no other starts. With forget, of a run that is stopped, the

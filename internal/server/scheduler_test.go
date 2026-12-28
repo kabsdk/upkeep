@@ -400,27 +400,41 @@ func TestFailureThatChangedNothing(t *testing.T) {
 		if b := w.status("lb").Blocked; b == nil || b.Run != 2 {
 			t.Fatalf("not blocked by a run that may have changed the machine: %+v", b)
 		}
-		// Somebody asks for a run at a time, and one now. That one fails as the first did, which does not stop the run that was asked for.
+		// Nobody starts a run of it then, now or for later. Its job on a is what ends the block, or somebody resumes it anyway.
 		at := time.Date(2000, 1, 2, 5, 0, 0, 0, time.UTC)
-		if err := w.s.plan("lb", at.UnixMilli(), "ann", "x"); err != nil {
-			t.Fatal(err)
+		no := "it is blocked by the failure on a.example.com. patch has to succeed there: sudo upkeep-agent resume if the agent is blocked too, else upkeepctl run AGENT patch. Or somebody resumes the schedule anyway: upkeepctl schedule resume lb --anyway"
+		if _, err := w.s.runNow("lb", "ann", "x", aPause, aFreeze); !errors.Is(err, errConflict) || !strings.HasSuffix(err.Error(), no) {
+			t.Errorf("run now: %v", err)
 		}
+		if err := w.s.plan("lb", at.UnixMilli(), "ann", "x", aPause, aFreeze); !errors.Is(err, errConflict) || !strings.HasSuffix(err.Error(), no) {
+			t.Errorf("run at a time: %v", err)
+		}
+		w.must(w.s.resumeAnyway("lb", "ann", "x"))
+		w.must(w.s.plan("lb", at.UnixMilli(), "ann", "x"))
+
+		// A failure that did not change the machine leaves the block that another one of the same run made, and the log does not say otherwise.
+		lb := Schedule{Name: "lb", Job: "patch", Targets: []string{"group:lb", "c.example.com"}, At: "02:00"}
+		both := lb
+		both.AtOnce = 2
+		w.put("kabs", both)
 		if _, err := w.s.runNow("lb", "ann", "x"); err != nil {
 			t.Fatal(err)
 		}
-		w.expect("lb", 3, "a running, b waiting, c waiting")
+		w.expect("lb", 3, "a running, b waiting, c running")
+		f.end(t, "c.example.com", "patch-1", "failed")
 		f.endIdle(t, "a.example.com", "patch-3", "failed")
-		if r := w.expect("lb", 3, "a failed, b skipped, c skipped"); r.Agents[0].Note != "the run did not change the machine, so this failure does not block the schedule" {
+		if r := w.expect("lb", 3, "a failed, b skipped, c failed"); r.Agents[0].Note != "the run did not change the machine, so this failure does not block the schedule" {
 			t.Errorf("a's turn says %q", r.Agents[0].Note)
 		}
-		if st := w.status("lb"); st.OnceOff != "" || st.Blocked == nil || len(st.Blocked.Failed) != 1 || st.Blocked.Failed[0].Run != "patch-2" {
+		if st := w.status("lb"); st.OnceOff != "blocked" || st.Blocked == nil || len(st.Blocked.Failed) != 1 || st.Blocked.Failed[0].Agent != "c.example.com" {
 			t.Fatalf("the run that ann asked for is off as %q, and the block is %+v", st.OnceOff, st.Blocked)
 		}
-		// The schedule is blocked still, by the run before, and the log does not say otherwise.
 		w.logs.expect(t, "schedule lb is not blocked by this failure: patch-3 failed on a.example.com, and the agent says that the run did not change the machine")
 		if strings.Count(w.logs.String(), "goes on with its next run") != 1 {
 			t.Errorf("the log says of a schedule that is blocked that it goes on:\n%s", w.logs.String())
 		}
+		w.must(w.s.resumeAnyway("lb", "ann", "x"))
+		w.put("kabs", lb)
 		time.Sleep(time.Until(at))
 		w.expect("lb", 4, "a running, b waiting, c waiting")
 		f.end(t, "a.example.com", "patch-4", "succeeded")
@@ -429,9 +443,9 @@ func TestFailureThatChangedNothing(t *testing.T) {
 		w.expect("lb", 4, "a succeeded, b succeeded, c running")
 
 		// c's patch has no step with the lease: the agent says of each of its runs that it changed nothing.
-		f.endIdle(t, "c.example.com", "patch-1", "failed")
+		f.endIdle(t, "c.example.com", "patch-2", "failed")
 		w.expect("lb", 4, "a succeeded, b succeeded, c failed")
-		if b := w.status("lb").Blocked; b == nil || len(b.Failed) != 1 || b.Failed[0] != (Failure{"c.example.com", "patch-1", "patch-1 failed"}) {
+		if b := w.status("lb").Blocked; b == nil || len(b.Failed) != 1 || b.Failed[0] != (Failure{"c.example.com", "patch-2", "patch-2 failed"}) {
 			t.Fatalf("not blocked by a job without a step with the lease: %+v", b)
 		}
 		if err := w.s.resumeAnyway("lb", "kabs", "x"); err != nil {
@@ -678,7 +692,10 @@ func TestPauseRunNowStop(t *testing.T) {
 		if w.status("p").Paused == nil {
 			t.Error("a change resumed it")
 		}
-		r, err := w.s.runNow("p", "kabs", "try it")
+		if _, err := w.s.runNow("p", "kabs", "try it", aFreeze); err == nil || err.Error() != "it is paused, by kabs on 2000-01-01 00:00: the network is down" {
+			t.Errorf("run now of a schedule that is paused, unsaid: %v", err)
+		}
+		r, err := w.s.runNow("p", "kabs", "try it", aPause)
 		if err != nil || r.N != 1 {
 			t.Fatalf("run now: %v", err)
 		}
@@ -866,9 +883,6 @@ func TestStopAgain(t *testing.T) {
 		}
 		if _, err := w.s.stop("p", 1, true, "kabs", "once more"); !errors.Is(err, errConflict) {
 			t.Errorf("a run that ended was stopped: %v", err)
-		}
-		if _, err := w.s.runNow("p", "kabs", "now"); err != nil {
-			t.Errorf("the schedule is still held: %v", err)
 		}
 		guidetest.Says(t, "ends-a-block", "Its job ends as Succeeded on each agent on which it failed, whoever starts it.")
 		w.s.succeeded("c.example.com", "patch", "patch-1")

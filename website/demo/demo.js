@@ -1067,7 +1067,7 @@ const changedNow = (old, list, freezes) => [...changes(old, list), ...freezeChan
 })];
 // A run of a schedule that goes on ends with a freeze of today.
 function cutShort(name, freezes) {
-  const run = GOING[name]?.run, left = run && !run.by && freezeAt(now(), freezes) ? run.agents.filter((t) => t.state === "waiting").map((t) => t.agent) : [];
+  const run = GOING[name]?.run, left = run && !run.frozen && freezeAt(now(), freezes) ? run.agents.filter((t) => t.state === "waiting").map((t) => t.agent) : [];
   return left.length ? [`changed ${name}: ${srunT(name, run.n)} skips ${left.length > 5 ? `${left.slice(0, 4).join(", ")} and ${left.length - 4} more` : left.join(", ").replace(/, ([^,]+)$/, " and $1")}, because of the freeze`] : [];
 }
 function save(by, reason, given, ofFreezes = doc.freezes) {
@@ -1082,7 +1082,7 @@ function save(by, reason, given, ofFreezes = doc.freezes) {
       if (unskips(st, sc)) st.skipped = undefined;
     }
     if (was && was.job !== sc.job) st.once = undefined;
-    else if (st.once && !freezeAt(st.once.start)) st.since = { ...st.since, frozen: false }; // of a later freeze whoever asked knows nothing
+    else if (st.once && !freezeAt(st.once.start) && !freezeAt(st.once.start + DAY)) st.since = { ...st.since, frozen: false }; // of a later freeze whoever asked knows nothing
     const still = was && st.blocked && left(st.blocked.failed, was, sc).still;
     if (st.blocked) st.blocked = still ? { ...st.blocked, failed: still } : null;
   }
@@ -1199,7 +1199,7 @@ function due() {
     const { once } = st, why = stopsOnce(st), on = GOING[sc.name]?.run.n;
     const off = why ? `${why === "frozen" ? "that day" : "the schedule"} was ${why} after ${once.by} had asked for it` : now() - once.start > MIN ? LATE : on ? `${srunT(sc.name, on)} still went on` : "";
     st.once = undefined;
-    if (!off) begin(sc, undefined, once.by, once.reason, once.at);
+    if (!off) begin(sc, undefined, once.by, once.reason, { at: once.at, frozen: st.since.frozen });
     else {
       st.missed = { start: once.start, why: off, by: once.by };
       didnt(sc, once.start, `did not make the run that ${once.by} had asked for: ${off}`);
@@ -1208,14 +1208,15 @@ function due() {
   if (freezeAt(now())) for (const g of Object.values(GOING)) drive(g);
 }
 
-// begin starts a run, for its start at from, or by hand: at once, or as somebody asked for it then.
-function begin(sc, from, by, reason, asked) {
+// begin starts a run, for its start at from, or by hand: at once, or as somebody asked for it then. A frozen one is made despite a freeze, and
+// passed says for Activity what it passes.
+function begin(sc, from, by, reason, { at: asked, frozen, passed = "" } = {}) {
   const st = stateOf(sc.name);
-  const run = { schedule: sc.name, n: ++st.runs, started: now(), by, reason, asked, from, until: from && sc.window && from + open(sc), settings: sc, notes: empty(sc).length ? empty(sc) : undefined,
+  const run = { schedule: sc.name, n: ++st.runs, started: now(), by, reason, asked, frozen: frozen || undefined, from, until: from && sc.window && from + open(sc), settings: sc, notes: empty(sc).length ? empty(sc) : undefined,
     agents: agentsOf(sc).map((a) => ({ agent: a.name, group: called(a.group)?.name, state: "waiting" })) };
   st.last_start = now();
   (SCHED_RUNS[sc.name] ??= []).unshift(run);
-  if (by) note({ kind: "person", text: asked ? "had asked for this run at this time" : "ran the schedule now", by, reason, schedule: sc.name, n: run.n });
+  if (by) note({ kind: "person", text: asked ? "had asked for this run at this time" : "ran the schedule now" + passed, by, reason, schedule: sc.name, n: run.n });
   drive((GOING[sc.name] = { run, halt: "", active: new Map(), places: Array(sc.at_once).fill(0), groups: {} })); // active: a turn → its place; and from when each place and group is free
   if (run.until) at(run.until, () => drive(GOING[sc.name]));
   return run;
@@ -1226,7 +1227,7 @@ function drive(g) {
   if (!g || g.run.ended || server.away) return;
   const { run, active } = g, sc = run.settings, t = now();
   if (run.until && t >= run.until) g.halt ||= `the schedule's window closed at ${sc.window.slice(6)}`;
-  const freeze = !run.by && freezeAt(t);
+  const freeze = !run.frozen && freezeAt(t);
   if (freeze) g.halt ||= `a freeze began, ${freezeT(freeze)}: ${freeze.reason}`;
   if (g.halt) for (const turn of run.agents) if (turn.state === "waiting") Object.assign(turn, { state: "skipped", note: g.halt });
   for (;;) {
@@ -1328,9 +1329,9 @@ function resumeAnyway(name, by, reason) {
   note({ kind: "person", text: `resumed the schedule anyway, blocked by ${failedOn(stateOf(name))}`, by, reason, schedule: name });
   stateOf(name).blocked = null;
 }
-function runNow(host, job, by, reason) {
+function runNow(host, job, by, reason, passed = "") {
   const a = agent(host), got = ask(a, job, by);
-  note({ kind: "person", text: got.refused ? `asked for ${job}, which the agent refused: ${got.refused}` : "asked for a run", by, reason, agent: a.name, run: got.run?.run, result: got.refused && "refused" });
+  note({ kind: "person", text: got.refused ? `asked for ${job}${passed}, which the agent refused: ${got.refused}` : "asked for a run" + passed, by, reason, agent: a.name, run: got.run?.run, result: got.refused && "refused" });
   return got;
 }
 
@@ -1690,7 +1691,7 @@ const ANSWERS = {
   "/schedules/coming": coming,
   "/schedules/{name}/now": (q, name) => {
     const sc = schedule(name), agents = agentsOf(sc).map((a) => ({ agent: a.name, group: called(a.group)?.name, ...turnNow(a, sc.job) })), notes = empty(sc);
-    return { time_zone: zone, at: now(), job: sc.job, at_once: sc.at_once, runs: agents.filter((t) => t.turn === "runs").length, going: GOING[name]?.run.n, off: ((st) => (st.paused ? "paused" : st.blocked ? "blocked" : undefined))(stateOf(name)), frozen: freezeAt(now()), outside: outside(sc), days: sc.days, window: sc.window, notes: notes.length ? notes : undefined, agents };
+    return { time_zone: zone, at: now(), job: sc.job, at_once: sc.at_once, runs: agents.filter((t) => t.turn === "runs").length, going: GOING[name]?.run.n, off: ((st) => (st.blocked ? "blocked" : st.paused ? "paused" : undefined))(stateOf(name)), frozen: freezeAt(now()), outside: outside(sc), days: sc.days, window: sc.window, notes: notes.length ? notes : undefined, agents };
   },
   "/time": (q) => ({ time_zone: zone, at: meant("at", q.get("at") || "") }),
   "/schedules/{name}/first": (q, name) => { const from = meant("from", q.get("from") || ""), [first, past] = firstPast(schedule(name), from); return { time_zone: zone, from, first, past, frozen: freezeAt(from) }; },
@@ -1731,6 +1732,14 @@ const timeOf = (body, field, like) => {
   if (field in body && !body[field]) throw no(400, `the body is not {"reason": "...", "${field}": "${like}"}, where ${field} may be left out: a time in it is empty: leave it out if you mean none`);
   return body[field] ? meant(field, body[field]) : undefined;
 };
+// What a person's start passes only if the request names it: a pause and a freeze (internal/server/despite.go).
+function passes({ despite = [] }, pause, freeze) {
+  const way = [pause && ["pause", `it is paused, by ${pause.by} on ${when(pause.at)}${untilT(pause.until)}: ${pause.reason}`, "the pause by " + pause.by], freeze && ["freeze", `there is a freeze ${freezeT(freeze)}: ${freeze.reason}`, "the freeze " + freezeT(freeze)]].filter(Boolean);
+  const wrong = despite.find((x) => x !== "pause" && x !== "freeze"), left = way.filter(([what]) => !despite.includes(what));
+  if (wrong !== undefined) throw no(400, `despite: ${wrong} is neither pause nor freeze`);
+  if (left.length) throw Object.assign(conflict(left.map(([, why]) => why).join("; ")), { more: { despite: left.map(([what]) => what) } });
+  return way.length ? ", despite " + way.map(([, , what]) => what).join(" and ") : "";
+}
 const untilOf = (body) => timeOf(body, "until", "2026-12-30 08:00");
 // hold pauses an agent or quarantines it, or ends that.
 const hold = (word, begin, text) => (body, name) => {
@@ -1778,7 +1787,7 @@ const DOES = {
     const a = known(name), reason = reasonOf(body);
     if (!NAME.test(job)) throw no(404, `${job} is not a job's name, such as patch`);
     if (!a.connected) throw unreached(a);
-    const got = runNow(a.host, job, YOU, reason);
+    const got = runNow(a.host, job, YOU, reason, passes(body, a.paused, freezeAt(now())));
     if (got.refused) throw conflict(got.refused);
     return [201, { run: got.run.run, frozen: freezeAt(now()) }];
   }],
@@ -1817,16 +1826,24 @@ const DOES = {
   }],
   "POST /schedules/{name}/run": ["operator", (body, name) => {
     const reason = reasonOf(body), start = timeOf(body, "at", "2026-12-30 23:00"), sc = schedule(name), st = stateOf(name), said = { by: YOU, reason, schedule: name };
+    let frozen; // they named a freeze that there is, that day or the next: of a later one they know nothing
+    const may = (t) => {
+      if (st.blocked) throw conflict(`it is blocked by the failure on ${failedOn(st)}. ${sc.job} has to succeed there: sudo upkeep-agent resume if the agent is blocked too, else upkeepctl run AGENT ${sc.job}. Or somebody resumes the schedule anyway: upkeepctl schedule resume ${name} --anyway`);
+      const freeze = freezeAt(t) || (body.despite?.includes("freeze") && freezeAt(t + DAY)), passed = passes(body, covers(st.paused, t) && st.paused, freeze);
+      frozen = !!freeze;
+      return passed;
+    };
     if (start) {
       if (st.once) throw conflict(`${st.once.by} asked for a run of it on ${when(st.once.start)} already: ${st.once.reason}. It takes one at a time; undo that first`);
+      const passed = may(start);
       st.once = { at: now(), by: YOU, reason, start };
-      st.since = { paused: false, failed: false, frozen: !!freezeAt(start) };
-      note({ kind: "person", text: "asked for a run of the schedule on " + when(start), ...said });
+      st.since = { paused: false, failed: false, frozen };
+      note({ kind: "person", text: "asked for a run of the schedule on " + when(start) + passed, ...said });
       wait();
       return [202, { start, frozen: freezeAt(start) }];
     }
     if (GOING[name]) throw conflict(`${srunT(name, GOING[name].run.n)} still goes on`);
-    return [201, { run: begin(sc, undefined, YOU, reason).n, frozen: freezeAt(now()) }];
+    return [201, { run: begin(sc, undefined, YOU, reason, { passed: may(now()), frozen }).n, frozen: freezeAt(now()) }];
   }],
   "POST /schedules/{name}/run/undo": ["operator", withStart((sc, st, start) => {
     if (st.once?.start !== start) throw conflict(`nobody asked for a run of it on ${when(start)}, or somebody undid that`);

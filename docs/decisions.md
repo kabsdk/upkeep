@@ -501,7 +501,8 @@ Decided by the owner, 15 December 2026.
   - **Paused** always means that a person stopped it, and only a person
     resumes it. Changed by decision 74: or its end does, if that person chose one.
   - **Blocked** always means that something failed, as it does for an agent.
-    It says which run caused it.
+    It says which run caused it. By decision 94 nobody starts a run of it
+    either, until the block has ended.
 - **What clears it:** the job succeeds on every agent that failed, in any run.
   Or a person presses Resume anyway, with a reason. Taking the agent out of
   the schedule, or turning the switch off, clears it too. Starts that were
@@ -1204,7 +1205,8 @@ Decided by Claude, 19 December 2026, as the owner asked.
 
 The server runs each schedule as a person would press Run on each of its agents in turn:
 it asks for the job by name, and the agent decides, as for any request. What follows is
-what the spec left open.
+what the spec left open. What a run that a person starts passes, such as a freeze, is in
+[decision 94](#94-a-persons-start-does-not-pass-a-block-a-pause-or-a-freeze-unseen).
 
 - **The agent says what the server needs of its config, in its `Hello`:** its group and
   members, and for each job whether the server may start it, whether it needs the lease or
@@ -1785,7 +1787,8 @@ looks. Left are the buttons, which wait for the second factor (decision 46), and
 
 Decided by Claude, 21 December 2026: the page has the mockup's buttons now. It asks for a run,
 aborts one, pauses and quarantines an agent, and pauses, runs, stops, edits, adds and
-deletes schedules. The API decides on each, as it does for `upkeepctl`.
+deletes schedules. The API decides on each, as it does for `upkeepctl`. What it asks before a start in
+a pause or a freeze is in [decision 94](#94-a-persons-start-does-not-pass-a-block-a-pause-or-a-freeze-unseen).
 
 - **A session can change things once the provider has said that its person used a second factor.** With
   `people.sign_in.second_factor` in `server.yaml`, the first change sends the person to the
@@ -2439,7 +2442,7 @@ was not there.
 - **A quarantine has no end.** It is for a machine that somebody else may have, and that does not get better by waiting.
 - **Skipping names the start that is meant.** So of two people who press it at once one gets a 409, and no second start is lost. It is one start: for more, a pause with an end says it better than a list of skipped ones. It is that start by the server's clock, so it stays skipped when the server's zone changes.
 - **A start that somebody had it not make is not a missed one,** in a pause as with a skip, and alerts nobody. One that the server could not make alerts, also when a pause has ended since.
-- **A run at a chosen time is somebody's *Run now*, later.** So it starts outside the days and the window, and while the schedule is paused or blocked, if that was so when they asked. Of a pause that came later they did not know, nor of a failure, also on one more agent of a schedule that was blocked already, or once more on the same one. Somebody may rely on that, so it stops the run, and the schedule's page and Activity say so. A change of the schedule's job drops the run too: it was asked for another one. A change of its agents only warns. It is not made up either. An agent's `remote_limit` holds as for any run. One for each schedule, and at most a year ahead.
+- **A run at a chosen time is somebody's *Run now*, later.** So it starts outside the days and the window, and in a pause or a freeze that they named when they asked ([decision 94](#94-a-persons-start-does-not-pass-a-block-a-pause-or-a-freeze-unseen); until then it passed each that was there). Of a pause that came later they did not know, nor of a failure. Somebody may rely on that, so it stops the run, and the schedule's page and Activity say so. A change of the schedule's job drops the run too: it was asked for another one. A change of its agents only warns. It is not made up either. An agent's `remote_limit` holds as for any run. One for each schedule, and at most a year ahead.
 - **After a restore no schedule's pause has an end, and no such run is made** ([decision 53](#53-the-servers-database-is-copied-and-put-back-by-the-servers-own-program)): nothing starts by itself until somebody has looked. An agent's pause keeps its end, as every schedule is paused then, and of the copy's and the replaced database's the longer one counts. A skip in either is kept, or the later one of two, on the night it was meant for also if the copy has other times for the schedule, and the restore names them, as somebody may have undone it since.
 - **One word takes back both,** *Undo*, on the page, in `upkeepctl` and in the API.
 - **Times are given as text, by the server's clock,** such as `2026-12-30 08:00`, as a schedule's are. The page asks the server which time that is. A time that a day has twice, as the clocks go back, is the second one, so nothing starts sooner than meant. One that a day does not have is refused.
@@ -2454,7 +2457,7 @@ was not there.
 - **For all schedules.** With a list of names, a schedule that somebody adds would start in the freeze without a word. For one schedule there is a pause with an end ([decision 74](#74-a-pause-may-have-an-end-and-a-person-can-skip-one-start-or-ask-for-one)).
 - **Whole days, first and last included, by the server's clock.** So a freeze is said, and a schedule's window has the times. Nothing starts from midnight on, also of a window that opened the day before: that run ends there as at the end of its window.
 - **It is in the schedules document,** so with its revision, its log and its check, and not a pause of each schedule: those would have to be ended one by one, and a new schedule would have none.
-- **A person's run is not held back.** Whoever starts one in a freeze is told of it. One that was asked for at a time before somebody froze that day is not made, as with a pause that came later, and the change says so before it is made.
+- **A person can still start a run,** such as for an urgent update. Since [decision 94](#94-a-persons-start-does-not-pass-a-block-a-pause-or-a-freeze-unseen) they have to say that they pass the freeze, and a freeze that begins ends a run of theirs too if they did not. One that was asked for at a time before somebody froze that day is not made, as with a pause that came later, and the change says so before it is made.
 - **A change that says nothing of the freezes is refused while there is one.** An older `upkeepctl`, or a page that was opened before the upgrade, drops what it does not know and sends the rest, and the server cannot tell that from a person who ended the freeze. An empty list ends them.
 - **An older server does not start while there is one,** rather than start what is held back ([decision 53](#53-the-servers-database-is-copied-and-put-back-by-the-servers-own-program)). The document has its old form as long as there is none, and again with the first change after the last one is over: so a clock that is ahead for a moment ends none for good, as with a pause. Only a change made in that moment does, and its log says which it left out.
 - **Nobody is alerted of a start in a freeze.** But `UpkeepNoSuccess` counts on, as it does not know the schedules: it says that a machine has not been patched for 14 days, which is so. With a weekly job a freeze of 8 days can be enough. The guide says to silence it.
@@ -2832,3 +2835,21 @@ A step without `lease: true` ran without the lease, also if the key was only for
 - **What it does not catch** is a wrong answer. `check-config` prints each job's steps with those that hold the lease, as before.
 - **What it costs:** a line for each step, and every config from before needs it. 0.2.0 reads `lease: false` already, so the line can be there before the upgrade.
 - **Rejected:** `true` for a step that does not say. A failed `pre-check` would then block the agent, and a backup would ask every member of the group for the lease.
+
+### 94. A person's start does not pass a block, a pause or a freeze unseen
+
+28 December 2026, the owner asked for it.
+
+*Run now* also started a schedule that was blocked or paused, or in a freeze. The page said so before, but `upkeepctl` said it of a freeze only afterwards, and of a block or a pause not at all. After a bad update had failed on app01 and blocked the schedule, a run by hand sent the same update to app02. And a run that somebody started before midnight went on into the freeze that began then.
+
+- **Nobody starts a run of a blocked schedule,** now or for later. The answer names the two ways that there were already: the job on the agent that failed, whose success there ends the block, or *Resume anyway*, which takes a reason and is in Activity. **Rejected:** a third way, past the block. Such a run could pass everywhere and leave the block standing, or fail on the next machine as it had on the first.
+- **A pause or a freeze is passed only by a request that names it,** `"despite": ["pause", "freeze"]`, or `--despite-pause` and `--despite-freeze`. That goes for a run of a schedule, now or at a time, and for a job on one agent. A request that does not gets a 409, which says who paused it, until when and why, or what the freeze is for, and in `despite` which names are missing. Nothing has started then.
+- **Two names, and not one word for all.** A script that runs a paused schedule every week would otherwise pass the next freeze too. **Rejected** for the same reason: `--force`.
+- **A name for what is not there does nothing.** Only a freeze of that day is passed, or one of the day after, which the run may reach. If somebody makes a freeze later, it ends the run also of whoever had named one.
+- **A freeze that begins ends a person's run too,** for the agents that still wait, unless the freeze was named.
+- **The page sends only what it has shown.** The dialog says in bold what is in the way, with who and why, and its button is *Run anyway*. If somebody pauses it while the dialog is open, the server refuses the start, and the dialog then has the pause too. There is no box to tick: a reason is needed anyway.
+- **Activity and the server's log say what was passed,** "asked for a run, despite the pause by bob", with the reason. A schedule's run says that it goes on in a freeze.
+- **What stays:** a run of a schedule skips an agent that somebody paused, whatever was named, so whoever wants the job there asks for it on that agent. A quarantine is not passed by anything. The agent decides on every request.
+- **What it does not do:** it keeps nobody out. An operator can also end the pause or the freeze. It sees to it that nobody passes one without knowing. Root on the machine is not asked: an agent does not know of pauses and freezes.
+- **After a restore a block is a pause,** whose reason names the failure (decision 53), and it is passed as one: whoever starts something has read that.
+- **Rejected:** no run by hand in a freeze at all. A hole that somebody already uses has to be closed that day, and whoever then has to remove the freeze lets every schedule start.

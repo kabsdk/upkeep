@@ -258,7 +258,8 @@ func TestNowOutside(t *testing.T) {
 	for _, c := range []struct {
 		st   schedState
 		want string
-	}{{schedState{Blocked: &Block{}}, "blocked"}, {schedState{Blocked: &Block{}, Paused: &Pause{Action: Action{By: "ann"}}}, "paused"}} {
+	}{{schedState{Paused: &Pause{Action: Action{By: "ann"}}}, "paused"}, {schedState{Blocked: &Block{}}, "blocked"},
+		{schedState{Blocked: &Block{}, Paused: &Pause{Action: Action{By: "ann"}}}, "blocked"}} { // which nobody can pass
 		pp.srv.sched.mu.Lock()
 		*pp.srv.sched.state("week") = c.st
 		pp.srv.sched.mu.Unlock()

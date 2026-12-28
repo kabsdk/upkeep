@@ -454,7 +454,7 @@ test("Run now says what the server says: on whom it runs, on whom not and why, a
   assert.doesNotMatch(says({ agents: of(away) }), /until|Perhaps|window|days/);
   // Its first steps run, so it is not one of those on which nothing happens.
   assert.match(says({ agents: of(runs, away, turn("no lease", "no lease while m9 is not connected")) }), /on 1 of 3 agents:\nm0\nOnly its first steps, up to the one that needs the lease, on:\nm2.*no lease while m9 is not connected\nIt goes on there if the lease comes within a minute\.\nNot on:\nm1.*not connected\n/s);
-  assert.match(says({ off: "paused" }), /\nThe schedule is paused, and stays so\.\n/);
+  assert.match(says({ off: "blocked" }), /\nThe schedule is blocked, so no run of it starts\.\n/);
   assert.match(says({ notes: ["group lb: nobody is in it"] }), /no agent\.\nIt leaves out a group: group lb: nobody is in it\./);
   assert.match(says({ going: 7, agents: of(runs), outside: "window", window: "02:00-05:00" }), /^Schedule nightly #7 is running now\.\n? ?Run now is refused until that has ended\.$/);
   assert.match(says({ outside: "window", window: "02:00-05:00" }), /Now is outside its window, 02:00–05:00\. The run starts all the same\./);
@@ -494,6 +494,24 @@ test("what asks for a reason names a schedule's run as every page does", () => {
   assert.match(body("spause", "nightly"), /\nSchedule nightly #6 is running/);
   assert.match(body("sremove", "nightly"), /Schedule nightly #6 is running now\. What runs on an agent now finishes, and lb01 and lb02 do not start\.$/);
   assert.equal(P.DO.sstop("nightly", 6).title, "Stop schedule nightly #6?");
+});
+
+test("a start names what is in its way, as the server does, and nothing that is not", () => {
+  const P = page(), pause = { at: t, by: "ann", reason: "a disk" }, frozen = { from: "2023-11-14", to: "2023-11-15", reason: "the move" };
+  const way = (what, name, st, more) => {
+    P.setD({ ...known, freezes: [], doc: [sc], status: [{ name: "nightly", ...st }], agents: [{ ...a, group: "", jobs: ["patch"], ...more }], frozen: st.frozen });
+    return P.DO[what](...name).way.map(([kind, ...says]) => [kind, text([says]).replace(/\n/g, "")]);
+  };
+  const run = [a.name, "patch"];
+  assert.deepEqual([way("srun", ["nightly"], {}), way("run", run, {})], [[], []]);
+  const [[k1, w1], [k2, w2]] = way("srun", ["nightly"], { paused: pause, frozen });
+  assert.deepEqual([k1, k2], ["pause", "freeze"]);
+  assert.match(w1, /^The schedule is paused since .* by ann: a disk\. It stays paused\.$/);
+  assert.match(w2, /^There is a freeze from \S+ 14 Nov.* to \S+ 15 Nov.*: the move\.$/);
+  assert.deepEqual(way("srun", ["nightly"], { paused: { ...pause, until: Date.now() - 1 } }), []); // it is over
+  assert.deepEqual(way("srun", ["nightly"], {}, { paused: pause }), []); // the run skips that agent
+  assert.deepEqual(way("run", run, { frozen }, { paused: pause }).map(([kind]) => kind), ["pause", "freeze"]);
+  assert.match(way("run", run, {}, { paused: pause })[0][1], /^a is paused since .* by ann: a disk/);
 });
 
 test("a pause that ends before a run skips nobody in it, and what is over or is not made is no next start", () => {
