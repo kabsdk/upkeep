@@ -970,6 +970,8 @@ func TestAgentsOfJob(t *testing.T) {
 		{`"status":"reboot pending","last_reboot":"waits","reboot":{"run":"patch-4","step":"patch"},` + strings.Replace(last, "failed", "reboot pending", 1), "reboot pending for step patch of patch-4; last run patch-4 reboot pending at " + at + "; never succeeded; not scheduled"},
 		{`"status":"state unknown","state_unknown":"older",` + strings.Replace(last, "failed", "reboot pending", 1), "state unknown (older); last run patch-4 reboot pending at " + at + "; never succeeded; not scheduled"},
 		{`"status":"online","next":[{"schedule":"p","job":"patch","off":"paused"}]`, "online; never ran; never succeeded; next: none while schedule p is paused"},
+		{`"status":"online","paused_jobs":{"patch":{"at":0,"by":"ann","reason":"a kernel"}},"next":[{"schedule":"p","job":"patch","off":"job paused"}]`,
+			"online; patch is paused on it by ann: a kernel; never ran; never succeeded; next: none while the job is paused on it"},
 		{`"status":"online","next":[{"schedule":"p","job":"patch","off":"agent quarantined"}]`, "online; never ran; never succeeded; next: none while the agent is quarantined"},
 		{`"status":"runs unknown","runs_unknown":"the disk"`, "runs unknown (the disk); not scheduled"},
 		{`"status":"quarantined","quarantined":{"at":946692000000,"by":"eve","reason":"x"},"key":{"hash":"` + (keys.Hash{}).String() + `","since":946692000000,"out":946692000000,"before":true}`, "quarantined by eve since " + at + ": x; the list of machines still has the key from before that, " + (keys.Hash{}).Short() + " since " + at + "; never ran; never succeeded; not scheduled"},

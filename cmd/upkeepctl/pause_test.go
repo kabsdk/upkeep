@@ -240,3 +240,52 @@ func TestFreezes(t *testing.T) {
 	do(1, `json: unknown field "windw"`, "schedules", "put", file, "--reason", "y")
 	do(1, `json: unknown field "windw"`, "schedules", "check", file)
 }
+
+// One job on one agent is paused and resumed as the agent is. Whoever resumes the agent hears whose pauses of its jobs that has ended.
+func TestPauseOneJob(t *testing.T) {
+	var asked, answer string
+	srv := known(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if b, _ := io.ReadAll(r.Body); answer != "" {
+			asked = strings.TrimPrefix(r.URL.Path, "/api/v1/agents/a.example.com/") + " " + string(b)
+			io.WriteString(w, answer)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "token"), []byte("s3cret\n"), 0o600)
+	t.Setenv("UPKEEP_SERVER", srv.line)
+	t.Setenv("UPKEEP_TOKEN_FILE", filepath.Join(dir, "token"))
+	const both = `"jobs":{"restic":{"at":0,"by":"bob","reason":"a move"},"patch":{"at":0,"by":"ann","reason":"a kernel","until":946692000000}}}`
+	until := time.UnixMilli(946692000000).Local().Format("2006-01-02 15:04 MST")
+	for _, c := range []struct {
+		args, answer string
+		code         int
+		asked, says  string
+	}{
+		{"agent pause a.example.com --job patch", `{"paused":true}`, 0, `jobs/patch/pause {"reason":"x"}`, "the schedules skip patch on a.example.com until somebody resumes it; a run that goes on finishes\n"},
+		{"agent pause a.example.com --job patch --until 2000-01-01_09:00", `{"paused":true}`, 0, `jobs/patch/pause {"reason":"x","until":"2000-01-01 09:00"}`,
+			"the schedules skip patch on a.example.com until 2000-01-01 09:00 by the Upkeep server's clock, or until somebody resumes it before; a run that goes on finishes\n"},
+		{"agent resume a.example.com --job patch", `{"paused":false}`, 0, `jobs/patch/resume {"reason":"x"}`, "the schedules include patch on a.example.com again\n"},
+		{"agent pause a.example.com", `{"paused":true,` + both, 0, `pause {"reason":"x"}`, "the schedules skip a.example.com until somebody resumes it; a run that goes on finishes\n" +
+			"patch is already paused on its own, by ann until " + until + ": a kernel. Resuming a.example.com ends that too\n" +
+			"restic is already paused on its own, by bob: a move. Resuming a.example.com ends that too\n"},
+		{"agent resume a.example.com", `{"paused":false,` + both, 0, `resume {"reason":"x"}`, "the schedules include a.example.com again\n" +
+			"patch was also paused on its own, by ann until " + until + ": a kernel. That has ended too. If it should stay paused: upkeepctl agent pause a.example.com --job patch --reason TEXT\n" +
+			"restic was also paused on its own, by bob: a move. That has ended too. If it should stay paused: upkeepctl agent pause a.example.com --job restic --reason TEXT\n"},
+		{"agent pause a.example.com --job patch", "", 1, "", "upkeepctl: the Upkeep server is older than this upkeepctl and does not know --job: update the server\n"},
+		{"agent pause a.example.com --job=", "", 2, "", "upkeepctl agent pause: --job is given, and empty\n"},
+		{"agent quarantine a.example.com --job patch", "", 2, "", "upkeepctl agent quarantine: --job is for runs, agents, facts, agent pause and agent resume"},
+	} {
+		asked, answer = "", c.answer
+		args := strings.Fields(c.args)
+		for i := range args {
+			args[i] = strings.ReplaceAll(args[i], "_", " ")
+		}
+		var out bytes.Buffer
+		if code := run(append(args, "--reason", "x"), &out, &out); code != c.code || asked != c.asked || !strings.HasPrefix(out.String(), c.says) {
+			t.Errorf("%s: exit %d, asked %q, says %q", c.args, code, asked, out.String())
+		}
+	}
+}

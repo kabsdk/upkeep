@@ -227,7 +227,7 @@ func (s *Server) status(info *AgentInfo, differs string) {
 	info.Refused = s.refusalOf(info.Name)
 	s.mu.Unlock()
 	held := s.heldOf(info.Name)
-	info.Paused, info.Quarantined = held.Paused, held.Quarantined
+	info.Paused, info.PausedJobs, info.Quarantined = held.Paused, held.Jobs.plain(), held.Quarantined
 	if held.Quarantined != nil {
 		info.Status = "quarantined"
 		if st != nil && st.refused == "" {

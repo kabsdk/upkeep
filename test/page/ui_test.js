@@ -3212,6 +3212,37 @@ test("a link into the demo shows everybody the same", async () => {
   }
 });
 
+test("one job is paused on one agent from its page, and the dialog of the agent names it before it ends that too", async () => {
+  const patch = media + "/jobs/patch", pg = await open(patch), acts = pg.locator("#x-acts button"), flat = async (sel) => (await pg.innerText(sel)).replace(/\s+/g, " ");
+  const press = async (button, ok, reason) => { await acts.filter({ hasText: button }).click(); const text = await flat("#dlg"); await pg.fill("#m-reason", reason); await pg.locator("#m-ok", { hasText: ok }).click(); await pg.locator("#dlg[open]").waitFor({ state: "detached" }); return text; };
+  assert.match(await press("Pause patch…", "Pause", "a bad kernel"), /^Pause patch on media01\? Schedules skip patch on media01 until then\. Its other jobs go on\./);
+  await pg.locator("#x-ban .note", { hasText: "Schedules skip patch on it since today" }).waitFor();
+  assert.deepEqual(await acts.allInnerTexts(), ["Run patch…", "End pause…"]);
+  pg.wrong.push(...(await pg.evaluate(amiss)));
+  await acts.filter({ hasText: "Run patch…" }).click();
+  assert.match(await flat("#m-way"), /^patch on media01 is paused since today \S+, by visitor: a bad kernel\. It stays paused\.$/);
+  assert.equal(await pg.innerText("#m-ok"), "Run anyway");
+  await pg.keyboard.press("Escape");
+  await go(pg, media + "/jobs/find-updates"); // which goes on, so its page says nothing of that
+  assert.doesNotMatch(await flat("#x-ban"), /Schedules skip/);
+
+  await go(pg, media);
+  assert.match(await flat("#x-ban"), /Schedules skip patch on it since today \S+, by visitor: a bad kernel/);
+  assert.match(await flat("#x-jb tr:has(a.jn:text-is('patch'))"), /the job is paused Run…$/);
+  pg.wrong.push(...(await pg.evaluate(amiss)));
+  assert.match(await press("Pause all jobs", "Pause", "a disk"), /patch is paused on its own already\. That goes on when this pause ends by itself, and ends too if somebody resumes all jobs\. To pause one job alone, open that job\./);
+  await pg.locator("#x-ban .note", { hasText: "Schedules skip it" }).waitFor();
+  await go(pg, patch);
+  await acts.filter({ hasText: "End pause…" }).click();
+  assert.match(await flat("#dlg"), /^End the pause of patch on media01\? media01 itself stays paused since today \S+, by visitor: a disk\./);
+  await pg.keyboard.press("Escape");
+  await go(pg, media);
+  assert.match(await press("Resume all jobs", "Resume", "it is in"), /^Resume all jobs on media01\? Schedules include it again\. patch is also paused on its own since today \S+, by visitor: a bad kernel\. That ends too\./);
+  await pg.locator("#x-ban .note", { hasText: "Schedules skip" }).first().waitFor({ state: "detached" });
+  assert.match(await flat("body"), /Resumed, and patch with it/);
+  await pg.done();
+});
+
 test("nothing is wrong in the search, or in what asks for a reason", async () => {
   const pg = await open("#/agents"), look = async () => pg.wrong.push(...(await pg.evaluate(amiss)));
   for (const [hash, name] of [[wrk + "/runs/patch-13", "Abort"], [media + "/jobs/patch", "Run patch"], [media, "Pause"], ["#/schedules/tools", "Run now"], ["#/schedules/tools", "Pause"], ["#/schedules/lb-ldap", "Skip next"]]) {

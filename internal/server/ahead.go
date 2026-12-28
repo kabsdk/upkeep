@@ -24,7 +24,7 @@ type NowTurn struct {
 	// runs; may, where the server does not know enough; skipped or refused, and then nothing runs; or no lease: its run starts, and ends
 	// at the first step that needs the lease, unless it gets that within a minute.
 	Turn string `json:"turn"`
-	// What is in the way: unlisted, paused, quarantined, away, no job, root only, busy, blocked, by hand, lease, window, too soon, many
+	// What is in the way: unlisted, paused, job paused, quarantined, away, no job, root only, busy, blocked, by hand, lease, window, too soon, many
 	// starts, outside, differs or member; and for may: config unknown, state unknown, zone unknown or interval unknown.
 	Why  string `json:"why,omitempty"`
 	Text string `json:"text,omitempty"` // that for people, to stand after the names of one agent or of many
@@ -57,12 +57,12 @@ func (k ahead) turn(ctx context.Context, agent, job string) (t NowTurn, err erro
 		st = nil
 	}
 	j := c.job(job)
-	held, who := k.s.heldOf(agent).word()
+	held, who := k.s.heldOf(agent).word(job)
 	switch {
 	case !k.listed(agent):
 		return is(turnSkipped, "unlisted", "not in the Upkeep server's list of machines")
 	case held != "":
-		return is(turnSkipped, held, "%s by %s", held, who.By)
+		return is(turnSkipped, held, "%s by %s", pick(held == jobPaused, job+" paused", held), who.By)
 	case !k.s.connected(agent) && k.s.downSince(agent) > 0:
 		return is(turnSkipped, "away", "not connected: rebooting")
 	case !k.s.connected(agent):

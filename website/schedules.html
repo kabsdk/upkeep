@@ -147,7 +147,7 @@ revision 8:
   <div class="sub" id="despite" data-find="despite-pause despite-freeze run anyway urgent update start by hand frozen paused blocked schedule refused override">
     <h3>Starting something yourself in a pause or a freeze</h3>
     <p>While something is paused, or on a frozen day, you have to say that you mean it. The dialog in the web interface says who paused it and why, or what the freeze is for, and the button is <em>Run anyway</em>. <code>upkeepctl run</code> and <code>upkeepctl schedule run</code> are refused then, and say what to add: <code>--despite-pause</code>, <code>--despite-freeze</code> or both. <em>Activity</em> shows who did this. Do not remove a freeze for one job, because every schedule would start again.</p>
-    <p>A run of a schedule that goes on when a freeze begins skips the agents that still wait. So does one that you have started, unless the freeze was there already and you added <code>--despite-freeze</code>. An agent that is paused itself is skipped in every run of a schedule. To run the job there, start it on that agent.</p>
+    <p>A run of a schedule that goes on when a freeze begins skips the agents that still wait. So does one that you have started, unless the freeze was there already and you added <code>--despite-freeze</code>. Every run of a schedule skips an agent that is paused, or on which the job is paused. To run the job there, start it on that agent.</p>
     <p>Nobody can start a run of a <b>blocked</b> schedule. First <a href="trouble.html#ends-a-block">end the block</a>.</p>
     <p><code>sudo upkeep-agent run</code> on the machine itself starts a job all the same, because an agent does not know of pauses and freezes.</p>
   </div>

@@ -220,6 +220,8 @@ type AgentInfo struct {
 	// Who paused it, so that the schedules skip it, and who quarantined it, so that the server refuses it (decision 51).
 	Paused      *Pause  `json:"paused,omitempty"`
 	Quarantined *Action `json:"quarantined,omitempty"`
+	// Its jobs that somebody paused on their own (decision 95). That is no status of the agent.
+	PausedJobs map[string]Pause `json:"paused_jobs,omitempty"`
 	// When the schedules next start its jobs, the soonest first (decision 49).
 	Next      []NextRun `json:"next,omitempty"`
 	Jobs      []string  `json:"jobs,omitempty"`       // the names of its jobs, as its config last said
@@ -1147,7 +1149,7 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 	}
 	passed := ""
 	run, _, err := s.ask(r.Context(), a, job, who.name, why, func() (err error) { // right before the agent is asked: it may have been paused since
-		passed, err = s.mayRun(a, body.Despite)
+		passed, err = s.mayRun(a, job, body.Despite)
 		return err
 	})
 	asked := func(what, result string) {

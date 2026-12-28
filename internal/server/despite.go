@@ -91,7 +91,7 @@ func (s *scheduler) mayStart(sc Schedule, t time.Time, d Despite) (passed string
 	}
 	var ways []way
 	if p := st.Paused.at(s.now()); p.covers(t) {
-		ways = append(ways, way{aPause, s.pausedT(p), "the pause by " + p.By})
+		ways = append(ways, way{aPause, "it is paused, " + s.pausedT(p), "the pause by " + p.By})
 	}
 	f := s.frozen.freeze(t)
 	if f == nil && d.has(aFreeze) { // the run may reach the one of the next day. Of a later one they know nothing
@@ -103,10 +103,13 @@ func (s *scheduler) mayStart(sc Schedule, t time.Time, d Despite) (passed string
 
 // mayRun says whether a person's start of a job on one agent may be made now, and what it passes. That a schedule is blocked is not in its way: the
 // job's success there is what ends that.
-func (s *Server) mayRun(agent string, d Despite) (passed string, err error) {
+func (s *Server) mayRun(agent, job string, d Despite) (passed string, err error) {
 	var ways []way
-	if p := s.heldOf(agent).Paused; p != nil {
-		ways = append(ways, way{aPause, s.sched.pausedT(p), "the pause by " + p.By})
+	on := s.heldOf(agent).pauses()
+	for _, of := range []string{"", job} {
+		if p := on.of(of); p != nil {
+			ways = append(ways, way{aPause, isT("it", pick(of == "", "paused", jobPaused), of) + ", " + s.sched.pausedT(p), "the pause " + pick(of == "", "", "of "+of+" ") + "by " + p.By})
+		}
 	}
 	return d.pass(append(ways, frozenWay(s.sched.freezeAt(s.now()))...))
 }
