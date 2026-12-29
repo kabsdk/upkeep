@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -18,18 +19,97 @@ import (
 	"github.com/kabsdk/upkeep/internal/setup"
 )
 
-// What a person decided about an agent on the server (decision 51): paused, so that the schedules skip it, or
-// quarantined, so that the server does not take its connection. The store keeps both. A pause may have an end; a quarantine only a
-// person ends.
+// What a person decided about an agent on the server (decision 51): paused, whole or only a job of it (decision 95), so that the schedules
+// skip that, or quarantined, so that the server does not take its connection. The store keeps both. A pause may have an end; a quarantine
+// only a person ends.
 
 // Held is what holds an agent back.
 type Held struct {
-	Paused      *Pause  `json:"paused,omitempty"`   // also one that is over, as the clock may go back to before its end
-	EndSaid     bool    `json:"end_said,omitempty"` // whether the log and the feed have its end
-	Quarantined *Action `json:"quarantined,omitempty"`
+	Paused      *Pause    `json:"paused,omitempty"`   // also one that is over, as the clock may go back to before its end
+	EndSaid     bool      `json:"end_said,omitempty"` // whether the log and the feed have its end
+	Jobs        JobPauses `json:"jobs,omitempty"`
+	Quarantined *Action   `json:"quarantined,omitempty"`
 	// While it is quarantined: the key that the list of machines had for it when that began, or none. That is the one that the machine may have
 	// kept, and the only one from before that can be let in again, if a person says so. Empty until the server knows: see knowBefore.
 	Before string `json:"before,omitempty"`
+}
+
+// JobPauses are the pauses of single jobs on an agent, by job. Copies of a Held share one, so whoever changes it has to clone it first.
+type JobPauses map[string]JobPause
+
+// JobPause is one of them.
+type JobPause struct {
+	Pause
+	EndSaid bool `json:"end_said,omitempty"`
+}
+
+// at are those that are not over.
+func (j JobPauses) at(now time.Time) JobPauses {
+	var on JobPauses
+	for job, p := range j {
+		if p.over(now) {
+			continue
+		}
+		if on == nil {
+			on = JobPauses{}
+		}
+		on[job] = p
+	}
+	return on
+}
+
+// of is the pause of a job, or nil.
+func (j JobPauses) of(job string) *Pause {
+	if p, ok := j[job]; ok {
+		return &p.Pause
+	}
+	return nil
+}
+
+// plain are they as the API gives them.
+func (j JobPauses) plain() map[string]Pause {
+	if len(j) == 0 {
+		return nil
+	}
+	all := map[string]Pause{}
+	for job, p := range j {
+		all[job] = p.Pause
+	}
+	return all
+}
+
+// String names all of them, each with who paused it: Activity and the log have no other word of those that ended with the agent's.
+func (j JobPauses) String() string {
+	var each []string
+	for _, job := range slices.Sorted(maps.Keys(j)) {
+		each = append(each, job+" (paused by "+j[job].By+")")
+	}
+	return allOf(each)
+}
+
+// nothing says whether h holds nothing back.
+func (h Held) nothing() bool { return reflect.DeepEqual(h, Held{}) }
+
+// pauses are all that h has, by job, with the one of the whole agent under "".
+func (h Held) pauses() JobPauses {
+	all := JobPauses{}
+	maps.Copy(all, h.Jobs)
+	if h.Paused != nil {
+		all[""] = JobPause{*h.Paused, h.EndSaid}
+	}
+	return all
+}
+
+// put gives h a pause of a job, or of the whole agent for the job "".
+func (h *Held) put(job string, p JobPause) {
+	switch {
+	case job == "":
+		h.Paused, h.EndSaid = &p.Pause, p.EndSaid
+	case h.Jobs == nil:
+		h.Jobs = JobPauses{job: p}
+	default:
+		h.Jobs[job] = p
+	}
 }
 
 const heldSchema = `
@@ -50,7 +130,7 @@ func (st *SQLStore) SaveHeld(agent string, h Held, pairs ...Pair) error {
 }
 
 func saveHeld(tx *sql.Tx, agent string, h Held) error {
-	if h == (Held{}) {
+	if h.nothing() {
 		_, err := tx.Exec(`DELETE FROM agent_held WHERE agent = ?`, agent)
 		return err
 	}
@@ -88,7 +168,7 @@ func heldFrom(data string) (h Held, err error) {
 	if err := strictly(data, &h); err != nil {
 		return h, err
 	}
-	if h == (Held{}) {
+	if h.nothing() {
 		return h, errors.New("it says nothing that holds an agent back")
 	}
 	return h, nil
@@ -112,7 +192,7 @@ func (m *memorySchedules) Held() (map[string]Held, error) {
 	defer m.smu.Unlock()
 	all := map[string]Held{}
 	for a, h := range m.held {
-		if h != (Held{}) {
+		if !h.nothing() {
 			all[a] = h
 		}
 	}
@@ -125,59 +205,98 @@ func (s *Server) heldOf(agent string) Held {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := s.held[agent]
-	h.Paused = h.Paused.at(now)
+	h.Paused, h.Jobs = h.Paused.at(now), h.Jobs.at(now)
 	return h
 }
 
-// pausedAgain is what the feed says when a pause holds again whose end it had already.
-const pausedAgain = "the Upkeep server's clock went back, and it is paused again"
+// clockWentBack is why a pause holds again whose end the feed had already.
+const clockWentBack = "the Upkeep server's clock went back, and "
 
 // endPauses says of the agents' pauses that have come to their end that they have, once, or that they hold again, and when the next one ends.
 func (s *Server) endPauses(now time.Time) (next time.Time) {
+	// A job's pause is not kept for long after its end: an older server does not start with one.
+	gone := func(job string, p JobPause) bool {
+		return job != "" && p.EndSaid && now.UnixMilli()-p.Until > (24*time.Hour).Milliseconds()
+	}
 	s.mu.Lock()
-	var turned []string
+	turned := map[string][]string{} // each agent's jobs
 	for a, h := range s.held {
-		if h.EndSaid != h.Paused.over(now) {
-			turned = append(turned, a)
-		}
-		if p := h.Paused.at(now); p != nil && p.Until != 0 {
-			next = sooner(next, time.UnixMilli(p.Until))
+		for job, p := range h.pauses() {
+			if p.EndSaid != p.over(now) || gone(job, p) {
+				turned[a] = append(turned[a], job)
+			}
+			if p.Until != 0 && !p.over(now) {
+				next = sooner(next, time.UnixMilli(p.Until))
+			}
 		}
 	}
 	s.mu.Unlock()
-	slices.Sort(turned)
-	for _, a := range turned {
-		var p *Pause
-		err := s.hold(a, func(h *Held) error {
-			if h.EndSaid == h.Paused.over(now) {
-				return errConflict // somebody was faster
+	for _, a := range slices.Sorted(maps.Keys(turned)) {
+		say := JobPauses{}
+		err := s.hold(a, func(h *Held) error { // which is one write for all of them
+			on := h.pauses()
+			for _, job := range turned[a] {
+				switch p, ok := on[job]; {
+				case !ok: // somebody was faster
+				case gone(job, p):
+					delete(h.Jobs, job)
+				case p.EndSaid != p.over(now):
+					p.EndSaid = !p.EndSaid
+					h.put(job, p)
+					say[job] = p
+				}
 			}
-			p, h.EndSaid = h.Paused, !h.EndSaid
 			return nil
 		})
 		if err != nil {
 			continue // it counts all the same, and the next look says so
 		}
-		if !p.over(now) {
-			s.log.Warn(fmt.Sprintf("%s is paused again%s, as %s had it: the Upkeep server's clock went back to before that", a, s.sched.untilT(p.Until), p.By), "agent", a)
-			s.note(Entry{Kind: actAlert, Text: pausedAgain + s.sched.untilT(p.Until) + ", as " + p.By + " had it", Agent: a})
-			continue
+		for _, job := range slices.Sorted(maps.Keys(say)) {
+			s.sayEnd(a, job, say[job], now)
 		}
-		s.log.Info(fmt.Sprintf("%s: its pause ended, as %s had said until when", a, p.By), "agent", a, "by", p.By, "reason", p.Reason)
-		s.note(Entry{At: p.Until, Kind: actPerson, Text: "had paused the agent until now", By: p.By, Reason: p.Reason, Agent: a})
 	}
 	return next
 }
 
-// word is what holds the agent back, quarantined before paused, and who did that; or "".
-func (h Held) word() (string, *Action) {
+// sayEnd says that the pause of an agent or of a job on it has ended, or that it holds again.
+func (s *Server) sayEnd(a, job string, p JobPause, now time.Time) {
+	is, what, whose := "paused", "the agent", "its pause"
+	if job != "" {
+		is, what, whose = jobPaused, job+" on the agent", "the pause of "+job
+	}
+	if !p.over(now) {
+		s.log.Warn(fmt.Sprintf("%s again%s, as %s had it: the Upkeep server's clock went back to before that", isT(a, is, job), s.sched.untilT(p.Until), p.By), "agent", a)
+		s.note(Entry{Kind: actAlert, Text: clockWentBack + isT("it", is, job) + " again" + s.sched.untilT(p.Until) + ", as " + p.By + " had it", Agent: a})
+		return
+	}
+	s.log.Info(fmt.Sprintf("%s: %s ended, as %s had said until when", a, whose, p.By), "agent", a, "by", p.By, "reason", p.Reason)
+	s.note(Entry{At: p.Until, Kind: actPerson, Text: "had paused " + what + " until now", By: p.By, Reason: p.Reason, Agent: a})
+}
+
+// jobPaused is what holds a job back that is paused on an agent, if the agent itself is not, or not for as long.
+const jobPaused = "job paused"
+
+// word is what holds a job on the agent back: that the agent is quarantined, or that it or the job is paused, whichever is so for longer; and
+// who did that and until when. Or "".
+func (h Held) word(job string) (string, *Pause) {
+	j := h.Jobs.of(job)
 	switch {
 	case h.Quarantined != nil:
-		return "quarantined", h.Quarantined
+		return "quarantined", &Pause{Action: *h.Quarantined}
+	case j.outlasts(h.Paused):
+		return jobPaused, j
 	case h.Paused != nil:
-		return "paused", &h.Paused.Action
+		return "paused", h.Paused
 	}
 	return "", nil
+}
+
+// isT says of an agent what word says of a job on it.
+func isT(agent, is, job string) string {
+	if is == jobPaused {
+		return job + " is paused on " + agent
+	}
+	return agent + " is " + is
 }
 
 // away is why an agent without a stream has none, for a person who asks something of it.
@@ -263,9 +382,13 @@ func (s *Server) holdAndKeep(agent string, change func(h *Held) ([]keys.Hash, er
 		return errNotStarted
 	}
 	was := h.Quarantined
+	h.Jobs = maps.Clone(h.Jobs)
 	keep, err := change(&h)
 	if err != nil {
 		return err
+	}
+	if len(h.Jobs) == 0 {
+		h.Jobs = nil
 	}
 	switch {
 	case was == nil && h.Quarantined != nil:
@@ -365,22 +488,25 @@ func (s *Server) knowNow() {
 	s.noteKeys()
 }
 
-// apiHold pauses an agent or quarantines it, or ends the pause.
-func (s *Server) apiHold(quarantine, begin bool) handler {
-	word, done, undone := "paused", "paused the agent", "resumed the agent"
-	if quarantine {
-		word, done = "quarantined", quarantinedIt
-	}
+// PausedAnswer says what a pause of an agent, or of a job on it, or the end of one, has left.
+type PausedAnswer struct {
+	Paused bool `json:"paused"`
+	// For the whole agent: the jobs that are paused on their own too, or whose pauses its resume has ended with it.
+	Jobs  map[string]Pause `json:"jobs,omitempty"`
+	Agent *Pause           `json:"agent,omitempty"` // for one job: the agent's own pause, which stays
+}
+
+// apiPauseAgent has the schedules skip an agent, or only the job on it that the path names, or ends that. No pause ends another one, but for this:
+// whoever resumes an agent that is paused resumes all of it, also the jobs that are paused on their own (decision 95).
+func (s *Server) apiPauseAgent(begin bool) handler {
 	return func(w http.ResponseWriter, r *http.Request, who caller) {
-		a, ok := r.PathValue("agent"), true
-		if !quarantine || !s.hasHad(a) {
-			if a, ok = s.agent(w, r); !ok {
-				return
-			}
+		a, ok := s.agent(w, r)
+		if !ok {
+			return
 		}
 		var why string
 		var until int64
-		if begin && !quarantine {
+		if begin {
 			why, until, ok = s.reasonUntil(w, r)
 		} else {
 			why, ok = reason(w, r)
@@ -388,63 +514,130 @@ func (s *Server) apiHold(quarantine, begin bool) handler {
 		if !ok {
 			return
 		}
+		job := r.PathValue("job")
+		switch c, why := s.configOf(a); {
+		case job == "" || !begin && jobName.MatchString(job):
+		case begin && c == nil:
+			fail(w, http.StatusConflict, noConfig(a, why))
+			return
+		case !begin || c.job(job) == nil:
+			fail(w, http.StatusNotFound, fmt.Sprintf("%s has no job %s", a, short(job)))
+			return
+		}
 		now := s.now()
+		var jobs JobPauses // that are paused on their own, for the whole agent
+		var agent *Pause   // the agent's own, for a job
 		err := s.hold(a, func(h *Held) error {
-			is, by := h.Quarantined, Action{At: now.UnixMilli(), By: who.name, Reason: why}
-			if !quarantine {
-				if is = nil; h.Paused != nil && !h.Paused.over(now) {
-					is = &h.Paused.Action
-				}
+			on := h.pauses().at(now)
+			p := on.of(job)
+			if job == "" {
+				jobs = h.Jobs.at(now)
+			} else {
+				agent = on.of("")
 			}
 			switch {
-			case begin && quarantine && is != nil:
-				return fmt.Errorf("%w: %s quarantined it already, on %s: %s", errConflict, is.By, s.sched.when(is.At), is.Reason)
-			case begin && is != nil:
-				return fmt.Errorf("%w: %s; resume it first to change that", errConflict, s.sched.pausedBy(h.Paused))
-			case !begin && is == nil:
-				return fmt.Errorf("%w: it is not %s", errConflict, word)
-			case quarantine:
-				h.Quarantined = &by
+			case begin && p != nil:
+				also := ""
+				if len(jobs) > 0 {
+					also = ". That resumes " + jobs.String() + " too"
+				}
+				return fmt.Errorf("%w: %s; resume it first to change that%s", errConflict, s.sched.pausedBy(p), also)
 			case begin:
-				h.Paused, h.EndSaid = &Pause{Action: by, Until: until}, false
+				h.put(job, JobPause{Pause: Pause{Action: Action{At: now.UnixMilli(), By: who.name, Reason: why}, Until: until}})
+			case p == nil:
+				return fmt.Errorf("%w: %s", errConflict, s.notPaused(a, job, on))
+			case job != "":
+				delete(h.Jobs, job)
 			default:
-				h.Paused, h.EndSaid = nil, false
+				h.Paused, h.EndSaid, h.Jobs = nil, false, nil
 			}
 			return nil
 		})
-		if errors.Is(err, errUnsaved) { // done, and in the log. The feed has it once it can be written down
-			s.log.Warn(fmt.Sprintf("%s: %s %s, which is not written down yet", a, who.name, done), "agent", a, "by", who.name, "reason", why,
-				"error", err)
-			s.lookAfterQuarantine(a)
-			said := strings.TrimPrefix(err.Error(), errUnsaved.Error()+": ")
-			if also := s.cutOff(a, now.UnixMilli()); len(also) > 0 {
-				said += ". " + someOf(also) + " had the same key, so the Upkeep server refuses that there too"
-			}
-			fail(w, http.StatusInsufficientStorage, said)
-			return
-		}
 		if err != nil {
 			schedFail(w, a, err)
 			return
 		}
-		what := done + s.sched.untilT(until)
-		if !begin {
-			what = undone
+		what := pick(begin, "paused ", "resumed ") + pick(job == "", "the agent", job+" on the agent") + s.sched.untilT(until)
+		if !begin && len(jobs) > 0 {
+			what += ", and with it " + jobs.String()
 		}
 		s.log.Info(fmt.Sprintf("%s: %s %s", a, who.name, what), "agent", a, "by", who.name, "reason", why)
 		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a})
-		is := map[string]any{word: begin}
-		if quarantine {
-			s.lookAfterQuarantine(a)
-			if also := s.cutOff(a, now.UnixMilli()); len(also) > 0 {
-				is["also"] = also
-			}
-		}
 		if until != 0 {
 			s.sched.look()
 		}
-		reply(w, http.StatusOK, is)
+		reply(w, http.StatusOK, PausedAnswer{begin, jobs.plain(), agent})
 	}
+}
+
+// notPaused is why nothing can be resumed there: neither the agent, for the job "", nor the job on it. on are the pauses that there are.
+func (s *Server) notPaused(agent, job string, on JobPauses) string {
+	why := "it is not paused"
+	if job == "" && len(on) > 0 {
+		if job = "JOB"; len(on) == 1 {
+			job = slices.Collect(maps.Keys(on))[0]
+		}
+		return why + " itself, only " + on.String() + ". To end that: upkeepctl agent resume " + agent + " --job " + job
+	}
+	if job != "" {
+		why = job + " is not paused on it"
+	}
+	if p := on.of(""); p != nil {
+		return why + ": the whole agent is, " + s.sched.pausedT(p)
+	}
+	if st := s.statusFor(agent); st != nil && len(st.blocked) > 0 {
+		return why + ". The agent is blocked, which only root on that machine can end: sudo upkeep-agent resume"
+	}
+	return why
+}
+
+// apiQuarantine has the server refuse an agent.
+func (s *Server) apiQuarantine(w http.ResponseWriter, r *http.Request, who caller) {
+	a, ok := r.PathValue("agent"), true
+	if !s.hasHad(a) {
+		if a, ok = s.agent(w, r); !ok {
+			return
+		}
+	}
+	why, ok := reason(w, r)
+	if !ok {
+		return
+	}
+	now := s.now()
+	err := s.hold(a, func(h *Held) error {
+		if is := h.Quarantined; is != nil {
+			return fmt.Errorf("%w: %s quarantined it already, on %s: %s", errConflict, is.By, s.sched.when(is.At), is.Reason)
+		}
+		h.Quarantined = &Action{At: now.UnixMilli(), By: who.name, Reason: why}
+		return nil
+	})
+	unsaved := errors.Is(err, errUnsaved)
+	switch {
+	case unsaved: // done, and in the log. The feed has it once it can be written down
+		s.log.Warn(fmt.Sprintf("%s: %s %s, which is not written down yet", a, who.name, quarantinedIt), "agent", a, "by", who.name, "reason", why,
+			"error", err)
+	case err != nil:
+		schedFail(w, a, err)
+		return
+	default:
+		s.log.Info(fmt.Sprintf("%s: %s %s", a, who.name, quarantinedIt), "agent", a, "by", who.name, "reason", why)
+		s.note(Entry{Kind: actPerson, Text: quarantinedIt, By: who.name, Reason: why, Agent: a})
+	}
+	s.lookAfterQuarantine(a)
+	also := s.cutOff(a, now.UnixMilli())
+	if unsaved {
+		said := strings.TrimPrefix(err.Error(), errUnsaved.Error()+": ")
+		if len(also) > 0 {
+			said += ". " + someOf(also) + " had the same key, so the Upkeep server refuses that there too"
+		}
+		fail(w, http.StatusInsufficientStorage, said)
+		return
+	}
+	is := map[string]any{"quarantined": true}
+	if len(also) > 0 {
+		is["also"] = also
+	}
+	reply(w, http.StatusOK, is)
 }
 
 // hasHad says whether an agent has ever had a key in the list of machines, or is quarantined. One that has left the list can be quarantined

@@ -761,6 +761,39 @@ tests:
               summary: k3s has not succeeded on web01 for 15d 0h 0m 0s
               description: *nosuccess
 
+  # web01 has needed a reboot since the start, and web03 since the third day. web02 rebooted after seven days.
+  - interval: 1d
+    input_series:
+      - series: upkeep_reboot_pending_since_timestamp_seconds{job="upkeep-agent", instance="web01", upkeep_job="patch", step="patch"}
+        values: 0x12
+      - series: upkeep_reboot_pending_since_timestamp_seconds{job="upkeep-agent", instance="web02", upkeep_job="patch", step="patch"}
+        values: 0x7 stale
+      - series: upkeep_reboot_pending_since_timestamp_seconds{job="upkeep-agent", instance="web03", upkeep_job="kernel", step="install"}
+        values: _x3 259200x9
+    alert_rule_test:
+      - {eval_time: 8d, alertname: UpkeepRebootPendingLong, exp_alerts: []}
+      - eval_time: 9d
+        alertname: UpkeepRebootPendingLong
+        exp_alerts:
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, upkeep_job: patch, step: patch}
+            exp_annotations:
+              summary: web01 has needed a reboot for 9d 0h 0m 0s
+              description: >-
+                Step patch of patch asked for a reboot, and the machine has not rebooted since.
+      - eval_time: 12d
+        alertname: UpkeepRebootPendingLong
+        exp_alerts:
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web01, upkeep_job: patch, step: patch}
+            exp_annotations:
+              summary: web01 has needed a reboot for 12d 0h 0m 0s
+              description: >-
+                Step patch of patch asked for a reboot, and the machine has not rebooted since.
+          - exp_labels: {severity: warning, job: upkeep-agent, instance: web03, upkeep_job: kernel, step: install}
+            exp_annotations:
+              summary: web03 has needed a reboot for 9d 0h 0m 0s
+              description: >-
+                Step install of kernel asked for a reboot, and the machine has not rebooted since.
+
   # web's members of server a disagree. db's agree, a single has no group, and web of server b is another group.
   - interval: 1m
     input_series:

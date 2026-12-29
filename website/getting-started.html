@@ -108,7 +108,7 @@ Created symlink '/etc/systemd/system/multi-user.target.wants/upkeep-server.servi
 
   <div class="sub" id="first-agent-config">
     <h3>4. Write the agent's config</h3>
-    <p>The config of <code>app01</code> has its name, the name of the Upkeep server, and the jobs. This one has a single job, <code>hello</code>, whose only step prints a greeting:</p>
+    <p>The config of <code>app01</code> has its name, the name of the Upkeep server, and the jobs. This one has a single job, <code>hello</code>, whose only step prints a greeting. <code>lease: false</code> says that this step cannot take the machine down, or leave it half changed:</p>
 <pre><code>app01$ sudo install -m 0640 /dev/stdin /etc/upkeep/agent.yaml &lt;&lt;'EOF'
 version: 1
 agent_name: app01.infra.example.com
@@ -118,6 +118,7 @@ jobs:
   hello:
     steps:
       - name: say-hello
+        lease: false
         run: [/usr/bin/echo, "hello from app01"]
 EOF</code></pre>
   </div>
@@ -250,9 +251,11 @@ jobs:
   patch:
     steps:
       - name: pre-check
+        lease: false
         run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
         timeout: 2m
       - name: download
+        lease: false
         run: [/usr/libexec/upkeep/jobs/dnf-download]
       - name: patch
         lease: true
@@ -269,7 +272,7 @@ EOF</code></pre>
 <div class="tw"><table>
       <tr><th>Key</th><th>What it says</th></tr>
       <tr><td><code>timeout</code></td><td>How long one try of the step may take. Without it, an hour.</td></tr>
-      <tr><td><code>lease: true</code></td><td>The machine can be down in this step. <code>app01</code> is in no group yet, so nobody is asked. But a failure in this step blocks the agent all the same.</td></tr>
+      <tr><td><code>lease</code></td><td><code>true</code>: the machine can be down in this step, or the step checks whether it works again. <code>false</code>: none of that. Each step has to say one of them. <code>app01</code> is in no group yet, so nobody is asked. But a failure in a step with <code>lease: true</code> blocks the agent all the same.</td></tr>
       <tr><td><code>reboot: if_requested</code></td><td>Reboot, if a script before this step ended with exit code 10.</td></tr>
       <tr><td><code>retry</code></td><td>If the step fails, try again every 30 seconds, for up to 10 minutes. A web server needs a moment after a boot.</td></tr>
     </table></div>

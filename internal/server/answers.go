@@ -107,6 +107,11 @@ type (
 		Start  int64   `json:"start,omitempty"`  // of the one that they asked for, in Unix milliseconds
 		Frozen *Freeze `json:"frozen,omitempty"` // the freeze in which it is made all the same
 	}
+	// To a person whose start is not made, as it would pass a pause or a freeze that the request does not name.
+	NotMadeAnswer struct {
+		Error   string  `json:"error"`
+		Despite Despite `json:"despite"` // what it would have to name: pause, freeze
+	}
 	// To a person who asked an agent to run a job.
 	AskedAnswer struct {
 		Run    string  `json:"run"`
@@ -129,9 +134,9 @@ type (
 		AtOnce   int     `json:"at_once"`
 		Runs     int     `json:"runs"`              // how many of the agents would run it
 		Going    int64   `json:"going,omitempty"`   // the schedule's run that goes on, and has to end first
-		Off      string  `json:"off,omitempty"`     // paused or blocked: a person's run goes all the same, and it stays so
+		Off      string  `json:"off,omitempty"`     // blocked: nobody starts a run. paused: a person's run has to name that
 		Outside  string  `json:"outside,omitempty"` // days or window: that of the schedule which now is not in. A person's run goes all the same
-		Frozen   *Freeze `json:"frozen,omitempty"`  // the freeze that is on: a person's run goes all the same
+		Frozen   *Freeze `json:"frozen,omitempty"`  // the freeze that is on: a person's run has to name that
 		// The schedule's own, for Outside.
 		Days   []string `json:"days,omitempty"`
 		Window string   `json:"window,omitempty"`

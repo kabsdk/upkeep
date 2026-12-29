@@ -71,9 +71,11 @@ func (s *Server) handleSchedules(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/schedules/{name}/resume", s.allow("operator", s.apiPause(false)))
 	mux.HandleFunc("POST /api/v1/schedules/{name}/resume-anyway", s.allow("operator", s.apiResumeAnyway))
 	mux.HandleFunc("GET /api/v1/agents/{agent}/config", s.allow("viewer", s.apiConfig))
-	mux.HandleFunc("POST /api/v1/agents/{agent}/pause", s.allow("operator", s.apiHold(false, true)))
-	mux.HandleFunc("POST /api/v1/agents/{agent}/resume", s.allow("operator", s.apiHold(false, false)))
-	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine", s.allow("admin", s.apiHold(true, true)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/pause", s.allow("operator", s.apiPauseAgent(true)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/resume", s.allow("operator", s.apiPauseAgent(false)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/pause", s.allow("operator", s.apiPauseAgent(true)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/jobs/{job}/resume", s.allow("operator", s.apiPauseAgent(false)))
+	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine", s.allow("admin", s.apiQuarantine))
 	mux.HandleFunc("POST /api/v1/agents/{agent}/quarantine/end", s.allow("admin", s.apiEndQuarantine))
 }
 
@@ -429,6 +431,7 @@ func clone(r *SchedRun) *SchedRun {
 // schedFail answers a scheduler's error.
 func schedFail(w http.ResponseWriter, name string, err error) {
 	switch {
+	case failInTheWay(w, err):
 	case errors.Is(err, errNoSchedule):
 		fail(w, http.StatusNotFound, fmt.Sprintf("there is no schedule %s", short(name)))
 	case errors.Is(err, errConflict):
@@ -443,9 +446,14 @@ func schedFail(w http.ResponseWriter, name string, err error) {
 func (s *Server) apiRunNow(w http.ResponseWriter, r *http.Request, who caller) {
 	var body struct {
 		given
-		At clockText `json:"at"`
+		At      clockText `json:"at"`
+		Despite Despite   `json:"despite"`
 	}
-	if !body.read(w, r, &body, `{"reason": "...", "at": "2026-12-30 23:00"}, where at may be left out`) {
+	if !body.read(w, r, &body, `{"reason": "...", "at": "2026-12-30 23:00", "despite": ["pause", "freeze"]}, where at and despite may be left out`) {
+		return
+	}
+	if why := body.Despite.wrong(); why != "" {
+		fail(w, http.StatusBadRequest, why)
 		return
 	}
 	if body.At != "" {
@@ -454,14 +462,14 @@ func (s *Server) apiRunNow(w http.ResponseWriter, r *http.Request, who caller) {
 			fail(w, http.StatusBadRequest, "at: "+err.Error())
 			return
 		}
-		if err := s.sched.plan(r.PathValue("name"), start, who.name, body.Reason); err != nil {
+		if err := s.sched.plan(r.PathValue("name"), start, who.name, body.Reason, body.Despite...); err != nil {
 			schedFail(w, r.PathValue("name"), err)
 			return
 		}
 		reply(w, http.StatusAccepted, StartedAnswer{Start: start, Frozen: s.sched.freezeAt(time.UnixMilli(start))})
 		return
 	}
-	run, err := s.sched.runNow(r.PathValue("name"), who.name, body.Reason)
+	run, err := s.sched.runNow(r.PathValue("name"), who.name, body.Reason, body.Despite...)
 	if err != nil {
 		schedFail(w, r.PathValue("name"), err)
 		return

@@ -4,6 +4,32 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+## 0.3.0, 2026-12-29
+
+- **Before the upgrade:** every step of a job has to say `lease: true` or `lease: false`. `check-config` refuses a step that says neither, and an agent with such a config does not start. Until now a forgotten key counted as `false`, so two members of a group could go down at once.
+  0.2.0 accepts both, so change the configs first. Look at every step, as `check-config` of 0.2.0 does not notice one that you missed. `lease: false` keeps what a step without the key did. But [a step in which the machine may be down](https://kabsdk.github.io/upkeep/#steps) or half changed needs `lease: true`, and so does the check afterwards that decides whether it works again.
+- **Before the upgrade:** `reboot_limit.boot_timeout` is a day at most now, and `check-config` refuses more, so that a machine that does not come back from its reboot is called lost within a day.
+- **Before the upgrade:** look at your scripts that start jobs with `upkeepctl run`, `upkeepctl schedule run` or the API. A start is now refused while the agent or the schedule is paused, or there is a freeze, [unless the script says `--despite-pause` or `--despite-freeze`](https://kabsdk.github.io/upkeep/#despite), in the API `"despite": ["pause", "freeze"]`. A run of a blocked schedule is always refused. Upgrade `upkeepctl` with the server, because an older one cannot say this.
+- **A machine's key can be made before the machine, and kept in a secret store.** `upkeepctl key agent NAME --out FILE` and `upkeepctl key server NAME --out FILE [--pem FILE]` make the key's file and print its line for the list of machines, without asking a server. `upkeep-agent check-key FILE HASH` and `upkeep-server check-key FILE HASH` say whether such a file would be this machine's key, before a tool puts it in place. So a tool sets a machine up again [with the key that the others know](https://kabsdk.github.io/upkeep/#keys-from-a-store). Whoever can read the store has every key in it. `register` and `key` work as before.
+- **A run that failed without changing the machine does not block its schedule,** as when its `pre-check` fails. The agents after it are skipped in that run as before, and the schedule's next run tries again.
+  A failure after a step with the lease has done something still blocks the schedule, and so do a blocked agent, a lost one, and any failure of a job that has no step with the lease, if its schedule is set to stop. The agent's turn in the schedule's run says that the schedule is not blocked.
+  So `UpkeepScheduleBlocked` does not come for such a failure any more. `UpkeepNoSuccess` does if the job goes on failing, after 14 days as it comes. For a job that runs every night, [a smaller number](https://kabsdk.github.io/upkeep/#no-success) tells sooner.
+  [What to do after such a failure](https://kabsdk.github.io/upkeep/#failed-unblocked) says the same.
+- **Nobody starts something in a pause or a freeze without knowing.** The dialog of *Run now* and of a job on one agent says in bold who paused it and why, or what the freeze is for, and its button is *Run anyway*. Activity shows what was passed. If somebody pauses it while the dialog is open, nothing starts, and the dialog then says so.
+- **One job can be paused on one machine,** while its other jobs and the job's other machines go on: *Pause patch…* on the job's page, or `upkeepctl agent pause AGENT --job JOB`. Pauses [add up](https://kabsdk.github.io/upkeep/#add-up): ending one ends no other. Only whoever resumes a paused machine also resumes the jobs that were paused on their own there. The button on a machine's page is *Pause all jobs* now.
+  An older server does not start with such a pause in its database. Before you go back to one, end them all. One that ended by its own time is in there for another day.
+- **Nobody starts a run of a blocked schedule.** Until now such a run could send the update that had failed on one machine to the next. The schedule's page has *Run patch…* beside each agent that failed, as the job's success there ends the block. *Resume anyway* is as before.
+- **A freeze ends a run that a person started too,** for the agents that still wait when it begins, unless the start was made despite the freeze. A run that somebody asked for before the upgrade is still made.
+- **A deferred run does not stay as an agent's last run** in the list of agents and in `last` of the API once another run has ended. It is still among the agent's runs, in the schedule's run and in Activity. A run that failed or blocked the agent stays until its job passes, as before.
+- **A lease that root takes by hand is not shown as a job any more.** One `upkeep-agent lease take` left a row `lease` in the table of the machine's jobs for good. These runs are in Activity and in the lease's log on the group's page, now also those that did not get the lease or give it back, with who asked and why.
+  While root has the lease, the agent's page says so, with [the command that gives it back](https://kabsdk.github.io/upkeep/#by-hand), and warns if the machine went down before the checks of the other members had passed.
+- **The group's page does not say *Lease is free* while a member asks for the lease,** as after a boot of a machine whose lease root took by hand. It names the member, and the agent's page says what to do.
+- ***Needs attention* counts only an agent that waits for a person:** one that is quarantined, lost or blocked, whose config differs, or whose state or runs the server does not know. A last run that failed is still shown as failed, in red, and does not
+  count any more. Nor does a reboot that is pending, which is not in a warning's colour now, or a machine that is down for its job's reboot, which is in the colour of a run. The filter, the search and the list of one job go by the same.
+- **The number beside *Groups* also counts a group** with a member whose state or runs the server does not know, or which is not in the list of machines.
+- **A new alert, `UpkeepRebootPendingLong`,** for a machine that has needed a reboot for more than 8 days. Give Prometheus the new `alerts.yml`. If your job that reboots runs less often than every week,
+  [set its number](https://kabsdk.github.io/upkeep/#no-success).
+
 ## 0.2.0, 2026-12-27
 
 ### The upgrade from 0.1.0

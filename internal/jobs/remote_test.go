@@ -15,17 +15,17 @@ import (
 const limited = `  limited:
     remote_limit: {min_interval: 16h}
     steps:
-      - {name: pre-check, run: [/pre-check]}
+      - {name: pre-check, lease: false, run: [/pre-check]}
       - {name: patch, lease: true, run: [/patch]}
       - {name: post-check, lease: true, run: [/post-check], retry: {every: 30s, for: 1m}}
   at-night:
     remote_limit: {window: "22:00-06:00"}
     steps:
-      - {name: dump, run: [/dump]}
+      - {name: dump, lease: false, run: [/dump]}
   ours:
     remote: false
     steps:
-      - {name: restore, run: [/restore]}
+      - {name: restore, lease: false, run: [/restore]}
 `
 
 // The config says when the Upkeep server may start a job. Root may at any time.
@@ -114,12 +114,12 @@ func TestAgain(t *testing.T) {
 		m := newMachine(t)
 		m.cfg = testConfig(t, limited+`  look:
     steps:
-      - {name: look, run: [/look]}
+      - {name: look, lease: false, run: [/look]}
   mine:
     remote: false
     remote_limit: {min_interval: 16h}
     steps:
-      - {name: look, run: [/look]}
+      - {name: look, lease: false, run: [/look]}
 `)
 		m.up()
 		defer func() { m.down() }()
@@ -316,7 +316,7 @@ func TestTenAnHour(t *testing.T) {
 		m := newMachine(t)
 		m.cfg = testConfig(t, limited+`  harmless:
     steps:
-      - {name: look, run: [/look]}
+      - {name: look, lease: false, run: [/look]}
   by-day:
     remote_limit: {window: "00:00-23:59"}
     steps:

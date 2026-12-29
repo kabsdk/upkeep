@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/kabsdk/upkeep/internal/agentconfig"
 )
 
 // The schedules' part of the store (decision 44): every revision of the document, with who made it, when and why; each
@@ -400,6 +402,7 @@ func (st *SQLStore) Configs() (map[string]*AgentConfig, error) {
 		if err := json.Unmarshal([]byte(data), c); err != nil {
 			return nil, err
 		}
+		c.BootTimeout = min(c.BootTimeout, Duration(agentconfig.MaxBootTimeout)) // a server up to 0.2.0 kept what the agent said
 		all[agent] = c
 	}
 	return all, rows.Err()
@@ -546,6 +549,7 @@ func (m *memorySchedules) Configs() (map[string]*AgentConfig, error) {
 	for a, b := range m.configs {
 		c := &AgentConfig{}
 		json.Unmarshal(b, c)
+		c.BootTimeout = min(c.BootTimeout, Duration(agentconfig.MaxBootTimeout))
 		all[a] = c
 	}
 	return all, nil

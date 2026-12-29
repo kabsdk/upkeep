@@ -448,32 +448,29 @@ func checkStep(f Files, r *Report, field string, s *Step) {
 	}
 }
 
-// checkLease refuses a step without the mark between two that have it: the agent takes the lease once, and holds it
-// until the last step that needs it has passed. It warns where the mark looks forgotten: only the owner knows whether
-// it is, and lease: false says that it is not. Upkeep cannot tell what a step does, so it only warns if the last one with the lease does not
-// look like a check.
+// checkLease refuses a step that does not say whether it needs the lease (decision 93), and one without it between two that have
+// it: the agent takes the lease once, and holds it until the last step that needs it has passed. Upkeep cannot tell what a step does, so it
+// only warns if the last one with the lease does not look like a check.
 func checkLease(c *Config, r *Report, fields []string, j *Job) {
 	from, to := j.LeaseSteps()
-	for i := from; i < to; i++ {
-		if s := j.Steps[i]; !s.NeedsLease() && s.Reboot == "" { // checkReboot tells about a reboot
+	unsaid := false // whether one after the last with the lease does not say, and may be the check that is missed below
+	for i, s := range j.Steps {
+		switch {
+		case s.Reboot != "": // checkReboot tells about a reboot
+		case i >= from && i < to && !s.NeedsLease():
 			r.problem(fields[i]+".lease", "needs lease: true, as the steps before and after it have; the agent holds the "+
 				"lease from the first to the last of them")
+		case s.Lease == nil:
+			unsaid = unsaid || i >= to
+			r.problem(fields[i]+".lease", "is missing. Write lease: true if this machine may be down or half changed in this step, as when it is patched "+
+				"or put back in service, or if the step checks afterwards that it works; lease: false if not, as in a check before the change")
 		}
 	}
-	if to == 0 {
+	if to == 0 || unsaid {
 		return
-	}
-	after := false
-	for i := to; i < len(j.Steps); i++ {
-		if s := j.Steps[i]; s.Lease == nil && s.Reboot == "" {
-			after = true
-			r.warn(fields[i], "runs after the lease is given back, when the next member may already go. If it checks this "+
-				"machine or puts it back in service, give it lease: true; if it does not, lease: false")
-		}
 	}
 	last := j.Steps[to-1]
 	switch {
-	case after && c.Group == nil:
 	case last.Reboot != "":
 		const msg = "nothing checks this machine after the reboot. Let the last step with the lease be a check, with retry"
 		if c.Group != nil {
@@ -488,24 +485,18 @@ func checkLease(c *Config, r *Report, fields []string, j *Job) {
 }
 
 func checkReboot(r *Report, fields []string, j *Job) {
-	// Whether a step with run came before, one of those that needs the lease, and one that does not say; and the job's reboot.
-	runs, needs, unsaid, first := false, false, false, -1
+	runs, first := false, -1 // whether a step with run came before, and the job's reboot
 	for i, s := range j.Steps {
 		if s.Reboot == "" {
-			runs, needs, unsaid = true, needs || s.NeedsLease(), unsaid || s.Lease == nil
+			runs = true
 			continue
 		}
 		if !s.NeedsLease() {
 			r.problem(fields[i]+".lease", "needs lease: true; a reboot takes the machine down")
 		}
-		switch {
-		case s.Reboot != RebootIfRequested:
-		case !runs:
+		if s.Reboot == RebootIfRequested && !runs {
 			r.problem(fields[i]+".reboot", "if_requested needs an earlier step with run; only a command can ask for a "+
 				"reboot, by exiting 10")
-		case !needs && unsaid:
-			r.warn(fields[i], "only steps without the lease can ask for this reboot. A step that changes the machine, "+
-				"such as one that patches it, needs lease: true; one that only looks, lease: false")
 		}
 		if first >= 0 {
 			r.problem(fields[i]+".reboot", "a job reboots at most once, and step %s does already", j.Steps[first].Name)
@@ -643,12 +634,20 @@ func checkUnitDirs(f Files, r *Report) {
 	}
 }
 
+// MaxBootTimeout is the longest boot_timeout, which the Upkeep server takes no more than either. For that long it shows a machine that
+// went down for its job's reboot as one that reboots, and counts it nowhere.
+const MaxBootTimeout = 24 * time.Hour
+
 func checkRebootLimit(c *Config, r *Report) {
 	l := c.RebootLimit
 	if l.MinUptime.Duration < 0 {
 		r.problem("reboot_limit.min_uptime", "cannot be negative")
 	}
 	checkPositive(r, "reboot_limit.boot_timeout", l.BootTimeout)
+	if l.BootTimeout.Duration > MaxBootTimeout {
+		r.problem("reboot_limit.boot_timeout", "%s is too long; at most %s, because nobody is told of a machine that does not come back from its "+
+			"reboot before that is over", l.BootTimeout, Duration{Duration: MaxBootTimeout})
+	}
 	checkWindow(r, "reboot_limit.window", l.Window)
 }
 

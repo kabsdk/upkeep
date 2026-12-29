@@ -364,9 +364,10 @@ a schedule, or root on the machine), and how it ended, in the journal, as
 
 Decided 14 December 2026: it follows from decision 18. Changed 25 December by
 [decision 82](#82-the-connection-and-the-lease-go-by-the-keys-and-there-are-no-certificates): until then the deployment had a CA, which signed what the
-machines asked for. Now it carries one line from each machine to those that have to know it.
+machines asked for. Now it carries one line from each machine to those that have to know it. Changed 28 December by
+[decision 91](#91-a-key-is-made-on-its-machine-or-by-its-owner): the owner may make a machine's key, and keep it.
 
-Each machine makes its key, which never leaves it, and prints a line with its name and the key's hash. The
+Each machine makes its key and prints a line with its name and the key's hash, or its owner makes the key for it and has the line from then. The
 deployment, or a person, puts that line in `/etc/upkeep/machines` on the Upkeep server and on the other members of the
 machine's group, and the server's line on every agent. Nothing else is trusted.
 
@@ -390,6 +391,7 @@ jobs:
   patch:
     steps:
       - name: pre-check
+        lease: false
         run: [/usr/local/libexec/pg-ready]
       - name: failover
         lease: true
@@ -424,12 +426,12 @@ jobs:
 - **Why:** the owner knows which steps are dangerous, and the output says
   "failover", not "drain". A phase nobody needs is gone.
 - **The risk, and what limits it.** With fixed phases, a patch always needed
-  the lease. Now a forgotten `lease: true` lets two members go down at once,
-  and Upkeep cannot know that a script is dangerous. So `check-config` refuses
-  a reboot without the lease and a gap between two steps that have it. It
-  asks wherever a mark looks forgotten, until the step says `lease: true` or
-  `lease: false`, and warns when nothing checks the machine before the lease
-  goes back. It prints each job's
+  the lease. Now a step that takes the machine down without `lease: true` lets two members
+  go down at once, and Upkeep cannot know that a script is dangerous. So `check-config` refuses
+  a reboot without the lease, a gap between two steps that have it, and since
+  28 December 2026 every step that does not say whether it needs the lease
+  ([decision 93](#93-every-step-says-whether-it-needs-the-lease)). It warns when nothing checks the
+  machine before the lease goes back. It prints each job's
   steps with those that hold the lease, the deployment can show that whenever a
   config changes, and the UI marks them.
 - **Rejected:** the owner's names inside Upkeep's own sections (`drain`,
@@ -493,11 +495,14 @@ Decided by the owner, 15 December 2026.
   is not back from its reboot within its `boot_timeout`: the schedule does not
   wait for it any longer. Deferred, Refused and Aborted are not: nothing broke.
 - **The schedule is then blocked, not paused.** It stays enabled, with the
-  same settings and revision, and starts no run.
+  same settings and revision, and starts no run. Changed by decision 92: a run
+  that failed before it changed the machine ends that run of the schedule, and
+  does not block it.
   - **Paused** always means that a person stopped it, and only a person
     resumes it. Changed by decision 74: or its end does, if that person chose one.
   - **Blocked** always means that something failed, as it does for an agent.
-    It says which run caused it.
+    It says which run caused it. By decision 94 nobody starts a run of it
+    either, until the block has ended.
 - **What clears it:** the job succeeds on every agent that failed, in any run.
   Or a person presses Resume anyway, with a reason. Taking the agent out of
   the schedule, or turning the switch off, clears it too. Starts that were
@@ -925,6 +930,7 @@ blocked.
 Proposed with increment 6, as "Each certificate is good for one thing". The rest of it was how `upkeep-ca` signed two certificates for each agent, and revoked them. That is gone since 25 December 2026 (decision 82), and here is what still holds.
 
 - **The machine makes its key.** Keys that are made where the deployment runs, and copied, would be in two places, and in whatever the deployment logs.
+  Since [decision 91](#91-a-key-is-made-on-its-machine-or-by-its-owner) its owner may make it too, at that price.
 - **A key that is missing or cannot be used is a warning,** not a refused config.
   The agent still runs root's jobs. It just cannot connect, and the others do not take its
   lease messages. A key that others can read is not used at all.
@@ -1199,7 +1205,8 @@ Decided by Claude, 19 December 2026, as the owner asked.
 
 The server runs each schedule as a person would press Run on each of its agents in turn:
 it asks for the job by name, and the agent decides, as for any request. What follows is
-what the spec left open.
+what the spec left open. What a run that a person starts passes, such as a freeze, is in
+[decision 94](#94-a-persons-start-does-not-pass-a-block-a-pause-or-a-freeze-unseen).
 
 - **The agent says what the server needs of its config, in its `Hello`:** its group and
   members, and for each job whether the server may start it, whether it needs the lease or
@@ -1331,7 +1338,10 @@ part in it. The file stays where it is.
   - **Why:** a blocked schedule is a failure that nobody sees otherwise. The run that
     blocked it may have failed before the lease, such as in its first check, so no agent
     is blocked and no agent's metric says anything; only `UpkeepNoSuccess` came, 14 days
-    later. Only the server knows that a schedule is blocked.
+    later. Only the server knows that a schedule is blocked. Changed by
+    [decision 92](#92-a-problem-is-what-is-wrong-now-and-waits-for-a-person): a run
+    that failed without changing the machine blocks no schedule any more, so that
+    `UpkeepNoSuccess` alone tells of a job that fails like that each time.
   - **Why a fixed file in `/run`:** the server is not root, and its unit lets it write
     only its own directories. systemd makes `/run/upkeep-server` for it
     (`RuntimeDirectory=`, 0755), so nothing else has to give the server a directory, and
@@ -1467,7 +1477,7 @@ with its output, live while it runs. It changes nothing yet.
   run beside it, green or red. The last run is, of each job's last run that passed,
   failed, was blocked or was deferred, the newest that did not pass, or else the newest run,
   as the spec says, so that a check that passed later does not hide a failed patch, and an
-  aborted run of the job does not either. Blocked, reboot pending and the rest of the
+  aborted run of the job does not either. Changed by decision 92: a deferred run does not stay. Blocked, reboot pending and the rest of the
   spec's statuses need the agent to tell the server its state; that is the next piece of
   work, so the page claims nothing that it cannot back up.
 - **A group** is as its members say in their configs: its members are as most of them
@@ -1777,7 +1787,8 @@ looks. Left are the buttons, which wait for the second factor (decision 46), and
 
 Decided by Claude, 21 December 2026: the page has the mockup's buttons now. It asks for a run,
 aborts one, pauses and quarantines an agent, and pauses, runs, stops, edits, adds and
-deletes schedules. The API decides on each, as it does for `upkeepctl`.
+deletes schedules. The API decides on each, as it does for `upkeepctl`. What it asks before a start in
+a pause or a freeze is in [decision 94](#94-a-persons-start-does-not-pass-a-block-a-pause-or-a-freeze-unseen).
 
 - **A session can change things once the provider has said that its person used a second factor.** With
   `people.sign_in.second_factor` in `server.yaml`, the first change sends the person to the
@@ -1803,7 +1814,8 @@ deletes schedules. The API decides on each, as it does for `upkeepctl`.
   and the browser says that it is from the same origin. No token in a form is needed for that. A change with an API token
   is never a browser's, and is not asked.
 - **An agent can be paused:** the schedules skip it, with that as the reason, until a person resumes it. A run that
-  goes on is not touched, and a person can still ask for one. An operator can do it, like pausing a schedule.
+  goes on is not touched, and a person can still ask for one. An operator can do it, like pausing a schedule. One
+  job on it can be paused alone: [decision 95](#95-one-job-can-be-paused-on-one-agent).
 - **An agent can be quarantined:** the server ends its stream and refuses it until an admin ends that. It is the first
   step after a break-in (decision 16), and only an admin can do it, as it takes a machine out of service: in a group, no
   other member gets the lease meanwhile, as each needs a yes from all the others, and those pass through the
@@ -2365,7 +2377,7 @@ was not there.
   - An older agent does not say it, so there the server goes by the result, and by the words for a patch that had nothing to do.
   - A script that exits 10 as long as a reboot is needed, as the `dnf-patch` in the guide does, changed the machine each time, as far as the agent can tell.
 - **A run that had nothing to change stands below the last change,** or a machine that is up to date would look like one that nobody patches.
-- **A run that failed, was blocked or was deferred comes first,** of any job, as before: a check that failed is news too, until it passes. The last change stands below it, and the list's order goes by that, or a machine
+- **A run that failed, was blocked or was deferred comes first,** of any job, as before: a check that failed is news too, until it passes. Changed by decision 92: a deferred run does not. The last change stands below it, and the list's order goes by that, or a machine
   whose search for updates fails each night would look like the one that was changed last. An aborted run is not there: it never began a step with the lease.
 - **A resumed run is a change if it did more than the last step.** The run that blocked the agent is one too, and stays there as *Blocked, unblocked since*, with its own time, until another run changes the machine.
   A run of 0.1.0 that only unblocked the agent is none. The server keeps which those were, and finds it for older ones in what they said first.
@@ -2377,7 +2389,7 @@ was not there.
 24 December 2026, the owner. Who has not been patched for 30 days, who has the job at all, and where it never succeeded: the page answered none of these.
 
 - **It is the same list with a choice above it,** and no page of its own. The status, the group and what was typed stay as they were chosen, and *Needs attention* means the same as without a job: a list that hid a failed search for updates behind *patch* would have
-  fewer agents than the number above it says.
+  fewer agents than the number above it says. Changed by decision 92: a run that failed does not count there any more. One of another job still stands below the status.
 - **"Success" is the word of `UpkeepNoSuccess`:** a run that succeeded or had nothing to do. "Passed" is three results elsewhere, with *reboot pending*, and nobody has checked the machine after that one.
   - A run's result stays *reboot pending* also once the machine has booted. So the last success keeps its time, with *reboot pending* below it while the agent waits for that, and *rebooted since* beside the last run after it.
   - The server says which of the two, as `last_reboot`, or neither. An agent names only the run that asked for a reboot first, which may be another job's; and of one that it has not heard since it started, the server does not know.
@@ -2431,7 +2443,7 @@ was not there.
 - **A quarantine has no end.** It is for a machine that somebody else may have, and that does not get better by waiting.
 - **Skipping names the start that is meant.** So of two people who press it at once one gets a 409, and no second start is lost. It is one start: for more, a pause with an end says it better than a list of skipped ones. It is that start by the server's clock, so it stays skipped when the server's zone changes.
 - **A start that somebody had it not make is not a missed one,** in a pause as with a skip, and alerts nobody. One that the server could not make alerts, also when a pause has ended since.
-- **A run at a chosen time is somebody's *Run now*, later.** So it starts outside the days and the window, and while the schedule is paused or blocked, if that was so when they asked. Of a pause that came later they did not know, nor of a failure, also on one more agent of a schedule that was blocked already, or once more on the same one. Somebody may rely on that, so it stops the run, and the schedule's page and Activity say so. A change of the schedule's job drops the run too: it was asked for another one. A change of its agents only warns. It is not made up either. An agent's `remote_limit` holds as for any run. One for each schedule, and at most a year ahead.
+- **A run at a chosen time is somebody's *Run now*, later.** So it starts outside the days and the window, and in a pause or a freeze that they named when they asked ([decision 94](#94-a-persons-start-does-not-pass-a-block-a-pause-or-a-freeze-unseen); until then it passed each that was there). Of a pause that came later they did not know, nor of a failure. Somebody may rely on that, so it stops the run, and the schedule's page and Activity say so. A change of the schedule's job drops the run too: it was asked for another one. A change of its agents only warns. It is not made up either. An agent's `remote_limit` holds as for any run. One for each schedule, and at most a year ahead.
 - **After a restore no schedule's pause has an end, and no such run is made** ([decision 53](#53-the-servers-database-is-copied-and-put-back-by-the-servers-own-program)): nothing starts by itself until somebody has looked. An agent's pause keeps its end, as every schedule is paused then, and of the copy's and the replaced database's the longer one counts. A skip in either is kept, or the later one of two, on the night it was meant for also if the copy has other times for the schedule, and the restore names them, as somebody may have undone it since.
 - **One word takes back both,** *Undo*, on the page, in `upkeepctl` and in the API.
 - **Times are given as text, by the server's clock,** such as `2026-12-30 08:00`, as a schedule's are. The page asks the server which time that is. A time that a day has twice, as the clocks go back, is the second one, so nothing starts sooner than meant. One that a day does not have is refused.
@@ -2446,7 +2458,7 @@ was not there.
 - **For all schedules.** With a list of names, a schedule that somebody adds would start in the freeze without a word. For one schedule there is a pause with an end ([decision 74](#74-a-pause-may-have-an-end-and-a-person-can-skip-one-start-or-ask-for-one)).
 - **Whole days, first and last included, by the server's clock.** So a freeze is said, and a schedule's window has the times. Nothing starts from midnight on, also of a window that opened the day before: that run ends there as at the end of its window.
 - **It is in the schedules document,** so with its revision, its log and its check, and not a pause of each schedule: those would have to be ended one by one, and a new schedule would have none.
-- **A person's run is not held back.** Whoever starts one in a freeze is told of it. One that was asked for at a time before somebody froze that day is not made, as with a pause that came later, and the change says so before it is made.
+- **A person can still start a run,** such as for an urgent update. Since [decision 94](#94-a-persons-start-does-not-pass-a-block-a-pause-or-a-freeze-unseen) they have to say that they pass the freeze, and a freeze that begins ends a run of theirs too if they did not. One that was asked for at a time before somebody froze that day is not made, as with a pause that came later, and the change says so before it is made.
 - **A change that says nothing of the freezes is refused while there is one.** An older `upkeepctl`, or a page that was opened before the upgrade, drops what it does not know and sends the rest, and the server cannot tell that from a person who ended the freeze. An empty list ends them.
 - **An older server does not start while there is one,** rather than start what is held back ([decision 53](#53-the-servers-database-is-copied-and-put-back-by-the-servers-own-program)). The document has its old form as long as there is none, and again with the first change after the last one is over: so a clock that is ahead for a moment ends none for good, as with a pause. Only a change made in that moment does, and its log says which it left out.
 - **Nobody is alerted of a start in a freeze.** But `UpkeepNoSuccess` counts on, as it does not know the schedules: it says that a machine has not been patched for 14 days, which is so. With a weekly job a freeze of 8 days can be enough. The guide says to silence it.
@@ -2551,7 +2563,8 @@ took the same ones. Two names for one thing had to be explained wherever one of 
 
 ### 81. A machine is known by its key, and a list says whose keys count
 
-25 December 2026, the owner. What it is for is in [decision 82](#82-the-connection-and-the-lease-go-by-the-keys-and-there-are-no-certificates).
+25 December 2026, the owner. What it is for is in [decision 82](#82-the-connection-and-the-lease-go-by-the-keys-and-there-are-no-certificates). Changed 28 December by
+[decision 91](#91-a-key-is-made-on-its-machine-or-by-its-owner): an agent's key may have a copy too, in its owner's store.
 
 A CA with a key to guard, a request, a signature and an installation for each machine, a renewal each year, and a list of what is revoked were most of what somebody had to do and to understand before the first job ran. Upkeep has one server and a list of its machines anyway, and a deployment that reaches all of them.
 What the CA said, "this key is app01's", that list can say itself.
@@ -2565,7 +2578,7 @@ What the CA said, "this key is app01's", that list can say itself.
 - **What is wrong with a line is a warning,** and stops no other line. A tool that refuses the whole file for one machine would keep a revocation from the others.
 - **`register` and `add` instead of a join code.** That is one command on each side, with one line to copy: `upkeep-agent register --server NAME HASH` makes the agent's key too, and prints the server's command, `upkeep-server add agent NAME HASH`. Nothing in it is secret, so nothing in it can leak.
 - **Another key for a name needs `--new`,** which is what a person sees who is about to let a stranger in under a known name. It leaves no other key of that name, or a stolen one would stay beside the one that takes its place. Each line is taken from the terminal of the machine that it is about.
-- **Only the server's key has a copy elsewhere,** where its owner keeps passwords. Without it, a server that is rebuilt has another key, and every agent needs a new line. An agent's key is never copied: a machine that is rebuilt makes another, and only the server and its
+- **Only the server's key has a copy elsewhere,** where its owner keeps passwords. Without it, a server that is rebuilt has another key, and every agent needs a new line. An agent's key had none until [decision 91](#91-a-key-is-made-on-its-machine-or-by-its-owner): a machine that is rebuilt without one makes another, and only the server and its
   group need the new line.
 - **Neither the package nor a service makes a key.** An image with Upkeep in it would give all its machines one.
 - **Rejected:**
@@ -2585,7 +2598,7 @@ What the CA said, "this key is app01's", that list can say itself.
   both signatures, and neither can be taken for the other.
 - **A connection ends as a whole,** and not only its stream, when a newer one of that agent has finished its handshake, in a quarantine, and when its line goes. On one that stayed open, whoever was put out could begin another stream. The newer one is the one that began later, as whoever was in `upkeep-connect` may have a signed handshake left. There are no session tickets, with which a connection begins without showing the key again.
 - **The agents' port takes only key exchanges that a quantum computer does not break.** Whoever records a connection today could read it then.
-- **A lease message names the key of its receiver,** so an old one is worth nothing to a machine that was rebuilt since. The group's hash is of the members and their keys, so two that have different keys for a third do not give each other the lease.
+- **A lease message names the key of its receiver,** so an old one is worth nothing to a machine that was rebuilt since with another key. With the same key, from a secret store, it counts again ([decision 91](#91-a-key-is-made-on-its-machine-or-by-its-owner)). The group's hash is of the members and their keys, so two that have different keys for a third do not give each other the lease.
 - **The server takes a changed list while it runs, and an agent only when it starts.** That puts a machine out within 30 seconds, and root's process stays without one more file to watch. The server takes it when two looks a second apart see the same, as whatever writes it may be in the middle. A list that is gone or has no line that counts changes nothing: a
   full disk would put out every machine at once. So an agent whose line is the only one in the list is put out with `none`.
 - **Who is not let in is on the page,** with the reason and the address, and without a line to paste. Whoever reaches the port can show any name and key, and nobody should copy one from there. The machine itself prints its line.
@@ -2776,3 +2789,90 @@ The limits of [decision 46](#46-the-page-and-how-people-sign-in-to-it-before-the
   - Fewer requests on an HTTP/2 connection. With 16 the review still filled the memory, as Go keeps a closed HTTP/2 connection for up to two minutes, and the places do not count those.
   - A count of all requests at once, beside the places. Strangers could then use it up, and keep people out: the places make room by closing the oldest connection, and a request cannot be closed like that.
   - One stream for all tabs, through a shared worker. It is much code for a case that a closed stream solves.
+
+### 91. A key is made on its machine, or by its owner
+
+28 December 2026, the owner. It changes a rule of [decision 81](#81-a-machine-is-known-by-its-key-and-a-list-says-whose-keys-count), by which an agent's key never left the machine that made it.
+
+An owner who sets machines up with a deployment tool wants the key of a machine to be there before the machine is, and to keep it, encrypted, with the machine's other settings. Then the tool sets a machine up, or sets it up again after a rebuild, and nobody carries a line from that machine to the others.
+
+- **Both ways count.** A machine makes its key with `register` or `key`, as before, and the guide leads with that. Or its owner makes the key anywhere, with `upkeepctl key agent NAME --out FILE` or `upkeepctl key server NAME --out FILE`, or takes the file of a key that a machine has made, keeps the file in a secret store, and has a tool put it on the machine. The file is what the machine's own program would have written, and the command prints the line that the machine would print.
+- **`check-key FILE HASH` answers before the file is in place:** whether it is a key of this program's kind, for the name in this machine's config, with that hash. It changes nothing, so a tool asks it about a file in a directory of its own, as it asks `check-config`.
+- **What it costs:**
+  - Whoever can read the store has every key in it, and can say yes to a lease in each of those groups. A key on its machine is only root's there.
+  - With `key server`, the Upkeep server's key is in the store too. Whoever reads the store can then be the Upkeep server for every agent, and start each job that a config allows, if they can answer at its address. With the members' keys they can also give themselves every yes, so "the server cannot give the lease" rests on the store then.
+  - A key in a store outlives its machine. A rebuild does not end it, so after a break-in the store needs another one. A quarantine puts the old one out all the same ([decision 83](#83-the-server-remembers-which-keys-were-put-out)).
+  - The key is in two places, and in whatever the tool shows or logs of the files that it writes.
+  - The key is also on the computer on which `upkeepctl key` ran, until its file is deleted there.
+  - An old lease message counts again for a machine that is rebuilt with the same key. The machine has lost what it knew of its leases, so it may take a lease of its own that was long over as open, say no to the others, and stay blocked until somebody looks. It stops jobs and never takes two machines down.
+  - A tool that writes the file is not asked what `key --new` asks: whether a run goes on, or a lease is open. The guide says what its owner has to see to.
+- **What stays:** the Upkeep server never makes, gets or sends the key of another machine, and never writes a list of machines. No program of Upkeep's sends a key anywhere: `upkeepctl key` asks nobody. Neither the package nor a service makes a key, and the list alone says whose keys count.
+- **Why:** a machine that is set up again comes back with the key that the others know, and nobody carries a line. The owner asked for it.
+
+### 92. A problem is what is wrong now and waits for a person
+
+Decided by the owner, 28 December 2026.
+
+Root had asked for the lease by hand on ldap02 while ldap01 had it. Five days later ldap02's row still said *Deferred* and counted under *Needs attention*, though the machine had been patched since. Only taking the lease by hand and giving it back ended that. An old result is history: it may be shown as failed, and nobody should need a command to make it go away.
+
+- **A deferred run does not stay as an agent's last run.** Nothing broke, as [decision 23](#23-a-failure-stops-the-schedule) has it for a schedule, so the list of agents does not show it as the last run any more. One that failed or blocked the agent stays until its job passes, as in [decision 69](#69-the-list-of-agents-says-when-a-machine-was-last-changed): that says what the last try of the job came to. The deferred run is still among the agent's runs, in its schedule's run, in Activity, and as the last run in the list of one job.
+- **Root's lease by hand is not one of the machine's jobs.** The owner asked for this on 29 December 2026: the same old run still had a row among ldap02's jobs, because the page took every name that a run has for a job's. The runs of `lease take` and `lease release` have the name `lease` ([decision 33](#33-root-takes-the-lease-to-work-on-a-machine-by-hand)), which no config can have, and they report no facts and have no schedule and no *Run*. They are in Activity and in the group's log of the lease, with who asked, how each ended and why.
+  - While root has the lease, the agent's page says so, with the command that gives it back: no job that needs the lease starts there, and none gets it on another member, until then. That row was all that the page had about it.
+    If the machine has no record that the checks of the other members passed, as when it went down meanwhile, it says that too, and what to do. The agent reports it, as `upkeep-agent lease` says it on the machine. The page cannot tell it from the last run: that may be a later one that did not give the lease back.
+  - One that failed stays as the agent's last run only while root has the lease, or the server does not know whether root has it. A machine that was rebuilt meanwhile would otherwise say *Failed* until somebody took the lease and gave it back.
+  - Their page keeps *Config*, as the checks that decide whether root gets the lease are in it.
+  - A job that has left the config keeps its row, which says so. It was one of the machine's jobs, and its runs are found there.
+- **An agent needs attention for its status, and not for a past run.** Lost, never connected, quarantined, blocked, config differs, state unknown and runs unknown, and a group's member that is not in the server's list of machines: each is wrong now and stays so until a person acts. A machine that is down for its job's reboot is not: it is in the colour of a run, and is lost once its `boot_timeout` has passed, which is a day at most, so that no config and no agent's word can put that off. A last run that failed is over. Its row says *Failed* in red as before, and the agent does not count: a number that includes what nobody has to do anything about is not read. The filter, the groups, the list of one job and the search go by the same.
+- **A reboot that waits is not a warning.** It waits for its window or for the job's next run, and both come by themselves. The status still says *Reboot pending* and when the machine may reboot, in the colour of a turn that waits.
+- **A run that failed without changing the machine ends that run of its schedule, and does not block the schedule.** The agent says with a run's end whether the run may have changed the machine (decision 69). One that ended *failed* without that, of a job that has a step with the lease on that agent, left the machine as it was, such as at its pre-check, so the next run tries again. So did one whose steps with the lease had nothing to do, and that failed after them. The rest of that run is skipped as before: what stopped one agent may stop the next. The agent's turn and the server's log say that the schedule is not blocked, and why.
+  - A failure that may have changed the machine, a blocked agent and a lost one block the schedule as before. So does an end of which the agent does not say whether it changed the machine, and a run that began with another config than the agent has now: the server cannot tell.
+  - So does a failure of a job that has no step with the lease, if its schedule is set to stop. The agent counts no change in such a job, so that says nothing of what the run did.
+  - A block that the schedule already has stays.
+- **An alert tells of a reboot that has waited too long:** `UpkeepRebootPendingLong`, after 8 days as it comes, for a job that reboots every week. No metric is new. A job that fails each time without changing anything, or is deferred each time, is told by `UpkeepNoSuccess`, after 14 days as it comes. Whoever has a job that runs every night can set a smaller number. **Rejected:** a block at the second such failure in a row, which is one more state to explain and to end.
+- **What it does not do:** it hides no run that failed. That is in the list of agents, on the agent's page, in the schedule's run and in Activity. And the page does not say what has waited too long: an alert does, with a number that whoever runs Upkeep sets.
+
+### 93. Every step says whether it needs the lease
+
+Decided by the owner, 28 December 2026.
+
+A step without `lease: true` ran without the lease, also if the key was only forgotten. `check-config` asked in two places where that could be guessed: at a step after the last one with the lease, and at a reboot that only steps without it could ask for. But a job of a group in which no step had the key passed with "ok", and so did a `drain` before the first step with the lease. Two members could then be down at once, and a group is there to prevent that.
+
+- **A step says `lease: true` or `lease: false`, and `check-config` refuses one that says neither.** Only the owner knows the answer, so Upkeep asks for it. This also goes for a machine that is in no group: there the key decides whether a failure blocks the agent. And it goes for a step that is built from another one with a merge key (`<<`): it would take over the other's answer, and nobody would see that it was never asked.
+- **The two guesses are gone.** They were warnings, which nobody sees when a tool deploys the config, and there is nothing left to guess.
+- **What it does not catch** is a wrong answer. `check-config` prints each job's steps with those that hold the lease, as before.
+- **What it costs:** a line for each step, and every config from before needs it. 0.2.0 reads `lease: false` already, so the line can be there before the upgrade.
+- **Rejected:** `true` for a step that does not say. A failed `pre-check` would then block the agent, and a backup would ask every member of the group for the lease.
+
+### 94. A person's start does not pass a block, a pause or a freeze unseen
+
+28 December 2026, the owner asked for it.
+
+*Run now* also started a schedule that was blocked or paused, or in a freeze. The page said so before, but `upkeepctl` said it of a freeze only afterwards, and of a block or a pause not at all. After a bad update had failed on app01 and blocked the schedule, a run by hand sent the same update to app02. And a run that somebody started before midnight went on into the freeze that began then.
+
+- **Nobody starts a run of a blocked schedule,** now or for later. The answer names the two ways that there were already: the job on the agent that failed, whose success there ends the block, or *Resume anyway*, which takes a reason and is in Activity. **Rejected:** a third way, past the block. Such a run could pass everywhere and leave the block standing, or fail on the next machine as it had on the first.
+- **A pause or a freeze is passed only by a request that names it,** `"despite": ["pause", "freeze"]`, or `--despite-pause` and `--despite-freeze`. That goes for a run of a schedule, now or at a time, and for a job on one agent. A request that does not gets a 409, which says who paused it, until when and why, or what the freeze is for, and in `despite` which names are missing. Nothing has started then.
+- **Two names, and not one word for all.** A script that runs a paused schedule every week would otherwise pass the next freeze too. **Rejected** for the same reason: `--force`.
+- **A name for what is not there does nothing.** Only a freeze of that day is passed, or one of the day after, which the run may reach. If somebody makes a freeze later, it ends the run also of whoever had named one.
+- **A freeze that begins ends a person's run too,** for the agents that still wait, unless the freeze was named.
+- **The page sends only what it has shown.** The dialog says in bold what is in the way, with who and why, and its button is *Run anyway*. If somebody pauses it while the dialog is open, the server refuses the start, and the dialog then has the pause too. There is no box to tick: a reason is needed anyway.
+- **Activity and the server's log say what was passed,** "asked for a run, despite the pause by bob", with the reason. A schedule's run says that it goes on in a freeze.
+- **What stays:** a run of a schedule skips an agent that somebody paused, whatever was named, so whoever wants the job there asks for it on that agent. A quarantine is not passed by anything. The agent decides on every request.
+- **What it does not do:** it keeps nobody out. An operator can also end the pause or the freeze. It sees to it that nobody passes one without knowing. Root on the machine is not asked: an agent does not know of pauses and freezes.
+- **After a restore a block is a pause,** whose reason names the failure (decision 53), and it is passed as one: whoever starts something has read that.
+- **Rejected:** no run by hand in a freeze at all. A hole that somebody already uses has to be closed that day, and whoever then has to remove the freeze lets every schedule start.
+
+### 95. One job can be paused on one agent
+
+28 December 2026, the owner asked for it.
+
+Somebody who did not want tonight's update on app01 had to pause all its jobs, and its backup with them, or the schedule, and all other machines with it. Or they had to change the schedule's list, and remember to put app01 back.
+
+- **`agent pause AGENT --job JOB`,** and *Pause patch…* on the page of that job, with a reason and an end if one is wanted, as for an agent. Every schedule skips that job there, and says who paused it. A person's start of the job has to name the pause ([decision 94](#94-a-persons-start-does-not-pass-a-block-a-pause-or-a-freeze-unseen)). It is the same name as for the agent's pause, so whoever passes one of the two passes both, and Activity names both.
+- **Pauses and freezes add up.** The end of one ends no other, as whoever resumes a schedule may not know why somebody else paused a machine.
+- **One exception: whoever resumes an agent that is paused resumes all of it,** also the jobs that were paused on their own, because "resume all jobs" would else leave some that do not run. The dialog names each before, with who, until when and why. The answer, the log and Activity name them after, and `upkeepctl` prints how to pause such a job again. **Rejected:** a request that has to name each pause that it ends. Nothing starts at that moment, so whoever reads the answer can still pause the job again.
+- **An agent that is not paused itself is not resumed.** The answer names the job that is, so that nobody ends a pause that they did not know of. A pause of an agent that ends by its own time ends none of a job either, as no person has looked.
+- **A job's pause that ended by its own time is kept for a day,** in case the clock goes back, and then dropped: a server from before this does not start with one in its database.
+- **It is kept with the agent's pause, by the job's name.** It is refused for a job that the agent's config does not have, and while the server knows no config of the agent. If the job leaves the config later, the pause stays until somebody ends it.
+- **It is no status of the agent,** and nothing that needs attention: its other jobs go on. It is on the agent's page and the job's, in the place of the next start, and in what a schedule would do now.
+- **Rejected:** the pause as an exception in the schedule. There can be several schedules with the same job, and a change of a schedule is a new revision that somebody has to undo.
+- **Rejected:** a button in each row of the agent's jobs. The two did not fit beside each other in a narrow window, and an agent and a schedule have theirs on top of their own page too.

@@ -28,7 +28,7 @@ upkeep_server: {name: upkeep01.example.com}
 jobs:
   patch:
     steps:
-      - {name: pre-check, run: [/usr/libexec/upkeep-test/step, look]}
+      - {name: pre-check, lease: false, run: [/usr/libexec/upkeep-test/step, look]}
       - {name: drain, lease: true, run: [/usr/libexec/upkeep-test/step, drain]}
       - {name: patch, lease: true, run: [[/usr/libexec/upkeep-test/patch, patch], [/usr/libexec/upkeep-test/step, clean]]}
       - {name: uncordon, lease: true, run: [/usr/libexec/upkeep-test/step, uncordon], retry: {every: 1s, for: 1m}}

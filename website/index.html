@@ -155,11 +155,13 @@
   patch:                <span class="c"># the name of the job</span>
     steps:
       - name: pre-check
+        lease: false    <span class="c"># this is explained below</span>
         run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
       - name: download
+        lease: false
         run: [/usr/libexec/upkeep/jobs/dnf-download]
       - name: patch
-        lease: true     <span class="c"># this is explained below</span>
+        lease: true
         run: [/usr/libexec/upkeep/jobs/dnf-patch]</code></pre>
     <p><code>run</code> names a program and its arguments. Here all three programs are scripts that you write yourself. A check is an ordinary step, whose script changes nothing and passes if all is well. The agent runs as root, and so does everything that it starts.</p>
     <p>Upkeep only looks at a script's exit code: 0 means that the step has passed, and most others that it has failed. When a step fails, the steps after it do not run.</p>
@@ -196,7 +198,7 @@
 <rect class="x" x="718" y="126" width="92" height="32" rx="5"/><text x="764" y="146.5" text-anchor="middle">post-check</text>
 </svg>
 </div>
-    <p>In the job, you mark each step that needs the lease with <code>lease: true</code>. Here that is <code>patch</code> and <code>reboot</code>, and also <code>post-check</code>, because until that has passed, nobody knows whether the machine works. The <code>pre-check</code> and the <code>download</code> change nothing that runs, so they need no lease.</p>
+    <p>In the job, each step says whether it needs the lease. Here <code>patch</code> and <code>reboot</code> have <code>lease: true</code>, and so has <code>post-check</code>, because until that has passed, nobody knows whether the machine works. The <code>pre-check</code> and the <code>download</code> change nothing that runs, so they have <code>lease: false</code>.</p>
     <p>If another member has the lease, or a member does not answer, the job cannot go on. Its run then ends as <b>deferred</b>, which is no failure: nothing was changed yet, and the job can run another time.</p>
     <p>The members talk to each other through the Upkeep server, so while the server is down, nobody gets the lease.</p>
     <p>The lease does not say that the other members work. For that you give the group <a href="groups.html#group-config">checks of its own</a>: before <code>app01</code> goes down, it opens the website on <code>app02</code>.</p>
@@ -232,7 +234,7 @@
     <h3>Schedules</h3>
     <p>A <b>schedule</b> starts a job by itself, for example <code>patch</code> on the group of <code>app01</code> and <code>app02</code>. It takes the machines one after the other.</p>
     <p>It starts at an <b>exact time</b>, such as every night at 01:00, or in a <b>time window</b>, such as 01:00 to 05:00.</p>
-    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. The schedule is <b>blocked</b> now: it starts nothing more until the job has succeeded on <code>app01</code>, for example after a <code>resume</code>, or until you <a href="trouble.html#ends-a-block">free the schedule</a> yourself. Then it goes on at its next time.</p>
+    <p>If <code>patch</code> fails on one machine, in whatever step, the schedule stops, and the machines after it are left out. If the pre-check or the download failed, nothing was changed, and the schedule tries again at its next time. If a later step failed, the schedule is <b>blocked</b>: it starts nothing more until the job has succeeded on <code>app01</code>, for example after a <code>resume</code>, or until you <a href="trouble.html#ends-a-block">free the schedule</a> yourself. Then it goes on at its next time.</p>
   </div>
 
   <div class="sub" id="who" data-find="remote shell">

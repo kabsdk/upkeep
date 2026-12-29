@@ -224,6 +224,39 @@ test("what keeps an agent from its work leads to its connection, and a reboot to
   await pg.done();
 });
 
+test("root's lease by hand is in the log of the group's lease, and on the agent's page while root has it", async () => {
+  const pg = await open("#/groups/db", { width: 1280 }), db02 = "#/agents/db02" + M, log = pg.locator("#x-kl tr:has-text('by hand')");
+  await pg.click("summary:has-text(\"The lease's log\")");
+  assert.deepEqual((await log.locator("td:nth-child(3)").allInnerTexts()).map((x) => x.split("\n")[0]), ["was done, by hand", "took, by hand", "did not get it, by hand"]);
+  assert.match(await log.last().innerText(), /The machine does not have the lease: db01\S+ has it since .* UTC, for patch #\d+, asked for by the Upkeep server, for schedule db\s+lease #1, by alice as root$/);
+  await log.last().locator("small").first().evaluate((x) => { x.textContent = "http://" + "a".repeat(300); }); // as a check's argument may be
+  assert.deepEqual(await pg.evaluate(tooWide), []);
+  assert.equal(await click(pg, log.last().getByText("lease #1")), db02 + "/runs/lease-1");
+  const tabs = () => pg.locator("main .tabs a").allInnerTexts();
+  assert.deepEqual(await tabs(), ["Output", "Config"]);
+  await go(pg, db02 + "/jobs/lease");
+  assert.deepEqual([await tabs(), await pg.locator("main button", { hasText: /Run|Pause/ }).count()], [[], 0]);
+
+  const note = pg.locator("main .note", { hasText: "Root has the lease" }), press = () => pg.evaluate(`demo.press(demo.controls["Somebody acts"].hand)`);
+  await go(pg, db02);
+  assert.deepEqual([await note.count(), await pg.locator(".jn", { hasText: "lease" }).count()], [0, 0]);
+  const off = () => pg.evaluate(`demo.controls["Somebody acts"].hand.off()`);
+  for (let i = 0; i < 90 && (await off()); i++) await pg.clock.runFor(10_000); // until schedule db has ended
+  assert.equal(await off(), "");
+  await press();
+  await pg.clock.runFor(30_000);
+  assert.match(await note.innerText(), /: lease #4\. No job that needs the lease starts here, and none gets it on another member, until somebody runs on this machine: sudo upkeep-agent lease release/);
+  assert.deepEqual(await pg.evaluate(tooWide), []);
+  assert.equal(await click(pg, note.getByText("lease #4")), db02 + "/runs/lease-4");
+  await go(pg, "#/groups/db");
+  assert.match(await pg.locator(".tl.key").innerText(), /db02[^]*holds the lease by hand for /);
+  await go(pg, db02);
+  await press();
+  await pg.clock.runFor(30_000);
+  assert.equal(await note.count(), 0);
+  await pg.done();
+});
+
 test("the end of a quarantine shows the key that it lets in, and the one from before needs the person's word", async () => {
   const pg = await open("#/agents/ci01" + M + "?tab=connection"), row = async () => pg.evaluate(() => [...document.querySelectorAll("dt")].find((x) => x.textContent === "Key")?.nextSibling.textContent);
   assert.match(await row(), /^sha256\/\/\S{8}… in the server's list of machines since .* 11:00$/);
@@ -1592,12 +1625,12 @@ test("agents are found by a fact, with its run and its age, once the facts are t
     await pg.clock.runFor(2000);
     assert.equal(await pg.innerText("#pal-r .none"), why);
   }
-  await go(pg, "#/agents?job=reboot&q=updates.pending>9"); // with a job chosen, only its own facts count
+  await go(pg, "#/agents?job=reboot&q=updates.pending>8"); // with a job chosen, only its own facts count
   const [one, ...more] = await rows();
-  assert.match(one, /^home01\.infra\.example\.com updates\.pending=13 \(reboot #\d+, [^()]+\)$/);
+  assert.match(one, /^home01\.infra\.example\.com updates\.pending=9 \(reboot #\d+, [^()]+\)$/);
   assert.deepEqual(more, []);
-  await go(pg, "#/agents?job=reboot&q=updates.pending>13");
-  assert.equal(await none(), "No agent with the job reboot matches. No updates.pending is more than 13.");
+  await go(pg, "#/agents?job=reboot&q=updates.pending>9");
+  assert.equal(await none(), "No agent with the job reboot matches. No updates.pending is more than 9.");
   await pg.done();
 });
 test("one fact of a job goes back run by run, with a column for each step that reported it", async () => {
@@ -1621,10 +1654,10 @@ test("one fact of a job goes back run by run, with a column for each step that r
   assert.match(await pg.innerText("#x-fs"), /^All facts\s+updates\.security_for/);
   await go(pg, media + "/jobs/patch?view=facts&key=updates.pending");
   assert.deepEqual((await pg.locator(".fct th").allInnerTexts()).slice(2), ["pre-check", "patch", "post-check"]);
-  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 9 0 0$/);
-  await pg.evaluate(() => [...demo.agents.values()].find((a) => a.name.startsWith("media01")).runs.find((r) => r.run === "patch-11").facts.unshift({ step: "pre-check", key: "summary", value: "9 to install" }));
+  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 13 0 0$/);
+  await pg.evaluate(() => [...demo.agents.values()].find((a) => a.name.startsWith("media01")).runs.find((r) => r.run === "patch-11").facts.unshift({ step: "pre-check", key: "summary", value: "13 to install" }));
   await go(pg, media + "/runs/patch-11"); // what came last is its summary
-  assert.match(await pg.innerText("main"), /“9 packages installed”/);
+  assert.match(await pg.innerText("main"), /“13 packages installed”/);
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=no.such");
   assert.equal(await pg.innerText(".fct"), "No run of find-updates has reported no.such.");
   await pg.done();
@@ -2173,16 +2206,33 @@ test("whoever asks for a run hears of a freeze, and whoever freezes days hears o
   await go(pg, "#/schedules/lb-ldap");
   await pg.evaluate(() => send("POST", "/schedules/lb-ldap/run/undo", { reason: "a try", start: stateOf("lb-ldap").once.start }).then(() => look(cur)));
   await press("Run now");
-  await pg.locator("#m-first p", { hasText: "There is a freeze from Wed 23 Dec to Thu 24 Dec: stocktaking. This runs all the same, as a person asks for it." }).waitFor();
+  const way = () => pg.innerText("#m-way"), ok = () => pg.innerText("#m-ok"), stock = "There is a freeze from Wed 23 Dec to Thu 24 Dec: stocktaking.";
+  assert.deepEqual([await way(), await ok()], [stock, "Run anyway"]);
   await pg.selectOption("#m-pick", "own");
-  assert.match(await says(pg, "It starts"), /^It starts today 03:00, whatever its days and window are, and though there is a freeze from Wed 23 Dec to Thu 24 Dec: but not if somebody pauses it or a failure blocks it before that/);
+  assert.match(await says(pg, "It starts"), /^It starts today 03:00, whatever its days and window are: but not if somebody pauses it or a failure blocks it before that/);
+  assert.deepEqual([await way(), await ok()], [stock, "Run anyway"]);
   await pg.fill("#m-time", "2026-12-25T03:00");
   assert.match(await says(pg, "25 Dec"), /^It starts Fri 25 Dec 03:00, whatever its days and window are: but not if somebody pauses it, freezes that day or a failure blocks it before that/);
-  await pg.keyboard.press("Escape");
+  assert.deepEqual([await way(), await ok()], ["", "Run it then"]);
+  // Somebody pauses it while the dialog is open: nothing starts, and it says so, with the time and the reason that it had.
+  await pg.fill("#m-time", "2026-12-24T03:00");
+  await says(pg, "tomorrow");
+  await pg.fill("#m-reason", "it cannot wait");
+  await pg.evaluate(() => send("POST", "/schedules/lb-ldap/pause", { reason: "a new switch" }));
+  await pg.click("#m-ok");
+  await pg.locator("#m-err", { hasText: "Not started: it is paused, by visitor on" }).waitFor();
+  await pg.locator("#m-way", { hasText: "stocktaking" }).waitFor();
+  assert.match(await way(), /^The schedule is paused since today 02:\d\d, by visitor: a new switch\. It stays paused\.\s+There is a freeze from Wed 23 Dec to Thu 24 Dec: stocktaking\.$/);
+  assert.deepEqual([await pg.inputValue("#m-time"), await pg.inputValue("#m-reason"), await ok()], ["2026-12-24T03:00", "it cannot wait", "Run anyway"]);
+  await pg.click("#m-ok");
+  await note.filter({ hasText: "It runs once tomorrow 03:00, asked for by visitor: it cannot wait" }).waitFor();
+  assert.equal(await pg.evaluate(() => api("/activity").then((x) => x.entries[0].text)), "asked for a run of the schedule on 2026-12-24 03:00, despite the pause by visitor and the freeze from 2026-12-23 to 2026-12-24");
   await go(pg, "#/agents/ci01" + M);
   await pg.locator('button[data-act="run"]').first().click();
-  assert.match(await pg.innerText("#m-body"), /There is a freeze from Wed 23 Dec to Thu 24 Dec: stocktaking\. This runs all the same/);
-  await pg.keyboard.press("Escape");
+  assert.deepEqual([await way(), await ok()], [stock, "Run anyway"]);
+  await pg.fill("#m-reason", "it cannot wait");
+  await pg.click("#m-ok");
+  await pg.waitForURL(/#\/agents\/ci01\S*\/runs\//);
   await pg.done();
 });
 test("in a freeze each page says so until it is over, and why nothing runs", async () => {
@@ -2191,7 +2241,7 @@ test("in a freeze each page says so until it is over, and why nothing runs", asy
   assert.ok(waits.length > 1);
   await pg.evaluate(() => send("POST", "/schedules/apps/pause", { reason: "a try" }));
   await pg.locator("#x-acts button", { hasText: "Freeze…" }).click();
-  assert.match(await pg.innerText("#m-body"), /A schedule's run that goes on when the freeze begins finishes on the agents where it has started, and skips those that wait\. Run now works all the same\.$/);
+  assert.match(await pg.innerText("#m-body"), /A schedule's run that goes on when the freeze begins finishes on the agents where it has started, and skips those that wait\. A person can still run something then, despite the freeze\.$/);
   await pg.fill("#m-from", "2026-12-23");
   await says(pg, "schedule apps");
   const cut = /Schedule apps #(\d+) goes on now, and skips (.+)\./.exec(await pg.innerText("#m-says"));
@@ -2269,7 +2319,7 @@ test("the days of a freeze are there again after signing in, and its dialogs do 
   await pg.evaluate("D.zone = 'CEST'; asks('sunskip', 'lb-ldap')");
   assert.match(await pg.innerText("#m-body"), /It starts then after all, unless that day is frozen\.$/);
   await pg.evaluate("asks('run', D.agents[0].name, 'patch')");
-  assert.match(await pg.innerText("#m-body"), /There is a freeze from Wed 23 Dec to Thu 24 Dec, CEST: stocktaking\. This runs all the same/);
+  assert.match(await pg.innerText("#m-body"), /There is a freeze from Wed 23 Dec to Thu 24 Dec, CEST: stocktaking\./);
   await pg.keyboard.press("Escape");
   await go(pg, "#/schedules");
   await pg.locator("#x-acts button", { hasText: "Freeze…" }).click();
@@ -2355,8 +2405,8 @@ test("a run that a person asked for is told from the schedule's own starts, wher
 test("a run that a person asked for and that was not made leaves a note, also on a schedule that is paused", async () => {
   const pg = await open("#/schedules/storage"), post = (what, body) => pg.evaluate(([what, body]) => send("POST", "/schedules/storage/" + what, { reason: "a try", ...body }).then(() => look(cur)), [what, body]);
   await pg.locator("#x-ban .note", { hasText: "Paused" }).waitFor();
-  await post("run");
-  await post("run", { at: "2026-12-23 02:03" });
+  await post("run", { despite: ["pause"] });
+  await post("run", { at: "2026-12-23 02:03", despite: ["pause"] });
   await pg.locator("#x-ban .note", { hasText: "It runs once" }).waitFor();
   await pg.clock.runFor(20_000);
   const note = pg.locator("#x-ban .note.warn", { hasText: "It did not make" });
@@ -2407,6 +2457,15 @@ test("who resumes a blocked schedule that is paused too reads by whom, until whe
   await go(pg, "#/schedules/apps");
   await pg.click("text=Resume anyway…");
   assert.match(await pg.innerText("#m-body"), /since it failed\. The schedule is also paused since today 02:\d\d, until Wed 30 Dec 09:00, by visitor: ann is away\. It stays so\./);
+  await pg.keyboard.press("Escape");
+  // Nobody starts a run of it. An agent that is blocked itself takes no job either, and its page says what to do.
+  const run = pg.locator("#x-acts button", { hasText: "Run now" });
+  assert.deepEqual([await run.isDisabled(), await run.getAttribute("title")], [true, "The schedule is blocked by chat01. The note below says what to do"]);
+  assert.match((await pg.locator("#x-ban .bad").innerText()).replace(/\s+/g, " "), /^Blocked since .* chat01\S*: .*\. The agent's page says what to run there Nobody can start a run of the schedule until patch succeeds on chat01/);
+  // Once root has ended that, the job is asked for from here.
+  await pg.evaluate(() => { const x = agentOf("chat01.infra.example.com"); Object.assign(x, { status: "online", blocked: undefined }); PAGES.schedule.draw(cur, cur.data ?? data); });
+  await pg.locator("#x-ban .bad button", { hasText: "Run patch…" }).click();
+  assert.equal(await pg.innerText("#m-title"), "Run patch on chat01?");
   await pg.done();
 });
 test("the editor says that the next runs are not known while a schedule cannot be saved", async () => {
@@ -2682,7 +2741,7 @@ test("Copy has what is shown, with what is folded, and Download has everything",
   const [said, one] = await copy(".obar [data-act=copy]"), tries = one.match(/borg-repo-ok .*# try \d+$/gm);
   assert.equal(said, "Copied the output of post-check");
   assert.equal(tries.length, 116); // the first does not say that it is one
-  assert.match(one, /^Wed 16 Dec 2026 02:02:37 {2}\$ {2}\/usr/);
+  assert.match(one, /^Wed 16 Dec 2026 02:02:27 {2}\$ {2}\/usr/);
   assert.doesNotMatch(one, /pre-check|more tries/);
   await pg.click('#x-steps [data-v=""]');
   const [says, all] = await copy(".obar [data-act=copy]");
@@ -2788,9 +2847,9 @@ test("the command that ends a block stands by itself", async () => {
 });
 test("a run says when it began and ended, to the second, and so does each step", async () => {
   const pg = await open(back + "/runs/patch-10"), titles = () => pg.locator("#x-steps button").evaluateAll((L) => L.map((b) => b.title));
-  assert.match(await pg.innerText("#x-m"), /Wed 16 Dec 02:02:04 – 03:02:19/);
-  assert.match(await pg.getAttribute("#x-m small[title]", "title"), /^Wed 16 Dec 2026 02:02:04 – Wed 16 Dec 2026 03:02:19$/);
-  assert.equal((await titles()).at(-1), "Wed 16 Dec 02:02:37 – 03:02:19");
+  assert.match(await pg.innerText("#x-m"), /Wed 16 Dec 02:02:06 – 03:02:11/);
+  assert.match(await pg.getAttribute("#x-m small[title]", "title"), /^Wed 16 Dec 2026 02:02:06 – Wed 16 Dec 2026 03:02:11$/);
+  assert.equal((await titles()).at(-1), "Wed 16 Dec 02:02:27 – 03:02:11");
   await go(pg, wrk + "/runs/" + (await pg.evaluate((n) => agentOf(n).running.run, "wrk01" + M)));
   assert.match(await pg.innerText("#x-m"), /today \d\d:\d\d:\d\d(?! –)/);
   assert.match((await titles()).findLast(Boolean), /^since today \d\d:\d\d:\d\d$/);
@@ -2859,11 +2918,14 @@ test("the list for one job says who has it, when it last succeeded there, and le
   assert.ok((await names()).includes("backup01"));
   await pg.click("text=Show all");
   assert.deepEqual([await at(), (await names()).length, await of()], ["#/agents?job=patch", 26, "patch is on all 26 agents."]);
-  // Each column is of that job; and what needs attention is the same, whatever became of its last run.
+  // Each column is of that job; and what needs attention is the same: a status, and not a run that failed, which still stands below the status.
   const next = (host) => pg.innerText(`#x-b tr:has-text("${host}.") td[data-l=Next]`), nextOfPatch = await next("ci01");
+  const fails = () => pg.evaluate(() => { const a = agentOf("chat01.infra.example.com"); a.last = { ...a.last, job: "find-updates", result: "failed" }; redraw(); });
   await go(pg, "#/agents?job=patch&f=needs");
-  await pg.evaluate(() => { const a = agentOf("chat01.infra.example.com"); a.last = { ...a.last, job: "find-updates", result: "failed" }; redraw(); });
-  assert.deepEqual([(await names()).includes("chat01"), (await names()).length + " " + (await pg.innerText("#x-sum a:has-text('attention')")).split(" ")[1]], [true, "3 need"]);
+  await fails();
+  assert.deepEqual([await names(), (await pg.innerText("#x-sum a:has-text('attention')")).split(" ").slice(0, 2).join(" ")], [["backup01"], "1 needs"]);
+  await go(pg, "#/agents?job=patch");
+  await fails();
   assert.match(await pg.innerText('#x-b tr:has-text("chat01.") td[data-l=Status]'), /^Online\s+find-updates failed \d+h ago$/);
   await go(pg, "#/agents?job=find-updates");
   assert.notEqual(await next("ci01"), nextOfPatch);
@@ -3183,6 +3245,46 @@ test("a link into the demo shows everybody the same", async () => {
   }
 });
 
+test("one job is paused on one agent from its page, and the dialog of the agent names it before it ends that too", async () => {
+  const patch = media + "/jobs/patch", pg = await open(patch), acts = pg.locator("#x-acts button"), flat = async (sel) => (await pg.innerText(sel)).replace(/\s+/g, " ");
+  const press = async (button, ok, reason) => { await acts.filter({ hasText: button }).click(); const text = await flat("#dlg"); await pg.fill("#m-reason", reason); await pg.locator("#m-ok", { hasText: ok }).click(); await pg.locator("#dlg[open]").waitFor({ state: "detached" }); return text; };
+  assert.match(await press("Pause patch…", "Pause", "a bad kernel"), /^Pause patch on media01\? Schedules skip patch on media01 until then\. Its other jobs go on\./);
+  await pg.locator("#x-ban .note", { hasText: "Schedules skip patch on it since today" }).waitFor();
+  assert.deepEqual(await acts.allInnerTexts(), ["Run patch…", "End pause…"]);
+  pg.wrong.push(...(await pg.evaluate(amiss)));
+  await acts.filter({ hasText: "Run patch…" }).click();
+  assert.match(await flat("#m-way"), /^patch on media01 is paused since today \S+, by visitor: a bad kernel\. It stays paused\.$/);
+  assert.equal(await pg.innerText("#m-ok"), "Run anyway");
+  await pg.keyboard.press("Escape");
+  await go(pg, media + "/jobs/find-updates"); // which goes on, so its page says nothing of that
+  assert.doesNotMatch(await flat("#x-ban"), /Schedules skip/);
+
+  await go(pg, media);
+  assert.match(await flat("#x-ban"), /Schedules skip patch on it since today \S+, by visitor: a bad kernel/);
+  assert.match(await flat("#x-jb tr:has(a.jn:text-is('patch'))"), /patch is paused Run…$/);
+  pg.wrong.push(...(await pg.evaluate(amiss)));
+  assert.match(await press("Pause all jobs", "Pause", "a disk"), /patch is paused on its own already\. Resume all jobs ends that too\. To pause one job alone, open that job\./);
+  await pg.locator("#x-ban .note", { hasText: "Schedules skip it" }).waitFor();
+  await go(pg, "#/agents?q=patch+paused");
+  await pg.locator("#x-b tr", { hasText: "media01" }).waitFor();
+  assert.equal(await pg.locator("#x-b tr").count(), 1); // the search finds a job's pause
+  await go(pg, media + "/jobs/find-updates");
+  await acts.filter({ hasText: "Pause find-updates…" }).click();
+  assert.match(await flat("#dlg"), /^Pause find-updates on media01\? Schedules skip find-updates on media01 until then\. media01 itself is paused too since today \S+, by visitor: a disk\./);
+  await pg.selectOption("#m-pick", { index: 1 });
+  assert.match(await says(pg, "This pause"), /^This pause ends tomorrow \d\d:\d\d\.$/); // the agent's own goes on
+  await pg.keyboard.press("Escape");
+  await go(pg, patch);
+  await acts.filter({ hasText: "End pause…" }).click();
+  assert.match(await flat("#dlg"), /^End the pause of patch on media01\? media01 itself stays paused since today \S+, by visitor: a disk\./);
+  await pg.keyboard.press("Escape");
+  await go(pg, media);
+  assert.match(await press("Resume all jobs", "Resume", "it is in"), /^Resume all jobs on media01\? Schedules include it again\. patch is also paused on its own since today \S+, by visitor: a bad kernel\. That ends too\./);
+  await pg.locator("#x-ban .note", { hasText: "Schedules skip" }).first().waitFor({ state: "detached" });
+  assert.match(await flat("body"), /Resumed, and patch with it/);
+  await pg.done();
+});
+
 test("nothing is wrong in the search, or in what asks for a reason", async () => {
   const pg = await open("#/agents"), look = async () => pg.wrong.push(...(await pg.evaluate(amiss)));
   for (const [hash, name] of [[wrk + "/runs/patch-13", "Abort"], [media + "/jobs/patch", "Run patch"], [media, "Pause"], ["#/schedules/tools", "Run now"], ["#/schedules/tools", "Pause"], ["#/schedules/lb-ldap", "Skip next"]]) {
@@ -3446,7 +3548,7 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   const lacks = [];
   // Words of the text, words that the text does not use, and commands. What is named has to be among the first three.
   for (const [q, to] of [["lease", "reference.html#words"], ["rename", "keys.html#rename"], ["boot_timeout", "jobs.html#reboots"], ["read-only", "access.html#roles"], ["cron", "schedules.html#schedules"], ["rollback", "running.html#older"], ["uninstall", "running.html#removing"],
-    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#pause-until"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"],
+    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#pause-until"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"], ["vault", "running.html#keys-from-a-store"], ["same key after a rebuild", "running.html#keys-from-a-store"],
     // As people type it: in words of their own, some of which no page has.
     ["what happens when a maintenance window ends", "schedules.html#schedules"], ["databases before web servers", "schedules.html#schedules"], ["alert when patching fails", "alerts.html#metrics"], ["laptop stolen", "break-in.html#token-stolen"], ["colleague left", "access.html#leaves"],
     ["job stuck", "trouble.html#stuck"], ["nothing ran last night", "trouble.html#not-started"], ["always deferred", "trouble.html#deferred"], ["both servers down", "trouble.html#both-down"], ["bad update broke the website", "trouble.html#recover"], ["restore vm", "trouble.html#restored"],
@@ -3459,6 +3561,8 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   }
   assert.deepEqual(lacks, []);
   assert.equal((await look("three servers"))[0], "groups.html#group-changes"); // a rare word counts for more than a common one
+  // A plain question leads to the key that a machine makes, and not to the keys from a store.
+  for (const [q, to] of [["key", "keys.html#keys"], ["rebuild", "trouble.html#restored"]]) assert.equal((await look(q))[0], to, q);
   await look("when is the lease free");
   for (const m of await found.first().locator("mark").allInnerTexts()) assert.match(m, /^(lease|free)/i); // and small ones for nothing
   const first = await look("renaming");

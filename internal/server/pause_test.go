@@ -296,11 +296,12 @@ func TestRunAtAChosenTime(t *testing.T) {
 	at, late := "2000-01-01 23:00", 23*time.Hour
 	for name, x := range map[string]struct {
 		before, after func(w *schedWorld) error // before and after somebody asks for it
-		why           string                    // why it is not made
+		despite       Despite
+		why           string // why it is not made
 	}{
-		"nothing in the way": {},
-		"paused before":      {before: func(w *schedWorld) error { return w.s.pause("n", true, 0, "ann", "x") }},
-		"blocked before":     {before: func(w *schedWorld) error { w.fails("n", "backup-7"); return nil }},
+		"nothing in the way":             {},
+		"paused before":                  {before: func(w *schedWorld) error { return w.s.pause("n", true, 0, "ann", "x") }, despite: Despite{aPause}},
+		"paused before, until before it": {before: func(w *schedWorld) error { return w.s.pause("n", true, clockOn(w.t, "2000-01-01 22:00"), "ann", "x") }},
 		"the schedule has other times": {after: func(w *schedWorld) error {
 			sc := backupIn("02:00-05:00")
 			sc.Days = []string{"mon", "tue"}
@@ -336,7 +337,7 @@ func TestRunAtAChosenTime(t *testing.T) {
 					}
 				}
 				time.Sleep(time.Minute)
-				if err := w.s.plan("n", clockOn(t, at), "ann", "the new disks are in"); err != nil {
+				if err := w.s.plan("n", clockOn(t, at), "ann", "the new disks are in", x.despite...); err != nil {
 					t.Fatal(err)
 				}
 				if err := w.s.plan("n", clockOn(t, "2000-01-01 22:00"), "bob", "x"); err == nil || !strings.Contains(err.Error(), "ann asked for a run of it on 2000-01-01 23:00 already: the new disks are in") {
@@ -727,9 +728,9 @@ func TestNotMadeAfterARestart(t *testing.T) {
 			w.must(w.s.pause("n", false, 0, "bob", "x"))
 		},
 		"blocked, and then a chosen run is missed": func(w *schedWorld) {
+			w.must(w.s.plan("n", clockOn(w.t, "2000-01-01 02:50"), "ann", "x"))
 			w.fails("n", "backup-7")
 			w.sleepTo("2000-01-01 02:40")
-			w.must(w.s.plan("n", clockOn(w.t, "2000-01-01 02:50"), "ann", "x"))
 			w.must(w.s.pause("n", true, 0, "bob", "x"))
 			w.sleepTo("2000-01-01 02:55")
 			w.must(w.s.pause("n", false, 0, "bob", "x"))
@@ -860,10 +861,9 @@ func TestWhatStopsAChosenRun(t *testing.T) {
 		var skew atomic.Int64
 		w := newClockSched(t, newFleet(), NewMemoryStore(), time.Now().UTC(), &skew)
 		w.put("kabs", backupIn("20:00-21:00"))
-		w.fails("n", "backup-7")
 		w.sleepTo("2000-01-01 10:00")
 		w.must(w.s.pause("n", true, 0, "bob", "x"))
-		w.must(w.s.plan("n", clockOn(t, "2000-01-01 11:00"), "ann", "x"))
+		w.must(w.s.plan("n", clockOn(t, "2000-01-01 11:00"), "ann", "x", aPause))
 		off := func(want string) {
 			t.Helper()
 			if got := w.status("n").OnceOff; got != want {
@@ -878,6 +878,8 @@ func TestWhatStopsAChosenRun(t *testing.T) {
 		off("paused")
 		w.must(w.s.pause("n", false, 0, "bob", "x"))
 		off("")
+		w.fails("n", "backup-7")
+		off("blocked")
 		w.fails("n", "backup-8") // on the agent that had failed before
 		off("blocked")
 		w.must(w.s.resumeAnyway("n", "bob", "x"))
@@ -885,9 +887,9 @@ func TestWhatStopsAChosenRun(t *testing.T) {
 		w.fails("n", "")
 		off("blocked")
 		w.must(w.s.unplan("n", clockOn(t, "2000-01-01 11:00"), "ann", "x"))
+		w.must(w.s.resumeAnyway("n", "bob", "x"))
 		w.must(w.s.plan("n", clockOn(t, "2000-01-01 11:00"), "ann", "x"))
 		off("")
-		w.must(w.s.resumeAnyway("n", "bob", "x"))
 		w.fails("n", "") // the same again: it did not answer
 		off("blocked")
 		if st, err := json.Marshal(w.status("n").Once); err != nil || strings.Contains(string(st), "failed") {

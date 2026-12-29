@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/keys"
+	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/setup"
 	"github.com/kabsdk/upkeep/internal/text"
@@ -169,9 +170,9 @@ type AgentInfo struct {
 	Group   string   `json:"group,omitempty"`   // as the agent last said
 	Version string   `json:"version,omitempty"` // the agent's, as its last Hello said
 	Running *RunInfo `json:"running,omitempty"` // its latest run, while that has not ended
-	// Its last run: of its jobs' last runs that passed (succeeded, nothing to do, reboot pending), failed, were blocked or
-	// were deferred, the newest that did not pass; or else its newest run that ended. An aborted run does not end a
-	// failure's place.
+	// Its last run: of its jobs' last runs that passed (succeeded, nothing to do, reboot pending), failed or were blocked, the
+	// newest that did not pass; or else its newest run that ended. An aborted or deferred run does not end a failure's place,
+	// and does not stay itself, nor does one in which root could not take the lease or give it back, once root does not have it (decision 92).
 	//
 	// Where only the agents that have one job are asked for, that job's: the newest run that ended, and the newest that succeeded or had
 	// nothing to do. Neither is one of version 0.1.0 that only unblocked the agent. Then Next has only that job, and there is no LastChange or NothingToDo.
@@ -220,6 +221,8 @@ type AgentInfo struct {
 	// Who paused it, so that the schedules skip it, and who quarantined it, so that the server refuses it (decision 51).
 	Paused      *Pause  `json:"paused,omitempty"`
 	Quarantined *Action `json:"quarantined,omitempty"`
+	// Its jobs that somebody paused on their own (decision 95). That is no status of the agent.
+	PausedJobs map[string]Pause `json:"paused_jobs,omitempty"`
 	// When the schedules next start its jobs, the soonest first (decision 49).
 	Next      []NextRun `json:"next,omitempty"`
 	Jobs      []string  `json:"jobs,omitempty"`       // the names of its jobs, as its config last said
@@ -716,19 +719,25 @@ func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, who caller) {
 
 // stays are the results that stay an agent's last run until its job passes, so that a later run of another job does not
 // hide them (the spec's UI, Agents); passes are those that end that, as the scheduler counts them. Another, such as
-// aborted, does neither.
+// aborted or deferred, does neither: nothing broke (decision 92).
 var (
-	stays  = map[string]bool{"failed": true, "blocked": true, "deferred": true}
+	stays  = map[string]bool{"failed": true, "blocked": true}
 	passes = []string{"succeeded", "nothing to do", "reboot pending"}
 	// As UpkeepNoSuccess counts them: once the machine has rebooted, nobody has checked it after that.
 	successes = []string{"succeeded", "nothing to do"}
 )
 
 // last fills in the agent's last run: of each job's last run that passed or stays, the newest that stays; or else the newest that ended.
+// One in which root could not take the lease or give it back does not count once the agent says that root does not have it: nobody has
+// anything to do then.
 func (s *Server) last(info *AgentInfo) error {
+	st := s.statusFor(info.Name)
+	past := func(r RunInfo) bool {
+		return jobOf(r.Run) == lease.JobByHand && stays[r.Result] && st != nil && st.refused == "" && !byHand(st.lease)
+	}
 	decided, err := s.store.LastRuns(info.Name, append(slices.Collect(maps.Keys(stays)), passes...)...)
 	for _, r := range decided {
-		if l := info.Last; stays[r.Result] && (l == nil || r.Started > l.Started) {
+		if l := info.Last; stays[r.Result] && !past(r) && (l == nil || r.Started > l.Started) {
 			info.Last = &r
 		}
 	}
@@ -737,7 +746,7 @@ func (s *Server) last(info *AgentInfo) error {
 		lasts, err = s.store.LastRuns(info.Name)
 	}
 	for _, r := range lasts {
-		if l := info.Last; l == nil || r.Started > l.Started {
+		if l := info.Last; !past(r) && (l == nil || r.Started > l.Started) {
 			info.Last = &r
 		}
 	}
@@ -1125,11 +1134,18 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 	if !ok {
 		return
 	}
-	why, ok := reason(w, r)
-	if !ok {
+	var body struct {
+		given
+		Despite Despite `json:"despite"`
+	}
+	if !body.read(w, r, &body, `{"reason": "...", "despite": ["pause", "freeze"]}, where despite may be left out`) {
 		return
 	}
-	job := r.PathValue("job")
+	why, job := body.Reason, r.PathValue("job")
+	if wrong := body.Despite.wrong(); wrong != "" {
+		fail(w, http.StatusBadRequest, wrong)
+		return
+	}
 	if !jobName.MatchString(job) {
 		fail(w, http.StatusNotFound, fmt.Sprintf("%s is not a job's name, such as patch", short(job)))
 		return
@@ -1138,24 +1154,32 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, who caller) {
 		s.tooOften(w, r, who, "runs and aborts on one agent", ofOneRun)
 		return
 	}
-	run, err := s.Ask(r.Context(), a, job, who.name, why)
+	passed := ""
+	run, _, err := s.ask(r.Context(), a, job, who.name, why, func() (err error) { // right before the agent is asked: it may have been paused since
+		passed, err = s.mayRun(a, job, body.Despite)
+		return err
+	})
 	asked := func(what, result string) {
+		if passed != "" {
+			s.log.Info(fmt.Sprintf("%s: %s asked for %s%s", a, who.name, job, passed), "agent", a, "job", job, "by", who.name, "reason", why)
+		}
 		s.note(Entry{Kind: actPerson, Text: what, By: who.name, Reason: why, Agent: a, Run: run, Result: result})
 	}
 	var refused Refused
 	switch {
+	case failInTheWay(w, err):
 	case errors.As(err, &refused):
-		asked("asked for "+job+", which the agent refused: "+refused.Why, "refused")
+		asked("asked for "+job+passed+", which the agent refused: "+refused.Why, "refused")
 		fail(w, http.StatusConflict, refused.Why)
 	case errors.Is(err, ErrNotConnected):
 		fail(w, http.StatusServiceUnavailable, s.away(a))
 	case err != nil:
 		s.log.Warn(fmt.Sprintf("asked %s for %s, for %s, and it may not have started: %v", a, job, who.name, err), "agent", a, "job", job,
 			"by", who.name, "reason", why)
-		asked("asked for "+job+", and it may not have started: "+err.Error(), "")
+		asked("asked for "+job+passed+", and it may not have started: "+err.Error(), "")
 		fail(w, http.StatusBadGateway, err.Error())
 	default:
-		asked("asked for a run", "")
+		asked("asked for a run"+passed, "")
 		reply(w, http.StatusCreated, AskedAnswer{run, s.sched.freezeAt(s.now())})
 	}
 }

@@ -10,12 +10,12 @@ const PLACES = {
   "jobs.html": "abort abort-refused after-the-lease apply closing-check contract early exit-codes facts first-script jobs meanwhile more-jobs " +
     "other-system out-of-service reboots remote-limit retry stable step-keys steps three-windows units",
   "groups.html": "after-a-boot around by-hand group-changes group-config groups lease-rules normal-night one-at-a-time the-lease",
-  "schedules.html": "bad-night coming-up freezes good-night less-often new-schedule pause-until schedule-file schedules server-zone " +
+  "schedules.html": "add-up bad-night coming-up despite freezes good-night less-often new-schedule pause-until schedule-file schedules server-zone " +
     "using-schedules",
   "using.html": "find-by-fact first-upkeepctl last-change page page-agents page-others page-runs root-on-the-server upkeepctl using " +
     "using-commands",
-  "running.html": "agent apply-server by-program install move-server need older packages removing retire running server server-agent " +
-    "three-steps upgrades versions whole-backup",
+  "running.html": "agent apply-server by-program install keys-from-a-store move-server need older packages removing retire running server " +
+    "server-agent three-steps upgrades versions whole-backup",
   "access.html": "access audit-log browser-certificate first-token leaves port-443 roles safe second-factor security sign-in token waysin",
   "alerts.html": "backup history journal keep-journal kept metrics no-success watching",
   "keys.html": "certificates changing-keys copied keys machine-keys machines pem rename replace-ca revoke server-crl spare-key",

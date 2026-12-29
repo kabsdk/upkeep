@@ -79,7 +79,7 @@ scrape_configs:
       <li><b>Check it, and restart Prometheus.</b> A minute or two later both answer with 1. If one is missing, Prometheus cannot reach its port:
 <pre><code>prometheus$ promtool check config /etc/prometheus/prometheus.yml
 …
-  SUCCESS: 17 rules found
+  SUCCESS: 18 rules found
 prometheus$ promtool query instant http://localhost:9090 '{__name__=~"upkeep_(agent|server)_up"}'
 upkeep_agent_up{instance="app01.infra.example.com:9138", job="upkeep-agent"} =&gt; 1 …
 upkeep_server_up{instance="upkeep01.infra.example.com:9139", job="upkeep-server"} =&gt; 1 …</code></pre></li>
@@ -96,7 +96,8 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
 
   <div class="sub" id="no-success" data-find="monthly quarterly">
     <h3>Alerts for jobs that run rarely</h3>
-    <p>The alert <code>UpkeepNoSuccess</code> comes when a job has had no success for 14 days. A job that runs less often needs a rule of its own, and the file of the alerts says how to write it. A job without a schedule, or whose schedule is paused, fires the alert too, and so can a weekly job because of a <a href="schedules.html#freezes">freeze</a>.</p>
+    <p>The alert <code>UpkeepNoSuccess</code> comes when a job has had no success for 14 days. For a job that runs every night you can set a smaller number, and hear sooner of one that fails each time. A job that runs less often needs a rule of its own, and the file of the alerts says how to write it. A job without a schedule, or whose schedule is paused, fires the alert too, and so can a weekly job because of a <a href="schedules.html#freezes">freeze</a>.</p>
+    <p>The alert <code>UpkeepRebootPendingLong</code> comes when a machine has needed a reboot for more than 8 days. If the job that reboots runs less often than every week, set that number in the file to the longest time between two of its runs, and a little more. A schedule that is paused or frozen for longer than that fires it too.</p>
   </div>
 
   <div class="sub" id="backup" data-find="restore save copy database">
@@ -119,6 +120,7 @@ upkeep01$ sudo upkeep-server backup /var/backups/upkeep.db</code></pre>
   backup-upkeep:
     steps:
       - name: backup
+        lease: false
         run: [/usr/bin/upkeep-server, backup, /var/backups/upkeep.db]
         timeout: 15m</code></pre>
     <p>If it fails one night, the next night tries again. To hear of it, copy the rule <code>UpkeepNoSuccess</code> in the <a href="trouble.html#alerts">alerts</a>, with <code>upkeep_job="backup-upkeep"</code> and 2 days instead of 14. How to use a copy is under <a href="trouble.html#restore">Putting the server's database back</a>.</p>

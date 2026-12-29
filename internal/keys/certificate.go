@@ -1,11 +1,13 @@
 package keys
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/pem"
 	"io"
 	"math/big"
 	"time"
@@ -24,6 +26,21 @@ func (k *Key) Certificate() (tls.Certificate, error) { return k.certificate(k.Ma
 
 // OtherCertificate is the server's for the programs of others that cannot check the first.
 func (k *Key) OtherCertificate() (tls.Certificate, error) { return k.certificate(k.Other) }
+
+// PEM is the server's two certificates as one file, which a program of others trusts the server by.
+func (k *Key) PEM() ([]byte, error) {
+	var out bytes.Buffer
+	for _, certificate := range []func() (tls.Certificate, error){k.Certificate, k.OtherCertificate} {
+		c, err := certificate()
+		if err != nil {
+			return nil, err
+		}
+		if err := pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: c.Certificate[0]}); err != nil {
+			return nil, err
+		}
+	}
+	return out.Bytes(), nil
+}
 
 func (k *Key) certificate(key crypto.Signer) (tls.Certificate, error) {
 	h, err := Of(key.Public())

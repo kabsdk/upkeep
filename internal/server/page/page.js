@@ -25,7 +25,7 @@ async function ask(path, signal, more) {
   if (r.ok) return r;
   const body = await r.json().catch(() => ({}));
   if (r.status === 401) throw new SignedOut(body.sign_in);
-  throw Object.assign(new Error(body.error || r.status + " " + r.statusText), { status: r.status, second: !!body.second_factor });
+  throw Object.assign(new Error(body.error || r.status + " " + r.statusText), { status: r.status, second: !!body.second_factor, despite: body.despite });
 }
 
 // What takes longer than this has no answer: a network that drops a request without a word would keep the page as it is for minutes.
@@ -386,11 +386,11 @@ function status(a) {
     case "quarantined": return ["bad", "Quarantined", "by " + a.quarantined.by];
     case "paused": return a.paused.until ? ["idle", "Paused", "until " + at(a.paused.until), `By ${a.paused.by}: ${a.paused.reason}`] : ["idle", "Paused", "by " + a.paused.by];
     case "lost": return a.never_connected ? ["bad", "Never connected", null] : ["bad", "Lost", a.lost_since ? agoH(a.lost_since) : null];
-    case "down": return ["bad", "Down", ["rebooting for ", forH(a.down_since)]];
+    case "down": return ["run", "Down", ["rebooting for ", forH(a.down_since)]];
     case "blocked": { const [b] = a.blocked; return ["bad", "Blocked", b.step ? `at ${b.step}, ${runT(b.run)}` : "by " + runT(b.run), b.why]; }
     case "config differs": return ["bad", "Config differs", a.outside ? "its group does not name it" : "from its group"];
     case "running": { const s = stepNow(a.running); return ["run", "Running", [runT(a.running.run), s ? [": ", s.name, " ", forH(s.from)] : null]]; }
-    case "reboot pending": return a.reboot.window ? ["warn", "Reboot pending", "may reboot " + dash(a.reboot.window), `Since ${at(a.reboot.since)}. It may reboot only between ${between(a.reboot.window)}, by the machine's clock.`] : ["warn", "Reboot pending", ["since ", agoH(a.reboot.since)]];
+    case "reboot pending": return a.reboot.window ? ["wait", "Reboot pending", "may reboot " + dash(a.reboot.window), `Since ${at(a.reboot.since)}. It may reboot only between ${between(a.reboot.window)}, by the machine's clock.`] : ["wait", "Reboot pending", ["since ", agoH(a.reboot.since)]];
     case "runs unknown": return ["warn", "Runs unknown", "the server cannot read them", a.runs_unknown];
     case "unlisted": return ["warn", "Unknown", "not in the server's list of machines"];
     case "state unknown": return ["warn", "State unknown", "it may be blocked", a.state_unknown];
@@ -410,7 +410,7 @@ const linkH = (href, ...kids) => (href ? h("a", { href }, kids) : kids);
 const statusH = (a, links) => {
   const [c, word, more, why] = status(a);
   const said = S(c, word, more), href = links && statusHref(a);
-  return [why ? h(href ? "a" : "span", { href, title: why }, said) : linkH(href, said), holds(a) ? [" ", h("span", { title: "Holds the lease of group " + a.group }, ic("key"))] : null,
+  return [why ? h(href ? "a" : "span", { href, title: why }, said) : linkH(href, said), holds(a) ? [" ", h("span", { title: (byHand(jobOf(a.lease.run)) ? "Root has the lease" : "Holds the lease of " + (a.group ? "group " + a.group : "its group")) + (a.said_at ? ", as it last said" : "") }, ic("key"))] : null,
     unsaid(a)];
 };
 // What the server does not know of an agent, beside a status that it knows without. always is for where that status is not shown.
@@ -418,9 +418,15 @@ const unsaid = (a, always) => [["state unknown", a.state_unknown, "own state unk
   .map(([, why, says], i) => [i ? ", " : " ", h("small", { class: "unk", title: why }, says)]);
 const unknownOf = (a) => !!(a.state_unknown || a.runs_unknown);
 const offline = (a) => ["lost", "down", "quarantined"].includes(a.status);
-const unmet = (a) => !!a.last && (res(a.last.result)[0] === "bad" || a.last.result === "deferred");
-const needs = (a) => ["bad", "warn"].includes(status(a)[0]) || unmet(a) || unknownOf(a);
-// The last run that may have changed the machine, or before it that of any job which did not pass and has not since. Of one job, its last.
+// Its last run failed or blocked it, and that job has not passed since.
+const unmet = (a) => !!a.last && res(a.last.result)[0] === "bad";
+// An agent needs attention while its status is one that waits for a person, or the server does not know something of it. A run that
+// failed is shown, and is over; a reboot waits for its time.
+const needs = (a) => ["bad", "warn"].includes(status(a)[0]) || unknownOf(a);
+// A member of a group as an agent, also one that the server's list of machines does not have.
+const memberOf = (m) => agentOf(m) || { name: m, status: "unlisted" };
+const groupNeeds = (g) => !!g.differ || g.members.some((m) => needs(memberOf(m)));
+// The last run that may have changed the machine, or before it that of any job which failed and has not passed since. Of one job, its last.
 const changeOf = (a) => (unmet(a) ? a.last : a.last_change);
 const endOf = (a, job) => (job ? a.last : changeOf(a));
 const noEnd = (a, job) => (a.runs_unknown || !a.version ? "unknown" : job || a.lease_jobs ? "never" : "none"); // only its config says which jobs would
@@ -435,9 +441,9 @@ function lastH(a, job) {
     below[0] ? h("div", {}, h("small", {}, h("a", { href: runHref(a.name, below[0].run) }, below[1], below[0].job, below[2], agoH(below[0].ended)))) : null];
 }
 // When the job last succeeded, and that its reboot is still to come: until then a newer run is not a success.
-const successH = (a, job) => [a.last_success ? h("a", { href: runHref(a.name, a.last_success.run) }, agoH(a.last_success.ended)) : h("small", {}, noEnd(a, job)), a.last_reboot === "waits" || (a.reboot && jobOf(a.reboot.run) === job) ? h("div", {}, h("small", { class: "s warn" }, "reboot pending")) : null];
+const successH = (a, job) => [a.last_success ? h("a", { href: runHref(a.name, a.last_success.run) }, agoH(a.last_success.ended)) : h("small", {}, noEnd(a, job)), a.last_reboot === "waits" || (a.reboot && jobOf(a.reboot.run) === job) ? h("div", {}, h("small", { class: "s wait" }, "reboot pending")) : null];
 
-// Why an agent needs attention for a run of another job than the list is of.
+// A run of another job than the list is of that failed, and has not passed since.
 const otherH = (a) => {
   const { last, name } = agentOf(a.name) || {};
   return last && unmet({ last }) && last.run !== a.last?.run && statusHref(a) !== runHref(name, last.run) ? h("div", {}, h("small", {}, h("a", { href: runHref(name, last.run) }, `${last.job} ${res(last.result)[1].toLowerCase()} `, agoH(last.ended)))) : null;
@@ -445,8 +451,8 @@ const otherH = (a) => {
 
 // The next time that the schedules start a job of the agent that needs the lease, or one job.
 const nextOf = (a, job) => (a.next || []).find((n) => (job ? n.job === job : n.lease));
-const agentOff = (n) => (/^agent (.+)$/.exec(n?.off) || [])[1]; // paused or quarantined
-const offH = (n) => h("small", {}, agentOff(n) ? `the agent is ${agentOff(n)}` : h("a", { class: n.off === "blocked" ? "s bad" : "", href: schedHref(n.schedule) }, `schedule ${n.schedule} is ${n.off}`));
+const offHere = (n) => (n?.off === "job paused" ? `${n.job} is paused` : /^agent /.test(n?.off) ? `the ${n.off.replace(" ", " is ")}` : ""); // on this agent alone: that it is paused or quarantined, or the job is paused on it
+const offH = (n) => h("small", {}, offHere(n) || h("a", { class: n.off === "blocked" ? "s bad" : "", href: schedHref(n.schedule) }, `schedule ${n.schedule} is ${n.off}`));
 const stuck = (a, job, n) => a.status === "blocked" && (!job || !!n?.lease);
 function nextH(a, job, n = nextOf(a, job)) {
   if (stuck(a, job, n)) return h("small", {}, "not while blocked");
@@ -459,7 +465,7 @@ function nextH(a, job, n = nextOf(a, job)) {
 const once = (L, kind) => L.filter((n, i) => L.findIndex((m) => kind(m) === kind(n)) === i);
 // Every schedule that runs a job on an agent, with its name below its time. What keeps the agent from all of them is said once.
 function nextsH(a, job) {
-  const barred = (n) => (a.status === "blocked" && n.lease) || agentOff(n);
+  const barred = (n) => (a.status === "blocked" && n.lease) || offHere(n);
   const L = once((a.next || []).filter((n) => n.job === job), (n) => (barred(n) ? "" : n.schedule));
   return L.length ? L.map((n) => h("div", { class: "nx" }, nextH(a, job, n), n.at && !n.waits && !n.off && !barred(n) ? [h("br"), h("small", {}, h("u", {}, schedA(n.schedule)))] : null)) : nextH(a, job);
 }
@@ -493,7 +499,7 @@ const fit = (px, name, time) => {
 const width = () => { const c = getComputedStyle(main); return main.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight); };
 function barH(r, c, W) {
   const P = pieces(r, c).filter((p) => !p.stayed), D = (p) => Math.max(1000, p.to - p.from), sum = P.reduce((n, p) => n + D(p), 0);
-  if (!P.length) return h("small", {}, r.text || "");
+  if (!P.length) return h("small", {}, whyOf(r.text));
   // A run that came to no step with the lease did little: its bar is not as wide as a whole run's.
   const rest = r.result && P.length < (jobIn(c, r.job)?.steps?.length || 0) && r.result === "deferred" ? sum * 2 : 0;
   return h("span", { class: "bar" },
@@ -588,7 +594,7 @@ function lanesH(items, wait) {
       if (!x.run) return line(x, noted(x));
       const how = x.state === "lost" ? "lost" : x.run.result, P = pieces(x.run, x.config), c = res(how);
       const why = how && !["succeeded", "nothing to do"].includes(how)
-        ? h("div", { class: "why" }, h("a", { href: runHref(x.agent, x.run.run) }, statusS(c)), " ", h("small", {}, how === "lost" ? x.note : stoppedH(x.agent, x.run.run, x.run.text || x.note)), " ", h("a", { href: runHref(x.agent, x.run.run) }, h("u", {}, "See the output")), x.said?.length ? h("pre", { class: "y" }, x.said.join("\n")) : null)
+        ? h("div", { class: "why" }, h("a", { href: runHref(x.agent, x.run.run) }, statusS(c)), " ", h("small", {}, how === "lost" ? x.note : stoppedH(x.agent, x.run.run, x.run.text || x.note)), " ", h("a", { href: runHref(x.agent, x.run.run) }, h("u", {}, "See the output")), x.more ? h("div", {}, h("small", {}, x.more)) : null, x.said?.length ? h("pre", { class: "y" }, x.said.join("\n")) : null)
         : null;
       return line(x, P.length ? laneH(x.run, x.config, S, W, { href: hrefOf(x), named: true, says: x === first }) : h("div", { class: "tk0" }, h("span", { class: "tx" }, x.run.text || c[1])), P.length ? stepsH(P, hrefOf(x)) : null, why);
     }),
@@ -623,7 +629,7 @@ const th = (...titles) => h("thead", {}, h("tr", {}, titles.map((t) => h("th", {
 
 // ---------- agents ----------
 const LIST = { menu: null, kept: null }; // kept: the values of the open menu, which keep their places
-const RANK = { bad: 0, warn: 1, run: 2, idle: 3, on: 4 };
+const RANK = { bad: 0, warn: 1, run: 2, wait: 3, idle: 4, on: 5 };
 const slug = (x) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 // value is what an agent has in the column: [key, text, order, colour]. The column's menu lists
@@ -633,9 +639,9 @@ const endedIn = (r, job, w = res(r.result)[1]) => (job ? w : `${w} ${r.job}`);
 const colsFor = (job) => [
   { k: "name", title: "Agent", tip: "Sort", by: (a) => a.name, sort: ["A to Z", "Z to A"] },
   { k: "group", title: "Group", by: (a) => a.group || "~", sort: ["A to Z", "Z to A"], value: (a) => (a.group ? [a.group, a.group, a.group] : ["single", "single", "~"]) },
-  { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unknownOf(a) ? 1 : unmet(agentOf(a.name) || a) ? 1.5 : 9), sort: ["Worst first", "Best first"],
+  { k: "status", title: "Status", by: (a) => Math.min(RANK[status(a)[0]], unknownOf(a) ? 1 : 9), sort: ["Worst first", "Best first"],
     value: (a) => { const [c, w] = status(a), l = a.status === "running" ? "Running " + a.running.job : w; return [slug(l), l, RANK[c], c]; } },
-  { k: "ended", sort: ["Newest first", "Oldest first"], ...(job ? { title: "Last run", said: Object.fromEntries(Object.keys(RESULT).map((r) => [slug(saysOf(r)), saysOf(r)])) } : { title: "Last change", tip: "Sort by the last run that may have changed the machine, and filter. A run that did not pass, of any job, stands above that until the job passes." }),
+  { k: "ended", sort: ["Newest first", "Oldest first"], ...(job ? { title: "Last run", said: Object.fromEntries(Object.keys(RESULT).map((r) => [slug(saysOf(r)), saysOf(r)])) } : { title: "Last change", tip: "Sort by the last run that may have changed the machine, and filter. A run that failed, of any job, stands above that until the job passes." }),
     by: (a) => { const r = job ? a.last : a.last_change; return r ? -r.ended : Infinity; },
     value: (a) => { const r = endOf(a, job), none = noEnd(a, job); if (!r) return [none, none, none === "unknown" ? 1 : 9]; const [c, w, since] = asChange(a, r), l = endedIn(r, job, job ? saysOf(r.result) : w); return since ? [`unblocked-${r.job}`, `${l}, ${since}`, 2, c] : [slug(l), l, { bad: 0, warn: 1, ok: 3 }[c] ?? 2, c]; } },
   job ? { k: "success", title: "Last success", tip: "Sort and filter. This is the last run that succeeded or had nothing to do. One that left a reboot to do is not here: nothing has checked the machine after that.", sort: ["Newest first", "Oldest first"], said: AGES,
@@ -648,7 +654,7 @@ const colsFor = (job) => [
       if (stuck(a, job, n)) return ["blocked", "not while blocked", 1e15];
       if (n?.waits) return ["now", "now", 0];
       if (n?.at) return [dayKey(n.at), day(n.at), dayStart(n.at)];
-      if (agentOff(n)) return ["agent-" + agentOff(n), `the agent is ${agentOff(n)}`, 2.5e15];
+      if (offHere(n)) return [n.off.replace(" ", "-"), n.off === "job paused" ? "the job is paused" : offHere(n), 2.5e15];
       return n?.off === "blocked" ? ["schedule-blocked", "schedule is blocked", 2e15, "bad"] : n?.off ? ["schedule-paused", "schedule is paused", 3e15] : ["none", job ? "not scheduled" : "none", 4e15];
     } },
 ].filter(Boolean);
@@ -667,7 +673,7 @@ const listHref = (q, path = "agents") => { const s = [...q].filter(([, v]) => v)
 // The order of the list, which is there too: ?sort=ended, or ?sort=-ended for the other way round.
 const orderIn = (q) => { const [, down, k] = /^(-?)(.*)$/.exec(q.get("sort") || ""), C = colsOf(q), c = C.find((c) => c.k === k); return [c || C[0], !!c && down === "-"]; };
 const words = (s) => s.toLowerCase().split(/\s+/).filter(Boolean);
-const hay = (a) => `${a.name} ${a.group ? "group " + a.group : "single"} ${status(a)[1]} ${a.status} ${offline(a) ? "offline" : ""}`.toLowerCase();
+const hay = (a) => `${a.name} ${a.group ? "group " + a.group : "single"} ${status(a)[1]} ${a.status} ${offline(a) ? "offline" : ""} ${pausedJobs(a).map((j) => j + " paused").join(" ")}`.toLowerCase();
 const passes = (a, q, but) => (q.get("f") !== "needs" || needs(agentOf(a.name) || a)) && colsOf(q).every((c) => { const T = ticked(q, c.k); return !c.value || c.k === but || !T.length || T.includes(c.value(a)[0]); });
 
 // A run, with the ones of its job right before and after it: null while the server does not have it.
@@ -706,7 +712,7 @@ PAGES.agents = {
       put(choice, jobs.map((j) => h("option", { value: j }, j || "Any change")));
       choice.value = job;
     }
-    const off = all.filter(offline), run = all.filter((a) => a.status === "running"), bad = all.filter(needs);
+    const off = all.filter((a) => offline(a) && a.status !== "down"), run = all.filter((a) => a.status === "running"), bad = all.filter(needs);
     const only = (k, v) => listHref(new Map([[k, v], ["sort", job ? "" : q.get("sort")]])), states = (list) => only("status", [...new Set(list.map((a) => C[2].value(a)[0]))].join(","));
     put($("x-sum"), h("span", {}, plural(all.length, "agent")),
       off.length ? h("a", { href: states(off) }, S("bad", off.length + " offline")) : h("span", {}, "none offline"),
@@ -757,7 +763,7 @@ function menuDraw(L, found, q) {
   if (opens || m.querySelectorAll("input").length !== list.length) {
     m.replaceChildren(...flat([
       c.value ? h("div", { class: "mv", role: "group", "aria-label": "Show only" }, list.map(([k, v]) => h("label", {}, h("input", { type: "checkbox", value: k }), v.colour && SHAPES[v.colour] ? S(v.colour, v.text) : h("span", {}, v.text), h("i", {})))) : null,
-      c.k === "ended" && !job ? h("p", { class: "mu" }, "A job that failed, blocked its agent or was deferred stays here until it ends well.") : null,
+      c.k === "ended" && !job ? h("p", { class: "mu" }, "A job that failed or blocked its agent stays here until it ends well.") : null,
       c.value ? h("button", { type: "button", "data-act": "untick" }, "Untick all") : null,
       h("div", { class: "ms", role: "group", "aria-label": "Sort by " + c.title }, c.sort.map((t, i) => h("button", { type: "button", "data-act": "sort", "data-down": i }, `${i ? "↓" : "↑"} ${t}`))),
     ]));
@@ -800,24 +806,31 @@ function refilter(change, again) { // again: the server has to be asked for some
 // Since when a pause is, until when, by whom and why.
 const pausedT = (p) => ` since ${at(p.at)}${p.until ? `, until ${at(p.until)}${yours()}` : ""}, by ${p.by}: ${p.reason}`;
 
+const pausedJobs = (a) => Object.keys(a.paused_jobs || {}).sort(); // those that somebody paused on their own
+const pausedAlone = (a, j) => (Object.hasOwn(a.paused_jobs || {}, j) ? a.paused_jobs[j] : undefined); // a job can have the name constructor
+// pauseOf is the pause that has the schedules skip job j on the agent: the agent's or the job's, whichever is longer.
+const pauseOf = (a, j) => { const p = a.paused, q = pausedAlone(a, j); return q && (!p || (p.until && !(q.until <= p.until))) ? q : p; };
+
 // What the members of a group have that differs: their configs, or each other's keys.
 const configsDiffer = (g) => (g.differ || []).some((m) => m.group !== g.name || [[m.members, g.members], [m.peer_check, g.differ[0].peer_check], [m.shared_check, g.differ[0].shared_check]].some(([x, y]) => String(x) !== String(y)));
 const differsT = (group) => { const g = D.groups.find((x) => x.name === group); return g?.keys_differ && !configsDiffer(g) ? `different keys for ${and(g.keys_differ.map(host))}` : "different configs"; };
 
 // notesOf is what an agent says of itself that a person should see: what blocked it, the reboot it needs; for one that is not connected, as it said last. job leaves out what does not matter to that job.
-// c is its config, if the page has it, and said the last lines that the check printed which blocked it.
-function notesOf(a, c, said = []) {
+// c is its config, if the page has it, said the last lines that the check printed which blocked it, and job the one that the page is about, if it is one.
+function notesOf(a, c, said = [], job = "") {
   const out = [], run = (r) => h("a", { href: runHref(a.name, r) }, h("u", {}, runT(r)));
+  const roots = a.lease?.held && byHand(jobOf(a.lease.run)) && a.lease.checks !== "running" && a.running?.run !== a.lease.run; // while it still checks the others, it may not keep it
   if (a.quarantined) out.push(note("bad", h("b", {}, "The Upkeep server refuses it"), ` since ${at(a.quarantined.at)}, until an admin ends that. ${a.quarantined.by} quarantined it: ${a.quarantined.reason}`));
   if (a.paused) out.push(note("", h("b", {}, "Schedules skip it"), pausedT(a.paused)));
+  for (const j of pausedJobs(a)) if (!job || j === job) out.push(note("", h("b", {}, "Schedules skip ", h("a", { href: jobHref(a.name, j) }, h("u", {}, j)), " on it"), pausedT(a.paused_jobs[j])));
   if (a.status === "lost") out.push(note("bad", h("b", {}, a.never_connected ? "It has never connected" : "No connection", a.lost_since ? [" for ", forH(a.lost_since)] : null, "."), a.no_key ? null : [" Check its network, and the agent there: ", h("code", {}, "systemctl status upkeep-connect")],
     a.never_connected ? null : [h("br"), "What it was running carries on, and its output arrives when it is back."]));
   if (a.no_key) out.push(note("bad", h("b", {}, "The server's list of machines has no key for it"), ", so it cannot connect.", a.refused ? [" Somebody with its name was last refused ", agoH(a.refused.at), `, from ${a.refused.from}.`] : null, guideA("keys", "When a key has to change")));
   else if (a.key?.out && !a.quarantined) out.push(note("bad", h("b", {}, "The server refuses its key"), ", which a quarantine", a.key.of ? [" of ", agentA(a.key.of)] : null, " put out ", agoH(a.key.out), ". ",
     a.key.newer ? [oldAgainH(a.key), " "] : [a.key.of ? ["Put in the line that ", h("code", {}, "sudo upkeep-agent key"), " prints on that machine. If that has the same key, it needs another one. Once the agent there is stopped: ", toRunH("sudo upkeep-agent key --new")] : ["If the machine is gone for good, take its line out. Else it needs another key. Once the agent there is stopped: ", toRunH("sudo upkeep-agent key --new")]], a.key.of ? guideA("one-key-twice", "If two machines had the same key in the list") : guideA("machine-broken-into", "Somebody has broken into a machine")));
   else if (a.refused) out.push(note(a.connected ? "warn" : "bad", h("b", {}, "The server refused ", a.connected ? "" : "it, or ", "somebody with its name"), " ", agoH(a.refused.at), `, from ${a.refused.from}: ${a.refused.why}.`, guideA("keys", "When a key has to change")));
-  if (a.status === "down") out.push(note("bad", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
-  if (a.said_at && (a.blocked || a.reboot || a.lease)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
+  if (a.status === "down") out.push(note("", h("b", {}, "It went down for its reboot ", forH(a.down_since), " ago."), a.group && holds(a) ? " It keeps the lease, so no other member goes down." : null, h("br"), "Once it is back, its run goes on by itself."));
+  if (a.said_at && (a.blocked || a.reboot || roots)) out.push(h("p", { class: "mu mt" }, "As it said ", agoH(a.said_at), ", before its connection ended:"));
   for (const b of a.blocked || []) out.push(note("bad", h("b", {}, "Blocked", b.since ? " since " + at(b.since) : "", " by "), b.then ? runT(b.run) : run(b.run), ": ", withRun(b.why), " ",
     b.then ? null : h("a", { href: runHref(a.name, b.run) + (b.step ? "?step=" + enc(b.step) : "") }, h("u", {}, "See the output")), b === a.blocked[0] && said.length ? h("pre", { class: "y" }, said.join("\n")) : h("br"), resumeH(a, b),
     b.then ? guideA("unknown-lease", "No job in the config can have had the lease") : guideA("recover", "When an agent is blocked")));
@@ -826,16 +839,26 @@ function notesOf(a, c, said = []) {
   else if (a.differs_in) out.push(note("bad", h("b", {}, "The members of group ", groupA(a.differs_in), ` have ${differsT(a.differs_in)}.`), " None of them can take the lease until they are the same.", guideA("lease-rules", "How the lease works")));
   // A step that reboots needs the lease, which nobody gets who is blocked or whose group's configs differ.
   const does = a.blocked || a.differs_in ? [] : (c?.config?.jobs || []).filter((j) => j.reboot), past = (a.running?.steps || []).slice(0, -1).map((s) => s.name), when = a.reboot?.window ? `, between ${between(a.reboot.window)} by the machine's clock` : "";
-  if (a.reboot) out.push(note("warn", h("b", {}, "Reboot pending", a.reboot.since ? " since " + at(a.reboot.since) : "", "."), " Step " + a.reboot.step + " of ", run(a.reboot.run), " asked for it.", does.some((j) => j.name === a.running?.job && j.steps?.some((s) => s.reboot && !past.includes(s.name))) ? [" ", run(a.running.run), `, which runs now, can do it${when}.`]
+  if (a.reboot) out.push(note("", h("b", {}, "Reboot pending", a.reboot.since ? " since " + at(a.reboot.since) : "", "."), " Step " + a.reboot.step + " of ", run(a.reboot.run), " asked for it.", does.some((j) => j.name === a.running?.job && j.steps?.some((s) => s.reboot && !past.includes(s.name))) ? [" ", run(a.running.run), `, which runs now, can do it${when}.`]
     : does.length ? ` The next run of ${and(does.map((j) => j.name), "or")} can do it${when}.` : when ? ` It may reboot only${when.slice(1)}.` : "", guideA("reboots", "Reboots")));
-  if (a.lease && !a.lease.held && !a.said_at) out.push(note("", "It asks for the group's lease for ", run(a.lease.run), a.lease.waits ? ": " + a.lease.waits : ""));
+  if (roots) out.push(note("", h("b", {}, "Root has the lease", a.lease.since ? " since " + at(a.lease.since) : ""), ", to work on the machine by hand: ", run(a.lease.run), `. No ${a.blocked ? "other " : ""}job that needs the lease starts here${a.group && !a.outside ? ", and none gets it on another member," : ""} until ${a.blocked ? "the block has ended and " : ""}somebody runs on this machine: `, h("code", {}, "sudo upkeep-agent lease release"),
+    a.lease.checks ? [". This machine has no record that the checks of the other members passed, so nobody knows whether they are well. Before you take this one down, run that, and then: ", h("code", {}, "sudo upkeep-agent lease take")] : a.last?.result === "failed" && byHand(jobOf(a.last.run)) ? [". A run by hand failed: ", run(a.last.run)] : null, guideA("by-hand", "Working on a machine by hand")));
+  if (a.lease && !a.lease.held && !a.said_at) {
+    const waits = a.lease.waits ? ": " + a.lease.waits : "";
+    out.push(byHand(jobOf(a.lease.run)) && a.running?.run !== a.lease.run
+      ? note("", h("b", {}, "It asks again for root's lease by hand,"), " as the machine has booted, its group has changed or it has lost its files since: ", run(a.lease.run), waits, `. Do not take the machine down before it has the lease. Or${a.blocked ? ", once the block has ended," : ""} give it up on this machine: `, h("code", {}, "sudo upkeep-agent lease release"), guideA("by-hand", "Working on a machine by hand"))
+      : note("", "It asks for the group's lease for ", run(a.lease.run), waits));
+  }
   if (a.state_unknown) out.push(note("warn", h("b", {}, "Its own state is unknown:"), " " + a.state_unknown));
   if (a.runs_unknown) out.push(note("warn", h("b", {}, "Its runs are unknown:"), " " + a.runs_unknown + "."));
   return out;
 }
 
 // The runs in which root takes the lease to work on the machine, and gives it back, are of a job that no config has.
-const byHand = (job) => job === "lease" && "work by hand: root took the lease, or gave it back";
+const byHand = (job) => job === "lease" && "work by hand: root asked for the lease, or for its end";
+// What such a run came to, by how its agent ends it (handVerdict in internal/jobs/hand.go), for Activity and for the lease's log.
+const LEASE_OVER = /^the lease is over/, HAND = [[/^the machine has the lease/, "took the lease, to work on the machine by hand"], [LEASE_OVER, "gave the lease back"], [/^the machine does not have the lease/, "did not get the lease", "did not get it"], [/The machine keeps the lease$/, "did not give the lease back", "did not give it back"]];
+const handEnd = (text) => HAND.find(([says]) => says.test(text || "")) || [];
 
 // A job's steps on one line. The step at which its last run failed is red.
 const stepName = (s) => s.name + (s.reboot === "if_requested" ? " if needed" : "");
@@ -852,7 +875,7 @@ function byH(by, turn) { // turn: the schedule's run of which it was a turn. Ano
 }
 const byWhom = (by) => { const [, schedule, , who, name] = askedFor(by); return who || (schedule ? "schedule " + schedule : name || by); };
 // Why a run ended as it did, without the word and the time that the page has beside it.
-const whyOf = (text) => cap((text || "").replace(/^[a-z ]+ after [^:]*: /, ""));
+const whyOf = (text) => cap((text || "").replace(/^([a-z ]+ after [^:]*|failed|deferred|aborted): /, ""));
 // What the agent says to do after it goes along only while the run blocks it: another one may have gone on with it since.
 const blockOf = (agent, run) => (agentOf(agent)?.blocked || []).find((b) => b.run === run);
 const stoppedOf = (text) => whyOf(text).replace(/ Look at the machine, .*$/s, "");
@@ -903,7 +926,7 @@ PAGES.agent = {
     put($("x-st"), h("span", {}, statusH(a, true)), h("span", {}, a.group ? [h("small", {}, "in group "), groupA(a.group)] : h("small", {}, "single")),
       turns.map((n) => h("span", {}, h("small", {}, "waiting in "), h("a", { href: srunHref(n.schedule, n.waits) }, srunT(n.schedule, n.waits)))));
     put($("x-ban"), notesOf(a, c, said));
-    put($("x-acts"), a.paused ? btn("Resume", "resume", { a: a.name }, barred()) : btn("Pause", "pause", { a: a.name }, barred()),
+    put($("x-acts"), a.paused ? btn("Resume all jobs", "resume", { a: a.name }, barred()) : btn("Pause all jobs", "pause", { a: a.name }, barred()),
       ME.role === "admin" ? (a.quarantined ? btn("End quarantine", "unquarantine", { a: a.name }, barred("admin")) : btn("Quarantine", "quarantine", { a: a.name }, barred("admin"), "red")) : null);
     if (t === "activity") {
       if (!$("x-feed")) $("x-in").replaceChildren(h("div", { class: "ch by" }, FEED.choices(p.q, true)), ...FEED.frame());
@@ -912,18 +935,18 @@ PAGES.agent = {
     if (t === "connection") return put($("x-in"), connectionH(a, feed.entries));
     if (t === "config") return put($("x-in"), configH(a, c));
     const names = c.config ? c.config.jobs.map((j) => j.name) : [];
-    for (const j of [...new Set(runs.map((r) => r.job))].sort()) if (!names.includes(j)) names.push(j);
+    for (const j of [...new Set([...runs.map((r) => r.job).filter((j) => !byHand(j)), ...pausedJobs(a)])].sort()) if (!names.includes(j)) names.push(j);
     if (!names.length) return put($("x-in"), h("p", { class: "none" }, c.why || "It has no jobs."));
     if (!$("x-jb")) put($("x-in"), h("table", { class: "stack jbs" }, th("Job and steps", "Last run", "Reported", "Earlier runs", "Next", ""), h("tbody", { id: "x-jb" })));
     put($("x-jb"), names.map((j) => {
       const L = runs.filter((r) => r.job === j).slice(0, 11), r = L[0], s = r && !r.result && stepNow(r), job = jobIn(c, j);
       return row(jobHref(a.name, j),
-        h("td", {}, h("a", { class: "jn", href: jobHref(a.name, j) }, j), job ? stepsLine(job, r) : h("span", { class: "sl" }, byHand(j) || (c.config ? "not in its config any more" : ""))),
+        h("td", {}, h("a", { class: "jn", href: jobHref(a.name, j) }, j), job ? stepsLine(job, r) : h("span", { class: "sl" }, c.config ? "not in its config any more" : "")),
         h("td", { "data-l": "Last run" }, r ? [h("a", { href: runHref(a.name, r.run) }, endH(r)), h("br"), h("small", {}, s ? [s.name, " ", forH(s.from)] : r.ended ? agoH(r.ended) : "")] : h("small", {}, "never")),
         h("td", { class: "rp", "data-l": "Reported" }, reportedH(a.name, j, facts, r)),
         h("td", { "data-l": "Earlier" }, L.length > 1 ? [h("span", { class: "ps" }, L.slice(1).map(squareH)), h("br"), h("small", {}, h("u", {}, h("a", { href: jobHref(a.name, j) }, "All runs")))] : h("small", {}, "none")),
         h("td", { class: "nw", "data-l": "Next" }, nextsH(a, j)),
-        h("td", { class: "ar" }, byHand(j) ? null : runBtn(a, c, j, "Run…", "sm")));
+        h("td", { class: "ar" }, runBtn(a, c, j, "Run…", "sm")));
     }));
   },
 };
@@ -1020,18 +1043,18 @@ PAGES.job = {
     const [facts, latest] = is ? await Promise.all([factsOf(p.agent, is.run.run), latestOf(p.agent)]) : [];
     return { c, said, L, is, facts, latest };
   },
-  facts: (p) => p.q.get("view") === "facts",
+  facts: (p) => p.q.get("view") === "facts" && !byHand(p.job),
   key: (p) => p.q.get("key"),
   asks: (p) => ["job=" + enc(p.job), ...askedOf(p.q)],
   frame: (p) => [crumbs(h("a", { href: "#/agents" }, "Agents"), h("a", { href: agentHref(p.agent) }, p.agent)),
     h("header", { class: "hd" }, h("div", {}, h("h1", {}, p.job), h("div", { class: "sub", id: "x-st" })), h("div", { class: "acts", id: "x-acts" })), h("div", { id: "x-ban" }), h("div", { id: "x-fl" }),
-    tabsH([["runs", "Runs", jobHref(p.agent, p.job)], ["facts", "Facts", jobHref(p.agent, p.job) + "?view=facts"]], PAGES.job.facts(p) ? "facts" : "runs"),
+    byHand(p.job) ? null : tabsH([["runs", "Runs", jobHref(p.agent, p.job)], ["facts", "Facts", jobHref(p.agent, p.job) + "?view=facts"]], PAGES.job.facts(p) ? "facts" : "runs"),
     PAGES.job.facts(p) ? [h("div", { class: "fsel", id: "x-fs" }), h("div", { class: "fct", id: "x-ft" })] : [h("div", { class: "ch by" }, choicesH(p.q, "Person, schedule, step or text", "Filter its runs by person, schedule, step or text")), h("div", { id: "x-say" }), h("p", { class: "mu how", id: "x-how", hidden: true }, "Each bar shows how that run's time was divided. The total is on its right."), h("div", { id: "x-rl" }), h("div", { id: "x-rest" })]],
   draw: (p, { c, said, L, is, facts, V, latest }) => {
     const a = agentOf(p.agent), job = jobIn(c, p.job), W = width() - 46 - 128 - 72 - 176 - 76;
-    put($("x-st"), h("span", {}, "on ", agentA(a.name)), h("span", {}, statusH(a, true)), h("span", {}, h("small", {}, "next "), nextH(a, p.job)));
-    put($("x-ban"), notesOf(a, c, said));
-    put($("x-acts"), byHand(p.job) ? null : runBtn(a, c, p.job, `Run ${p.job}…`));
+    put($("x-st"), h("span", {}, "on ", agentA(a.name)), h("span", {}, statusH(a, true)), byHand(p.job) ? null : h("span", {}, h("small", {}, "next "), nextH(a, p.job)));
+    put($("x-ban"), notesOf(a, c, said, p.job));
+    put($("x-acts"), byHand(p.job) ? null : [runBtn(a, c, p.job, `Run ${p.job}…`), pausedAlone(a, p.job) ? btn("End pause…", "resume", { a: a.name, j: p.job }, barred()) : btn(`Pause ${p.job}…`, "pause", { a: a.name, j: p.job }, barred())]);
     const steps = job?.steps || [], key = c.config?.group && steps.some((s) => s.lease);
     put($("x-fl"), steps.length ? h("ol", { class: "flow", "aria-label": "Its steps" }, h("li", { class: "h" }, "Steps"), steps.map((s) => h("li", { class: key && s.lease ? "k" : null }, h("span", {}, s.name, s.reboot === "if_requested" ? h("em", {}, " if needed") : null)))) : null,
       key ? h("p", { class: "lg" }, h("i", {}), "while it holds the lease of group ", groupA(c.config.group)) : !job && byHand(p.job) ? h("p", { class: "mu mt" }, cap(byHand(p.job)) + ".") : null);
@@ -1047,7 +1070,7 @@ PAGES.job = {
     }
     const some = foundIn(L, PAGES.job.asks(p), p.q);
     put($("x-say"), some ? farH(L, p.q) : null);
-    $("x-how").hidden = !some?.length;
+    $("x-how").hidden = !some?.length || !!byHand(p.job); // which has no steps to draw
     put($("x-rest"), some ? restH(L, some) : null);
     put($("x-rl"), !some ? h("p", { class: "none" }, p.why ? `Not loaded: ${p.why}` : "Loading…") : some.length ? some.slice(0, L.shown).map((r) => h("a", { class: "rr", href: runHref(a.name, r.run) }, h("b", {}, "#" + numberOf(r.run)), h("span", {}, endH(r)), barH(r, c, W), h("span", { class: "nw" }, r.ended ? took(r.ended - r.started) : forH(r.started)),
       h("small", { title: `${full(r.started)}${r.by ? ", asked for by " + r.by : ""}` }, at(r.started), r.by && !forSchedule(r.by) ? [", ", byH(r.by)] : ""))) : h("p", { class: "none" }, L.all.length || PAGES.job.asks(p).length > 1 ? "Nothing matches." : "Never run."));
@@ -1059,7 +1082,7 @@ let RV = null; // the run on show
 PAGES.run = {
   nav: "agents",
   title: (p) => `${runT(p.run)} · ${host(p.agent)}`,
-  view: (p) => (["facts", "config"].includes(p.q.get("view")) ? p.q.get("view") : ""),
+  view: (p) => ((byHand(jobOf(p.run)) ? ["config"] : ["facts", "config"]).includes(p.q.get("view")) ? p.q.get("view") : ""),
   facts: (p) => PAGES.run.view(p) === "facts",
   fit: (p) => !PAGES.run.view(p),
   load: async (p) => {
@@ -1104,7 +1127,7 @@ PAGES.run = {
   draw: (p) => {
     PAGES.run.turn(p);
     const v = RV, href = runHref(p.agent, p.run);
-    put($("x-tb"), tabsH([["out", "Output", href], ["facts", "Facts", href + "?view=facts"], ["config", ["Config", beganElse(v.cfg) ? [" ", h("i", {}, "changed")] : null], href + "?view=config"]], PAGES.run.view(p) || "out"));
+    put($("x-tb"), tabsH([["out", "Output", href], ...(byHand(jobOf(p.run)) ? [] : [["facts", "Facts", href + "?view=facts"]]), ["config", ["Config", beganElse(v.cfg) ? [" ", h("i", {}, "changed")] : null], href + "?view=config"]], PAGES.run.view(p) || "out"));
     put($("x-cf"), PAGES.run.view(p) === "config" ? beganH(p, v) : null);
     put($("x-ft"), factsIn(p.agent, jobOf(p.run), v.is?.run, v.facts, v.latest, !!v.end));
     v.summary = v.is?.run.summary;
@@ -1296,7 +1319,7 @@ function runAdd(batch) {
       }
       v.misses = true;
     }
-    const says = !m.command && !m.step, over = says && m.text.startsWith("the lease is over");
+    const says = !m.command && !m.step, over = says && LEASE_OVER.test(m.text);
     if (says && /^aborted by /.test(m.text)) v.aborting = true;
     if (says && /^an abort is refused: /.test(m.text)) [v.asked, v.refused] = [0, m.text.slice(21)];
     const lease = over || (says && part && !m.result && /\blease\b/.test(m.text) && part.kind !== "lease" && !leased(v.c, cur.job, part.name));
@@ -1366,7 +1389,7 @@ function runDraw() {
     v.refused && !end ? note("warn", h("b", {}, "Not aborted:"), ` ${v.refused}.`) : null,
     end && !lost && !["succeeded", "nothing to do"].includes(end.result) ? note(c === "bad" ? "bad" : "warn", h("b", {}, failed ? cap(failed.name) + " failed:" : word + ":"), " ", withRun(cap(failed ? why.replace(`Step ${failed.name}: `, "") : why)), said ? [h("br"), h("code", {}, said.length > 300 ? said.slice(0, 300) + "…" : said)] : null,
       here ? [h("br"), "It still blocks the agent. ", resumeH(a, here)] : now ? [h("br"), h("u", {}, runA(a.name, now.run)), " went on with it, and blocks the agent now."] : past ? [h("br"), "It does not block the agent any more."] : null) : null,
-    !end && offline(a) ? note("bad", h("b", {}, "It is not connected."), " The run carries on there, and its output arrives when it is back.") : null);
+    !end && offline(a) ? note(a.status === "down" ? "" : "bad", h("b", {}, "It is not connected."), " The run carries on there, and its output arrives when it is back.") : null);
   // The steps: those it came to, and those of the config that it did not. What the config was in an old run is not known: with
   // a step that the config does not have any more, only the run's own are listed; and a run that passed came to all it had to.
   const cfg = jobIn(v.c, cur.job)?.steps || [], rows = [], had = new Set(v.parts.filter((p) => p.kind === "step").map((p) => p.name));
@@ -1453,11 +1476,11 @@ let older = 12; // how many past runs a group's page lists
 const goingIn = (g, going) => going.map((r) => ({ r, turns: r.agents.filter((t) => g.members.includes(t.agent)) })).filter((x) => x.turns.some((t) => ["waiting", "asking", "running"].includes(t.state)));
 const loadGoing = async () => (await Promise.all(D.status.filter((s) => s.going).map((s) => srunsOf(s.name)))).map((L) => L.find((r) => !r.ended)).filter(Boolean);
 function nowCard(g, going, mini) {
-  const M = g.members.map((m) => agentOf(m) || { name: m, status: "unlisted" }), N = goingIn(g, going);
-  const holder = M.find((m) => holds(m) && !m.said_at) || M.find(holds), stuck = holder && (holder.status === "blocked" || offline(holder)) ? holder : null;
+  const M = g.members.map(memberOf), N = goingIn(g, going);
+  const holder = M.find((m) => holds(m) && !m.said_at) || M.find(holds), stuck = holder && ["blocked", "lost", "quarantined"].includes(holder.status) ? holder : null;
   const alone = M.filter((m) => m.running && !N.some((x) => x.turns.some((t) => t.agent === m.name && t.run === m.running.run)));
   // Those that may have the lease without the server knowing it: not connected and silent since, or of a state it does not know.
-  const unsure = M.filter((m) => (!m.connected && !m.said_at) || m.state_unknown);
+  const asks = M.filter((m) => m.lease && !m.lease.held), unsure = M.filter((m) => (!m.connected && !m.said_at) || m.state_unknown || (m.said_at && asks.includes(m)));
   const next = M.flatMap((m) => (m.next || []).filter((n) => n.lease)).sort((a, b) => (a.at || Infinity) - (b.at || Infinity))[0];
   const skipping = next ? null : D.doc.find((sc) => skipsGroup(sc, g.name, M));
   const line = [
@@ -1471,7 +1494,7 @@ function nowCard(g, going, mini) {
   else if (quiet) line.push(h("span", {}, h("b", {}, "Nothing is running"), next?.off ? offH(next) : h("small", {}, next?.at ? ["next: ", h("a", { href: schedHref(next.schedule) }, `${next.job}, ${at(next.at)}`), next.frozen ? ", after a freeze" : ""] : skipping ? [schedA(skipping.name), " ", skipsH(skipping)] : "not scheduled")));
   const key = holder ? null
     : unsure.length ? h("span", { class: "s warn", title: unsure.map((m) => m.name).join(", ") }, `Whether ${unsure.map((m) => host(m.name)).join(" or ")} holds the lease is not known`)
-    : h("span", { class: "s idle" }, ic("key"), "Lease is free");
+    : h("span", { class: "s idle" }, ic("key"), asks.length ? `${and(asks.map((m) => host(m.name)))} ${asks.length > 1 ? "ask" : "asks"} for the lease` : "Lease is free");
   return h("section", { class: "now" + (stuck ? " bad" : quiet ? "" : " run") }, h("header", {}, mini ? h("h2", {}, groupA(g.name)) : null, h("div", { class: "nl" }, line), key), boardH(M, N, mini), mini ? null : schedulesH(g, M));
 }
 // A schedule for a group runs on each member that the server lists. If it cannot tell who is in the group, it runs on none, and their next starts do not have it.
@@ -1482,35 +1505,40 @@ function schedulesH(g, M) {
   const L = D.doc.map((sc) => ({ sc, st: stateOf(sc.name), skipped: skipsGroup(sc, g.name, M), on: M.filter((m) => isOn(sc, m)) })).filter((x) => x.skipped || x.on.length).sort((a, b) => soonest(a.st) - soonest(b.st) || 0);
   if (!L.length) return h("p", { class: "gs" }, `No schedule runs anything on ${g.name}.`);
   return h("div", { class: "gs" }, h("p", {}, `Schedules on ${g.name}`), L.map(({ sc, st, skipped, on }) => {
-    const t = st.paused || st.blocked ? askedRun(st)?.start : soonest(st), out = t ? on.filter((m) => outOf(m, t)) : []; // of what it starts next, if it does
-    return h("p", {}, schedA(sc.name), h("small", {}, sc.job, ", "), whenNext(st, { q: "?group=" + enc(g.name) }), skipped ? [" ", skipsH(sc)] : out.length && !st.going ? h("small", {}, `, skips ${some(out.map((m) => `${host(m.name)} (${outOf(m, t)})`))}`) : null);
+    const t = st.paused || st.blocked ? askedRun(st)?.start : soonest(st), out = t ? on.filter((m) => outOf(m, sc.job, t)) : []; // of what it starts next, if it does
+    return h("p", {}, schedA(sc.name), h("small", {}, sc.job, ", "), whenNext(st, { q: "?group=" + enc(g.name) }), skipped ? [" ", skipsH(sc)] : out.length && !st.going ? h("small", {}, `, skips ${some(out.map((m) => `${host(m.name)} (${outOf(m, sc.job, t)})`))}`) : null);
   }));
 }
-// Why a run that begins at t skips the agent, or "".
-const outOf = (a, t) => (a.quarantined ? "quarantined" : a.paused && !(a.paused.until <= t) ? "paused" : "");
-const waitsT = (a) => (!a || !outOf(a) ? "Waiting for its turn" : a.paused?.until && !a.quarantined ? `Waiting for its turn, and skipped if that comes before ${at(a.paused.until)}` : `Will be skipped: it is ${outOf(a)}`);
+// Why a run of job j that begins at t skips the agent, or "".
+const outOf = (a, j, t) => { const p = pauseOf(a, j); return a.quarantined ? "quarantined" : p && !(p.until <= t) ? (p === a.paused ? "paused" : j + " paused") : ""; };
+function waitsT(a, j) {
+  const p = a && pauseOf(a, j);
+  if (!a || !outOf(a, j)) return "Waiting for its turn";
+  return p?.until && !a.quarantined ? `Waiting for its turn, and skipped if that comes before ${at(p.until)}` : `Will be skipped: ${!a.quarantined && p !== a.paused ? j + " is paused on it" : "it is " + outOf(a, j)}`;
+}
 const skipsH = (sc) => h("a", { href: schedHref(sc.name) }, S("warn", "Skips this group", "as the server cannot tell who is in it"));
 function boardH(M, N, mini) {
   return h("div", { class: `brd ${mini ? "mini" : ""} ${M.length > 4 ? "many" : ""}`.trim() }, M.map((m) => {
-    const key = holds(m), turn = N.flatMap((x) => x.turns.map((t) => ({ ...t, r: x.r }))).find((t) => t.agent === m.name);
+    const key = holds(m), hand = m.lease && byHand(jobOf(m.lease.run)) ? " by hand" : "", asks = !key && m.lease && [" for the lease", hand || [" for ", runT(m.lease.run)]], turn = N.flatMap((x) => x.turns.map((t) => ({ ...t, r: x.r }))).find((t) => t.agent === m.name);
     let [c, word, more, why] = status(m);
+    const own = c === "bad" || m.status === "down"; // its status says more than its turn
     if (m.status === "running") {
       const s = stepNow(m.running);
       word = [ic("run"), s ? s.name : "starting"];
-      more = key ? ["Holds the lease, ", forH(m.lease.since || m.running.started)] : m.lease ? ["Asks for the lease for ", runT(m.running.run)] : [runT(m.running.run), ", ", forH(m.running.started)];
-    } else if (c !== "bad" && turn && over(turn)) {
+      more = key ? [`Holds the lease${hand}, `, forH(m.lease.since || m.running.started)] : asks ? ["Asks", asks] : [runT(m.running.run), ", ", forH(m.running.started)];
+    } else if (!own && turn && over(turn)) {
       const [tc, tw, tm] = res(turn.state);
       word = S(tc, tc === "ok" ? "Done" : tw);
       more = turn.note || tm || (turn.started && turn.ended ? "took " + took(turn.ended - turn.started) : "");
-    } else if (c !== "bad" && turn) {
-      word = waitsT(m);
+    } else if (!own && turn) {
+      word = waitsT(m, turn.r.settings.job);
       more = "in " + srunT(turn.r.schedule, turn.r.n);
     } else if (c === "on" && !key) {
-      more = m.last_out ? ["last had the lease ", agoH(m.last_out)] : null;
+      more = asks ? ["asks", asks] : m.last_out ? ["last had the lease ", agoH(m.last_out)] : null;
     }
-    if (key && m.status !== "running") more = [more, more ? ", " : "", m.said_at ? "held the lease when it last said" : ["holds the lease", m.lease.since ? [" for ", forH(m.lease.since)] : null]];
-    if (turn && c !== "bad") why = null; // the turn stands where the status would
-    more = [more, unsaid(m, !!turn && c !== "bad")];
+    if (key && m.status !== "running") more = [more, more ? ", " : "", m.said_at ? `held the lease${hand} when it last said` : ["holds the lease" + hand, m.lease.since ? [" for ", forH(m.lease.since)] : null]];
+    if (turn && !own) why = null; // the turn stands where the status would
+    more = [more, unsaid(m, !!turn && !own)];
     return h("a", { class: `tl ${c} ${key ? "key" : ""}`.trim(), href: m.running ? runHref(m.name, m.running.run) : statusHref(m) || agentHref(m.name) }, nameH(m.name), h("span", { class: "w" }, word), h("p", { title: why }, more), key ? ic("key", "ky") : null);
   }));
 }
@@ -1520,7 +1548,7 @@ PAGES.groups = {
   load: loadGoing,
   frame: () => [h("header", { class: "hd" }, h("h1", {}, "Groups"), h("small", {}, "Only the member that holds the lease may go down.")), h("div", { id: "x-gs" })],
   draw: (p, going) => {
-    const order = (g) => (g.differ || g.members.map(agentOf).some((a) => a && (status(a)[0] === "bad" || unknownOf(a))) ? 0 : g.members.some((m) => agentOf(m)?.running) || goingIn(g, going).length ? 1 : 2);
+    const order = (g) => (groupNeeds(g) ? 0 : g.members.some((m) => agentOf(m)?.running) || goingIn(g, going).length ? 1 : 2);
     put($("x-gs"), D.groups.length ? [...D.groups].sort((a, b) => order(a) - order(b) || compare(a.name, b.name)).map((g) => [nowCard(g, going, true)]) : h("p", { class: "none" }, "No agent has said that it is in a group."));
   },
 };
@@ -1573,7 +1601,11 @@ const pastScale = (x, byRun) => { const P = turnsOf(x).filter((t) => t.run && t.
 function leaseLog(g, runs) {
   const all = [];
   for (const r of runs.filter((x) => g.members.includes(x.agent))) {
-    const say = (t, what) => all.push({ t, what: what + (byHand(r.job) ? ", by hand" : ""), r });
+    const say = (t, what, why) => all.push({ t, what: what + (byHand(r.job) ? ", by hand" : ""), why, r });
+    if (byHand(r.job) && r.result && r.result !== "succeeded") {
+      say(r.ended, handEnd(r.text)[2] || res(r.result)[1].toLowerCase(), stoppedH(r.agent, r.run, r.text));
+      if (r.lease_over) continue; // it had the lease only while it checked the others
+    }
     if (r.lease_taken) say(r.lease_taken, "took");
     if (r.lease_over) say(r.lease_over, "was done");
     else if (r.lease_taken && r.result && !byHand(r.job)) say(r.ended, r.result === "blocked" ? "keeps it, blocked" : "was done");
@@ -1604,7 +1636,7 @@ PAGES.group = {
   },
   frame: (p) => [crumbs(h("a", { href: "#/groups" }, "Groups")), h("h1", {}, p.group), h("div", { id: "x-ban" }), h("div", { id: "x-now" }), h("h2", {}, "Past runs"), h("div", { id: "x-lg" }), h("div", { id: "x-rd" }), h("div", { id: "x-more" }),
     h("details", { id: "x-ck", open: true }, h("summary", {}, "What its members check on each other"), h("pre", { class: "y", id: "x-pc" })),
-    h("details", {}, h("summary", {}, "The lease's log"), h("p", { class: "mu", id: "x-kn" }), h("p", { class: "mu" }, "A member has the lease when every other one has said yes. It ends once that member's last step with the lease has passed. Nobody else can end it."), h("table", {}, th("When", "Member", "", "For"), h("tbody", { id: "x-kl" })))],
+    h("details", {}, h("summary", {}, "The lease's log"), h("p", { class: "mu", id: "x-kn" }), h("p", { class: "mu" }, "A member has the lease when every other one has said yes. It ends once that member's last step with the lease has passed, once its run is deferred or aborted before such a step has begun, or, if root took it by hand, once root gives it back there. No other machine can end it."), h("table", {}, th("When", "Member", "", "For"), h("tbody", { id: "x-kl" })))],
   draw: (p, d) => {
     const g = D.groups.find((x) => x.name === p.group);
     if (!g) return;
@@ -1622,12 +1654,12 @@ PAGES.group = {
     put($("x-more"), h("p", { class: "rest" }, L.length > older ? h("button", { class: "btn sm", type: "button", "data-act": "more", "data-keep": "more" }, "Older") : null,
       L.length > older ? h("small", {}, "Back to " + at(some.at(-1).at)) : L.length && !d.since ? h("small", end, "That is the end of the list") : null),
     d.since && !(L.length > older && some.at(-1).at >= d.since) ? h("p", { class: "mu", ...end }, `Complete since ${at(d.since)}. What is older and not here is on the pages of its members and schedules.`) : null);
-    const checks = checksH(g, d.configs), times = leaseLog(g, d.runs), log = times.slice(0, 40), rest = times.length > log.length, since = d.lease && !(rest && log.at(-1).t >= d.lease) && `omplete since ${at(d.lease)}.`;
+    const checks = checksH(g, d.configs), times = leaseLog(g, d.runs), last = times.filter((x) => !x.why)[39], log = times.filter((x) => !last || x.t >= last.t), rest = times.length > log.length, since = d.lease && !(rest && log.at(-1).t >= d.lease) && `omplete since ${at(d.lease)}.`;
     put($("x-kn"), rest ? "The latest 40 times" + (since ? ", c" + since : ".") : since ? "C" + since : null);
     $("x-kn").hidden = !rest && !since;
     $("x-ck").hidden = !checks;
     put($("x-pc"), checks);
-    put($("x-kl"), log.length ? log.map((x) => h("tr", {}, h("td", { class: "nw", title: full(x.t) }, at(x.t)), h("td", {}, agentA(x.r.agent)), h("td", {}, x.what), h("td", {}, runA(x.r.agent, x.r.run)))) : h("tr", {}, h("td", { colspan: 4, class: "none" }, d.lease ? "None of these runs had it." : "No member has had it yet.")));
+    put($("x-kl"), log.length ? log.map((x) => h("tr", {}, h("td", { class: "nw", title: full(x.t) }, at(x.t)), h("td", {}, agentA(x.r.agent)), h("td", {}, x.what, x.why ? [h("br"), h("small", {}, x.why)] : null), h("td", {}, runA(x.r.agent, x.r.run), byHand(x.r.job) && x.r.by ? h("small", {}, ", by " + byWhom(x.r.by)) : null))) : h("tr", {}, h("td", { colspan: 4, class: "none" }, d.lease ? "None of these runs had it." : "No member has had it yet.")));
   },
 };
 
@@ -1761,6 +1793,7 @@ PAGES.schedule = {
     const sc = D.doc.find((x) => x.name === p.schedule);
     const [R, C] = await Promise.all([listOf(p, "sruns", `/schedules/${enc(p.schedule)}/runs`, []).catch((e) => { if (e.status === 404) return null; throw e; }), changesIn(p)]);
     if (!sc && !R?.all.length && !changesOf(C.all, p.schedule).length) throw new Error(`There is no schedule ${p.schedule}.`);
+    await Promise.all(failedOf(p.schedule).slice(0, 10).map((a) => config(a).catch(() => null))); // whether it takes the job from here
     return { sc, R, C };
   },
   frame: (p) => [crumbs(h("a", { href: "#/schedules" }, "Schedules")), h("header", { class: "hd" }, h("div", {}, h("h1", {}, p.schedule), h("div", { class: "sub", id: "x-d" })), h("div", { class: "acts", id: "x-acts" })), h("div", { id: "x-ban" }),
@@ -1770,11 +1803,11 @@ PAGES.schedule = {
     put($("x-d"), sc ? [h("span", {}, h("small", {}, "job "), sc.job), h("span", {}, whenH(sc)), h("span", {}, `${sc.at_once || 1} at a time${sc.wait ? `, ${sc.wait} between two` : ""}`), h("span", {}, st.going || st.blocked || st.paused ? null : h("small", {}, "next "), whenNext(st, { here: true })), st.going && soonest(st) < Infinity && !st.blocked && !st.paused ? h("span", {}, h("small", {}, "next "), nextT(st, true)) : null, sc.stop_on_failure === false ? h("small", {}, "continues if an agent fails") : null] : null);
     put($("x-acts"), sc ? [st.paused ? btn("Resume", "sresume", { s: sc.name }, barred()) : btn("Pause", "spause", { s: sc.name }, barred()),
       btn("Skip next…", "sskip", { s: sc.name }, barred() || skipWhy(st)),
-      btn("Run now…", "srun", { s: sc.name }, barred() || (st.going && st.once ? `It is running now, and takes one run at another time: ${onceT(sc.name)}` : "")), linkBtn("Edit", schedHref(sc.name) + "/edit"), linkBtn("Duplicate", "#/new-schedule?of=" + enc(sc.name))] : null);
+      btn("Run now…", "srun", { s: sc.name }, barred() || (st.blocked ? `The schedule is blocked by ${blockedBy(st)}. The note below says what to do` : "") || (st.going && st.once ? `It is running now, and takes one run at another time: ${onceT(sc.name)}` : "")), linkBtn("Edit", schedHref(sc.name) + "/edit"), linkBtn("Duplicate", "#/new-schedule?of=" + enc(sc.name))] : null);
     put($("x-ban"),
       sc ? null : note("", h("b", {}, "Removed."), changes[0] ? ` ${at(changes[0].at)}, by ${changes[0].by}: ${changes[0].reason}` : ""),
-      st.blocked ? noteWith(sc ? btn("Resume anyway…", "sanyway", { s: sc.name }, barred(), "sm") : null, "bad", h("b", {}, "Blocked"), " since " + at(st.blocked.at), h("ul", {}, st.blocked.failed.map((f) => h("li", {}, agentA(f.agent), ": ", f.why, f.run ? [". ", h("a", { href: runHref(f.agent, f.run) }, h("u", {}, "See the output"))] : null))),
-        `It starts no run until ${sc ? sc.job : "its job"} succeeds on ${st.blocked.failed.length === 1 ? "it" : "each"}, resumed or in a new run. One with nothing to do or a reboot pending is not enough.`) : null,
+      st.blocked ? noteWith(sc ? btn("Resume anyway…", "sanyway", { s: sc.name }, barred(), "sm") : null, "bad", h("b", {}, "Blocked"), " since " + at(st.blocked.at), h("ul", {}, st.blocked.failed.map((f) => h("li", {}, agentA(f.agent), ": ", f.why, f.run ? [". ", h("a", { href: runHref(f.agent, f.run) }, h("u", {}, "See the output"))] : null, sc ? againH(f.agent, sc.job) : null))),
+        `Nobody can start a run of the schedule until ${sc ? sc.job : "its job"} succeeds on ${st.blocked.failed.length === 1 ? blockedBy(st) : "each"}, resumed or in a new run. One with nothing to do or a reboot pending is not enough.`) : null,
       st.paused ? note("", h("b", {}, "Paused"), pausedT(st.paused), st.paused.until && st.next && !st.blocked && !st.frozen ? h("p", {}, `By itself it starts again ${at(st.next)}${yours()}.`) : null) : null,
       sc && st.frozen ? note("", h("b", {}, `Freeze ${freezeT(st.frozen)}`), `: ${dot(st.frozen.reason)}`, st.next && !st.blocked && (!st.paused || st.paused.until) ? ` By itself it starts again ${at(st.next)}${yours()}.` : "") : null,
       sc && skipsOne(st) ? noteWith(btn("Undo", "sunskip", { s: sc.name }, barred(), "sm"), "", h("b", {}, `It skips its start ${at(st.skipped.start)}${yours()}`), `, by ${st.skipped.by}: ${st.skipped.reason}`) : null,
@@ -1823,7 +1856,7 @@ PAGES.srun = {
   shows: (p, r) => PAGES.srun.turns(p, r).filter((t) => !onlyIn(p.q) || (over(t) && !passed(t))),
   // What happened in it, in order: [when, agent, what], and of the schedule itself without an agent. few: the agents to say it of.
   log: (r, runs, configs, few) => {
-    const all = [[r.started, null, `${cap(srunT(r.schedule, r.n))} started${r.by ? `, ${r.asked ? "asked for " : ""}by ${r.by}: ${r.reason}` : ", at its time"}: ${r.settings.job} on ${plural(r.agents.length, "agent")}`]], P = [];
+    const all = [[r.started, null, `${cap(srunT(r.schedule, r.n))} started${r.by ? `, ${r.asked ? "asked for " : ""}by ${r.by}${inFreezeT(r)}: ${r.reason}` : ", at its time"}: ${r.settings.job} on ${plural(r.agents.length, "agent")}`]], P = [];
     if (r.stopped) all.push([r.stopped.at, null, `Stopped by ${r.stopped.by}: ${r.stopped.reason}`]);
     for (const t of r.agents) {
       const L = few.includes(t.agent) ? all : [], run = runs.find((x) => x.agent === t.agent && x.run === t.run), word = saysOf(t.state).toLowerCase();
@@ -1853,14 +1886,14 @@ PAGES.srun = {
     const T = PAGES.srun.turns(p, r), few = PAGES.srun.shows(p, r), part = T.length < r.agents.length;
     const [c, word] = res(r.ended ? r.result : "running"), okN = T.filter((t) => res(t.state)[0] === "ok").length;
     put($("x-m"), h("span", {}, h("small", {}, "job "), r.settings.job), h("span", {}, S(c, word, r.ended ? `${okN} of ${T.length} passed` : doneT(T))), h("b", {}, r.ended ? took(r.ended - r.started) : forH(r.started)), h("small", { id: "x-wt" }),
-      h("small", {}, at(r.started), r.by ? `, ${r.asked ? `asked for ${at(r.asked)} ` : ""}by ${r.by}: ${r.reason}` : ", at its time"), part ? h("a", { href: srunHref(p.schedule, p.n) }, h("u", {}, `All ${r.agents.length} agents`)) : null);
+      h("small", {}, at(r.started), r.by ? `, ${r.asked ? `asked for ${at(r.asked)} ` : ""}by ${r.by}${inFreezeT(r)}: ${r.reason}` : ", at its time"), part ? h("a", { href: srunHref(p.schedule, p.n) }, h("u", {}, `All ${r.agents.length} agents`)) : null);
     put($("x-acts"), r.ended ? null : !r.stopped ? btn("Stop this run…", "sstop", { s: r.schedule, n: r.n }, barred(), "red") : btn("Stop waiting…", "sforget", { s: r.schedule, n: r.n }, barred(), "red"));
     put($("x-ban"), r.stopped ? note("", h("b", {}, "Stopped"), ` ${at(r.stopped.at)}, by ${r.stopped.by}: ${r.stopped.reason}`) : null, (r.notes || []).map((n) => note("warn", cap(n))));
     const items = T.map((t) => {
       const run = runs.find((x) => x.agent === t.agent && x.run === t.run), lost = t.state === "lost";
       const one = run && lost && !run.ended ? { ...run, ended: t.ended } : run;
       return { agent: t.agent, here: t.agent === p.q.get("agent"), run: one, span: one ? spanOf(one) : t.started ? [t.started, t.ended || Date.now()] : null, config: configs.get(t.agent), said: said.get(t.agent), state: t.state,
-        note: t.state === "waiting" ? waitsT(agentOf(t.agent)) : run && lost ? cap(t.note || "") : `${saysOf(t.state)}${t.note ? ": " + t.note : ""}` };
+        more: t.state === "failed" && t.note ? cap(t.note) + "." : null, note: t.state === "waiting" ? waitsT(agentOf(t.agent), r.settings.job) : run && lost ? cap(t.note || "") : `${saysOf(t.state)}${t.note ? ": " + t.note : ""}` };
     });
     const wait = waitOf(r.settings), scaleIn = (L) => { const on = L.flatMap((x) => (x.span ? [x.span] : [])); return on.length ? scaleOf(on, { wait }) : null; }, scale = scaleIn(items), seen = items.filter((x, i) => few.includes(T[i]));
     put($("x-wt"), scale?.waited ? `${took(scale.to - scale.from - scale.waited)} of work, ${long(scale.waited)} of waiting` : null);
@@ -1896,6 +1929,13 @@ function runWhy(a, c, j) {
   if (job.lease && a.outside) return `None of the members of group ${a.differs_in} names it`;
   return job.lease && a.differs_in ? `The members of group ${a.differs_in} have ${differsT(a.differs_in)}` : "";
 }
+const failedOf = (s) => (stateOf(s).blocked?.failed || []).map((f) => f.agent).filter(agentOf);
+// againH is how to have the job succeed on an agent that blocks a schedule: from here if the agent would take it, or on the machine if it is blocked itself.
+function againH(a, j) {
+  const x = agentOf(a), c = CONFIGS.get(a);
+  if (x?.status === "blocked") return ". The agent's page says what to run there";
+  return x && c && !runWhy(x, c, j) ? [" ", runBtn(x, c, j, `Run ${j}…`, "sm")] : null;
+}
 // nowH is what a run of schedule s would do now, as the server says it: who runs its job, by name, and then the others, each with its
 // reason. One that gets no lease is not one of those on which nothing happens: its run starts, and does the steps before that. WHY says a reason that is another one for each agent, where many of them are folded together.
 const WHY = { member: "no lease, because of another member", differs: "no lease, as their groups' configs or keys differ", outside: "no lease, as their groups leave them out", lease: "no run may have the lease now", window: "outside the window in their config", away: "not connected", "many starts": "too many starts in the last hour" };
@@ -1913,16 +1953,19 @@ function nowH(s, x) {
     may.length ? [h("p", {}, runs.length ? "Perhaps also on:" : "Perhaps on:"), why(may)] : null,
     part.length ? [h("p", {}, "Only its first steps, up to the one that needs the lease, on:"), why(part), h("p", { class: "mu" }, "It goes on there if the lease comes within a minute.")] : null, not.length ? [h("p", {}, "Not on:"), why(not)] : null, (x.notes || []).map((n) => h("p", {}, `It leaves out a group: ${n}.`)),
     x.outside ? h("p", {}, `Now is outside its ${x.outside}, ${[x.outside === "days" ? daysT(x.days) : "", x.window ? dash(x.window) : ""].filter(Boolean).join(" ")}${abroad() ? " " + D.zone : ""}. The run starts all the same.`) : null,
-    x.off ? h("p", {}, `The schedule is ${x.off}, and stays so.`) : null, x.frozen ? h("p", {}, frozenT(x.frozen)) : null,
+    x.off === "blocked" ? h("p", {}, h("b", {}, "The schedule is blocked,"), " so no run of it starts.") : null,
     h("p", { class: "mu" }, "Each agent decides at its turn, by what is so then.")];
 }
-const frozenT = (f) => `There is a freeze ${freezeT(f)}: ${dot(f.reason)} This runs all the same, as a person asks for it.`;
+const inFreezeT = (r) => (r.frozen ? ", also in a freeze" : ""); // of a run that no freeze ends
+// What a start would pass, as the API names it, and what the dialog says of it.
+const pauseWay = (what, p) => ["pause", h("b", {}, `${what} is paused`), dot(pausedT(p)), " It stays paused."];
+const freezeWay = (f) => ["freeze", h("b", {}, `There is a freeze ${freezeT(f)}`), ": " + dot(f.reason)];
 const runBtn = (a, c, j, label, size) => btn(label, "run", { a: a.name, j }, runWhy(a, c, j), size);
 
 // What goes on, for whoever is about to pause something: a pause stops no run.
 function goesOn(s) {
-  const st = stateOf(s), left = D.agents.filter((a) => !a.paused && (a.next || []).some((n) => n.schedule === s && n.waits)).map((a) => host(a.name));
-  return st.going ? h("p", {}, h("b", {}, `${cap(srunT(s, st.going))} is running now and carries on.`), left.length ? ` It will still run on ${left.length > 6 ? plural(left.length, "agent") : and(left)}. To keep one out, pause that agent.` : "") : null;
+  const st = stateOf(s), left = D.agents.filter((a) => (a.next || []).some((n) => n.schedule === s && n.waits && !pauseOf(a, n.job))).map((a) => host(a.name));
+  return st.going ? h("p", {}, h("b", {}, `${cap(srunT(s, st.going))} is running now and carries on.`), left.length ? ` It will still run on ${left.length > 6 ? plural(left.length, "agent") : and(left)}. To keep one out, pause the job on that agent.` : "") : null;
 }
 // What a schedule's run does when the schedule is deleted: it stops.
 function endsNow(s) {
@@ -1945,20 +1988,27 @@ const onServer = (t) => { try { return new Intl.DateTimeFormat("sv-SE", { timeZo
 // DO is each change: the dialog's title, text and button; the API's path, or how it is sent; and what to say, or do, then.
 const DO = {
   run: (a, j) => {
-    const g = agentOf(a).group, on = agentOf(a).running, freeze = D.frozen, steps = jobIn(CONFIGS.get(a), j)?.steps || [], holder = D.agents.find((x) => x.group === g && x.name !== a && holds(x));
-    return { title: `Run ${j} on ${host(a)}?`, ok: `Run ${j}`, path: `/agents/${enc(a)}/jobs/${enc(j)}/run`, then: ({ run }) => { location.hash = runHref(a, run); },
-      body: [steps.length ? h("p", {}, steps.map(stepName).join(" → ")) : null, on ? h("p", {}, h("b", {}, `${runT(on.run)} is running on it.`), " It refuses another one until that has ended.") : null, g && steps.some((s) => s.lease) ? h("p", { class: "mu" }, `It needs the lease of group ${g}${holder ? `, which ${host(holder.name)} holds now` : ""}.`) : null, freeze ? h("p", {}, frozenT(freeze)) : null] };
+    const g = agentOf(a).group, on = agentOf(a).running, steps = jobIn(CONFIGS.get(a), j)?.steps || [], holder = D.agents.find((x) => x.group === g && x.name !== a && holds(x));
+    return { title: `Run ${j} on ${host(a)}?`, ok: `Run ${j}`, path: `/agents/${enc(a)}/jobs/${enc(j)}/run`, way: [agentOf(a).paused && pauseWay(host(a), agentOf(a).paused), pausedAlone(agentOf(a), j) && pauseWay(`${j} on ${host(a)}`, pausedAlone(agentOf(a), j)), D.frozen && freezeWay(D.frozen)].filter(Boolean), then: ({ run }) => { location.hash = runHref(a, run); },
+      body: [steps.length ? h("p", {}, steps.map(stepName).join(" → ")) : null, on ? h("p", {}, h("b", {}, `${runT(on.run)} is running on it.`), " It refuses another one until that has ended.") : null, g && steps.some((s) => s.lease) ? h("p", { class: "mu" }, `It needs the lease of group ${g}${holder ? `, which ${host(holder.name)} holds now` : ""}.`) : null] };
   },
   abort: (a, r) => {
     return { title: `Abort ${runT(r)}?`, ok: "Abort", path: agentDo(a, `runs/${enc(r)}/abort`), said: "Abort sent", then: () => { if (RV) [RV.asked, RV.refused] = [Date.now(), null]; },
       body: h("p", {}, "It stops at the step that it is at, and no other step runs.") };
   },
-  pause: (a) => {
-    const x = agentOf(a), w = (x.next || []).find((n) => n.waits);
-    return { title: `Pause ${host(a)}?`, ok: "Pause", path: agentDo(a, "pause"), said: "Paused", when: { ...UNTIL, says: async (t) => `Schedules include it again from ${at((await api("/time?at=" + enc(t))).at)}${yours()}.` },
-      body: [h("p", {}, "Schedules skip it until then."), x.running ? h("p", {}, h("b", {}, `${runT(x.running.run)} is running on it now and finishes.`)) : w ? h("p", {}, h("b", {}, `${cap(srunT(w.schedule, w.waits))} is waiting to run it, and skips it if its turn comes in the pause.`)) : null] };
+  // Of job j on the agent, or of all its jobs.
+  pause: (a, j) => {
+    const x = agentOf(a), w = (x.next || []).find((n) => n.waits && (!j || n.job === j)), on = x.running && (!j || x.running.job === j) ? x.running.run : "", own = j ? [] : pausedJobs(x), path = j ? agentDo(a, `jobs/${enc(j)}/pause`) : agentDo(a, "pause");
+    return { title: `Pause ${j || "all jobs"} on ${host(a)}?`, ok: "Pause", path, said: "Paused", when: { ...UNTIL, says: async (t) => `${j && x.paused ? "This pause ends" : "Schedules include it again from"} ${at((await api("/time?at=" + enc(t))).at)}${yours()}.` },
+      body: [h("p", {}, j ? `Schedules skip ${j} on ${host(a)} until then.${x.paused ? "" : " Its other jobs go on."}` : "Schedules skip it until then."), j && x.paused ? h("p", {}, h("b", {}, `${host(a)} itself is paused too`), dot(pausedT(x.paused))) : null, on ? h("p", {}, h("b", {}, `${runT(on)} is running on it now and finishes.`)) : w ? h("p", {}, h("b", {}, `${cap(srunT(w.schedule, w.waits))} is waiting to run it, and skips it if its turn comes in the pause.`)) : null,
+        own.length ? h("p", {}, h("b", {}, `${and(own)} ${own.length > 1 ? "are" : "is"} paused on ${own.length > 1 ? "their" : "its"} own already.`), ` Resume all jobs ends ${own.length > 1 ? "those" : "that"} too.`) : null, j ? null : h("p", { class: "mu" }, "To pause one job alone, open that job.")] };
   },
-  resume: (a) => ({ title: `Resume ${host(a)}?`, ok: "Resume", path: agentDo(a, "resume"), said: "Resumed", body: h("p", {}, "Schedules include it again.") }),
+  resume: (a, j) => {
+    const x = agentOf(a), own = j ? [] : pausedJobs(x), path = j ? agentDo(a, `jobs/${enc(j)}/resume`) : agentDo(a, "resume");
+    return { title: j ? `End the pause of ${j} on ${host(a)}?` : `Resume all jobs on ${host(a)}?`, ok: j ? "End pause" : "Resume", path, said: ({ jobs }) => (j ? "Pause ended" : jobs ? `Resumed, and ${and(Object.keys(jobs).sort())} with it` : "Resumed"),
+      body: [h("p", {}, j && x.paused ? [h("b", {}, `${host(a)} itself stays paused`), dot(pausedT(x.paused))] : `Schedules include ${j || "it"} again.${x.status === "blocked" ? " The agent stays blocked." : ""}`),
+        own.map((o) => h("p", {}, h("b", {}, `${o} is also paused on its own`), dot(pausedT(x.paused_jobs[o])), " That ends too."))] };
+  },
   quarantine: (a) => ({ title: `Quarantine ${host(a)}?`, ok: "Quarantine", path: agentDo(a, "quarantine"), said: ({ also }) => (also?.length ? `Quarantined. ${also.map(host).join(", ")} had the same key, and the server refuses that there too` : "Quarantined"),
     body: [h("p", {}, "The server drops its connection and refuses it. If its key may be stolen, it needs a new one before that ends."), agentOf(a).group ? h("p", {}, `No member of group ${agentOf(a).group} can take the lease until it is back, as each asks all the others.`) : null] }),
   unquarantine: (a) => {
@@ -1995,14 +2045,14 @@ const DO = {
       body: [h("p", {}, `${job} has not succeeded on ${blockedBy(st)} since it failed. `, st.paused ? `The schedule is also paused${pausedT(st.paused)}. It stays so.` : nextStart(s)), h("p", { class: "mu" }, "An agent that is blocked itself still refuses.")] };
   },
   srun: (s) => {
-    const sc = D.doc.find((x) => x.name === s), st = stateOf(s);
+    const sc = D.doc.find((x) => x.name === s), st = stateOf(s), way = (frozen, t) => [st.paused && !(st.paused.until <= t) && pauseWay("The schedule", st.paused), frozen && freezeWay(frozen)].filter(Boolean);
     if (!sc) return null;
-    return { title: `Run ${s}?`, ok: "Run now", path: schedDo(s, "run"), said: ({ start }) => (start ? `It runs ${at(start)}${yours()}` : ""), then: ({ run }) => { if (run) location.hash = srunHref(s, run); },
-      when: { field: "at", label: "When", none: !st.going && "Now", days: [], own: "Once, at another time…", not: st.once && `Once more: only when the run ${onceT(s)} is over or undone`, ok: "Run it then", from: 1, says: async (t) => { const { from, frozen } = await firstFrom(s, t); return `It starts ${at(from)}${yours()}, whatever its days and window are${frozen ? `, and though there is a freeze ${freezeT(frozen)}` : ""}: but not if somebody pauses it${frozen ? "" : ", freezes that day"} or a failure blocks it before that, or while a run of it still goes on.`; } }, first: st.going ? null : () => api(`/schedules/${enc(s)}/now`).then((x) => nowH(s, x)),
-      body: st.going ? h("p", {}, h("b", {}, `${cap(srunT(s, st.going))} is running now.`), " Another run can start once that has ended.") : st.blocked ? h("p", {}, `The schedule stays blocked until ${sc.job} succeeds on ${blockedBy(st)}.`) : st.paused ? h("p", {}, "The schedule stays paused.") : null };
+    return { way: way(D.frozen, Date.now()), title: `Run ${s}?`, ok: "Run now", path: schedDo(s, "run"), said: ({ start }) => (start ? `It runs ${at(start)}${yours()}` : ""), then: ({ run }) => { if (run) location.hash = srunHref(s, run); },
+      when: { field: "at", label: "When", none: !st.going && "Now", days: [], own: "Once, at another time…", not: st.once && `Once more: only when the run ${onceT(s)} is over or undone`, ok: "Run it then", from: 1, says: async (t) => { const { from, frozen } = await firstFrom(s, t), W = way(frozen, from); return { way: W, text: `It starts ${at(from)}${yours()}, whatever its days and window are: but not if somebody pauses it${W.some(([x]) => x === "pause") ? " again" : ""}${frozen ? "" : ", freezes that day"} or a failure blocks it before that, or while a run of it still goes on.` }; } }, first: st.going ? null : () => api(`/schedules/${enc(s)}/now`).then((x) => nowH(s, x)),
+      body: st.going ? h("p", {}, h("b", {}, `${cap(srunT(s, st.going))} is running now.`), " Another run can start once that has ended.") : null };
   },
   freeze: () => ({ title: "Freeze some days?", ok: "Freeze", said: "Frozen", days: true, send: (reason, days) => freezesSend(reason, (F) => [...F, { ...days, reason }]),
-    body: [h("p", {}, "No schedule starts anything by itself from the first day to the last."), h("p", { class: "mu" }, "A schedule's run that goes on when the freeze begins finishes on the agents where it has started, and skips those that wait. Run now works all the same.")] }),
+    body: [h("p", {}, "No schedule starts anything by itself from the first day to the last."), h("p", { class: "mu" }, "A schedule's run that goes on when the freeze begins finishes on the agents where it has started, and skips those that wait. A person can still run something then, despite the freeze.")] }),
   unfreeze: (from, to) => {
     const is = (x) => x.from === from && x.to === to, f = D.freezes.find(is);
     const without = (F) => { if (F.some(is)) return F.filter((x) => !is(x)); throw new Error("Not done: somebody has changed or removed it meanwhile. Cancel to see what"); };
@@ -2101,18 +2151,29 @@ function picked() {
   $("m-ok").textContent = ($("m-pick").value && w.ok) || q.ok;
   $("m-err").textContent = "";
   if ($("m-first")) $("m-first").hidden = !!$("m-pick").value; // that is about now
-  const say = (x) => { if (mine === picking && ASK === q) $("m-says").textContent = x; };
+  if (q.way) inWay(t ? [] : q.way);
+  const say = (x) => {
+    if (mine !== picking || ASK !== q) return;
+    $("m-says").textContent = x.text ?? x;
+    if (x.way) inWay(x.way);
+  };
   if (!t) return say("");
   w.says(t).then(say, (e) => (e instanceof SignedOut ? signIn(e.canSignIn) : say(cap(e.message.replace(/^from: /, "")) + ".")));
 }
 $("m-pick").addEventListener("change", () => { picked(); if (!$("m-own").hidden) $("m-time").focus(); });
 $("m-time").addEventListener("input", picked);
+// inWay says in the open dialog what its start would pass, and has the request name that and nothing else: so nobody passes what they were not told.
+function inWay(way) {
+  ASK.despite = [...new Set(way.map(([what]) => what))];
+  put($("m-way"), way.map(([, ...says]) => h("p", {}, says)));
+  $("m-ok").textContent = way.length ? "Run anyway" : ($("m-pick").value && ASK.when?.ok) || ASK.ok;
+}
 function asks(act, ...args) {
   const d = Object.hasOwn(DO, act) ? DO[act](...args) : null;
   if (!d) return;
   ASK = { ...d, act, args };
   $("m-title").textContent = d.title;
-  put($("m-body"), d.first ? h("div", { id: "m-first", role: "status" }, h("p", { class: "mu wait" }, "Asking the server what it would do now…")) : null, d.body, d.tick ? h("label", { class: "tick" }, h("input", { type: "checkbox", id: "m-tick" }), d.tick.text) : null);
+  put($("m-body"), d.way ? h("div", { id: "m-way", role: "status" }) : null, d.first ? h("div", { id: "m-first", role: "status" }, h("p", { class: "mu wait" }, "Asking the server what it would do now…")) : null, d.body, d.tick ? h("label", { class: "tick" }, h("input", { type: "checkbox", id: "m-tick" }), d.tick.text) : null);
   if (d.first) firstly(ASK, d.first, "m-first");
   if (d.also) firstly(ASK, d.also, "m-says");
   $("m-why").hidden = !!d.plain || !!d.noReason;
@@ -2124,6 +2185,7 @@ function asks(act, ...args) {
   $("m-cancel").textContent = d.plain ? "Keep editing" : "Cancel";
   $("m-says").textContent = "";
   whenFor(d.when);
+  if (d.way && !d.when) inWay(d.way);
   daysFor(d.days);
   if (!$("dlg").open) $("dlg").showModal();
   $(d.one || d.noReason ? "m-ok" : d.plain ? "m-cancel" : d.days ? "m-from" : "m-reason").focus();
@@ -2151,7 +2213,7 @@ $("mform").addEventListener("submit", async (e) => {
     return $("m-time").focus();
   }
   if (ME.second_factor) return confirmed(reason);
-  const days = daysGiven(), body = { reason, ...q.more, ...(q.tick && { [q.tick.field]: $("m-tick").checked }), ...(timeGiven() && { [q.when.field]: timeGiven() }) }; // as they are now: a person may open another dialog while this one waits
+  const days = daysGiven(), body = { reason, ...q.more, ...(q.tick && { [q.tick.field]: $("m-tick").checked }), ...(timeGiven() && { [q.when.field]: timeGiven() }), ...(q.despite?.length && { despite: q.despite }) }; // as they are now: a person may open another dialog while this one waits
   $("m-ok").disabled = true;
   $("m-err").textContent = "";
   const shown = () => ASK === q; // a person may close the dialog meanwhile, and the server does it all the same
@@ -2167,13 +2229,15 @@ $("mform").addEventListener("submit", async (e) => {
     if (x instanceof SignedOut) return signIn(x.canSignIn);
     if (x.second && shown()) return confirmed(reason);
     if (!shown()) return toast(cap(x.message));
-    if (q.anew) { // what the dialog shows may have changed, and be why
+    if (q.anew || x.despite) { // what the dialog shows may have changed, and be why
+      const time = timeGiven();
       await base().catch(() => {});
       if (!shown()) return toast(cap(x.message));
       asks(q.act, ...q.args);
+      if (time && ASK.when) whenFor(ASK.when, time);
       $("m-reason").value = reason;
     }
-    $("m-err").textContent = cap(x.message);
+    $("m-err").textContent = x.despite ? "Not started: " + x.message : cap(x.message);
     $("m-ok").disabled = false;
   }
 });
@@ -2335,7 +2399,7 @@ function edDraw() {
     b(i, "up", "Earlier:", "↑", !i), b(i, "down", "Later:", "↓", i === T.length - 1), b(i, "x", "Remove", "×"))));
   $("e-tow").hidden = !e.win;
   $("e-tx").textContent = (e.win ? `Starts at ${e.from}. No agent starts after ${e.to}${isTime(e.to) && e.to < e.from ? " the next day" : ""}; those that are left are skipped.` : `Starts at ${e.from}, and goes on until every agent has had its turn.`) + (D.zone ? ` Server time, ${D.zone}.` : "");
-  $("e-sx").textContent = e.stop ? "The agents that are left are skipped. The schedule goes on by itself once the job has succeeded there." : "The other agents still get their turn, and so does the next run.";
+  $("e-sx").textContent = e.stop ? "The agents that are left are skipped. The schedule goes on by itself once the job has succeeded there. A run that failed without changing the machine does not block it." : "The other agents still get their turn, and so does the next run.";
   const long = (ms) => took(Math.ceil(ms / MIN) * MIN).replace(/ 00[sm]$/, "");
   put($("e-pv"), h("h2", {}, "Next runs", abroad() ? h("small", {}, " your time") : null),
     e.old && st.paused ? note("warn", st.paused.until ? `It is paused until ${at(st.paused.until)}, and starts none of these before that.` : "It is paused, so none of these start until somebody resumes it.") : null,
@@ -2556,7 +2620,7 @@ function entryH(e, own) { // own: on the page of its agent
   const small = (...x) => h("small", {}, x);
   let kids;
   if (e.kind === "run" && e.schedule) kids = [S(...res(e.result)), " ", sched, " ", small(e.text)];
-  else if (e.kind === "run") kids = [S(...res(e.result)), " ", what, " ", small(byH(e.by)), e.summary ? [" ", `“${e.summary}”`] : null, e.result && !["succeeded", "nothing to do"].includes(e.result) ? [h("br"), small(stoppedH(e.agent, e.run, e.text))] : null];
+  else if (e.kind === "run") kids = [S(...res(e.result)), " ", what, " ", small(byH(e.by)), byHand(jobOf(e.run)) && handEnd(e.text)[1] ? small(", who " + handEnd(e.text)[1]) : null, e.summary ? [" ", `“${e.summary}”`] : null, e.result && !["succeeded", "nothing to do"].includes(e.result) ? [h("br"), small(stoppedH(e.agent, e.run, e.text))] : null];
   else if (e.kind === "person") kids = [h("b", {}, e.by), " ", shortened(e.text), what || sched ? [": ", what, sched] : null, reasonIn(e.text, e.reason) ? null : [h("br"), small(e.reason)]];
   else if (e.kind === "alert") kids = ["Schedule ", schedA(e.schedule), " ", e.text, what ? [", ", what] : null, e.n ? [", in ", sched] : null]; // the schedule is blocked, and not its run
   else kids = [what, " ", what ? e.text : cap(e.text)];
@@ -2768,7 +2832,7 @@ function fresh() {
   put($("up"), ...(D.list.list_problem ? [ic("bad"), "List of machines cannot be used"] : D.list.list_lines ? [ic("warn"), "List of machines: ", plural(D.list.list_lines.length, "line"), " to look at"] : [ic("ok"), "Server up"]));
   const badge = (id, n, what) => { $(id).textContent = n || ""; $(id).title = `${n} ${what}`; };
   badge("n-agents", D.agents.filter(needs).length, "need attention");
-  badge("n-groups", D.groups.filter((g) => g.differ || g.members.some((m) => agentOf(m) && status(agentOf(m))[0] === "bad")).length, "need attention");
+  badge("n-groups", D.groups.filter(groupNeeds).length, "need attention");
   badge("n-schedules", D.status.filter((s) => s.blocked).length, "blocked");
 }
 function stale(e) {
@@ -2854,7 +2918,7 @@ function palRuns(L) {
 }
 // palTry is what one can look for, of what this server has: an agent, its job, one run, and a fact.
 function palTry() {
-  const a = D.agents.find((x) => x.last) || D.agents.find((x) => x.jobs?.length) || D.agents[0], j = a?.last?.job || a?.jobs?.[0], r = PAL.runs[0];
+  const a = D.agents.find((x) => x.last) || D.agents.find((x) => x.jobs?.length) || D.agents[0], j = (byHand(a?.last?.job) ? "" : a?.last?.job) || a?.jobs?.[0], r = PAL.runs[0];
   wantFacts();
   const all = D.agents.flatMap((x) => factsOn(x.name)), F = all.map((f) => f.text).filter((f) => f.length <= 32 && !/\s/.test(f)), n = all.find((f) => +f.value > 0 && NUMBER.test(f.value) && f.key !== "reboot.required");
   return [[a && [host(a.name), "an agent"], j && [`${host(a.name)} ${j}`, "its job, and the runs"], r && [`${host(r.agent)} ${runT(r.run)}`, "one run, however old"]].filter(Boolean), F.length ? [[F.find((f) => f === "reboot.required=1") || F.find((f) => /^reboot\.required=/.test(f)) || F[0], "the agents with this fact"], n && [n.key + ">0", "those where it is more than 0"]].filter(Boolean) : []];
@@ -2886,7 +2950,7 @@ function palFind(q) {
   const onJob = Map.groupBy(D.agents.flatMap((a) => a.jobs || []), (j) => j);
   add("Jobs", [...onJob].filter(([j]) => T.some((t) => j.toLowerCase().includes(t)) && hit("job " + j)).map(([j, on]) => ({ href: listHref(new Map([["job", j]])), left: ["Job ", h("b", {}, j), ", on " + plural(on.length, "agent")] })).concat(D.agents.flatMap((a) => (a.jobs || []).filter((j) => T.some((t) => j.toLowerCase().includes(t)) && hit(`job ${j} ${a.name} ${a.group || ""}`)).map((j) => {
     const n = nextOf(a, j);
-    return { href: jobHref(a.name, j), left: [h("b", {}, j), " on " + a.name], right: !n ? "not scheduled" : stuck(a, j, n) ? "not while blocked" : n.waits ? "next now" : agentOff(n) ? `the agent is ${agentOff(n)}` : n.off ? `schedule ${n.schedule} is ${n.off}` : n.at ? "next " + at(n.at) : "" };
+    return { href: jobHref(a.name, j), left: [h("b", {}, j), " on " + a.name], right: !n ? "not scheduled" : stuck(a, j, n) ? "not while blocked" : n.waits ? "next now" : offHere(n) ? offHere(n) : n.off ? `schedule ${n.schedule} is ${n.off}` : n.at ? "next " + at(n.at) : "" };
   }))), 6);
   add("Groups", D.groups.filter((g) => hit(`group ${g.name} ${g.members.join(" ")}`)).map((g) => { const k = g.members.map(agentOf).find((a) => a && holds(a)); return { href: groupHref(g.name), left: h("b", {}, g.name), right: k ? host(k.name) + " holds the lease" : plural(g.members.length, "member") }; }), 4);
   add("Schedules", D.doc.filter((s) => hit(`schedule ${s.name} ${s.job} ${s.targets.join(" ")}`)).map((s) => ({ href: schedHref(s.name), left: h("b", {}, s.name), right: whenNext(stateOf(s.name)) })), 4);
@@ -2971,7 +3035,7 @@ const textOf = (parts) => parts.flatMap((p) => [...p.el.querySelectorAll("div")]
 const ACTS = {
   run: (b) => asks("run", b.dataset.a, b.dataset.j),
   abort: (b) => asks("abort", b.dataset.a, b.dataset.r),
-  ...Object.fromEntries(["pause", "resume", "quarantine", "unquarantine"].map((k) => [k, (b) => asks(k, b.dataset.a)])),
+  ...Object.fromEntries(["pause", "resume", "quarantine", "unquarantine"].map((k) => [k, (b) => asks(k, b.dataset.a, b.dataset.j)])),
   ...Object.fromEntries(["spause", "sresume", "sanyway", "srun", "sskip", "sunskip", "suncall", "sremove"].map((k) => [k, (b) => asks(k, b.dataset.s)])),
   freeze: () => asks("freeze"),
   unfreeze: (b) => asks("unfreeze", b.dataset.from, b.dataset.to),

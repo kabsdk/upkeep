@@ -111,7 +111,8 @@ test("the demo answers each GET as the server does", async () => {
     for (const { agent } of runs) most(runs.filter((r) => r.agent === agent), limits.foundOfOne, "/find of " + agent);
     for (const { name } of agents) {
       const at = `/agents/${name}`;
-      await get("/agents/{agent}/config", at + "/config");
+      const { text: shown } = await get("/agents/{agent}/config", at + "/config"), says = (what) => shown?.match(what)?.length;
+      assert.equal(says(/^ {8}lease: (true|false)$/gm), says(/^ {6}- name: /gm), `${name}: check-config refuses a step that does not say lease`);
       const { facts } = await get("/agents/{agent}/facts", at + "/facts");
       for (const { job, key } of facts.filter((f, i) => !i || f.key === "updates.pending")) most((await get("/agents/{agent}/jobs/{job}/facts/{key}", `${at}/jobs/${job}/facts/${key}`)).values, limits.factRunsLimit, key);
       const { runs } = await get("/agents/{agent}/runs", at + "/runs");
@@ -499,7 +500,11 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
 
   // A pause that comes after it stops it, and one that was there does not. A run that still goes on is in its way.
   await F("tools", "pause");
-  await F("tools", "run", { at: text(f.now() + 10 * MIN) });
+  const no = await F("tools", "run", { at: text(f.now() + 10 * MIN) });
+  assert.deepEqual([no[0], no[1].despite, await F("tools", "run", { despite: ["freeze"] })], [409, ["pause"], no]);
+  assert.match(no[1].error, /^it is paused, by visitor on \S+ \d\d:\d\d: a try$/);
+  assert.equal((await F("tools", "run", { at: text(f.now() + 10 * MIN), despite: ["pause"] }))[0], 202);
+  assert.match((await f.feed())[0], /^asked for a run of the schedule on \S+ \d\d:\d\d, despite the pause by visitor$/);
   await F("lb-ldap", "run", { at: text(f.now() + 10 * MIN) });
   f.on(SEC);
   await F("lb-ldap", "pause");
@@ -529,6 +534,52 @@ test("a pause ends by itself, a start is skipped, and one is made at a time that
   assert.ok((await g.agent("wrk03")).next.find((x) => x.schedule === "worker").waits);
   g.on(end - g.now() + SEC);
   assert.deepEqual([(await g.agent("wrk01")).status, (await g.feed(1))[0]], ["online", "had paused the agent until now"]);
+  // Until then whoever runs a job on it has to say so.
+  await g.does(a + "/pause", { reason: "a try" });
+  const refused = await g.asks(a + "/jobs/find-updates/run");
+  assert.deepEqual([refused[0], refused[1].despite, (await g.does(a + "/jobs/find-updates/run", { reason: "a try", despite: ["pause"] }))[0], (await g.feed())[0]], [409, ["pause"], 201, "asked for a run, despite the pause by visitor"]);
+});
+
+// As in internal/server/job_pause_test.go.
+test("one job is paused on one agent, and only whoever resumes the agent resumes it too", async () => {
+  const d = demo(), a = `/agents/${long("wrk01")}`, job = a + "/jobs/patch", at = d.now() + DAY, of = async (job) => (await d.agent("wrk01")).next.find((x) => x.job === job), schedules = (await d.get("/schedules")).schedules;
+  assert.deepEqual(await d.asks(job + "/resume"), [409, { error: "patch is not paused on it" }]);
+  assert.deepEqual(await d.asks(a + "/jobs/none/pause"), [404, { error: `${long("wrk01")} has no job none` }]);
+  assert.deepEqual(await d.asks(job + "/pause"), [200, { paused: true }]);
+  assert.match((await d.asks(job + "/pause"))[1].error, /^visitor paused it already, on .*; resume it first to change that$/);
+  assert.deepEqual(await d.asks(a + "/resume"), [409, { error: `it is not paused itself, only patch (paused by visitor). To end that: upkeepctl agent resume ${long("wrk01")} --job patch` }]);
+  assert.deepEqual([(await of("patch")).off, (await of("find-updates")).off, (await d.agent("wrk01")).status], ["job paused", undefined, "online"]);
+  assert.match((await d.does("/schedules/check", { schedules, name: "worker" }))[1].warnings.join(), /wrk01\S+ skips patch until somebody ends that: visitor paused it there/);
+  const turn = (await d.get("/schedules/worker/now")).agents.find((x) => x.agent === long("wrk01"));
+  assert.deepEqual([turn.turn, turn.why, turn.text], ["skipped", "job paused", "patch paused by visitor"]);
+  const [, { run: n }] = await d.asks("/schedules/worker/run");
+  await d.until(async () => (await d.turn("worker", n, "wrk01")).state === "skipped", HOUR);
+  assert.equal((await d.turn("worker", n, "wrk01")).note, "patch is paused on it, by visitor");
+  const [status, no] = await d.asks(job + "/run");
+  assert.deepEqual([status, no.despite, /^patch is paused on it, by visitor on /.test(no.error)], [409, ["pause"], true]);
+
+  // The agent's pause and the job's stand beside each other: the end of one is not the end of the other.
+  const [, { jobs }] = await d.does(a + "/pause", { reason: "a disk", until: text(at) });
+  assert.deepEqual([Object.keys(jobs), (await of("patch")).off, (await of("find-updates")).off], [["patch"], "job paused", undefined]);
+  assert.match((await d.asks(a + "/pause"))[1].error, /; resume it first to change that\. That resumes patch \(paused by visitor\) too$/);
+  const both = (await d.asks(job + "/run"))[1];
+  assert.deepEqual([both.despite, both.error.split("; ").map((x) => x.split(", by")[0])], [["pause"], ["it is paused", "patch is paused on it"]]);
+  d.on(at - d.now() + SEC);
+  assert.deepEqual([(await d.agent("wrk01")).paused, Object.keys((await d.agent("wrk01")).paused_jobs)], [undefined, ["patch"]]);
+  await d.asks(a + "/pause");
+  assert.deepEqual((({ paused, agent }) => [paused, agent.by])((await d.asks(job + "/resume"))[1]), [false, "visitor"]); // the agent's own stays
+  assert.match((await d.asks(job + "/resume"))[1].error, /^patch is not paused on it: the whole agent is, by visitor on /);
+  // But whoever resumes the agent resumes all of it.
+  await d.asks(job + "/pause");
+  const [ok, resumed] = await d.asks(a + "/resume");
+  assert.deepEqual([ok, resumed.paused, Object.keys(resumed.jobs), (await d.feed())[0]], [200, false, ["patch"], "resumed the agent, and with it patch (paused by visitor)"]);
+  assert.deepEqual([(await d.agent("wrk01")).paused_jobs, (await of("patch")).off], [undefined, undefined]);
+  // One with an end ends by itself.
+  await d.does(job + "/pause", { reason: "a try", until: text(d.now() + DAY) });
+  assert.ok((await of("patch")).at);
+  d.on(DAY + SEC);
+  assert.ok((await d.get("/activity?kind=person")).entries.some((x) => x.text === "had paused patch on the agent until now"));
+  assert.equal((await d.agent("wrk01")).paused_jobs, undefined);
 });
 
 // As in internal/server/freeze_test.go.
@@ -559,15 +610,21 @@ test("no schedule starts anything in a freeze, and each goes on after it", async
   const first = async (h) => { const { first: t, past, frozen } = await d.get("/schedules/worker/first?from=" + encodeURIComponent(text(at(3, h)))); return [t, past, frozen]; };
   assert.deepEqual([await first(1), await first(-47), (await d.get("/schedules/worker/now")).frozen], [[at(7, 2), days(2, 5), days(2, 5)], [at(7, 2), days(2, 5), undefined], undefined]);
 
-  // In it nothing starts by itself, which is no missed start, and what a person asks for then does.
+  // In it nothing starts by itself, which is no missed start, and what a person asks for then does if they say so.
   d.on(at(3, 13) - d.now());
   const then = await of("worker");
   assert.deepEqual([then.runs, then.missed], [runs, { start: at(3, 12), why: "that day was frozen after visitor had asked for it", by: "visitor" }]);
   assert.deepEqual((await d.get("/activity?kind=alert")).entries.filter((e) => e.schedule === "worker" && e.at > at(2, 0)).map((e) => e.text), ["did not make the run that visitor had asked for: that day was frozen after visitor had asked for it"]);
   assert.deepEqual((await d.get("/schedules/worker/now")).frozen, days(2, 5));
-  assert.deepEqual(await d.does("/schedules/worker/run", { reason: "a try", at: text(at(3, 14)) }), [202, { start: at(3, 14), frozen: days(2, 5) }]);
+  const no = [409, { error: `there is a freeze from ${day(2)} to ${day(5)}: a try`, despite: ["freeze"] }], despite = ["freeze"], job = `/agents/${long("app01")}/jobs/find-updates/run`;
+  for (const [path, more] of [["/schedules/worker/run", { at: text(at(3, 14)) }], ["/schedules/db/run"], ["/schedules/db/run", { despite: ["pause"] }], [job]]) assert.deepEqual(await d.does(path, { reason: "a try", ...more }), no, path);
+  assert.deepEqual(await d.does("/schedules/db/run", { reason: "a try", despite: ["block"] }), [400, { error: "despite: block is neither pause nor freeze" }]);
+  assert.deepEqual(await d.does("/schedules/worker/run", { reason: "a try", at: text(at(3, 14)), despite }), [202, { start: at(3, 14), frozen: days(2, 5) }]);
   assert.equal((await of("worker")).once_off, undefined);
-  assert.deepEqual(await d.asks("/schedules/db/run"), [201, { run: (await of("db")).runs, frozen: days(2, 5) }]);
+  assert.deepEqual(await d.does("/schedules/db/run", { reason: "a try", despite }), [201, { run: (await of("db")).runs, frozen: days(2, 5) }]);
+  assert.equal((await d.does(job, { reason: "a try", despite }))[0], 201);
+  assert.deepEqual(await d.feed(3), ["asked for a run", "ran the schedule now", `asked for a run of the schedule on ${text(at(3, 14))}`].map((x) => `${x}, despite the freeze from ${day(2)} to ${day(5)}`));
+  assert.deepEqual([(await d.sched("db", (await of("db")).runs)).frozen, (await d.get("/schedules/db/runs")).runs[0].frozen], [true, true]);
   d.on(HOUR + SEC);
   assert.equal((await of("worker")).runs, runs + 1);
   d.on(at(7, 3) - d.now());
@@ -600,10 +657,11 @@ test("no schedule starts anything in a freeze, and each goes on after it", async
   const { revision, schedules } = await e.get("/schedules"), waits = (await e.sched("apps", own.apps)).agents.filter((t) => t.state === "waiting").map((t) => t.agent);
   const [, cuts] = await e.does("/schedules", { revision, schedules, freezes: [days(0, 0)], reason: "a try" }, "PUT");
   assert.ok(waits.length > 1);
-  assert.deepEqual(cuts.what.filter((x) => /apps|k3s/.test(x)), [`changed apps: schedule apps #${own.apps} skips ${waits.slice(0, -1).join(", ")} and ${waits.at(-1)}, because of the freeze`]);
-  assert.deepEqual([(await e.get("/schedules")).frozen, (await e.asks(`/agents/${long("wrk04")}/jobs/find-updates/run`))[1].frozen], [days(0, 0), days(0, 0)]);
+  assert.deepEqual(cuts.what.filter((x) => /apps|k3s/.test(x)), [`changed apps: schedule apps #${own.apps} skips ${waits.slice(0, -1).join(", ")} and ${waits.at(-1)}, because of the freeze`,
+    `changed k3s: schedule k3s #${(await e.schedule("k3s")).runs} skips ${long("k3s02")} and ${long("k3s03")}, because of the freeze`]);
+  assert.deepEqual([(await e.get("/schedules")).frozen, (await e.does(`/agents/${long("wrk04")}/jobs/find-updates/run`, { reason: "a try", despite: ["freeze"] }))[1].frozen], [days(0, 0), days(0, 0)]);
   assert.deepEqual([...new Set((await e.sched("apps", own.apps)).agents.filter((t) => t.state === "skipped").map((t) => t.note))], [`a freeze began, on ${day(0)}: a try`]);
-  assert.ok((await e.sched("k3s", (await e.schedule("k3s")).runs)).agents.some((t) => t.state === "waiting"));
+  assert.ok(!(await e.sched("k3s", (await e.schedule("k3s")).runs)).agents.some((t) => t.state === "waiting"));
 });
 
 test("a schedule is paused, run, stopped and changed", async () => {
@@ -770,6 +828,24 @@ test("each control does what it says", async () => {
       d.on(MIN);
       const { status, no_key, refused } = await d.agent("ldap02");
       assert.deepEqual([status, no_key, refused], ["online", undefined, undefined]);
+    }),
+    on("hand", async (d, press) => {
+      const { to, was, is } = press(), db02 = long("db02"), log = async (n) => (await d.get(`/agents/${db02}/runs`)).runs.slice(0, n).map((r) => [r.run, r.result, r.by, !!r.lease_taken, !!r.lease_over]);
+      assert.deepEqual([to, was, is], ["#/agents/" + db02, "Take the lease on db02, to work on it by hand", "Give back the lease that root has on db02"]);
+      for (let i = 0; i < 100 && !(await d.agent("db02")).lease?.held; i++) d.on(SEC / 10);
+      assert.equal((await d.agent("db02")).lease.checks, "running");
+      assert.match(await d.ends({ host: "db02", run: "lease-4" }), /^the machine has the lease, and no other member goes down for a job until it is over\. When/);
+      const { lease, last, jobs } = await d.agent("db02");
+      assert.deepEqual([lease.run, lease.held, lease.checks, last.run, jobs.includes("lease")], ["lease-4", true, undefined, "lease-4", false]);
+      assert.match(await d.ends(await d.patch("db01")), /needs the lease, and db02\S+ has it since .* UTC, to work on it by hand, asked for by alice as root$/);
+      assert.match((await d.patch("db02")).error, /patch needs the lease, and root has it since .* UTC, to work on it by hand, asked for by alice as root\. When the machine is well again: sudo upkeep-agent lease release$/);
+      const { agents: turns } = await d.get("/schedules/db/now");
+      assert.deepEqual(turns.map((x) => [x.turn, x.why, x.text]), [["no lease", "member", `no lease while ${db02} has it, for root to work there by hand`], ["refused", "by hand", "root has the lease, to work on the machine by hand"]]);
+      press();
+      assert.equal(await d.ends({ host: "db02", run: "lease-5" }), "the lease is over, and another member can have it");
+      assert.equal((await d.agent("db02")).lease, undefined);
+      assert.deepEqual(await log(2), [["lease-5", "succeeded", "alice as root", false, true], ["lease-4", "succeeded", "alice as root", true, false]]);
+      assert.match(await d.ends(await d.patch("db01")), /^(succeeded|reboot pending)/);
     }),
     on("updates", async (d, press) => {
       press();
@@ -1025,4 +1101,62 @@ test("the demo sends every other field, so that a new one, or one with another n
   const missing = unsent.filter((f) => !NEVER.some((x) => x.test(f)));
   assert.ok(!missing.length, `demo.js never sends these: let it, or put them into NEVER with the reason: ${missing.join(", ")}`);
   assert.deepEqual(NEVER.filter((x) => !unsent.some((f) => x.test(f))), [], "the demo sends all of these now");
+});
+
+test("a run that failed before its first step with the lease ends that run of its schedule, and does not block the schedule", async () => {
+  const d = demo(), go = async (name) => { const [, { run: n }] = await d.asks(`/schedules/${name}/run`); await d.until(async () => (await d.sched(name, n)).ended, 3 * HOUR); return d.sched(name, n); };
+  const states = (r) => r.agents.map((t) => t.state).join(" ");
+  d.outOfDate("app01", "chat01", "game01", "media01");
+  d.machine("app01").trouble.unit = "docker.service"; // its pre-check fails
+  const one = await go("apps"), a = await d.agent("app01");
+  assert.deepEqual([one.result, states(one)], ["failed", "failed skipped skipped skipped skipped"]);
+  assert.deepEqual([(await d.schedule("apps")).blocked, a.status, a.last.result, a.last.run], [undefined, "online", "failed", one.agents[0].run]);
+  assert.ok(!(await d.feed(3)).some((text) => text.startsWith("blocked")), "nothing tells of a block");
+  // The next run tries again. A failure with the lease blocks the agent, and the schedule with it.
+  delete d.machine("app01").trouble.unit;
+  d.machine("chat01").trouble.packages = true;
+  const two = await go("apps"), { blocked } = await d.schedule("apps");
+  assert.deepEqual([two.result, states(two)], ["failed", "succeeded blocked skipped skipped skipped"]);
+  assert.deepEqual([blocked.run, blocked.failed.map((f) => f.agent)], [two.n, [long("chat01")]]);
+  // From then on nobody starts a run of it, whatever they name.
+  assert.deepEqual(await d.does("/schedules/apps/run", { reason: "a try", despite: ["pause", "freeze"] }), [409, { error: `it is blocked by the failure on ${long("chat01")}. patch has to succeed there: sudo upkeep-agent resume if the agent is blocked too, else upkeepctl run AGENT patch. Or somebody resumes the schedule anyway: upkeepctl schedule resume apps --anyway` }]);
+  assert.equal((await d.get("/schedules/apps/now")).off, "blocked");
+});
+
+test("a freeze ends a run that a person started, unless they said that it passes the freeze", async () => {
+  for (const despite of [[], ["freeze"]]) {
+    const d = demo(), day0 = Math.floor(d.now() / DAY) * DAY, day = text(day0 + DAY).slice(0, 10), { revision, schedules } = await d.get("/schedules");
+    const over = { name: "over", job: "patch", targets: [long("wrk01"), long("wrk02")], at: "12:00", at_once: 1 };
+    assert.equal((await d.does("/schedules", { revision, schedules: [...schedules, over], freezes: [{ from: day, to: day, reason: "a try" }], reason: "a try" }, "PUT"))[0], 200);
+    d.on(day0 + DAY - MIN - d.now());
+    d.outOfDate("wrk01", "wrk02");
+    const [status, { run: n }] = await d.does("/schedules/over/run", { reason: "a try", despite });
+    assert.equal(status, 201);
+    d.on(2 * MIN);
+    const { agents } = await d.sched("over", n);
+    if (despite.length) assert.notEqual(agents[1].state, "skipped", agents[1].note);
+    else assert.deepEqual([agents[1].state, agents[1].note], ["skipped", `a freeze began, on ${day}: a try`]);
+  }
+});
+
+test("a deferred run does not stay an agent's last run, and one that failed does until its job passes", async () => {
+  const d = demo(), { trouble } = d.machine("storage01"), last = async () => (await d.agent("storage01")).last.run;
+  // ends, of a run that need not be the agent's last one
+  const over = async (r) => { await d.until(async () => (await d.get(`/agents/${long(r.host)}/runs`)).runs.find((x) => x.run === r.run).result, 5 * HOUR); return (await d.says(r)).at(-1); };
+  trouble.resilver = true; // its pre-check says not now
+  const deferred = await d.patch("storage01");
+  assert.match(await over(deferred), /^deferred/);
+  assert.equal(await last(), deferred.run);
+  const looked = await d.run("storage01", "find-updates");
+  await over(looked);
+  assert.equal(await last(), looked.run);
+  Object.assign(trouble, { resilver: false, unit: "nfs-server.service" });
+  const failed = await d.patch("storage01");
+  assert.match(await over(failed), /^failed/);
+  await over(await d.run("storage01", "find-updates"));
+  assert.equal(await last(), failed.run);
+  trouble.unit = "";
+  const passed = await d.patch("storage01");
+  await over(passed);
+  assert.equal(await last(), passed.run);
 });

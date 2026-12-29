@@ -56,7 +56,7 @@
     <p>With its key, a machine proves who it is. The others know the key by its hash, the word that begins with <code>sha256//</code>. The machine's name with that hash is its <b>line</b>, which <code>sudo upkeep-agent key</code> and <code>sudo upkeep-server key</code> print. In these cases you have to do something:</p>
 <div class="tw wrap"><table>
       <tr><th>What happened</th><th>What to do</th></tr>
-      <tr><td>A machine was rebuilt</td><td>It has <a href="#revoke">another key</a>, so the others need its new line</td></tr>
+      <tr><td>A machine was rebuilt</td><td>It has <a href="#revoke">another key</a>, so the others need its new line. With the key from <a href="running.html#keys-from-a-store">a secret store</a>, there is nothing to do</td></tr>
       <tr><td>A machine gets another name, or was made as a copy of another one</td><td><a href="#rename">Rename it</a>, or <a href="#copied">give the copy its own key</a></td></tr>
       <tr><td>A machine is gone for good</td><td><a href="running.html#retire">Take it out</a></td></tr>
       <tr><td>The Upkeep server's key is lost and has no copy, or somebody else may have it</td><td><a href="#replace-ca">Replace the server's key</a>. After a break-in, <a href="break-in.html#server-broken-into">more than that</a></td></tr>
@@ -90,7 +90,7 @@ agent app02.infra.example.com sha256//Q4KgAvWlrnld/LtHTD1G4920VFfEemsY1pdnAusvnZ
   <div class="sub" id="revoke">
     <h3>Replacing a machine's key</h3>
     <p class="warn">If somebody else may have read the old key, first <a href="break-in.html#machine-broken-into">quarantine the machine</a>, and then go on here. If they may still get into it, rebuild it first, or they have the new key too.</p>
-    <p><b>A machine that was rebuilt</b> makes a new key when you <a href="running.html#install">register it</a>. Add <code>--new</code> to the commands that <code>register</code> prints, because the others still have the old line.</p>
+    <p><b>A machine that was rebuilt</b> makes a new key when you <a href="running.html#install">register it</a>. Add <code>--new</code> to the commands that <code>register</code> prints, because the others still have the old line. With <a href="running.html#keys-from-a-store">keys from a secret store</a> it comes back with the key that it had.</p>
     <p><b>On any other machine,</b> stop the agent, and make the new key:</p>
 <pre><code>app01$ sudo systemctl stop upkeep-agent
 app01$ sudo upkeep-agent key --new</code></pre>
@@ -99,6 +99,7 @@ app01$ sudo upkeep-agent key --new</code></pre>
       <li>Restart the agents of those members, because until then they accept only the old key. Then start this one.</li>
       <li>If you began with a quarantine, compare the hashes and end it, as under <a href="break-in.html#machine-broken-into">Somebody has broken into a machine</a>.</li>
     </ol>
+    <p><b>With <a href="running.html#keys-from-a-store">keys from a secret store</a>,</b> a key from <code>key --new</code> lasts until the tool's next run, which puts the store's key back: make the new key with <code>upkeepctl key</code> and put it into the store instead.</p>
     <p><b>If <code>key --new</code> says that another member has the lease,</b> or may have it, look on that member with <code>sudo upkeep-agent lease</code>. If it has the lease, wait. If it does not, that lease is over, but this machine is quarantined and has not heard of it. Then start the agent, tell it that, stop it again, and make the key:</p>
 <pre><code>app01$ sudo systemctl start upkeep-agent
 app01$ sudo upkeep-agent lease forget app02.infra.example.com

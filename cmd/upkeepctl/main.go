@@ -24,12 +24,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 	"unicode/utf8"
@@ -46,16 +48,19 @@ const usage = `Usage:
                                                      success and its next run on each
   upkeepctl runs AGENT [--job JOB] [--result RESULT] [--before DATE]
                                                      an agent's runs, the latest first, such as with --result failed,blocked
-  upkeepctl run AGENT JOB --reason TEXT [--detach]   ask the agent to run a job, and follow it
+  upkeepctl run AGENT JOB --reason TEXT [--detach] [--despite-pause] [--despite-freeze]
+                                                     ask the agent to run a job, and follow it
   upkeepctl watch AGENT RUN                          follow a run, such as patch-15, from its start
   upkeepctl abort AGENT RUN --reason TEXT            ask the agent to abort a run
   upkeepctl facts [AGENT] [--job JOB]                what each job last reported on the agent, or on all: the job, the fact, the
                                                      run that reported it and when, and the value
   upkeepctl config AGENT                             what the agent said of its config: its group and jobs
   upkeepctl config AGENT RUN                         the config file that a run began with, such as patch-15
-  upkeepctl agent pause AGENT --reason TEXT [--until TIME]
-                                                     have the schedules skip the agent, until then or until somebody resumes it
-  upkeepctl agent resume AGENT --reason TEXT         have the schedules include it again
+  upkeepctl agent pause AGENT [--job JOB] --reason TEXT [--until TIME]
+                                                     have the schedules skip the agent, or only that job on it, until then or until
+                                                     somebody resumes it
+  upkeepctl agent resume AGENT [--job JOB] --reason TEXT
+                                                     have the schedules include it again; without --job, all its jobs
   upkeepctl agent quarantine AGENT --reason TEXT [--end [--same-key]]
                                                      drop the agent's connection and refuse it; --end lets it in again
 
@@ -67,7 +72,7 @@ const usage = `Usage:
   upkeepctl schedule runs NAME [--before RUN]        a schedule's runs, the latest first, with each agent's turn
   upkeepctl schedules coming                         what starts in the next seven days, and what may be in its way
   upkeepctl schedule now NAME                        what a run of the schedule would do now: on which agents, and why not on others
-  upkeepctl schedule run NAME --reason TEXT [--at TIME]
+  upkeepctl schedule run NAME --reason TEXT [--at TIME] [--despite-pause] [--despite-freeze]
                                                      start a run of the schedule now, or once at that time
   upkeepctl schedule run NAME --reason TEXT --undo
                                                      do not start the one that somebody asked for with --at
@@ -85,6 +90,10 @@ const usage = `Usage:
   upkeepctl sign-out                                 end that
   upkeepctl token NAME --role ROLE --expires DATE --out FILE
                                                      make an API token in FILE, and say what server.yaml needs
+  upkeepctl key agent NAME --out FILE                make a key for the machine NAME in FILE, to keep and to put on that
+                                                     machine, and print the key's line for the list of machines
+  upkeepctl key server NAME --out FILE [--pem FILE]  the same for an Upkeep server; --pem also writes what other programs,
+                                                     such as a proxy, trust that Upkeep server by
   upkeepctl version
 
 Where the Upkeep server is, and how upkeepctl knows it:
@@ -97,6 +106,9 @@ Where the Upkeep server is, and how upkeepctl knows it:
 
 A long list comes a part at a time, and says on stderr which --before gives the next part. A date is a day such as 2026-12-17:
 --before gives what was before it. A TIME for --until and --at is such as "2026-12-30 08:00", by the Upkeep server's clock.
+
+run and schedule run start nothing that somebody has paused, and nothing in a freeze, unless --despite-pause or --despite-freeze
+says that they may. A schedule that is blocked starts nothing either way.
 
 run and watch exit 0 when the run succeeded, had nothing to do, or waits for a reboot, and 1 otherwise; run --detach and
 abort, 0 once the agent was asked. Any command exits 1 when it fails, and 2 when it was called wrongly, or has no server
@@ -120,11 +132,14 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	detach := fs.Bool("detach", false, "do not follow the run")
 	role := fs.String("role", "operator", "viewer, operator or admin")
 	expires := fs.String("expires", "", "the date the token stops working, such as 2027-06-30")
-	out := fs.String("out", "", "the file to write the token to")
+	out := fs.String("out", "", "the file to write the token or the key to")
+	pemOut := fs.String("pem", "", "with key server: the file to write what other programs trust that Upkeep server by")
 	anyway := fs.Bool("anyway", false, "resume a blocked schedule without the job's success")
 	end := fs.Bool("end", false, "end an agent's quarantine")
 	sameKey := fs.Bool("same-key", false, "with --end: nobody else can have the key that the agent had before the quarantine")
 	until := fs.String("until", "", "when the pause ends, by the Upkeep server's clock, such as \"2026-12-30 08:00\"")
+	despitePause := fs.Bool("despite-pause", false, "start it though somebody has paused it")
+	despiteFreeze := fs.Bool("despite-freeze", false, "start it though there is a freeze")
 	at := fs.String("at", "", "when to start the run, by the Upkeep server's clock, such as \"2026-12-30 23:00\"")
 	undo := fs.Bool("undo", false, "make the start that was to be skipped, or do not start the run that was asked for with --at")
 	job := fs.String("job", "", "the runs or the facts of this job only, or the agents that have it")
@@ -135,7 +150,9 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	cmd := args[0]
-	if slices.Contains(ownCommands, cmd) { // whose flags parse does not know
+	// A key for another machine is upkeepctl's to make. The line of a machine's own key is not.
+	forOther := cmd == "key" && len(args) > 1 && (args[1] == string(keys.Agent) || args[1] == string(keys.Server))
+	if slices.Contains(ownCommands, cmd) && !forOther { // whose flags parse does not know
 		fmt.Fprintf(stderr, "upkeepctl %s: %s\n", cmd, forUpkeep(cmd, nil))
 		return 2
 	}
@@ -143,12 +160,13 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return 2
 	}
-	if (cmd == "schedules" || cmd == "schedule" || cmd == "agent") && len(pos) > 0 {
+	if (cmd == "schedules" || cmd == "schedule" || cmd == "agent" || cmd == "key") && len(pos) > 0 {
 		cmd, pos = cmd+" "+pos[0], pos[1:]
 	}
 	want := map[string]int{"sign-in": 0, "sign-out": 0, "agents": 0, "facts": 0, "runs": 1, "run": 2, "watch": 2, "abort": 2, "token": 1, "version": 0, "config": 1,
 		"schedules": 0, "schedules get": 0, "schedules put": 1, "schedules check": 1, "schedules changes": 0, "schedules coming": 0, "schedule now": 1, "schedule runs": 1, "schedule run": 1, "schedule skip": 1,
-		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1}
+		"schedule stop": 2, "schedule stop-waiting": 2, "schedule pause": 1, "schedule resume": 1, "agent pause": 1, "agent resume": 1, "agent quarantine": 1,
+		"key agent": 1, "key server": 1}
 	n, ok := want[cmd]
 	if cmd == "config" && len(pos) == 2 || cmd == "facts" && len(pos) == 1 { // of a run, or of one agent
 		n = len(pos)
@@ -156,7 +174,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// A flag to which a script gave an empty variable: it would get the latest of all, start a run now, or pause without an end.
 	empty := ""
 	fs.Visit(func(f *flag.Flag) {
-		if f.Value.String() == "" && slices.Contains([]string{"job", "result", "before", "until", "at"}, f.Name) {
+		if f.Value.String() == "" && slices.Contains([]string{"job", "result", "before", "until", "at", "pem"}, f.Name) {
 			empty = f.Name
 		}
 	})
@@ -188,14 +206,20 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case *until != "" && cmd != "schedule pause" && cmd != "agent pause", *at != "" && cmd != "schedule run", *undo && cmd != "schedule skip" && cmd != "schedule run":
 		fmt.Fprintf(stderr, "upkeepctl %s: --until is for schedule pause and agent pause, --at for schedule run, and --undo for schedule run and schedule skip\n", cmd)
 		return 2
+	case (*despitePause || *despiteFreeze) && (cmd != "run" && cmd != "schedule run" || *undo):
+		fmt.Fprintf(stderr, "upkeepctl %s: --despite-pause and --despite-freeze are for run, and for schedule run without --undo\n", cmd)
+		return 2
+	case *pemOut != "" && cmd != "key server":
+		fmt.Fprintf(stderr, "upkeepctl %s: --pem is for key server\n", cmd)
+		return 2
 	case *undo && *at != "":
 		fmt.Fprintf(stderr, "upkeepctl %s: --at asks for a run, and --undo takes that back: give one of them\n", cmd)
 		return 2
 	case empty != "":
 		fmt.Fprintf(stderr, "upkeepctl %s: --%s is given, and empty\n", cmd, empty)
 		return 2
-	case *job != "" && cmd != "runs" && cmd != "agents" && cmd != "facts", *result != "" && cmd != "runs", *before != "" && cmd != "runs" && cmd != "schedule runs" && cmd != "schedules changes":
-		fmt.Fprintf(stderr, "upkeepctl %s: --job is for runs, agents and facts, --result for runs, and --before for runs, schedule runs and schedules changes\n", cmd)
+	case *job != "" && !slices.Contains([]string{"runs", "agents", "facts", "agent pause", "agent resume"}, cmd), *result != "" && cmd != "runs", *before != "" && cmd != "runs" && cmd != "schedule runs" && cmd != "schedules changes":
+		fmt.Fprintf(stderr, "upkeepctl %s: --job is for runs, agents, facts, agent pause and agent resume, --result for runs, and --before for runs, schedule runs and schedules changes\n", cmd)
 		return 2
 	}
 	which := url.Values{}
@@ -220,6 +244,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return signOut(stdout, stderr)
 	case "token":
 		return token(pos[0], *role, *expires, *out, stdout, stderr)
+	case "key":
+		return machineKey(keys.Kind(strings.TrimPrefix(cmd, "key ")), pos[0], *out, *pemOut, stdout, stderr)
 	}
 	c, err := newClient(stderr)
 	if err != nil {
@@ -228,6 +254,13 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 2
+	}
+	var despite server.Despite
+	if *despitePause {
+		despite = append(despite, "pause")
+	}
+	if *despiteFreeze {
+		despite = append(despite, "freeze")
 	}
 	switch cmd {
 	case "agents":
@@ -257,7 +290,7 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "schedule runs":
 		err = c.schedRuns(pos[0], which, stdout, stderr)
 	case "schedule run":
-		err = c.schedRun(pos[0], *at, *why, *undo, stdout)
+		err = c.schedRun(pos[0], *at, *why, *undo, despite, stdout)
 	case "schedule skip":
 		err = c.schedSkip(pos[0], *why, *undo, stdout)
 	case "schedule pause":
@@ -268,12 +301,12 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if *end {
 			err = c.endQuarantine(pos[0], *why, *sameKey, stdout)
 		} else {
-			err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *until, *why, stdout)
+			err = c.hold(strings.TrimPrefix(cmd, "agent "), pos[0], *job, *until, *why, stdout)
 		}
 	case "runs":
 		err = c.runs(pos[0], which, stdout, stderr)
 	case "run":
-		return c.start(pos[0], pos[1], *why, *detach, stdout, stderr)
+		return c.start(pos[0], pos[1], *why, *detach, despite, stdout, stderr)
 	case "watch":
 		var result string
 		result, err = c.follow(pos[0], pos[1], stdout)
@@ -310,8 +343,9 @@ func forLimit(args []string) string {
 	return "the Upkeep server cannot go over a machine's reboot limit. " + there + "run " + job + " " + flag
 }
 
-// ownCommands are those that upkeep-agent and upkeep-server have, each about its own files. Only an agent has register.
-var ownCommands = []string{"check-config", "key", "add", "register"}
+// ownCommands are those that upkeep-agent and upkeep-server have, each about its own files. Only an agent has register, and key is
+// upkeepctl's too when it names another machine.
+var ownCommands = []string{"check-config", "check-key", "key", "add", "register"}
 
 // forUpkeep says how root on a machine asks its agent, to somebody who gives upkeepctl the arguments of upkeep-agent.
 func forUpkeep(cmd string, pos []string) string {
@@ -324,6 +358,9 @@ func forUpkeep(cmd string, pos []string) string {
 		return "the Upkeep server cannot do this. " + there + strings.Join(append([]string{cmd}, pos...), " ")
 	case cmd == "register":
 		return "an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the Upkeep server's, sudo upkeep-server key prints that command"
+	case cmd == "key":
+		return "takes agent or server, then NAME and --out FILE, and makes a key for that machine, for whoever keeps the keys. The line of the key that a machine has: " +
+			"sudo upkeep-agent key there, or sudo upkeep-server key on the Upkeep server's"
 	case slices.Contains(ownCommands, cmd):
 		return "each machine does this for itself. On an agent's machine: sudo upkeep-agent " + cmd + ". On the Upkeep server's: sudo upkeep-server " + cmd
 	case cmd == "run" && len(pos) == 1:
@@ -608,8 +645,9 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 			return nil, errEnded
 		}
 		var e struct {
-			Error    string   `json:"error"`
-			Problems []string `json:"problems"`
+			Error    string         `json:"error"`
+			Problems []string       `json:"problems"`
+			Despite  server.Despite `json:"despite"`
 		}
 		_ = decode(io.LimitReader(resp.Body, 1<<20), &e)
 		switch {
@@ -617,6 +655,8 @@ func (c *client) do(method, path string, body io.Reader) (*http.Response, error)
 			e.Error = "the schedules were not changed:\n  " + strings.Join(e.Problems, "\n  ")
 		case e.Error == "":
 			e.Error = text.Line(resp.Status)
+		case len(e.Despite) > 0:
+			e.Error += ". To start it all the same: --despite-" + strings.Join(e.Despite, " --despite-")
 		}
 		return nil, errors.New(e.Error)
 	}
@@ -768,6 +808,16 @@ func (c *client) get(path string, v any) error {
 
 func (c *client) post(path, why string, v any) error { return c.postWith(path, why, nil, v) }
 
+// postDespite is postWith for a start, which names what it passes.
+func (c *client) postDespite(path, why string, more map[string]any, despite server.Despite, v any) error {
+	if len(despite) == 0 {
+		return c.postWith(path, why, more, v)
+	}
+	all := map[string]any{"despite": despite}
+	maps.Copy(all, more)
+	return olderFor("--despite-pause and --despite-freeze", "despite", c.postWith(path, why, all, v))
+}
+
 // postWith is post with more than the reason, such as until when.
 func (c *client) postWith(path, why string, more map[string]any, v any) error {
 	if strings.TrimSpace(why) == "" {
@@ -813,8 +863,8 @@ func (c *client) endQuarantine(agent, why string, same bool, stdout io.Writer) e
 	return nil
 }
 
-// hold has the schedules skip an agent, or the server refuse it, or ends a pause.
-func (c *client) hold(what, agent, until, why string, stdout io.Writer) error {
+// hold has the schedules skip an agent, or one job on it, or the server refuse the agent, or ends a pause.
+func (c *client) hold(what, agent, job, until, why string, stdout io.Writer) error {
 	path, said := "/"+what, map[string]string{"pause": "the schedules skip %s until somebody resumes it; a run that goes on finishes",
 		"resume": "the schedules include %s again", "quarantine": "the Upkeep server refuses %s until an admin ends that with --end; if its key " +
 			"may be stolen, it needs a new one before that"}[what]
@@ -823,11 +873,32 @@ func (c *client) hold(what, agent, until, why string, stdout io.Writer) error {
 		said = "the schedules skip %s until " + until + " by the Upkeep server's clock, or until somebody resumes it before; a run that goes on finishes"
 		more = map[string]any{"until": until}
 	}
-	var is struct{ Also []string }
-	if err := olderFor("--until", "until", c.postWith("/api/v1/agents/"+url.PathEscape(agent)+path, why, more, &is)); err != nil {
+	whom, flag := agent, "until"
+	if job != "" {
+		path, whom, flag = "/jobs/"+url.PathEscape(job)+path, job+" on "+agent, "job"
+	}
+	var is struct {
+		Also  []string
+		Jobs  map[string]server.Pause
+		Agent *server.Pause
+	}
+	if err := olderFor("--"+flag, flag, c.postWith("/api/v1/agents/"+url.PathEscape(agent)+path, why, more, &is)); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, said+"\n", agent)
+	if is.Agent != nil && what == "resume" {
+		said = "the pause of %s has ended"
+	}
+	fmt.Fprintf(stdout, said+"\n", whom)
+	if is.Agent != nil {
+		fmt.Fprintf(stdout, "%s itself is paused too, %s\n", agent, pausedT(*is.Agent))
+	}
+	for _, j := range slices.Sorted(maps.Keys(is.Jobs)) {
+		if p := pausedT(is.Jobs[j]); what == "pause" {
+			fmt.Fprintf(stdout, "%s is already paused on its own, %s. Resuming %s ends that too\n", j, p, agent)
+		} else {
+			fmt.Fprintf(stdout, "%s was also paused on its own, %s. That has ended too. If it should stay paused: upkeepctl agent pause %s --job %s --reason TEXT\n", j, p, agent, j)
+		}
+	}
 	if len(is.Also) > 0 {
 		fmt.Fprintf(stdout, "%s had the same key in the list of machines, now or before, so the Upkeep server refuses that key there too\n", strings.Join(is.Also, ", "))
 	}
@@ -963,6 +1034,8 @@ func ofJob(a server.AgentInfo, job string) []string {
 			next = fmt.Sprintf("next now: waiting in schedule %s #%d", n.Schedule, n.Waits)
 		case strings.HasPrefix(n.Off, "agent "):
 			next = "next: none while the " + strings.Replace(n.Off, "agent ", "agent is ", 1)
+		case n.Off == "job paused":
+			next = "next: none while the job is paused on it"
 		case n.Off != "":
 			next = "next: none while schedule " + n.Schedule + " is " + n.Off
 		case n.At > 0:
@@ -1026,7 +1099,10 @@ func says(a server.AgentInfo) []string {
 		parts = append(parts, "a quarantine put its key out, "+k.Hash.Short()+". It needs another one, or its line has to go")
 	}
 	if p := a.Paused; p != nil {
-		also("paused", "paused", "by "+p.By+since(p.At)+untilT(p.Until)+": "+p.Reason)
+		also("paused", "paused", pausedT(*p))
+	}
+	for _, job := range slices.Sorted(maps.Keys(a.PausedJobs)) {
+		parts = append(parts, job+" is paused on it "+pausedT(a.PausedJobs[job]))
 	}
 	refused := ""
 	if r := a.Refused; r != nil {
@@ -1085,6 +1161,11 @@ func since(ms int64) string {
 		return ""
 	}
 	return " since " + stamp(ms)
+}
+
+// pausedT says who paused something, since when, until when and why.
+func pausedT(p server.Pause) string {
+	return "by " + p.By + since(p.At) + untilT(p.Until) + ": " + p.Reason
 }
 
 // untilT is " until" a pause's end, or nothing for one without. It names the zone, as whoever gave the end went by the server's clock.
@@ -1191,9 +1272,9 @@ func (c *client) runs(agent string, which url.Values, stdout, stderr io.Writer) 
 	return nil
 }
 
-func (c *client) start(agent, job, why string, detach bool, stdout, stderr io.Writer) int {
+func (c *client) start(agent, job, why string, detach bool, despite server.Despite, stdout, stderr io.Writer) int {
 	var r server.AskedAnswer
-	err := c.post(fmt.Sprintf("/api/v1/agents/%s/jobs/%s/run", url.PathEscape(agent), url.PathEscape(job)), why, &r)
+	err := c.postDespite(fmt.Sprintf("/api/v1/agents/%s/jobs/%s/run", url.PathEscape(agent), url.PathEscape(job)), why, nil, despite, &r)
 	if err != nil {
 		fmt.Fprintf(stderr, "upkeepctl: %s did not start %s: %v\n", agent, job, err)
 		return 1
@@ -1300,5 +1381,111 @@ func token(name, role, expires, out string, stdout, stderr io.Writer) int {
 	sum := sha256.Sum256([]byte(secret))
 	fmt.Fprintf(stdout, "The token is in %s. Add this to people.tokens in the Upkeep server's server.yaml:\n\n"+
 		"    - name: %s\n      role: %s\n      sha256: %s\n      expires: %q\n", out, name, role, hex.EncodeToString(sum[:]), expires)
+	return 0
+}
+
+// machineKey makes a key for a machine that is not this one, for whoever keeps the keys of their machines (decision 91): its file as the
+// machine's own program writes it, and on stdout the key's line for the list of machines and nothing else. With pemOut, what other programs
+// trust a server by goes to that file. It asks nobody. Each file is its owner's alone from the start, and none is written over: if one is
+// there already, none is made. None is kept if the line cannot be printed: no command prints the line of a file that is not on its machine.
+func machineKey(kind keys.Kind, name, out, pemOut string, stdout, stderr io.Writer) int {
+	fail := func(code int, why any) int {
+		fmt.Fprintln(stderr, "upkeepctl key:", why)
+		return code
+	}
+	if why := keys.NameProblem(name); why != "" {
+		return fail(2, why)
+	}
+	if out == "" {
+		return fail(2, "--out is the file to write the key to; it is never printed")
+	}
+	k, err := keys.New(kind, name)
+	var file, certificates []byte
+	if err == nil {
+		file, err = k.File()
+	}
+	if err == nil && pemOut != "" {
+		certificates, err = k.PEM()
+	}
+	if err != nil {
+		return fail(1, err)
+	}
+	type made struct {
+		flag, path string
+		data       []byte
+		f          *os.File
+	}
+	files := []*made{{flag: "--out", path: out, data: file}}
+	if pemOut != "" {
+		files = append(files, &made{flag: "--pem", path: pemOut, data: certificates})
+	}
+	undo := func() {
+		for _, m := range files {
+			if m.f != nil {
+				m.f.Close()
+				os.Remove(m.path)
+			}
+		}
+	}
+	reason := func(err error) error {
+		if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
+			return pe.Err
+		}
+		return err
+	}
+	for _, m := range files {
+		if m.f, err = os.OpenFile(m.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
+			continue
+		}
+		// What is at the name, before the first file goes again: under another spelling it may be that one.
+		there, missing := os.Lstat(m.path)
+		same := false
+		if m != files[0] && missing == nil {
+			first, err := files[0].f.Stat()
+			same = err == nil && os.SameFile(first, there)
+		}
+		undo()
+		switch {
+		case missing != nil: // nothing is there, so it is something else
+			return fail(1, err)
+		case same:
+			return fail(2, "--out and --pem name the same file, and the key and the certificates are two")
+		case there.Mode().IsRegular():
+			return fail(1, m.path+" is there already, so nothing is written. If nobody needs what is in it, delete it and run this again, or name another file")
+		}
+		what := "not a regular file"
+		if there.IsDir() {
+			what = "a directory"
+		} else if there.Mode()&fs.ModeSymlink != 0 {
+			what = "a symbolic link"
+		}
+		return fail(1, fmt.Sprintf("%s is %s, and %s takes a new file, so nothing is written", m.path, what, m.flag))
+	}
+	for _, m := range files {
+		_, err := m.f.Write(m.data)
+		if err == nil {
+			err = m.f.Sync()
+		}
+		if err != nil {
+			undo()
+			return fail(1, fmt.Sprintf("cannot write %s, so nothing is written: %v", m.path, reason(err)))
+		}
+	}
+	for _, m := range files {
+		m.f.Close()
+	}
+	where, whose := keys.AgentFile, "root's"
+	if kind == keys.Server {
+		where, whose = keys.ServerFile, "the user "+keys.ServerUser+"'s"
+	}
+	signal.Ignore(syscall.SIGPIPE) // or a reader that is gone would end the program at the line, and the files would stay
+	fmt.Fprintf(stderr, "%s is made, for %s. On that machine it is %s, %s, with mode 0600.\n", out, name, where, whose)
+	if pemOut != "" {
+		fmt.Fprintf(stderr, "%s is made: other programs, such as a proxy, trust the Upkeep server by it.\n", pemOut)
+	}
+	if _, err := fmt.Fprintln(stdout, k.Line()); err != nil {
+		undo()
+		return fail(1, fmt.Sprintf("cannot print the key's line, so nothing is kept: %v", reason(err)))
+	}
 	return 0
 }

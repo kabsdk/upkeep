@@ -11,6 +11,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/keys"
 	"github.com/kabsdk/upkeep/internal/lease"
+	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/runner"
 )
 
@@ -247,9 +248,8 @@ type Checks string
 
 // The values of Checks, beside nothing: they have passed.
 const (
-	ChecksRun Checks = "running"
-	// The run ended before they had passed, because the machine or the agent went down.
-	ChecksCut Checks = "cut off"
+	ChecksRun Checks = link.ChecksRun
+	ChecksCut Checks = link.ChecksCut
 )
 
 // handChecks is for a lease that root has.
@@ -317,7 +317,7 @@ func (e *Engine) leaseStatus() *Lease {
 	if v.Mine != nil && !v.Held {
 		l.Waits = e.whyNot(v)
 	}
-	if v.Held && v.Mine.ByHand() {
+	if v.Held && v.Mine.ByHand() && l.Group != "" {
 		l.Checks = e.handChecks(v.Mine.Run)
 	}
 	for _, m := range g.Members {

@@ -1,5 +1,5 @@
-// Package keys has what says which machine somebody is: a key that the machine made and that never leaves it, and the key's hash,
-// which the lists of the others have (decision 81).
+// Package keys has what says which machine somebody is: a key that the machine made, or that its owner made for it (decision 91), and the
+// key's hash, which the lists of the others have (decision 81).
 package keys
 
 import (
@@ -111,10 +111,10 @@ const (
 	ServerUser = "upkeep-server"
 )
 
-const (
-	pemKey  = "PRIVATE KEY"
-	maxFile = 4 << 10
-)
+const pemKey = "PRIVATE KEY"
+
+// MaxFile is the longest that a key's file may be.
+const MaxFile = 4 << 10
 
 // File is the key as it is in its file: whose it is, and then the key, or the server's two.
 func (k *Key) File() ([]byte, error) {
@@ -153,7 +153,7 @@ func Read(data []byte, kind Kind, name string) (*Key, error) {
 	first, rest, _ := bytes.Cut(data, []byte("\n"))
 	made := strings.TrimSpace(string(first))
 	k := &Key{Kind: kind, Name: name}
-	if len(data) > maxFile {
+	if len(data) > MaxFile {
 		return nil, errNoKey
 	}
 	var got []any

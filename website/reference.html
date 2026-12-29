@@ -69,11 +69,11 @@
       <tr><td>Machine</td><td>A computer that Upkeep maintains. The Upkeep server's machine is one too, if it has an agent.</td></tr>
       <tr><td>Missed, skipped</td><td>A schedule's start that <a href="schedules.html#coming-up">could not happen</a>, and an agent that had no turn in a schedule's run.</td></tr>
       <tr><td>Page</td><td>One view in the web interface, such as the page <em>Schedules</em>, or the page of a run.</td></tr>
-      <tr><td>Pause</td><td>A <a href="schedules.html#pause-until">paused</a> schedule starts nothing by itself, and every schedule skips a paused agent.</td></tr>
+      <tr><td>Pause</td><td>A <a href="schedules.html#pause-until">paused</a> schedule starts nothing by itself, and every schedule skips a paused agent, or a job that is paused on it.</td></tr>
       <tr><td>Peer check, shared check</td><td>Commands in a group's config that look whether <a href="groups.html#group-config">each other member works</a>, and whether the service of the whole group does.</td></tr>
       <tr><td>Ports</td><td>The Upkeep server has two: the agent port, 8443, for agents alone, and the people port, 9443, for the web interface, the API and <code>upkeepctl</code>.</td></tr>
       <tr><td>Quarantine</td><td>The Upkeep server refuses an agent, such as after <a href="break-in.html#machine-broken-into">a break-in</a>, until an admin ends that.</td></tr>
-      <tr><td>Resume</td><td>Of a job: to <a href="trouble.html#recover">go on with it</a> after it has blocked its agent. Of a schedule or an agent: to end its pause.</td></tr>
+      <tr><td>Resume</td><td>Of a job: to <a href="trouble.html#recover">go on with it</a> after it has blocked its agent. Of a schedule, an agent or a job on it: to end its pause.</td></tr>
       <tr><td>Role</td><td>What somebody may do in the web interface and with <code>upkeepctl</code>: <a href="access.html#roles">viewer, operator or admin</a>.</td></tr>
       <tr><td>Run</td><td>One job on one agent, with a number, such as <code>app02.infra.example.com › patch #15</code>.</td></tr>
       <tr><td>Schedule</td><td>What <a href="schedules.html#schedules">starts a job by itself</a> on a list of groups and agents. It has runs of its own, such as <code>schedule apps #10</code>.</td></tr>
@@ -99,9 +99,9 @@
       <tr><td>Nothing to do</td><td>A script ended the run with exit code 11</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
       <tr><td>Deferred, Refused</td><td>The run could not go on now, or the job did not start: see <a href="trouble.html#deferred">Refused or Deferred</a></td><td>Stays as it was</td><td>Goes on with the next agent, and does not ask this one again in the same run</td></tr>
       <tr><td>Aborted</td><td>A person <a href="jobs.html#abort">stopped it</a></td><td>Stays as it was</td><td>As after Deferred</td></tr>
-      <tr><td>Failed</td><td>A step without the lease failed, or the first step with the lease could not be started, for example because its script is missing</td><td>Stays as it was, and takes other jobs</td><td>Starts no more agents and is <a href="trouble.html#ends-a-block"><b>blocked</b></a>, unless it is set to continue if an agent fails</td></tr>
-      <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. <a href="groups.html#group-changes">A change of the group</a> during the run can cause it too</td><td>Is <b>blocked</b>: it keeps the lease, and takes no more jobs that need it until root has <a href="trouble.html#recover">resumed the job</a></td><td>As after Failed</td></tr>
-      <tr><td>Lost</td><td>The Upkeep server never heard how the run ended, and nobody can know it any more: the machine was rebuilt or restored, or the agent's files of the run are gone or damaged</td><td>Stays as it was, but a rebuilt or restored machine that had its group's lease is <b>blocked</b></td><td>As after Failed</td></tr>
+      <tr><td>Failed</td><td>A step without the lease failed, or the first step with the lease could not be started, for example because its script is missing</td><td>Stays as it was, and takes other jobs</td><td>Starts no more agents in that run. If the run did not change the machine, as after a failed <code>pre-check</code>, the next run tries again. If it did, or the job has no step with the lease, the schedule is blocked. A schedule that is set to continue goes on with the next agent, and is not blocked</td></tr>
+      <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. <a href="groups.html#group-changes">A change of the group</a> during the run can cause it too</td><td>Is <b>blocked</b>: it keeps the lease, and takes no more jobs that need it until root has <a href="trouble.html#recover">resumed the job</a></td><td>Starts no more agents and is <a href="trouble.html#ends-a-block"><b>blocked</b></a>, unless it is set to continue if an agent fails</td></tr>
+      <tr><td>Lost</td><td>The Upkeep server never heard how the run ended, and nobody can know it any more: the machine was rebuilt or restored, or the agent's files of the run are gone or damaged</td><td>Stays as it was, but a rebuilt or restored machine that had its group's lease is <b>blocked</b></td><td>As after Blocked</td></tr>
     </table></div>
     <p id="schedule-results"><b>A schedule's own run</b> ends as one of these: <b>Succeeded</b>, if every agent passed. <b>Failed</b>, if the job failed on an agent. <b>Stopped</b>, if somebody stopped it. <b>Not all passed</b>, if nothing failed, but not every agent has done the job: one was Deferred, Refused, Aborted or skipped, a group's members did not agree, or the schedule found no agent. The API and <code>upkeepctl</code> call this <code>incomplete</code>.</p>
   </div>
@@ -118,6 +118,7 @@
       <tr><td>Agents and runs</td><td><code>agents</code>, <code>run</code>, <code>watch</code>, <a href="jobs.html#abort"><code>abort</code></a>, <code>runs</code>, <a href="using.html#find-by-fact"><code>facts</code></a>, <code>config</code>, <a href="schedules.html#pause-until"><code>agent pause</code>, <code>agent resume</code></a>, <a href="break-in.html#machine-broken-into"><code>agent quarantine</code></a></td></tr>
       <tr><td><span id="schedule-commands"><a href="schedules.html#using-schedules">Schedules</a></span></td><td><code>schedules</code>, <a href="schedules.html#coming-up"><code>schedules coming</code></a>, <a href="schedules.html#schedule-file"><code>schedules get</code>, <code>schedules check</code>, <code>schedules put</code></a>, <code>schedules changes</code>, <code>schedule runs</code>, <code>schedule now</code>, <a href="schedules.html#pause-until"><code>schedule run</code>, <code>schedule skip</code>, <code>schedule pause</code>, <code>schedule resume</code></a>, <a href="schedules.html#coming-up"><code>schedule stop</code>, <code>schedule stop-waiting</code></a></td></tr>
       <tr><td>Signing in</td><td><a href="using.html#first-upkeepctl"><code>sign-in</code>, <code>sign-out</code></a>, <a href="access.html#token"><code>token</code></a></td></tr>
+      <tr><td>Keys that you keep</td><td><a href="running.html#keys-from-a-store"><code>key agent</code>, <code>key server</code></a>, which ask no server</td></tr>
     </table></div>
   </div>
 
@@ -132,6 +133,7 @@
       <tr><td><code>lease</code>, <a href="groups.html#by-hand"><code>lease take</code>, <code>lease release</code></a>, <a href="running.html#retire"><code>lease forget</code></a></td><td>See who has the group's lease, take it to work by hand, or forget that of a machine that is gone for good, or <a href="trouble.html#unknown-lease">one that nobody here knows</a></td></tr>
       <tr><td><a href="#check-config"><code>check-config</code></a></td><td>Check the config</td></tr>
       <tr><td><a href="keys.html#changing-keys"><code>key</code>, <code>register</code>, <code>add</code></a></td><td>This machine's key, and whose keys it accepts</td></tr>
+      <tr><td><a href="running.html#keys-from-a-store"><code>check-key</code></a></td><td>Check a key that was made elsewhere, before it is put in place</td></tr>
     </table></div>
     <p><b>Ctrl+C only stops the watching,</b> and so does a lost connection. The job goes on.</p>
     <p id="machine-exit-codes"><b>Exit codes for a script:</b> 0 is also for a run that waits for a reboot or had nothing to do. <code>run</code> also ends with 1 if the run was deferred or aborted, and <code>abort</code> if the run did not end as Aborted. After Ctrl+C the code is 130. <code>--help</code> has the others.</p>
@@ -145,6 +147,7 @@
       <tr><td><a href="running.html#server"><code>check-config</code></a></td><td>Check the config, the key and the list of machines</td></tr>
       <tr><td><code>key</code>, <a href="keys.html#replace-ca"><code>key --new</code></a>, <a href="keys.html#pem"><code>key --pem</code></a></td><td>The server's line, another key, or what other programs need</td></tr>
       <tr><td><a href="keys.html#machines"><code>add</code></a></td><td>Let an agent in</td></tr>
+      <tr><td><a href="running.html#keys-from-a-store"><code>check-key</code></a></td><td>Check a key that was made elsewhere, before it is put in place</td></tr>
       <tr><td><a href="alerts.html#backup"><code>backup</code></a>, <a href="trouble.html#restore"><code>restore</code></a></td><td>Copy the database, or put a copy back</td></tr>
     </table></div>
     <p>They exit with 0 if all is well, with 1 if not, and with 2 if they were called wrongly or cannot read their input or config.</p>
@@ -167,7 +170,7 @@
       <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>none</td><td><a href="jobs.html#remote-limit">When the Upkeep server may start the job</a>, by <code>window</code>, in the machine's local time, and <code>min_interval</code></td></tr>
       <tr><td><code>reboot_limit.min_uptime</code></td><td>2h</td><td>No <a href="jobs.html#reboots">reboot</a> sooner after the last boot. 0 for no such limit</td></tr>
       <tr><td><code>reboot_limit.window</code></td><td>none</td><td>Such as <code>"02:00-05:00"</code>: no reboot outside of it, in the machine's local time</td></tr>
-      <tr><td><code>reboot_limit.boot_timeout</code></td><td>15m</td><td>How long a reboot may take, before the agent counts as lost</td></tr>
+      <tr><td><code>reboot_limit.boot_timeout</code></td><td>15m</td><td>How long a reboot may take, before the agent counts as lost. At most a day</td></tr>
       <tr><td><code>runs.keep</code></td><td>30d</td><td>How long the agent keeps a <a href="alerts.html#kept">run</a></td></tr>
       <tr><td><code>runs.max_output</code></td><td>5MB</td><td>How much of the output of a run it keeps</td></tr>
       <tr><td><code>connection.keepalive</code></td><td>20s</td><td>How often the agent asks whether the server is still there</td></tr>

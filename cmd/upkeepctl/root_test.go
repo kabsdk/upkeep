@@ -532,7 +532,9 @@ func TestForUpkeep(t *testing.T) {
 		"check-config /etc/upkeep/agent.yaml":              "upkeepctl check-config: each machine does this for itself. On an agent's machine: sudo upkeep-agent check-config. On the Upkeep server's: sudo upkeep-server check-config\n",
 		"register --server upkeep01 none":                  "upkeepctl register: an agent registers. On the agent's machine: sudo upkeep-agent register --server NAME HASH. On the Upkeep server's, sudo upkeep-server key prints that command\n",
 		"add --new agent app01 none":                       "upkeepctl add: each machine does this for itself. On an agent's machine: sudo upkeep-agent add. On the Upkeep server's: sudo upkeep-server add\n",
-		"key --pem":                                        "upkeepctl key: each machine does this for itself. On an agent's machine: sudo upkeep-agent key. On the Upkeep server's: sudo upkeep-server key\n",
+		"key --new":                                        "upkeepctl key: takes agent or server, then NAME and --out FILE, and makes a key for that machine, for whoever keeps the keys. The line of the key that a machine has: sudo upkeep-agent key there, or sudo upkeep-server key on the Upkeep server's\n",
+		"key":                                              "upkeepctl key: takes agent or server, then NAME and --out FILE, and makes a key for that machine, for whoever keeps the keys. The line of the key that a machine has: sudo upkeep-agent key there, or sudo upkeep-server key on the Upkeep server's\n",
+		"check-key agent.key none":                         "upkeepctl check-key: each machine does this for itself. On an agent's machine: sudo upkeep-agent check-key. On the Upkeep server's: sudo upkeep-server check-key\n",
 		"abort":                                            "upkeepctl abort: takes AGENT and RUN. On the machine itself, root asks the agent: sudo upkeep-agent abort\n",
 	} {
 		if out := try(t, 2, strings.Fields(args)...); out != want {

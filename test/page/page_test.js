@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { boardH, valuesH, reportersOf, reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { boardH, valuesH, reportersOf, reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, entryH, parse, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, groupNeeds, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -101,11 +101,43 @@ test("a tile says that its member's state is unknown, also where a turn stands i
   assert.deepEqual(P.nowCard({ name: "lb", members: [unknown.name] }, []).find((x) => x.tag === "p" && x.attrs.title).map((x) => x.attrs.title), ["it has not said it"]);
 });
 
+test("an agent needs attention for a status that waits for a person, and not for a run that failed or a reboot that waits", () => {
+  const P = page(), run = (result) => ({ run: "patch-4", job: "patch", started: t, ended: t + 1000, result }), col = P.colsOf(new Map()).find((c) => c.k === "status");
+  const b = { name: "b.example.com", connected: true, version: "1", jobs: ["patch"], lease_jobs: ["patch"], status: "online" };
+  const stuck = [{ status: "lost", lost_since: t }, { status: "lost", never_connected: true }, { status: "quarantined", quarantined: { by: "ann" } }, { status: "blocked", blocked: [{ run: "patch-4", why: "x" }] },
+    { status: "config differs" }, { status: "unlisted" }, { status: "state unknown", state_unknown: "x" }, { status: "runs unknown", runs_unknown: "x" }];
+  const reboot = { status: "reboot pending", reboot: { run: "patch-4", step: "patch", since: t, window: "02:00-05:00" } };
+  const well = [{}, { last: run("failed") }, { last: run("blocked") }, { last: run("deferred") }, reboot, { ...reboot, last: run("failed") }, { status: "paused", paused: { by: "ann" } }, { status: "running", running: { run: "patch-5", job: "patch", started: t } }, { status: "down", down_since: t }];
+  const lists = (more) => { const x = { ...b, ...more }; P.setD({ ...known, agents: [a, x], groups: [{ name: "web", members: [x.name] }] }); return [P.needs(x), P.passes(x, new Map([["f", "needs"]])), P.groupNeeds(P.D().groups[0]), col.by(x) <= 1]; };
+  for (const more of stuck) assert.deepEqual(lists(more), [true, true, true, true], more.status + (more.never_connected ? ", never connected" : ""));
+  for (const more of well) assert.deepEqual(lists(more), [false, false, false, false], JSON.stringify(more));
+  P.setD({ ...known, agents: [a] });
+  assert.deepEqual([[a.name], [a.name, "nobody.example.com"]].map((members) => P.groupNeeds({ name: "web", members })), [false, true], "a member that the list does not have");
+  assert.ok(P.groupNeeds({ name: "web", members: [a.name], differ: [{ agent: a.name }] }));
+  // The run that failed is still in the row, in the colour of a failure, and the reboot in none of a warning.
+  const cell = (kids) => { const n = new Node_("td"); n.append(...[kids].flat(Infinity).filter(Boolean)); return n; }, classes = (n) => n.find((x) => /(^| )(s|note)( |$)/.test(x.className || "")).map((x) => x.className);
+  assert.deepEqual(classes(cell(P.lastH({ ...b, last: run("failed") }))), ["s bad"]);
+  assert.match(cell(P.lastH({ ...b, last: run("failed") })).text, /^Failed\s*patch, /);
+  assert.deepEqual(classes(cell(P.statusH({ ...b, ...reboot }, true))), ["s wait"]);
+  assert.deepEqual(classes(cell(P.successH({ ...b, ...reboot }, "patch"))), ["s wait"]);
+  assert.deepEqual(classes(cell(P.notesOf({ ...b, ...reboot }))), ["note"]);
+  assert.ok(col.by({ ...b, status: "running", running: run() }) < col.by({ ...b, ...reboot }) && col.by({ ...b, ...reboot }) < col.by({ ...b, status: "paused", paused: { by: "ann" } }), "what runs, then what waits, then what is paused");
+  assert.equal(col.value({ ...b, ...reboot })[3], "wait");
+  // A holder that is down for its reboot leaves its group's card in the colour of a run. One that is lost has it in a failure's.
+  const card = (more) => { const x = { ...b, lease: { held: true, run: "patch-5" }, running: { run: "patch-5", job: "patch", started: t }, ...more }; P.setD({ ...known, agents: [a, x] }); return P.nowCard({ name: "web", members: [x.name] }, []).className; };
+  assert.deepEqual([card({ status: "down", down_since: t }), card({ status: "lost", lost_since: t })], ["now run", "now bad"]);
+  assert.equal(P.status({ ...b, status: "down", down_since: t })[0], "run");
+  const tile = (more) => { const x = { ...b, ...more }; P.setD({ ...known, agents: [a, x] }); return has(P.nowCard({ name: "web", members: [x.name] }, [{ schedule: "web-nightly", n: 7, started: t, settings: { job: "patch" }, agents: [{ agent: x.name, state: "running", run: "patch-5", started: t }] }]), "tl")[0].text; };
+  assert.match(tile({ status: "down", down_since: Date.now() - 2 * 60e3 }), /^b\.example\.comDownrebooting for 2m/);
+  assert.doesNotMatch(tile({ status: "down", down_since: t }), /Waiting/);
+  assert.deepEqual(classes(cell(P.notesOf({ ...b, status: "down", down_since: t }))), ["note"], "the note of a machine that reboots is not a failure's");
+});
+
 test("a tile says who holds the lease, and whose turn is skipped", () => {
   const P = page(), r = { schedule: "lb-nightly", n: 7, started: t, settings: { job: "patch" }, agents: [{ agent: a.name, state: "waiting" }] };
   const tile = (more, runs = []) => { P.setD({ ...known, agents: [{ ...a, last_out: t, ...more }] }); return has(P.nowCard({ name: "lb", members: [a.name] }, runs), "tl")[0].text; };
   assert.match(tile({}), /^a\.example\.comOnlinelast had the lease /);
-  assert.equal(tile({ lease: { held: true, run: "lease-1" } }), "a.example.comOnlineholds the lease"); // one that root took for work by hand
+  assert.equal(tile({ lease: { held: true, run: "lease-1" } }), "a.example.comOnlineholds the lease by hand"); // root took it
   assert.match(tile({ status: "blocked", blocked: [{ run: "patch-1", why: "it failed" }], lease: { held: true, run: "patch-1", since: Date.now() - 2 * 3600e3 } }), /, holds the lease for 2h 00m$/);
   assert.equal(tile({}, [r]), "a.example.comWaiting for its turnin schedule lb-nightly #7");
   assert.equal(tile({ status: "paused", paused: { by: "ann" } }, [r]), "a.example.comWill be skipped: it is pausedin schedule lb-nightly #7");
@@ -422,7 +454,7 @@ test("Run now says what the server says: on whom it runs, on whom not and why, a
   assert.doesNotMatch(says({ agents: of(away) }), /until|Perhaps|window|days/);
   // Its first steps run, so it is not one of those on which nothing happens.
   assert.match(says({ agents: of(runs, away, turn("no lease", "no lease while m9 is not connected")) }), /on 1 of 3 agents:\nm0\nOnly its first steps, up to the one that needs the lease, on:\nm2.*no lease while m9 is not connected\nIt goes on there if the lease comes within a minute\.\nNot on:\nm1.*not connected\n/s);
-  assert.match(says({ off: "paused" }), /\nThe schedule is paused, and stays so\.\n/);
+  assert.match(says({ off: "blocked" }), /\nThe schedule is blocked, so no run of it starts\.\n/);
   assert.match(says({ notes: ["group lb: nobody is in it"] }), /no agent\.\nIt leaves out a group: group lb: nobody is in it\./);
   assert.match(says({ going: 7, agents: of(runs), outside: "window", window: "02:00-05:00" }), /^Schedule nightly #7 is running now\.\n? ?Run now is refused until that has ended\.$/);
   assert.match(says({ outside: "window", window: "02:00-05:00" }), /Now is outside its window, 02:00–05:00\. The run starts all the same\./);
@@ -434,7 +466,7 @@ test("an agent has its whole name where another one has the same first label", (
   assert.deepEqual([...P.twiceIn(["db01", "web01", "db01", "db01"])], ["db01"]);
   P.setD({ ...known, twice: new Set(["db01"]), agents: [a("db01.north.example.com"), a("db01.south.example.com"), a("web01.north.example.com")] });
   assert.deepEqual(["db01.south.example.com", "web01.north.example.com"].map(P.host), ["db01.south.example.com", "web01"]);
-  assert.equal(P.DO.pause("db01.south.example.com").title, "Pause db01.south.example.com?");
+  assert.equal(P.DO.pause("db01.south.example.com").title, "Pause all jobs on db01.south.example.com?");
 });
 
 test("the answer to a quarantine names the other machines that it cuts off, and its end those that it lets in again", () => {
@@ -458,19 +490,43 @@ test("the answer to a quarantine names the other machines that it cuts off, and 
 test("what asks for a reason names a schedule's run as every page does", () => {
   const P = page(), body = (what, ...of) => text([P.DO[what](...of).body]);
   withGroup(P, { st: { going: 6 }, next: { at: t, waits: 6 } });
-  assert.match(body("pause", "lb01.example.com"), /\nSchedule nightly #6 is waiting to run it, and skips it if its turn comes in the pause\.$/);
+  assert.match(body("pause", "lb01.example.com"), /\nSchedule nightly #6 is waiting to run it, and skips it if its turn comes in the pause\.\n/);
   assert.match(body("spause", "nightly"), /\nSchedule nightly #6 is running/);
   assert.match(body("sremove", "nightly"), /Schedule nightly #6 is running now\. What runs on an agent now finishes, and lb01 and lb02 do not start\.$/);
   assert.equal(P.DO.sstop("nightly", 6).title, "Stop schedule nightly #6?");
 });
 
+test("a start names what is in its way, as the server does, and nothing that is not", () => {
+  const P = page(), pause = { at: t, by: "ann", reason: "a disk" }, frozen = { from: "2023-11-14", to: "2023-11-15", reason: "the move" };
+  const way = (what, name, st, more) => {
+    P.setD({ ...known, freezes: [], doc: [sc], status: [{ name: "nightly", ...st }], agents: [{ ...a, group: "", jobs: ["patch"], ...more }], frozen: st.frozen });
+    return P.DO[what](...name).way.map(([kind, ...says]) => [kind, text([says]).replace(/\n/g, "")]);
+  };
+  const run = [a.name, "patch"];
+  assert.deepEqual([way("srun", ["nightly"], {}), way("run", run, {})], [[], []]);
+  const [[k1, w1], [k2, w2]] = way("srun", ["nightly"], { paused: pause, frozen });
+  assert.deepEqual([k1, k2], ["pause", "freeze"]);
+  assert.match(w1, /^The schedule is paused since .* by ann: a disk\. It stays paused\.$/);
+  assert.match(w2, /^There is a freeze from \S+ 14 Nov.* to \S+ 15 Nov.*: the move\.$/);
+  assert.deepEqual(way("srun", ["nightly"], { paused: { ...pause, until: Date.now() - 1 } }), []); // it is over
+  assert.deepEqual(way("srun", ["nightly"], {}, { paused: pause }), []); // the run skips that agent
+  assert.deepEqual(way("run", run, { frozen }, { paused: pause }).map(([kind]) => kind), ["pause", "freeze"]);
+  assert.match(way("run", run, {}, { paused: pause })[0][1], /^a is paused since .* by ann: a disk/);
+});
+
 test("a pause that ends before a run skips nobody in it, and what is over or is not made is no next start", () => {
   const P = page(), soon = Date.now() + 60_000, past = Date.now() - 1, by = { by: "ann", reason: "x" };
-  const of = (a) => [P.outOf(a, soon), P.waitsT(a)];
+  const of = (a) => [P.outOf(a, "patch", soon), P.waitsT(a, "patch")];
   assert.deepEqual(of({}), ["", "Waiting for its turn"]);
   assert.deepEqual(of({ paused: by }), ["paused", "Will be skipped: it is paused"]);
-  assert.deepEqual([P.outOf({ paused: { ...by, until: soon } }, soon), P.outOf({ paused: { ...by, until: soon + 1 } }, soon)], ["", "paused"]);
-  assert.match(P.waitsT({ paused: { ...by, until: soon } }), /^Waiting for its turn, and skipped if that comes before \S+ \d\d:\d\d$/);
+  assert.deepEqual([P.outOf({ paused: { ...by, until: soon } }, "patch", soon), P.outOf({ paused: { ...by, until: soon + 1 } }, "patch", soon)], ["", "paused"]);
+  assert.match(P.waitsT({ paused: { ...by, until: soon } }, "patch"), /^Waiting for its turn, and skipped if that comes before \S+ \d\d:\d\d$/);
+  // A pause of the job counts too, and of the two the longer one.
+  assert.equal(P.outOf({ paused_jobs: { patch: by } }, "constructor", soon), ""); // which each object has
+  assert.deepEqual([of({ paused_jobs: { restic: by } }), of({ paused_jobs: { patch: by } })], [["", "Waiting for its turn"], ["patch paused", "Will be skipped: patch is paused on it"]]);
+  assert.deepEqual(of({ paused: { ...by, until: soon }, paused_jobs: { patch: by } }), ["patch paused", "Will be skipped: patch is paused on it"]);
+  assert.deepEqual([of({ paused: by, paused_jobs: { patch: { ...by, until: soon } } }), of({ paused: by, paused_jobs: { patch: by } })], [["paused", "Will be skipped: it is paused"], ["paused", "Will be skipped: it is paused"]]);
+  assert.match(P.waitsT({ paused: { ...by, until: soon }, paused_jobs: { patch: { ...by, until: soon + 86_400_000 } } }, "patch"), new RegExp(`skipped if that comes before .*${String(new Date(soon + 86_400_000).getHours()).padStart(2, "0")}:`));
   assert.deepEqual(of({ quarantined: by, paused: { ...by, until: past } }), ["quarantined", "Will be skipped: it is quarantined"]);
   assert.deepEqual([P.soonest({ next: 5, once: { start: 3 } }), P.soonest({ next: 5, once: { start: 3 }, once_off: "paused" }), P.soonest({ once: { start: 3 } })], [3, 5, 3]);
   assert.deepEqual([P.skipsOne({ skipped: { start: soon } }), P.skipsOne({ skipped: { start: past } }), P.skipsOne({})], [true, false, false]);
@@ -563,7 +619,7 @@ test("the page's words have the server's limits", () => {
 test("each way to the guide leads to a place that is there, by the name that it has", () => {
   const root = __dirname + "/../../", src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), guide = fs.readdirSync(root + "website").filter((f) => f.endsWith(".html")).map((f) => fs.readFileSync(root + "website/" + f, "utf8")).join("\n");
   const ways = [...new Set([...src.matchAll(/guideA\("([^"]+)", "([^"]+)"\)/g)].map((m) => m[1] + "|" + m[2]))].map((x) => x.split("|"));
-  assert.deepEqual(ways.map(([id]) => id).sort(), ["keys", "lease-rules", "machine-broken-into", "one-key-twice", "reboots", "recover", "unknown-lease"]);
+  assert.deepEqual(ways.map(([id]) => id).sort(), ["by-hand", "keys", "lease-rules", "machine-broken-into", "one-key-twice", "reboots", "recover", "unknown-lease"]);
   assert.equal(new Set(ways.map(([id]) => id)).size, ways.length); // one name each
   assert.equal([...src.matchAll(/guideA\("[^"]+", "[^"]+"\)/g)].length, [...src.matchAll(/guideA\("/g)].length); // and none with words of its own
   for (const [id, name] of ways) {
@@ -652,7 +708,7 @@ test("a status says what somebody needs to know next, and its note what to do", 
 
   const reboot = { run: "patch-11", step: "patch", since: t }, jobs = (...L) => ({ config: { jobs: L.map((x) => ({ name: x.toLowerCase(), reboot: x !== x.toLowerCase() })) } });
   const inWindow = b({ status: "reboot pending", reboot: { ...reboot, window: "02:00-05:00" } });
-  assert.deepEqual(S(inWindow).slice(0, 3), ["warn", "Reboot pending", "may reboot 02:00–05:00"]);
+  assert.deepEqual(S(inWindow).slice(0, 3), ["wait", "Reboot pending", "may reboot 02:00–05:00"]);
   assert.match(S(inWindow)[3], /^Since .*\. It may reboot only between 02:00 and 05:00, by the machine's clock\.$/);
   assert.match(S(b({ status: "reboot pending", reboot }))[2], /^since /);
   assert.match(says(inWindow, jobs("PATCH", "find", "REBOOT")), /asked for it\. The next run of patch or reboot can do it, between 02:00 and 05:00 by the machine's clock\. Guide: Reboots$/);
@@ -736,7 +792,8 @@ test("the last change is the machine's, or a run of any job that did not pass, a
     [{ last: run("find-updates", 9, "failed", 72 * H), nothing_to_do: idle }, "Failed find-updates, 3 days ago | last change: patch, 2 days ago", "failed-find-updates", ["find-updates-9", "patch-4"]],
     [{ last: run("find-updates", 9, "aborted", 2 * H) }, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]],
     [{ last: run("patch", 9, "failed", 2 * H), last_change: run("patch", 9, "failed", 2 * H) }, "Failed patch, 2h ago", "failed-patch", ["patch-9"]], // after its steps with the lease
-    [{ last: run("find-updates", 9, "deferred", 2 * H), last_change: undefined }, "Deferred find-updates, 2h ago", "deferred-find-updates", ["find-updates-9"]],
+    [{ last: run("find-updates", 9, "deferred", 2 * H) }, "Succeeded patch, 2 days ago", "succeeded-patch", ["patch-4"]], // nothing broke
+    [{ last: run("find-updates", 9, "deferred", 2 * H), last_change: undefined }, "never", "never", []],
     [{ last_change: run("patch", 4, "blocked", 48 * H) }, "Blocked patch, 2 days ago, unblocked since", "unblocked-patch", ["patch-4"]],
     [{ last: run("patch", 4, "blocked", 48 * H), last_change: run("patch", 4, "blocked", 48 * H) }, "Blocked patch, 2 days ago", "blocked-patch", ["patch-4"]],
     [{ last_change: undefined }, "never", "never", []],
@@ -803,11 +860,11 @@ test("for one job the list says its last run, its last success and its next, and
   assert.ok(P.passes(x, new Map([["success", "never"]])), "a list of any change has no such column");
   assert.deepEqual([P.saidOf(col.ended, left), P.saidOf(col.ended, "failed")], ["Succeeded, reboot pending", "Failed"]);
 
-  // What another job's run does to an agent is in its row, and in the order.
+  // Another job's run that failed is in the agent's row, and not in the order: its status says what is wrong now.
   const other = { run: "find-updates-9", job: "find-updates", started: 1, ended: Date.now() - 2 * 3600e3, result: "failed" }, row = (more, all) => { P.setD({ ...known, agents: [{ ...x, last: other, ...more, ...all }] }); return [says([P.otherH({ ...x, ...more })]), col.status.by({ ...x, ...more })]; };
-  assert.deepEqual(row({}), ["find-updates failed 2h ago", 1.5]);
+  assert.deepEqual(row({}), ["find-updates failed 2h ago", 5]);
   assert.deepEqual(row({ status: "blocked", blocked: [{ run: "find-updates-9", why: "x" }] })[0], "", "the status says it");
-  assert.deepEqual([row({ last: other })[0], row({}, { last: ok }), row({}, { last: { ...other, result: "succeeded" } })], ["", ["", 4], ["", 4]]);
+  assert.deepEqual([row({ last: other })[0], row({}, { last: ok }), row({}, { last: { ...other, result: "succeeded" } }), row({}, { last: { ...other, result: "deferred" } })], ["", ["", 5], ["", 5], ["", 5]]);
 });
 
 test("tries that say the same are folded, but for the first and the last, by what the agent says", () => {
@@ -951,4 +1008,108 @@ test("a run's page asks for its config again when the run has another result, or
   assert.equal(await P.beganWith(other, run("blocked"), undefined), undefined);
   await assert.rejects(P.beganWith(p, run("blocked"), undefined));
   assert.deepEqual(asks, Array(7).fill("/api/v1/agents/a.example.com/runs/patch-9/config"));
+});
+
+test("root's lease by hand is no job, and is not hidden while root has it", async () => {
+  const P = page(), at = "a.example.com", config = { group: "lb", jobs: [{ name: "patch", lease: true, steps: [{ name: "patch", lease: true }] }] }, q = new URLSearchParams();
+  const why = "b.example.com has it since 2026-12-23 06:15:53 UTC, to work on it by hand, asked for by ann as root";
+  const run = (n, result, text, more) => ({ agent: at, job: "lease", run: "lease-" + n, by: "ann as root", started: t + n * 1e6, ended: t + n * 1e6 + 5000, result, text, ...more });
+  const taken = run(1, "succeeded", "the machine has the lease, and no other member goes down for a job until it is over", { lease_taken: t + 1e6 + 4000 });
+  const given = run(2, "succeeded", "the lease is over, and another member can have it", { lease_over: t + 2e6 + 4000 });
+  const not = run(3, "deferred", "the machine does not have the lease: " + why), kept = run(4, "failed", "failed: the shared check did not pass. The machine keeps the lease");
+  const cut = run(5, "failed", "failed: the machine went down. To see whether the machine has the lease: sudo upkeep-agent lease", { lease_taken: t + 5e6 + 1000 }), now = run(6, undefined, undefined, { ended: undefined, by: undefined }), runs = [now, cut, kept, not, given, taken];
+  const hand = fs.readFileSync(__dirname + "/../../internal/jobs/hand.go", "utf8");
+  for (const says of ["the machine has the lease, and", "the lease is over, and", "the machine does not have the lease: ", ". The machine keeps the lease"]) assert.ok(hand.includes(`"${says}`), says); // the page goes by these
+  const old = { agent: at, job: "gone", run: "gone-1", result: "succeeded", started: t, ended: t + 1 };
+  const agent = (more) => { P.setD({ ...known, agents: [{ ...a, group: "lb", version: "1", jobs: ["patch"], ...more }], groups: [{ name: "lb", members: [at] }] }); };
+
+  // The table has the jobs of the config and those that left it.
+  agent();
+  P.PAGES.agent.draw({ agent: at, q }, { c: { config }, runs: [...runs, old], facts: [] });
+  assert.deepEqual(P.ids["x-jb"].kids.map((r) => has(r, "jn")[0].text), ["patch", "gone"]);
+  assert.match(P.ids["x-jb"].text, /not in its config any more/);
+  assert.equal(P.ids["x-ban"].text, "");
+  P.PAGES.agent.draw({ agent: at, q }, { c: { why: "It has not sent its config." }, runs: [not], facts: [] });
+  assert.equal(P.ids["x-in"].text, "It has not sent its config.");
+
+  // While root has the lease, the agent's page and its tile say so, also when the agent is away.
+  const mine = { run: "lease-1", held: true, since: t }, notes = (more) => { agent(more); return P.notesOf(P.D().agents[0]).map((n) => n.text); };
+  const [note] = notes({ lease: mine });
+  assert.match(note, /^Root has the lease since .*, to work on the machine by hand: lease #1\. No job that needs the lease starts here, and none gets it on another member, until somebody runs on this machine: sudo upkeep-agent lease release Guide: Working on a machine by hand$/);
+  assert.equal(P.notesOf(P.D().agents[0])[0].className, "note");
+  assert.deepEqual(hrefs(P.notesOf(P.D().agents[0])[0]), ["#/agents/a.example.com/runs/lease-1", "https://kabsdk.github.io/upkeep/#by-hand"]);
+  const away = notes({ lease: mine, status: "lost", connected: false, said_at: t });
+  assert.match(away.at(-2), /^As it said .* before its connection ended:$/);
+  assert.match(away.at(-1), /^Root has the lease since /);
+  assert.match(notes({ lease: mine, last: taken })[0], /lease release Guide: /, "all is well");
+  assert.match(notes({ lease: mine, last: kept })[0], /lease release\. A run by hand failed: lease #4 Guide: /);
+  assert.match(notes({ lease: { ...mine, checks: "cut off" }, last: kept })[0], /lease release\. This machine has no record that the checks of the other members passed, so nobody knows whether they are well\. Before you take this one down, run that, and then: sudo upkeep-agent lease take Guide: /);
+  assert.match(notes({ lease: mine, last: { ...kept, run: "patch-7", job: "patch" } })[0], /lease release Guide: /, "that was another job");
+  assert.match(notes({ lease: mine, group: undefined })[0], / starts here until somebody runs on this machine: /);
+  assert.match(notes({ lease: mine, outside: true, differs_in: "lb" }).at(-1), / starts here until somebody runs on this machine: /, "the group does not ask it");
+  assert.match(notes({ lease: mine, status: "blocked", blocked: [{ run: "patch-7", why: "it failed" }] })[1], /\. No other job that needs the lease starts here, and none gets it on another member, until the block has ended and somebody runs on this machine: /);
+  assert.deepEqual(notes({ lease: { ...mine, checks: "running" } }), [], "it still checks the other members");
+  assert.deepEqual(notes({ lease: mine, status: "running", running: { ...now, run: "lease-1" } }), [], "an older agent does not say that it checks them");
+  assert.deepEqual(notes({ lease: { ...mine, run: "patch-7" } }), []);
+  assert.deepEqual(notes({ lease: { ...mine, run: "patch-7" }, status: "lost", connected: false, said_at: t }).filter((x) => /As it said/.test(x)), [], "nothing would come after it");
+  const asks = { run: "lease-1", waits: "b.example.com did not answer" };
+  assert.deepEqual(notes({ lease: asks, running: { ...now, run: "lease-1" }, status: "running" }), ["It asks for the group's lease for lease #1: b.example.com did not answer"]);
+  assert.deepEqual(notes({ lease: asks }), ["It asks again for root's lease by hand, as the machine has booted, its group has changed or it has lost its files since: lease #1: b.example.com did not answer. Do not take the machine down before it has the lease. Or give it up on this machine: sudo upkeep-agent lease release Guide: Working on a machine by hand"]);
+  assert.match(notes({ lease: asks, status: "blocked", blocked: [{ run: "patch-7", why: "it failed" }] })[1], / Or, once the block has ended, give it up on this machine: /);
+  assert.deepEqual(notes({ lease: { ...asks, run: "patch-7" } }), ["It asks for the group's lease for patch #7: b.example.com did not answer"]);
+  const keyed = (more) => { agent(more); return P.statusH(P.D().agents[0]).flat(Infinity).filter((x) => x?.attrs?.title).map((x) => x.attrs.title); };
+  assert.deepEqual([keyed({ lease: mine }), keyed({ lease: mine, group: undefined }), keyed({ lease: asks }), keyed({ lease: { ...mine, run: "patch-7" } }), keyed({ lease: { ...mine, run: "patch-7" }, group: undefined }), keyed({ lease: mine, status: "lost", connected: false, said_at: t })],
+    [["Root has the lease"], ["Root has the lease"], [], ["Holds the lease of group lb"], ["Holds the lease of its group"], ["Root has the lease, as it last said"]]);
+  const tile = (lease, more) => { agent({ lease, ...more }); return has(P.nowCard({ name: "lb", members: [at] }, []), "tl")[0].text; };
+  assert.match(tile(mine), /holds the lease by hand for /);
+  assert.match(tile({ ...mine, run: "patch-7" }), /holds the lease for /);
+  assert.match(tile(mine, { status: "running", running: { run: "patch-7", job: "patch", started: t } }), /Holds the lease by hand, /);
+  assert.match(tile(mine, { status: "lost", connected: false, said_at: t }), /held the lease by hand when it last said/);
+  // A lease that somebody asks for is not free: after a boot no other member gets it before that is settled.
+  const group = (lease, more) => { agent({ lease, last_out: t, ...more }); return P.nowCard({ name: "lb", members: [at] }, []).text; };
+  assert.match(group(undefined), /Lease is free.*last had the lease /);
+  assert.match(group(asks), /a asks for the lease.*asks for the lease by handNo schedule/);
+  assert.doesNotMatch(group(asks), /Lease is free|last had/);
+  assert.match(group({ run: "patch-7" }, { status: "running", running: { run: "patch-7", job: "patch", started: t } }), /a asks for the lease.*Asks for the lease for patch #7No schedule/);
+  assert.match(group(asks, { status: "running", running: { run: "logs-7", job: "logs", started: t } }), /Asks for the lease by handNo schedule/, "of another run than the one that runs");
+  assert.match(group(asks, { status: "lost", connected: false, said_at: t }), /Whether a holds the lease is not known/);
+
+  // The group's log has each of them, with who asked, and why one did not get the lease or give it back.
+  agent();
+  const patch = { ...taken, job: "patch", run: "patch-7", lease_taken: t + 9e6, lease_over: t + 9.5e6, by: "the Upkeep server, for bob" };
+  const log = (runs) => { P.PAGES.group.draw({ group: "lb" }, { going: [], runs, sruns: [], configs: new Map([[at, { config }]]) }); return P.ids["x-kl"].kids.map((r) => r.kids.slice(2).map((c) => c.text)); };
+  assert.deepEqual(log([patch, ...runs]), [["was done", "patch #7"], ["took", "patch #7"],
+    ["failed, by handThe machine went down. To see whether the machine has the lease: sudo upkeep-agent lease", "lease #5, by ann as root"], ["took, by hand", "lease #5, by ann as root"],
+    ["did not give it back, by handThe shared check did not pass. The machine keeps the lease", "lease #4, by ann as root"],
+    ["did not get it, by handThe machine does not have the lease: " + why, "lease #3, by ann as root"],
+    ["was done, by hand", "lease #2, by ann as root"], ["took, by hand", "lease #1, by ann as root"]]);
+  assert.deepEqual(log([patch, { ...not, ended: t + 9.2e6 }]).map(([x]) => x.slice(0, 10)), ["was done", "did not ge", "took"], "at the time when it ended");
+  assert.equal(log([{ ...given, by: undefined }])[0][1], "lease #2");
+  assert.deepEqual(log([{ ...not, lease_taken: t + 1, lease_over: t + 2 }]).map(([x]) => x.slice(0, 10)), ["did not ge"], "it had the lease only while it checked the others");
+  // Many attempts do not push out who had it.
+  const many = Array.from({ length: 45 }, (_, i) => ({ ...not, run: "lease-" + (50 + i), ended: t + 5e6 + i }));
+  assert.deepEqual([log([...many, given, taken]).length, log([...many, given, taken]).at(-1)[0]], [47, "took, by hand"]);
+
+  // Activity says what a run came to, and none of these has facts.
+  const says = (r) => P.entryH({ kind: "run", at: r.ended, ...r }, false).kids[1].text;
+  assert.equal(says(taken), "Succeeded lease #1 on a.example.com by ann as root, who took the lease, to work on the machine by hand");
+  assert.equal(says(given), "Succeeded lease #2 on a.example.com by ann as root, who gave the lease back");
+  assert.match(says(kept), /^Failed lease #4 on a\.example\.com by ann as root, who did not give the lease backThe shared check did not pass\. The machine keeps the lease$/);
+  assert.match(says({ ...cut, result: "deferred", text: "deferred: root had the lease before. To see" }), /by ann as rootRoot had the lease before/);
+  assert.match(says(cut), /^Failed lease #5 on a\.example\.com by ann as rootThe machine went down\./);
+  assert.match(says(not), /^Deferred lease #3 on a\.example\.com by ann as root, who did not get the leaseThe machine does not have the lease: b\.example\.com has it since/);
+  assert.equal(says({ ...taken, run: "patch-1", job: "patch" }), "Succeeded patch #1 on a.example.com by ann as root");
+  const view = (run, v) => P.PAGES.run.view({ run, q: new URLSearchParams("view=" + v) }), facts = (job) => P.PAGES.job.facts({ job, q: new URLSearchParams("view=facts") });
+  assert.deepEqual([view("lease-1", "facts"), view("lease-1", "config"), view("patch-1", "facts"), facts("lease"), facts("patch")], ["", "config", "facts", false, true]);
+  const tabs = (job) => P.PAGES.job.frame({ agent: at, job, q }).flat(9).filter((x) => x?.tag === "nav" && !/crumb/.test(x.className + x.attrs["aria-label"])).length;
+  assert.deepEqual([tabs("lease"), tabs("patch")], [0, 1]);
+  const next = (job) => { P.PAGES.job.draw({ agent: at, job, q }, { c: { config }, L: { all: [], shown: 9, left: [] } }); return /next/.test(P.ids["x-st"].text); };
+  assert.deepEqual([next("lease"), next("patch")], [false, true]);
+  const bars = (job) => { P.PAGES.job.draw({ agent: at, job, q }, { c: { config }, L: { path: `runs?job=${job}`, base: "runs", name: "runs", all: [{ ...taken, job }], shown: 9, left: [] } }); return !P.ids["x-how"].hidden; };
+  assert.equal(P.barH(kept, config, { from: t, to: t + 1e6 }).text, "The shared check did not pass. The machine keeps the lease");
+  assert.deepEqual([bars("lease"), bars("patch")], [false, true]);
+
+  // Nor is it what one can look for.
+  const can = (last) => { agent({ last }); return P.palTry()[0].map(([fill]) => fill); };
+  assert.deepEqual([can(given), can({ ...given, job: "backup" })], [["a", "a patch"], ["a", "a backup"]]);
 });
