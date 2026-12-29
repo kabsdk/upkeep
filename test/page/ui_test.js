@@ -245,7 +245,7 @@ test("root's lease by hand is in the log of the group's lease, and on the agent'
   assert.equal(await off(), "");
   await press();
   await pg.clock.runFor(30_000);
-  assert.match(await note.innerText(), /: lease #4\. No job that needs the lease runs here or on another member until somebody runs there: sudo upkeep-agent lease release/);
+  assert.match(await note.innerText(), /: lease #4\. No job that needs the lease starts here, and none gets it on another member, until somebody runs there: sudo upkeep-agent lease release/);
   assert.deepEqual(await pg.evaluate(tooWide), []);
   assert.equal(await click(pg, note.getByText("lease #4")), db02 + "/runs/lease-4");
   await go(pg, "#/groups/db");

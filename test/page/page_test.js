@@ -1035,14 +1035,16 @@ test("root's lease by hand is no job, and is not hidden while root has it", asyn
   // While root has the lease, the agent's page and its tile say so, also when the agent is away.
   const mine = { run: "lease-1", held: true, since: t }, notes = (more) => { agent(more); return P.notesOf(P.D().agents[0]).map((n) => n.text); };
   const [note] = notes({ lease: mine });
-  assert.match(note, /^Root has the lease since .*, to work on the machine by hand: lease #1\. No job that needs the lease runs here or on another member until somebody runs there: sudo upkeep-agent lease release Guide: Working on a machine by hand$/);
+  assert.match(note, /^Root has the lease since .*, to work on the machine by hand: lease #1\. No job that needs the lease starts here, and none gets it on another member, until somebody runs there: sudo upkeep-agent lease release Guide: Working on a machine by hand$/);
   assert.equal(P.notesOf(P.D().agents[0])[0].className, "note");
   assert.deepEqual(hrefs(P.notesOf(P.D().agents[0])[0]), ["#/agents/a.example.com/runs/lease-1", "https://kabsdk.github.io/upkeep/#by-hand"]);
   const away = notes({ lease: mine, status: "lost", connected: false, said_at: t });
   assert.match(away.at(-2), /^As it said .* before its connection ended:$/);
   assert.match(away.at(-1), /^Root has the lease since /);
   assert.match(notes({ lease: mine, last: kept })[0], /lease release\. That did not end it the last time: lease #4 Guide: /);
-  assert.match(notes({ lease: mine, group: undefined })[0], / runs here until somebody runs there: /);
+  assert.match(notes({ lease: { ...mine, run: cut.run }, last: cut })[0], /lease release\. The checks of the other members were cut off, so nobody knows whether they are well\. Guide: /); // it was the take that failed
+  assert.match(notes({ lease: mine, last: { ...kept, run: "patch-7", job: "patch" } })[0], /lease release Guide: /, "that was another job");
+  assert.match(notes({ lease: mine, group: undefined })[0], / starts here until somebody runs there: /);
   assert.match(notes({ lease: mine, status: "blocked", blocked: [{ run: "patch-7", why: "it failed" }] })[1], / until the block has ended and somebody runs there: /);
   assert.deepEqual(notes({ lease: mine, status: "running", running: { ...now, run: "lease-1" } }), [], "it still checks the other members");
   assert.deepEqual(notes({ lease: { ...mine, run: "patch-7" } }), []);
