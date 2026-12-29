@@ -76,6 +76,7 @@ func TestAgentConfig(t *testing.T) {
 		"a boot_timeout that is not one":        func(c *upkeepv1.AgentConfig) { c.BootTimeoutMs = 0 },
 		"a reboot_limit.window that is not one": func(c *upkeepv1.AgentConfig) { c.RebootWindow = "02:00-05:00\n" },
 		"a job whose name is not one":           func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "Find" },
+		"a job lease, which is the name of":     func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "lease" },
 		"job patch twice":                       func(c *upkeepv1.AgentConfig) { c.Jobs[1].Name = "patch" },
 		"job patch: a remote_limit.window":      func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteWindow = "1:00-5:00" },
 		"job patch: a remote_limit.min_inter":   func(c *upkeepv1.AgentConfig) { c.Jobs[0].RemoteMinIntervalMs = -1 },

@@ -39,7 +39,7 @@ function page(fetch) {
     fetch, getComputedStyle: () => ({ paddingLeft: "0", paddingRight: "0" }), console, AbortController, Intl, URLSearchParams, TextEncoder, Error, localStorage: none, sessionStorage: none, scrollTo() {},
     AbortSignal: { timeout: (ms) => { limits.push(ms); const c = new AbortController(); setImmediate(() => c.abort(new DOMException("late", "TimeoutError"))); return c.signal; }, any: (L) => AbortSignal.any(L) } });
   const src = fs.readFileSync(__dirname + "/../../internal/server/page/page.js", "utf8").replace(/\nstart\(\);\s*$/, "\n");
-  vm.runInContext(src + "\nglobalThis.P = { boardH, valuesH, reportersOf, reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, groupNeeds, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
+  vm.runInContext(src + "\nglobalThis.P = { boardH, valuesH, reportersOf, reasonIn, diffOf, hunksOf, beganElse, beganH, beganWith, whatH, changesOf, outOf, waitsT, soonest, skipsOne, SHAPES, saidOf, stepperH, saidIn, palNumber, PAL, palTry, typedIn, likes, config, some, whenNext, DO, matching, words, noneH, foundH, foundS, reportedH, factsIn, FACTS, nowCard, entryH, parse, pastH, runDraw, pastScale, look, status, notesOf, runWhy, PAGES, doneT, statusH, needs, groupNeeds, lastH, otherH, daysT, scaleOf, oneScale, versions, inAgent, pieces, stepsH, barH, notPassed, successH, nextH, colsOf, passes, tryAdd, nowH, host, twiceIn, D: () => D, listOf, goOn, setD: (x) => { D = x; }, setRV: (x) => { RV = x; }, setCur: (x) => { cur = x; } };", ctx);
   return { ...ctx.P, ids, limits };
 }
 const a = { name: "a.example.com", status: "online", connected: true }, t = 1.7e12;
@@ -137,7 +137,7 @@ test("a tile says who holds the lease, and whose turn is skipped", () => {
   const P = page(), r = { schedule: "lb-nightly", n: 7, started: t, settings: { job: "patch" }, agents: [{ agent: a.name, state: "waiting" }] };
   const tile = (more, runs = []) => { P.setD({ ...known, agents: [{ ...a, last_out: t, ...more }] }); return has(P.nowCard({ name: "lb", members: [a.name] }, runs), "tl")[0].text; };
   assert.match(tile({}), /^a\.example\.comOnlinelast had the lease /);
-  assert.equal(tile({ lease: { held: true, run: "lease-1" } }), "a.example.comOnlineholds the lease"); // one that root took for work by hand
+  assert.equal(tile({ lease: { held: true, run: "lease-1" } }), "a.example.comOnlineholds the lease by hand"); // root took it
   assert.match(tile({ status: "blocked", blocked: [{ run: "patch-1", why: "it failed" }], lease: { held: true, run: "patch-1", since: Date.now() - 2 * 3600e3 } }), /, holds the lease for 2h 00m$/);
   assert.equal(tile({}, [r]), "a.example.comWaiting for its turnin schedule lb-nightly #7");
   assert.equal(tile({ status: "paused", paused: { by: "ann" } }, [r]), "a.example.comWill be skipped: it is pausedin schedule lb-nightly #7");
@@ -619,7 +619,7 @@ test("the page's words have the server's limits", () => {
 test("each way to the guide leads to a place that is there, by the name that it has", () => {
   const root = __dirname + "/../../", src = fs.readFileSync(root + "internal/server/page/page.js", "utf8"), guide = fs.readdirSync(root + "website").filter((f) => f.endsWith(".html")).map((f) => fs.readFileSync(root + "website/" + f, "utf8")).join("\n");
   const ways = [...new Set([...src.matchAll(/guideA\("([^"]+)", "([^"]+)"\)/g)].map((m) => m[1] + "|" + m[2]))].map((x) => x.split("|"));
-  assert.deepEqual(ways.map(([id]) => id).sort(), ["keys", "lease-rules", "machine-broken-into", "one-key-twice", "reboots", "recover", "unknown-lease"]);
+  assert.deepEqual(ways.map(([id]) => id).sort(), ["by-hand", "keys", "lease-rules", "machine-broken-into", "one-key-twice", "reboots", "recover", "unknown-lease"]);
   assert.equal(new Set(ways.map(([id]) => id)).size, ways.length); // one name each
   assert.equal([...src.matchAll(/guideA\("[^"]+", "[^"]+"\)/g)].length, [...src.matchAll(/guideA\("/g)].length); // and none with words of its own
   for (const [id, name] of ways) {
@@ -1008,4 +1008,87 @@ test("a run's page asks for its config again when the run has another result, or
   assert.equal(await P.beganWith(other, run("blocked"), undefined), undefined);
   await assert.rejects(P.beganWith(p, run("blocked"), undefined));
   assert.deepEqual(asks, Array(7).fill("/api/v1/agents/a.example.com/runs/patch-9/config"));
+});
+
+test("root's lease by hand is no job, and is not hidden while root has it", async () => {
+  const P = page(), at = "a.example.com", config = { group: "lb", jobs: [{ name: "patch", lease: true, steps: [{ name: "patch", lease: true }] }] }, q = new URLSearchParams();
+  const why = "b.example.com has it since 2026-12-23 06:15:53 UTC, to work on it by hand, asked for by ann as root";
+  const run = (n, result, text, more) => ({ agent: at, job: "lease", run: "lease-" + n, by: "ann as root", started: t + n * 1e6, ended: t + n * 1e6 + 5000, result, text, ...more });
+  const taken = run(1, "succeeded", "the machine has the lease, and no other member goes down for a job until it is over", { lease_taken: t + 1e6 + 4000 });
+  const given = run(2, "succeeded", "the lease is over, and another member can have it", { lease_over: t + 2e6 + 4000 });
+  const not = run(3, "deferred", "the machine does not have the lease: " + why), kept = run(4, "failed", "failed: the shared check did not pass. The machine keeps the lease");
+  const cut = run(5, "failed", "failed: the machine went down. To see whether the machine has the lease: sudo upkeep-agent lease", { lease_taken: t + 5e6 + 1000 }), now = run(6, undefined, undefined, { ended: undefined, by: undefined }), runs = [now, cut, kept, not, given, taken];
+  const hand = fs.readFileSync(__dirname + "/../../internal/jobs/hand.go", "utf8");
+  for (const says of ["the machine has the lease, and", "the lease is over, and", "the machine does not have the lease: ", ". The machine keeps the lease"]) assert.ok(hand.includes(`"${says}`), says); // the page goes by these
+  const old = { agent: at, job: "gone", run: "gone-1", result: "succeeded", started: t, ended: t + 1 };
+  const agent = (more) => { P.setD({ ...known, agents: [{ ...a, group: "lb", version: "1", jobs: ["patch"], ...more }], groups: [{ name: "lb", members: [at] }] }); };
+
+  // The table has the jobs of the config and those that left it.
+  agent();
+  P.PAGES.agent.draw({ agent: at, q }, { c: { config }, runs: [...runs, old], facts: [] });
+  assert.deepEqual(P.ids["x-jb"].kids.map((r) => has(r, "jn")[0].text), ["patch", "gone"]);
+  assert.match(P.ids["x-jb"].text, /not in its config any more/);
+  assert.equal(P.ids["x-ban"].text, "");
+  P.PAGES.agent.draw({ agent: at, q }, { c: { why: "It has not sent its config." }, runs: [not], facts: [] });
+  assert.equal(P.ids["x-in"].text, "It has not sent its config.");
+
+  // While root has the lease, the agent's page and its tile say so, also when the agent is away.
+  const mine = { run: "lease-1", held: true, since: t }, notes = (more) => { agent(more); return P.notesOf(P.D().agents[0]).map((n) => n.text); };
+  const [note] = notes({ lease: mine });
+  assert.match(note, /^Root has the lease since .*, to work on the machine by hand: lease #1\. No job that needs the lease runs here or on another member until somebody runs there: sudo upkeep-agent lease release Guide: Working on a machine by hand$/);
+  assert.equal(P.notesOf(P.D().agents[0])[0].className, "note");
+  assert.deepEqual(hrefs(P.notesOf(P.D().agents[0])[0]), ["#/agents/a.example.com/runs/lease-1", "https://kabsdk.github.io/upkeep/#by-hand"]);
+  const away = notes({ lease: mine, status: "lost", connected: false, said_at: t });
+  assert.match(away.at(-2), /^As it said .* before its connection ended:$/);
+  assert.match(away.at(-1), /^Root has the lease since /);
+  assert.match(notes({ lease: mine, last: kept })[0], /lease release\. That did not end it the last time: lease #4 Guide: /);
+  assert.match(notes({ lease: mine, group: undefined })[0], / runs here until somebody runs there: /);
+  assert.match(notes({ lease: mine, status: "blocked", blocked: [{ run: "patch-7", why: "it failed" }] })[1], / until the block has ended and somebody runs there: /);
+  assert.deepEqual(notes({ lease: mine, status: "running", running: { ...now, run: "lease-1" } }), [], "it still checks the other members");
+  assert.deepEqual(notes({ lease: { ...mine, run: "patch-7" } }), []);
+  assert.deepEqual(notes({ lease: { ...mine, run: "patch-7" }, status: "lost", connected: false, said_at: t }).filter((x) => /As it said/.test(x)), [], "nothing would come after it");
+  assert.match(notes({ lease: { run: "lease-1" } }).join(), /^It asks for the group's lease for lease #1$/);
+  const tile = (lease, more) => { agent({ lease, ...more }); return has(P.nowCard({ name: "lb", members: [at] }, []), "tl")[0].text; };
+  assert.match(tile(mine), /holds the lease by hand for /);
+  assert.match(tile({ ...mine, run: "patch-7" }), /holds the lease for /);
+  assert.match(tile(mine, { status: "running", running: { run: "patch-7", job: "patch", started: t } }), /Holds the lease by hand, /);
+  assert.match(tile(mine, { status: "lost", connected: false, said_at: t }), /held the lease by hand when it last said/);
+
+  // The group's log has each of them, with who asked, and why one did not get the lease or give it back.
+  agent();
+  const patch = { ...taken, job: "patch", run: "patch-7", lease_taken: t + 9e6, lease_over: t + 9.5e6, by: "the Upkeep server, for bob" };
+  const log = (runs) => { P.PAGES.group.draw({ group: "lb" }, { going: [], runs, sruns: [], configs: new Map([[at, { config }]]) }); return P.ids["x-kl"].kids.map((r) => r.kids.slice(2).map((c) => c.text)); };
+  assert.deepEqual(log([patch, ...runs]), [["was done", "patch #7"], ["took", "patch #7"],
+    ["failed, by handThe machine went down. To see whether the machine has the lease: sudo upkeep-agent lease", "lease #5, by ann as root"],
+    ["did not give it back, by handThe shared check did not pass. The machine keeps the lease", "lease #4, by ann as root"],
+    ["did not get it, by handThe machine does not have the lease: " + why, "lease #3, by ann as root"],
+    ["was done, by hand", "lease #2, by ann as root"], ["took, by hand", "lease #1, by ann as root"]]);
+  assert.deepEqual(log([patch, { ...not, ended: t + 9.2e6 }]).map(([x]) => x.slice(0, 10)), ["was done", "did not ge", "took"], "at the time when it ended");
+  assert.equal(log([{ ...given, by: undefined }])[0][1], "lease #2");
+  // Many attempts do not push out who had it.
+  const many = Array.from({ length: 45 }, (_, i) => ({ ...not, run: "lease-" + (50 + i), ended: t + 5e6 + i }));
+  assert.deepEqual([log([...many, given, taken]).length, log([...many, given, taken]).at(-1)[0]], [47, "took, by hand"]);
+
+  // Activity says what a run came to, and none of these has facts.
+  const says = (r) => P.entryH({ kind: "run", at: r.ended, ...r }, false).kids[1].text;
+  assert.equal(says(taken), "Succeeded lease #1 on a.example.com by ann as root, who took the lease, to work on the machine by hand");
+  assert.equal(says(given), "Succeeded lease #2 on a.example.com by ann as root, who gave the lease back");
+  assert.match(says(kept), /^Failed lease #4 on a\.example\.com by ann as root, who did not give the lease backThe shared check did not pass\. The machine keeps the lease$/);
+  assert.match(says({ ...cut, result: "deferred", text: "deferred: root had the lease before. To see" }), /by ann as rootRoot had the lease before/);
+  assert.match(says(cut), /^Failed lease #5 on a\.example\.com by ann as rootThe machine went down\./);
+  assert.match(says(not), /^Deferred lease #3 on a\.example\.com by ann as root, who did not get the leaseThe machine does not have the lease: b\.example\.com has it since/);
+  assert.equal(says({ ...taken, run: "patch-1", job: "patch" }), "Succeeded patch #1 on a.example.com by ann as root");
+  const view = (run, v) => P.PAGES.run.view({ run, q: new URLSearchParams("view=" + v) }), facts = (job) => P.PAGES.job.facts({ job, q: new URLSearchParams("view=facts") });
+  assert.deepEqual([view("lease-1", "facts"), view("lease-1", "config"), view("patch-1", "facts"), facts("lease"), facts("patch")], ["", "config", "facts", false, true]);
+  const tabs = (job) => P.PAGES.job.frame({ agent: at, job, q }).flat(9).filter((x) => x?.tag === "nav" && !/crumb/.test(x.className + x.attrs["aria-label"])).length;
+  assert.deepEqual([tabs("lease"), tabs("patch")], [0, 1]);
+  const next = (job) => { P.PAGES.job.draw({ agent: at, job, q }, { c: { config }, L: { all: [], shown: 9, left: [] } }); return /next/.test(P.ids["x-st"].text); };
+  assert.deepEqual([next("lease"), next("patch")], [false, true]);
+  const bars = (job) => { P.PAGES.job.draw({ agent: at, job, q }, { c: { config }, L: { path: `runs?job=${job}`, base: "runs", name: "runs", all: [{ ...taken, job }], shown: 9, left: [] } }); return !P.ids["x-how"].hidden; };
+  assert.equal(P.barH(kept, config, { from: t, to: t + 1e6 }).text, "The shared check did not pass. The machine keeps the lease");
+  assert.deepEqual([bars("lease"), bars("patch")], [false, true]);
+
+  // Nor is it what one can look for.
+  const can = (last) => { agent({ last }); return P.palTry()[0].map(([fill]) => fill); };
+  assert.deepEqual([can(given), can({ ...given, job: "backup" })], [["a", "a patch"], ["a", "a backup"]]);
 });

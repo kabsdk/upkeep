@@ -224,6 +224,39 @@ test("what keeps an agent from its work leads to its connection, and a reboot to
   await pg.done();
 });
 
+test("root's lease by hand is in the log of the group's lease, and on the agent's page while root has it", async () => {
+  const pg = await open("#/groups/db", { width: 1280 }), db02 = "#/agents/db02" + M, log = pg.locator("#x-kl tr:has-text('by hand')");
+  await pg.click("summary:has-text(\"The lease's log\")");
+  assert.deepEqual((await log.locator("td:nth-child(3)").allInnerTexts()).map((x) => x.split("\n")[0]), ["was done, by hand", "took, by hand", "did not get it, by hand"]);
+  assert.match(await log.last().innerText(), /The machine does not have the lease: db01\S+ has it since .* UTC, for patch #\d+, asked for by the Upkeep server, for schedule db\s+lease #1, by alice as root$/);
+  await log.last().locator("small").first().evaluate((x) => { x.textContent = "http://" + "a".repeat(300); }); // as a check's argument may be
+  assert.deepEqual(await pg.evaluate(tooWide), []);
+  assert.equal(await click(pg, log.last().getByText("lease #1")), db02 + "/runs/lease-1");
+  const tabs = () => pg.locator("main .tabs a").allInnerTexts();
+  assert.deepEqual(await tabs(), ["Output", "Config"]);
+  await go(pg, db02 + "/jobs/lease");
+  assert.deepEqual([await tabs(), await pg.locator("main button", { hasText: /Run|Pause/ }).count()], [[], 0]);
+
+  const note = pg.locator("main .note", { hasText: "Root has the lease" }), press = () => pg.evaluate(`demo.press(demo.controls["Somebody acts"].hand)`);
+  await go(pg, db02);
+  assert.deepEqual([await note.count(), await pg.locator(".jn", { hasText: "lease" }).count()], [0, 0]);
+  const off = () => pg.evaluate(`demo.controls["Somebody acts"].hand.off()`);
+  for (let i = 0; i < 90 && (await off()); i++) await pg.clock.runFor(10_000); // until schedule db has ended
+  assert.equal(await off(), "");
+  await press();
+  await pg.clock.runFor(30_000);
+  assert.match(await note.innerText(), /: lease #4\. No job that needs the lease runs here or on another member until somebody runs there: sudo upkeep-agent lease release/);
+  assert.deepEqual(await pg.evaluate(tooWide), []);
+  assert.equal(await click(pg, note.getByText("lease #4")), db02 + "/runs/lease-4");
+  await go(pg, "#/groups/db");
+  assert.match(await pg.locator(".tl.key").innerText(), /db02[^]*holds the lease by hand for /);
+  await go(pg, db02);
+  await press();
+  await pg.clock.runFor(30_000);
+  assert.equal(await note.count(), 0);
+  await pg.done();
+});
+
 test("the end of a quarantine shows the key that it lets in, and the one from before needs the person's word", async () => {
   const pg = await open("#/agents/ci01" + M + "?tab=connection"), row = async () => pg.evaluate(() => [...document.querySelectorAll("dt")].find((x) => x.textContent === "Key")?.nextSibling.textContent);
   assert.match(await row(), /^sha256\/\/\S{8}… in the server's list of machines since .* 11:00$/);
@@ -1592,12 +1625,12 @@ test("agents are found by a fact, with its run and its age, once the facts are t
     await pg.clock.runFor(2000);
     assert.equal(await pg.innerText("#pal-r .none"), why);
   }
-  await go(pg, "#/agents?job=reboot&q=updates.pending>9"); // with a job chosen, only its own facts count
+  await go(pg, "#/agents?job=reboot&q=updates.pending>8"); // with a job chosen, only its own facts count
   const [one, ...more] = await rows();
-  assert.match(one, /^home01\.infra\.example\.com updates\.pending=13 \(reboot #\d+, [^()]+\)$/);
+  assert.match(one, /^home01\.infra\.example\.com updates\.pending=9 \(reboot #\d+, [^()]+\)$/);
   assert.deepEqual(more, []);
-  await go(pg, "#/agents?job=reboot&q=updates.pending>13");
-  assert.equal(await none(), "No agent with the job reboot matches. No updates.pending is more than 13.");
+  await go(pg, "#/agents?job=reboot&q=updates.pending>9");
+  assert.equal(await none(), "No agent with the job reboot matches. No updates.pending is more than 9.");
   await pg.done();
 });
 test("one fact of a job goes back run by run, with a column for each step that reported it", async () => {
@@ -1621,10 +1654,10 @@ test("one fact of a job goes back run by run, with a column for each step that r
   assert.match(await pg.innerText("#x-fs"), /^All facts\s+updates\.security_for/);
   await go(pg, media + "/jobs/patch?view=facts&key=updates.pending");
   assert.deepEqual((await pg.locator(".fct th").allInnerTexts()).slice(2), ["pre-check", "patch", "post-check"]);
-  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 9 0 0$/);
-  await pg.evaluate(() => [...demo.agents.values()].find((a) => a.name.startsWith("media01")).runs.find((r) => r.run === "patch-11").facts.unshift({ step: "pre-check", key: "summary", value: "9 to install" }));
+  assert.match((await pg.locator(".fct tbody tr", { hasText: "patch #11" }).innerText()).replace(/\s+/g, " "), /^patch #11 .* 13 0 0$/);
+  await pg.evaluate(() => [...demo.agents.values()].find((a) => a.name.startsWith("media01")).runs.find((r) => r.run === "patch-11").facts.unshift({ step: "pre-check", key: "summary", value: "13 to install" }));
   await go(pg, media + "/runs/patch-11"); // what came last is its summary
-  assert.match(await pg.innerText("main"), /“9 packages installed”/);
+  assert.match(await pg.innerText("main"), /“13 packages installed”/);
   await go(pg, ldap + "/jobs/find-updates?view=facts&key=no.such");
   assert.equal(await pg.innerText(".fct"), "No run of find-updates has reported no.such.");
   await pg.done();
@@ -2708,7 +2741,7 @@ test("Copy has what is shown, with what is folded, and Download has everything",
   const [said, one] = await copy(".obar [data-act=copy]"), tries = one.match(/borg-repo-ok .*# try \d+$/gm);
   assert.equal(said, "Copied the output of post-check");
   assert.equal(tries.length, 116); // the first does not say that it is one
-  assert.match(one, /^Wed 16 Dec 2026 02:02:37 {2}\$ {2}\/usr/);
+  assert.match(one, /^Wed 16 Dec 2026 02:02:27 {2}\$ {2}\/usr/);
   assert.doesNotMatch(one, /pre-check|more tries/);
   await pg.click('#x-steps [data-v=""]');
   const [says, all] = await copy(".obar [data-act=copy]");
@@ -2814,9 +2847,9 @@ test("the command that ends a block stands by itself", async () => {
 });
 test("a run says when it began and ended, to the second, and so does each step", async () => {
   const pg = await open(back + "/runs/patch-10"), titles = () => pg.locator("#x-steps button").evaluateAll((L) => L.map((b) => b.title));
-  assert.match(await pg.innerText("#x-m"), /Wed 16 Dec 02:02:04 – 03:02:19/);
-  assert.match(await pg.getAttribute("#x-m small[title]", "title"), /^Wed 16 Dec 2026 02:02:04 – Wed 16 Dec 2026 03:02:19$/);
-  assert.equal((await titles()).at(-1), "Wed 16 Dec 02:02:37 – 03:02:19");
+  assert.match(await pg.innerText("#x-m"), /Wed 16 Dec 02:02:06 – 03:02:11/);
+  assert.match(await pg.getAttribute("#x-m small[title]", "title"), /^Wed 16 Dec 2026 02:02:06 – Wed 16 Dec 2026 03:02:11$/);
+  assert.equal((await titles()).at(-1), "Wed 16 Dec 02:02:27 – 03:02:11");
   await go(pg, wrk + "/runs/" + (await pg.evaluate((n) => agentOf(n).running.run, "wrk01" + M)));
   assert.match(await pg.innerText("#x-m"), /today \d\d:\d\d:\d\d(?! –)/);
   assert.match((await titles()).findLast(Boolean), /^since today \d\d:\d\d:\d\d$/);
