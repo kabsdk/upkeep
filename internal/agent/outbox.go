@@ -452,7 +452,7 @@ func (o *outbox) acknowledged(a *link.Ack) {
 }
 
 // ack notes that the server has a run's messages up to upto: all that it has, which only grows. The agent takes it up to
-// the end of the last batch that it sent within it, where it knows the next message's place in the file. Fewer than
+// the end of the last batch that it sent, or is about to send, within it, where it knows the next message's place in the file. Fewer than
 // before means that the server lost what it had acknowledged, and the agent sends the rest again. o.mu is held.
 func (o *outbox) ack(run string, upto uint64) {
 	b := o.boxes[run]
@@ -639,22 +639,32 @@ func (o *outbox) flush() {
 					"error", err)
 			}
 			b.failing = err != nil
-			o.mu.Unlock()
 			if err != nil || len(msgs) == 0 {
+				o.mu.Unlock()
 				break
 			}
-			if !o.send(link.Msg{Runs: &link.Runs{Run: run, Began: began, Config: config, First: first, Msgs: msgs}}) {
-				return // not connected, or upkeep-connect is busy: later
+			if b.sent != first-1 || b.sentAt != from { // it was started again meanwhile
+				o.mu.Unlock()
+				continue
 			}
-			o.mu.Lock()
-			if b.sent == first-1 && b.sentAt == from { // nothing started it again meanwhile
-				b.sent, b.sentAt = first-1+uint64(len(msgs)), end
-				b.marks = append(b.marks, mark{b.sent, end})
-				if b.waiting.IsZero() {
-					b.waiting = o.now()
-				}
+			upto := first - 1 + uint64(len(msgs))
+			b.sent, b.sentAt = upto, end // before it is sent, as ack takes only what is marked, and the server may answer at once
+			b.marks = append(b.marks, mark{upto, end})
+			if b.waiting.IsZero() {
+				b.waiting = o.now()
 			}
 			o.mu.Unlock()
+			if !o.send(link.Msg{Runs: &link.Runs{Run: run, Began: began, Config: config, First: first, Msgs: msgs}}) {
+				o.mu.Lock()
+				if n := len(b.marks); n > 0 { // still noted, as the last: not started again meanwhile, nor acknowledged, as a copy from before can be
+					b.sent, b.sentAt, b.marks = first-1, from, b.marks[:n-1]
+					if b.acked == b.sent {
+						b.waiting = time.Time{}
+					}
+				}
+				o.mu.Unlock()
+				return // not connected, or upkeep-connect is busy: later
+			}
 		}
 	}
 }
