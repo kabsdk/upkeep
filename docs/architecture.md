@@ -856,7 +856,7 @@ service Upkeep {
 //                                                             unblocks}
 //                                              or OutputLine{command, text}}, config_sha256},
 //            AgentStatus{blocked: Blocked{run, step, why, since, then}, more_blocked,
-//                        reboot{run, step, since}, lease{run, held, since, waits},
+//                        reboot{run, step, since}, lease{run, held, since, waits, checks},
 //                        rebooting_since, again: StartsAgain{job, from, run}, no_lease}
 // ServerMsg: Welcome{takes_status}, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
 //            Abort{run, requested_by, reason}, Ack{run, upto, unended}
@@ -912,7 +912,8 @@ know which one a run had, it says so, and never shows the agent's last one inste
 **What the agent says of its state** ([decision 47](decisions.md)).
 `AgentStatus` has what only the agent knows: at most 16 runs that block it, with
 the step where it stopped, why and since when, and how many more; the reboot that waits; its lease in its
-group, held or asked for, with what it waits for; since when it is rebooting,
+group, held or asked for, with what it waits for, and of root's lease by hand whether the checks of the
+other members still run or were cut off; since when it is rebooting,
 sent before it asks systemd for the reboot; from when on it lets the server start
 each job again; and why no run may have the lease now, if that is so ([decision 72](decisions.md)). The agent sends it after
 each event of a run and every 30 seconds, only when it changed, to
@@ -1479,8 +1480,8 @@ whether it still has it.
 - **The release** runs the shared checks first. If one fails, the machine keeps the
   lease, and the command ends with exit code 1. No job ran, so the agent has no check of its own for the machine.
 - **If the machine goes down while it takes or ends the lease,** it keeps it, and root
-  releases it later. Nothing is blocked. If the checks of the other members were cut off,
-  `upkeep-agent lease` says so: release it and take it again before you go on.
+  releases it later. Nothing is blocked. If the machine has no record that the checks of
+  the other members passed, `upkeep-agent lease` and the agent's page say so: release it and take it again before you go on.
 - **If the machine is rebuilt or restored meanwhile,** it hears of that lease from the
   others, and only `upkeep-agent lease release` ends it then too. No run's end does, also not
   that of a later `upkeep-agent lease take` with the same number.

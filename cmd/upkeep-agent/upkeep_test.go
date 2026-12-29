@@ -340,7 +340,7 @@ func TestShowLease(t *testing.T) {
 		"This machine has every other member's yes to the lease of group app, to work on it by hand, asked for by kabs as root, and checks now whether they are well. " +
 			"Do not start yet\n": {Group: "app", Mine: byHand, Held: true, Checks: jobs.ChecksRun},
 		"This machine has the lease of group app since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root\n" +
-			"But the checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down: sudo upkeep-agent lease release, " +
+			"But it has no record that the checks of the other members passed, so nobody knows whether they are well. Before you take this one down: sudo upkeep-agent lease release, " +
 			"and then sudo upkeep-agent lease take\n": {Group: "app", Mine: byHand, Held: true, Checks: jobs.ChecksCut},
 		"This machine is in no group any more, and root has the lease since 2026-12-16 02:00:04, to work on it by hand, asked for by kabs as root. Until it is over, " +
 			"no job runs that needs it\nWhen the machine is well again: sudo upkeep-agent lease release\n": {Mine: byHand, Held: true},

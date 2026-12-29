@@ -261,7 +261,7 @@ func leaseLines(l jobs.Lease, blocked []jobs.Block) (lines []string) {
 			lines = append(lines, "do not go on before this says that the machine has it. Or give it up: sudo upkeep-agent lease release")
 		case !l.Held || l.Checks == jobs.ChecksRun:
 		case l.Checks == jobs.ChecksCut:
-			lines = append(lines, "but the checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down: "+
+			lines = append(lines, "but it has no record that the checks of the other members passed, so nobody knows whether they are well. Before you take this one down: "+
 				"sudo upkeep-agent lease release, and then sudo upkeep-agent lease take")
 		default:
 			lines = append(lines, "when the machine is well again: sudo upkeep-agent lease release")

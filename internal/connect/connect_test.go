@@ -517,13 +517,13 @@ func TestStatusToServer(t *testing.T) {
 	r := recorder{takes: true, got: make(chan *upkeepv1.AgentMsg, 16)}
 	stop := w.serve(r)
 	blocked := &link.Status{Blocked: []link.Blocked{{Run: "patch-14", Step: "post-check", Why: "exit code 1", Since: 1, Then: "look at it"}},
-		Lease: &link.LeaseState{Run: "patch-14", Held: true, Since: 2}}
+		Lease: &link.LeaseState{Run: "patch-14", Held: true, Since: 2, Checks: link.ChecksCut}}
 	a := w.agent(t, w.settings("a.example.com"))
 	a.send(link.Msg{Status: blocked}) // before the stream is up: kept for after the Welcome
 	a.expectState(true, "")
 	st := r.next(t).GetStatus()
 	if st == nil || len(st.GetBlocked()) != 1 || st.GetBlocked()[0].GetRun() != "patch-14" || st.GetBlocked()[0].GetWhy() != "exit code 1" || st.GetBlocked()[0].GetStep() != "post-check" || st.GetBlocked()[0].GetThen() != "look at it" ||
-		!st.GetLease().GetHeld() || st.GetLease().GetSinceMs() != 2 {
+		!st.GetLease().GetHeld() || st.GetLease().GetSinceMs() != 2 || st.GetLease().GetChecks() != "cut off" {
 		t.Fatalf("got %v", st)
 	}
 	a.send(link.Msg{Status: &link.Status{Reboot: &link.Reboot{Run: "patch-15", Step: "reboot", Since: 4}, Rebooting: 5,

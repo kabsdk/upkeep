@@ -1035,36 +1035,57 @@ test("root's lease by hand is no job, and is not hidden while root has it", asyn
   // While root has the lease, the agent's page and its tile say so, also when the agent is away.
   const mine = { run: "lease-1", held: true, since: t }, notes = (more) => { agent(more); return P.notesOf(P.D().agents[0]).map((n) => n.text); };
   const [note] = notes({ lease: mine });
-  assert.match(note, /^Root has the lease since .*, to work on the machine by hand: lease #1\. No job that needs the lease runs here or on another member until somebody runs there: sudo upkeep-agent lease release Guide: Working on a machine by hand$/);
+  assert.match(note, /^Root has the lease since .*, to work on the machine by hand: lease #1\. No job that needs the lease starts here, and none gets it on another member, until somebody runs on this machine: sudo upkeep-agent lease release Guide: Working on a machine by hand$/);
   assert.equal(P.notesOf(P.D().agents[0])[0].className, "note");
   assert.deepEqual(hrefs(P.notesOf(P.D().agents[0])[0]), ["#/agents/a.example.com/runs/lease-1", "https://kabsdk.github.io/upkeep/#by-hand"]);
   const away = notes({ lease: mine, status: "lost", connected: false, said_at: t });
   assert.match(away.at(-2), /^As it said .* before its connection ended:$/);
   assert.match(away.at(-1), /^Root has the lease since /);
-  assert.match(notes({ lease: mine, last: kept })[0], /lease release\. That did not end it the last time: lease #4 Guide: /);
-  assert.match(notes({ lease: mine, group: undefined })[0], / runs here until somebody runs there: /);
-  assert.match(notes({ lease: mine, status: "blocked", blocked: [{ run: "patch-7", why: "it failed" }] })[1], / until the block has ended and somebody runs there: /);
-  assert.deepEqual(notes({ lease: mine, status: "running", running: { ...now, run: "lease-1" } }), [], "it still checks the other members");
+  assert.match(notes({ lease: mine, last: taken })[0], /lease release Guide: /, "all is well");
+  assert.match(notes({ lease: mine, last: kept })[0], /lease release\. A run by hand failed: lease #4 Guide: /);
+  assert.match(notes({ lease: { ...mine, checks: "cut off" }, last: kept })[0], /lease release\. This machine has no record that the checks of the other members passed, so nobody knows whether they are well\. Before you take this one down, run that, and then: sudo upkeep-agent lease take Guide: /);
+  assert.match(notes({ lease: mine, last: { ...kept, run: "patch-7", job: "patch" } })[0], /lease release Guide: /, "that was another job");
+  assert.match(notes({ lease: mine, group: undefined })[0], / starts here until somebody runs on this machine: /);
+  assert.match(notes({ lease: mine, outside: true, differs_in: "lb" }).at(-1), / starts here until somebody runs on this machine: /, "the group does not ask it");
+  assert.match(notes({ lease: mine, status: "blocked", blocked: [{ run: "patch-7", why: "it failed" }] })[1], /\. No other job that needs the lease starts here, and none gets it on another member, until the block has ended and somebody runs on this machine: /);
+  assert.deepEqual(notes({ lease: { ...mine, checks: "running" } }), [], "it still checks the other members");
+  assert.deepEqual(notes({ lease: mine, status: "running", running: { ...now, run: "lease-1" } }), [], "an older agent does not say that it checks them");
   assert.deepEqual(notes({ lease: { ...mine, run: "patch-7" } }), []);
   assert.deepEqual(notes({ lease: { ...mine, run: "patch-7" }, status: "lost", connected: false, said_at: t }).filter((x) => /As it said/.test(x)), [], "nothing would come after it");
-  assert.match(notes({ lease: { run: "lease-1" } }).join(), /^It asks for the group's lease for lease #1$/);
+  const asks = { run: "lease-1", waits: "b.example.com did not answer" };
+  assert.deepEqual(notes({ lease: asks, running: { ...now, run: "lease-1" }, status: "running" }), ["It asks for the group's lease for lease #1: b.example.com did not answer"]);
+  assert.deepEqual(notes({ lease: asks }), ["It asks again for root's lease by hand, as the machine has booted, its group has changed or it has lost its files since: lease #1: b.example.com did not answer. Do not take the machine down before it has the lease. Or give it up on this machine: sudo upkeep-agent lease release Guide: Working on a machine by hand"]);
+  assert.match(notes({ lease: asks, status: "blocked", blocked: [{ run: "patch-7", why: "it failed" }] })[1], / Or, once the block has ended, give it up on this machine: /);
+  assert.deepEqual(notes({ lease: { ...asks, run: "patch-7" } }), ["It asks for the group's lease for patch #7: b.example.com did not answer"]);
+  const keyed = (more) => { agent(more); return P.statusH(P.D().agents[0]).flat(Infinity).filter((x) => x?.attrs?.title).map((x) => x.attrs.title); };
+  assert.deepEqual([keyed({ lease: mine }), keyed({ lease: mine, group: undefined }), keyed({ lease: asks }), keyed({ lease: { ...mine, run: "patch-7" } }), keyed({ lease: { ...mine, run: "patch-7" }, group: undefined }), keyed({ lease: mine, status: "lost", connected: false, said_at: t })],
+    [["Root has the lease"], ["Root has the lease"], [], ["Holds the lease of group lb"], ["Holds the lease of its group"], ["Root has the lease, as it last said"]]);
   const tile = (lease, more) => { agent({ lease, ...more }); return has(P.nowCard({ name: "lb", members: [at] }, []), "tl")[0].text; };
   assert.match(tile(mine), /holds the lease by hand for /);
   assert.match(tile({ ...mine, run: "patch-7" }), /holds the lease for /);
   assert.match(tile(mine, { status: "running", running: { run: "patch-7", job: "patch", started: t } }), /Holds the lease by hand, /);
   assert.match(tile(mine, { status: "lost", connected: false, said_at: t }), /held the lease by hand when it last said/);
+  // A lease that somebody asks for is not free: after a boot no other member gets it before that is settled.
+  const group = (lease, more) => { agent({ lease, last_out: t, ...more }); return P.nowCard({ name: "lb", members: [at] }, []).text; };
+  assert.match(group(undefined), /Lease is free.*last had the lease /);
+  assert.match(group(asks), /a asks for the lease.*asks for the lease by handNo schedule/);
+  assert.doesNotMatch(group(asks), /Lease is free|last had/);
+  assert.match(group({ run: "patch-7" }, { status: "running", running: { run: "patch-7", job: "patch", started: t } }), /a asks for the lease.*Asks for the lease for patch #7No schedule/);
+  assert.match(group(asks, { status: "running", running: { run: "logs-7", job: "logs", started: t } }), /Asks for the lease by handNo schedule/, "of another run than the one that runs");
+  assert.match(group(asks, { status: "lost", connected: false, said_at: t }), /Whether a holds the lease is not known/);
 
   // The group's log has each of them, with who asked, and why one did not get the lease or give it back.
   agent();
   const patch = { ...taken, job: "patch", run: "patch-7", lease_taken: t + 9e6, lease_over: t + 9.5e6, by: "the Upkeep server, for bob" };
   const log = (runs) => { P.PAGES.group.draw({ group: "lb" }, { going: [], runs, sruns: [], configs: new Map([[at, { config }]]) }); return P.ids["x-kl"].kids.map((r) => r.kids.slice(2).map((c) => c.text)); };
   assert.deepEqual(log([patch, ...runs]), [["was done", "patch #7"], ["took", "patch #7"],
-    ["failed, by handThe machine went down. To see whether the machine has the lease: sudo upkeep-agent lease", "lease #5, by ann as root"],
+    ["failed, by handThe machine went down. To see whether the machine has the lease: sudo upkeep-agent lease", "lease #5, by ann as root"], ["took, by hand", "lease #5, by ann as root"],
     ["did not give it back, by handThe shared check did not pass. The machine keeps the lease", "lease #4, by ann as root"],
     ["did not get it, by handThe machine does not have the lease: " + why, "lease #3, by ann as root"],
     ["was done, by hand", "lease #2, by ann as root"], ["took, by hand", "lease #1, by ann as root"]]);
   assert.deepEqual(log([patch, { ...not, ended: t + 9.2e6 }]).map(([x]) => x.slice(0, 10)), ["was done", "did not ge", "took"], "at the time when it ended");
   assert.equal(log([{ ...given, by: undefined }])[0][1], "lease #2");
+  assert.deepEqual(log([{ ...not, lease_taken: t + 1, lease_over: t + 2 }]).map(([x]) => x.slice(0, 10)), ["did not ge"], "it had the lease only while it checked the others");
   // Many attempts do not push out who had it.
   const many = Array.from({ length: 45 }, (_, i) => ({ ...not, run: "lease-" + (50 + i), ended: t + 5e6 + i }));
   assert.deepEqual([log([...many, given, taken]).length, log([...many, given, taken]).at(-1)[0]], [47, "took, by hand"]);

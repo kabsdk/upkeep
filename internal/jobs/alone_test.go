@@ -53,12 +53,13 @@ func TestByHandLeftAlone(t *testing.T) {
 		one := n.all[0]
 		one.hand(one.Take, Succeeded, handTaken)
 		one.down()
+		one.deletes("runs/lease-1") // in a group, the checks would count as cut off
 		one.alone()
 		one.up()
 		_, err := one.Start("k3s", "root", false, here)
 		refuses(t, err, "k3s needs the lease, and root has it since 2000-01-01 ")
 		refuses(t, err, "When the machine is well again: sudo upkeep-agent lease release")
-		if s, err := one.Status(); err != nil || s.Lease == nil || s.Lease.Mine == nil || s.Lease.Group != "" {
+		if s, err := one.Status(); err != nil || s.Lease == nil || s.Lease.Mine == nil || s.Lease.Group != "" || s.Lease.Checks != "" {
 			t.Errorf("the status says %+v, %v", s.Lease, err)
 		}
 		one.hand(one.Release, Succeeded, handReleased)

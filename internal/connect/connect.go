@@ -671,7 +671,7 @@ func statusOf(s *link.Status) *upkeepv1.AgentStatus {
 		out.Reboot = &upkeepv1.PendingReboot{Run: r.Run, Step: r.Step, SinceMs: r.Since}
 	}
 	if l := s.Lease; l != nil {
-		out.Lease = &upkeepv1.LeaseState{Run: l.Run, Held: l.Held, SinceMs: l.Since, Waits: l.Waits}
+		out.Lease = &upkeepv1.LeaseState{Run: l.Run, Held: l.Held, SinceMs: l.Since, Waits: l.Waits, Checks: l.Checks}
 	}
 	for _, a := range s.Again {
 		out.Again = append(out.Again, &upkeepv1.StartsAgain{Job: a.Job, FromMs: a.From, Run: a.Run})
