@@ -78,9 +78,9 @@
     <p>They come as <code>.rpm</code> for AlmaLinux and RHEL, and as <code>.deb</code> for Debian and Ubuntu, in <a href="https://github.com/kabsdk/upkeep/releases/latest">the latest release</a>. Installing them starts nothing, because each program needs a config and a key first.</p>
     <p>The packages are not signed. With the release's file <code>SHA256SUMS</code> beside them, this command checks that each package is whole, but not who made it:</p>
 <pre><code>$ sha256sum --check --ignore-missing SHA256SUMS
-upkeep-agent-0.2.0-1.x86_64.rpm: OK
-upkeep-server-0.2.0-1.x86_64.rpm: OK
-upkeepctl-0.2.0-1.x86_64.rpm: OK</code></pre>
+upkeep-agent-0.3.0-1.x86_64.rpm: OK
+upkeep-server-0.3.0-1.x86_64.rpm: OK
+upkeepctl-0.3.0-1.x86_64.rpm: OK</code></pre>
     <p>They are for x86-64. For another kind of processor, run <code>make packages</code> on such a machine, in a checkout of <a href="https://github.com/kabsdk/upkeep">the source</a>.</p>
   </div>
 

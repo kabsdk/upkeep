@@ -62,7 +62,7 @@ If it grows past that, split it.
 ## The workflows
 
 An action in `.github/workflows/` is named by its commit, with its version behind it. To take a newer one, read what changed, and put
-the commit of the new version there: `gh api repos/actions/checkout/commits/v5.1.0 --jq .sha`. Nothing says by itself that there is one, so look at each release.
+the commit of the new version there: `gh api repos/actions/checkout/commits/v7.0.1 --jq .sha`. Nothing says by itself that there is one, so look at each release.
 
 ## A release
 
