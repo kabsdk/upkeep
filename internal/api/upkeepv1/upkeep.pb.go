@@ -1644,6 +1644,7 @@ type LeaseState struct {
 	Held          bool                   `protobuf:"varint,2,opt,name=held,proto3" json:"held,omitempty"`
 	SinceMs       int64                  `protobuf:"varint,3,opt,name=since_ms,json=sinceMs,proto3" json:"since_ms,omitempty"`
 	Waits         string                 `protobuf:"bytes,4,opt,name=waits,proto3" json:"waits,omitempty"`
+	Checks        string                 `protobuf:"bytes,5,opt,name=checks,proto3" json:"checks,omitempty"` // of one that root took: "running" or "cut off" as long as the other members' checks have not passed
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1702,6 +1703,13 @@ func (x *LeaseState) GetSinceMs() int64 {
 func (x *LeaseState) GetWaits() string {
 	if x != nil {
 		return x.Waits
+	}
+	return ""
+}
+
+func (x *LeaseState) GetChecks() string {
+	if x != nil {
+		return x.Checks
 	}
 	return ""
 }
@@ -1966,13 +1974,14 @@ const file_upkeep_v1_upkeep_proto_rawDesc = "" +
 	"\rPendingReboot\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x12\n" +
 	"\x04step\x18\x02 \x01(\tR\x04step\x12\x19\n" +
-	"\bsince_ms\x18\x03 \x01(\x03R\asinceMs\"c\n" +
+	"\bsince_ms\x18\x03 \x01(\x03R\asinceMs\"{\n" +
 	"\n" +
 	"LeaseState\x12\x10\n" +
 	"\x03run\x18\x01 \x01(\tR\x03run\x12\x12\n" +
 	"\x04held\x18\x02 \x01(\bR\x04held\x12\x19\n" +
 	"\bsince_ms\x18\x03 \x01(\x03R\asinceMs\x12\x14\n" +
-	"\x05waits\x18\x04 \x01(\tR\x05waits\"J\n" +
+	"\x05waits\x18\x04 \x01(\tR\x05waits\x12\x16\n" +
+	"\x06checks\x18\x05 \x01(\tR\x06checks\"J\n" +
 	"\vStartsAgain\x12\x10\n" +
 	"\x03job\x18\x01 \x01(\tR\x03job\x12\x17\n" +
 	"\afrom_ms\x18\x02 \x01(\x03R\x06fromMs\x12\x10\n" +

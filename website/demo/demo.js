@@ -702,12 +702,13 @@ function* carryOut(a, r, resumes, from) {
       if (waited === 60) return needing + a.lease.waits;
       yield* rest(1);
     }
-    a.lease = { ...mine, held: true };
+    a.lease = { ...mine, held: true, checks: what ? "running" : undefined };
     for (const o of others(a)) o.noted[a.name] = a.lease;
     const taken = now();
     hands(a, () => { r.leaseTaken = taken; });
     say("every other member says yes to the lease");
     const why = yield* checks(true);
+    if (!why) a.lease.checks = undefined;
     return why && (what ? "" : "is not started, because ") + why;
   }
   function over() {
@@ -1563,7 +1564,7 @@ function agentInfo(a) {
   return {
     name: a.name, connected: a.connected, connected_since: a.connected ? a.came : undefined, group: a.group, version: VERSION, jobs: Object.keys(a.jobs), lease_jobs: leased.length ? leased : undefined, next: nextOf(a), status, differs_in: status === "config differs" ? a.group : undefined,
     running: running ? { ...full(running), agent: undefined } : undefined, last: last && short(last), last_change: change && short(change), nothing_to_do: idle && idle !== change ? short(idle) : undefined, last_out: a.lastOut, down_since: down ? said.rebooting : undefined, lost_since: away && !down ? a.went : undefined,
-    said_at: !a.connected ? said?.at : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot ? { ...said.reboot, window: a.window } : undefined, lease: said?.lease ? (({ run, held, since, waits }) => ({ run, held, since, waits }))(said.lease) : undefined, paused, paused_jobs: a.paused_jobs, quarantined,
+    said_at: !a.connected ? said?.at : undefined, blocked: said?.blocked.length ? said.blocked : undefined, reboot: said?.reboot ? { ...said.reboot, window: a.window } : undefined, lease: said?.lease ? (({ run, held, since, waits, checks }) => ({ run, held, since, waits, checks }))(said.lease) : undefined, paused, paused_jobs: a.paused_jobs, quarantined,
     key: a.key && { hash: a.key.hash, since: a.key.since, out: a.key.out, before: !!a.quarantined && a.key === a.before || undefined, newer: newerOf(a) }, no_key: a.keyless || undefined, refused: a.keyless && !a.down && !a.cut && !a.quarantined && !server.away ? { name: a.name, from: "192.0.2.22", why: NO_KEY, at: now() - ((now() - a.went) % 30_000), times: Math.min(120, 1 + Math.floor((now() - a.went) / 30_000)) } : undefined,
   };
 }

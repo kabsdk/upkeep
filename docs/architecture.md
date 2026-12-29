@@ -856,7 +856,7 @@ service Upkeep {
 //                                                             unblocks}
 //                                              or OutputLine{command, text}}, config_sha256},
 //            AgentStatus{blocked: Blocked{run, step, why, since, then}, more_blocked,
-//                        reboot{run, step, since}, lease{run, held, since, waits},
+//                        reboot{run, step, since}, lease{run, held, since, waits, checks},
 //                        rebooting_since, again: StartsAgain{job, from, run}, no_lease}
 // ServerMsg: Welcome{takes_status}, LeaseMsg, JobRequest{seq, job, boot_id, requested_by, reason},
 //            Abort{run, requested_by, reason}, Ack{run, upto, unended}
@@ -912,7 +912,8 @@ know which one a run had, it says so, and never shows the agent's last one inste
 **What the agent says of its state** ([decision 47](decisions.md)).
 `AgentStatus` has what only the agent knows: at most 16 runs that block it, with
 the step where it stopped, why and since when, and how many more; the reboot that waits; its lease in its
-group, held or asked for, with what it waits for; since when it is rebooting,
+group, held or asked for, with what it waits for, and of root's lease by hand whether the checks of the
+other members still run or were cut off; since when it is rebooting,
 sent before it asks systemd for the reboot; from when on it lets the server start
 each job again; and why no run may have the lease now, if that is so ([decision 72](decisions.md)). The agent sends it after
 each event of a run and every 30 seconds, only when it changed, to

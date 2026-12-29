@@ -15,7 +15,7 @@ import (
 // full is a report with every part.
 func full() *upkeepv1.AgentStatus {
 	st := &upkeepv1.AgentStatus{Reboot: &upkeepv1.PendingReboot{Run: "patch-15", Step: "reboot", SinceMs: 2},
-		Lease: &upkeepv1.LeaseState{Run: "patch-15", Held: true, SinceMs: 3}, RebootingSinceMs: 4,
+		Lease: &upkeepv1.LeaseState{Run: "patch-15", Held: true, SinceMs: 3, Checks: "cut off"}, RebootingSinceMs: 4,
 		Again: []*upkeepv1.StartsAgain{{Job: "patch", Run: "patch-15", FromMs: 5}, {Job: "check", FromMs: 6}}, NoLease: strings.Repeat("é", maxStatusText/2)}
 	for range maxBlocked {
 		st.Blocked = append(st.Blocked, &upkeepv1.Blocked{Run: "patch-14", Step: "post-check", Why: strings.Repeat("é", maxStatusText/2), SinceMs: 1})
@@ -33,7 +33,7 @@ func TestCheckStatus(t *testing.T) {
 		t.Errorf("got %+v", got.again)
 	}
 	if len(got.blocked) != maxBlocked || got.moreBlocked != 2 || got.blocked[0].Run != "patch-14" || got.blocked[0].Step != "post-check" || got.blocked[0].Since != 1 ||
-		*got.reboot != (RebootInfo{Run: "patch-15", Step: "reboot", Since: 2}) || *got.lease != (LeaseInfo{Run: "patch-15", Held: true, Since: 3}) ||
+		*got.reboot != (RebootInfo{Run: "patch-15", Step: "reboot", Since: 2}) || *got.lease != (LeaseInfo{Run: "patch-15", Held: true, Since: 3, Checks: "cut off"}) ||
 		got.rebooting != 4 {
 		t.Errorf("got %+v", got)
 	}
@@ -59,6 +59,7 @@ func TestCheckStatus(t *testing.T) {
 		{"a long step", func(s *upkeepv1.AgentStatus) { s.Reboot.Step = strings.Repeat("a", 33) }},
 		{"a lease for no run", func(s *upkeepv1.AgentStatus) { s.Lease.Run = "patch" }},
 		{"a long wait", func(s *upkeepv1.AgentStatus) { s.Lease.Waits = strings.Repeat("x", maxStatusText+1) }},
+		{"checks of which it does not know", func(s *upkeepv1.AgentStatus) { s.Lease.Checks = "passed" }},
 		{"a reboot asked for before 1970", func(s *upkeepv1.AgentStatus) { s.RebootingSinceMs = -1 }},
 		{"a job that may start again and is not a job", func(s *upkeepv1.AgentStatus) { s.Again[0].Job = "Patch" }},
 		{"a job that may start again twice", func(s *upkeepv1.AgentStatus) { s.Again[1].Job = "patch" }},

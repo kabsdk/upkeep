@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
+	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/setup"
 )
 
@@ -39,6 +40,9 @@ type LeaseInfo struct {
 	Held  bool   `json:"held"`
 	Since int64  `json:"since"`
 	Waits string `json:"waits,omitempty"`
+	// Of one that root took: "running" while the other members are checked, and "cut off" if that ended before they had passed. Not
+	// from an agent older than this field.
+	Checks string `json:"checks,omitempty"`
 }
 
 // agentStatus is an agent's last report, as the server checked it.
@@ -113,8 +117,10 @@ func checkStatus(st *upkeepv1.AgentStatus) (*agentStatus, error) {
 			return nil, bad("a lease whose wait is longer than %d bytes or cannot be printed", maxStatusText)
 		case notime(l.GetSinceMs()):
 			return nil, bad("a lease since before 1970 or after 9999")
+		case l.GetChecks() != "" && l.GetChecks() != link.ChecksRun && l.GetChecks() != link.ChecksCut:
+			return nil, bad("a lease whose checks are neither running nor cut off")
 		}
-		out.lease = &LeaseInfo{Run: l.GetRun(), Held: l.GetHeld(), Since: l.GetSinceMs(), Waits: l.GetWaits()}
+		out.lease = &LeaseInfo{Run: l.GetRun(), Held: l.GetHeld(), Since: l.GetSinceMs(), Waits: l.GetWaits(), Checks: l.GetChecks()}
 	}
 	if st.GetRebootingSinceMs() < 0 {
 		return nil, bad("a reboot asked for before 1970")

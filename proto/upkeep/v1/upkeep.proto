@@ -234,6 +234,7 @@ message LeaseState {
   bool held = 2;
   int64 since_ms = 3;
   string waits = 4;
+  string checks = 5; // of one that root took: "running" or "cut off" as long as the other members' checks have not passed
 }
 
 // From when the agent lets the server start a job again, by its own clock. The server only shows it: the agent looks anew at each

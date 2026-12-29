@@ -264,7 +264,15 @@ type LeaseState struct {
 	Held  bool   `json:"held,omitempty"`
 	Since int64  `json:"since"`
 	Waits string `json:"waits,omitempty"`
+	// Of one that root took: ChecksRun or ChecksCut as long as the other members' checks have not passed.
+	Checks string `json:"checks,omitempty"`
 }
+
+// The values of LeaseState.Checks.
+const (
+	ChecksRun = "running"
+	ChecksCut = "cut off" // the run ended before they had passed, because the machine or the agent went down
+)
 
 // The most a Status tells: blocked runs, of the many a machine with many jobs may have, and the bytes of a reason, which
 // the agent cuts.

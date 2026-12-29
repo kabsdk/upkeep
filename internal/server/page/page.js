@@ -410,7 +410,7 @@ const linkH = (href, ...kids) => (href ? h("a", { href }, kids) : kids);
 const statusH = (a, links) => {
   const [c, word, more, why] = status(a);
   const said = S(c, word, more), href = links && statusHref(a);
-  return [why ? h(href ? "a" : "span", { href, title: why }, said) : linkH(href, said), holds(a) ? [" ", h("span", { title: a.group ? "Holds the lease of group " + a.group : "Root has the lease" }, ic("key"))] : null,
+  return [why ? h(href ? "a" : "span", { href, title: why }, said) : linkH(href, said), holds(a) ? [" ", h("span", { title: (byHand(jobOf(a.lease.run)) ? "Root has the lease" : "Holds the lease of " + (a.group ? "group " + a.group : "its group")) + (a.said_at ? ", as it last said" : "") }, ic("key"))] : null,
     unsaid(a)];
 };
 // What the server does not know of an agent, beside a status that it knows without. always is for where that status is not shown.
@@ -819,7 +819,7 @@ const differsT = (group) => { const g = D.groups.find((x) => x.name === group); 
 // c is its config, if the page has it, said the last lines that the check printed which blocked it, and job the one that the page is about, if it is one.
 function notesOf(a, c, said = [], job = "") {
   const out = [], run = (r) => h("a", { href: runHref(a.name, r) }, h("u", {}, runT(r)));
-  const roots = a.lease?.held && byHand(jobOf(a.lease.run)) && a.running?.run !== a.lease.run; // not while it still checks the others
+  const roots = a.lease?.held && byHand(jobOf(a.lease.run)) && a.lease.checks !== "running"; // while it still checks the others, it may not keep it
   if (a.quarantined) out.push(note("bad", h("b", {}, "The Upkeep server refuses it"), ` since ${at(a.quarantined.at)}, until an admin ends that. ${a.quarantined.by} quarantined it: ${a.quarantined.reason}`));
   if (a.paused) out.push(note("", h("b", {}, "Schedules skip it"), pausedT(a.paused)));
   for (const j of pausedJobs(a)) if (!job || j === job) out.push(note("", h("b", {}, "Schedules skip ", h("a", { href: jobHref(a.name, j) }, h("u", {}, j)), " on it"), pausedT(a.paused_jobs[j])));
@@ -841,15 +841,21 @@ function notesOf(a, c, said = [], job = "") {
   const does = a.blocked || a.differs_in ? [] : (c?.config?.jobs || []).filter((j) => j.reboot), past = (a.running?.steps || []).slice(0, -1).map((s) => s.name), when = a.reboot?.window ? `, between ${between(a.reboot.window)} by the machine's clock` : "";
   if (a.reboot) out.push(note("", h("b", {}, "Reboot pending", a.reboot.since ? " since " + at(a.reboot.since) : "", "."), " Step " + a.reboot.step + " of ", run(a.reboot.run), " asked for it.", does.some((j) => j.name === a.running?.job && j.steps?.some((s) => s.reboot && !past.includes(s.name))) ? [" ", run(a.running.run), `, which runs now, can do it${when}.`]
     : does.length ? ` The next run of ${and(does.map((j) => j.name), "or")} can do it${when}.` : when ? ` It may reboot only${when.slice(1)}.` : "", guideA("reboots", "Reboots")));
-  if (roots) out.push(note("", h("b", {}, "Root has the lease", a.lease.since ? " since " + at(a.lease.since) : ""), ", to work on the machine by hand: ", run(a.lease.run), `. No job that needs the lease starts here${a.group ? ", and none gets it on another member," : ""} until ${a.blocked ? "the block has ended and " : ""}somebody runs there: `, h("code", {}, "sudo upkeep-agent lease release"), a.last?.result !== "failed" || !byHand(jobOf(a.last.run)) ? null : a.last.run === a.lease.run ? ". The checks of the other members were cut off, so nobody knows whether they are well." : [". That did not end it the last time: ", run(a.last.run)], guideA("by-hand", "Working on a machine by hand")));
-  if (a.lease && !a.lease.held && !a.said_at) out.push(note("", "It asks for the group's lease for ", run(a.lease.run), a.lease.waits ? ": " + a.lease.waits : ""));
+  if (roots) out.push(note("", h("b", {}, "Root has the lease", a.lease.since ? " since " + at(a.lease.since) : ""), ", to work on the machine by hand: ", run(a.lease.run), `. No ${a.blocked ? "other " : ""}job that needs the lease starts here${a.group && !a.outside ? ", and none gets it on another member," : ""} until ${a.blocked ? "the block has ended and " : ""}somebody runs on this machine: `, h("code", {}, "sudo upkeep-agent lease release"),
+    a.lease.checks ? [". The checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down, run that, and then: ", h("code", {}, "sudo upkeep-agent lease take")] : a.last?.result === "failed" && byHand(jobOf(a.last.run)) ? [". The last run by hand failed: ", run(a.last.run)] : null, guideA("by-hand", "Working on a machine by hand")));
+  if (a.lease && !a.lease.held && !a.said_at) {
+    const waits = a.lease.waits ? ": " + a.lease.waits : "";
+    out.push(byHand(jobOf(a.lease.run)) && a.running?.run !== a.lease.run
+      ? note("", h("b", {}, "It asks again for root's lease by hand,"), " as the machine has booted or its group has changed since: ", run(a.lease.run), waits, ". Do not take the machine down before it has the lease. Or give it up on this machine: ", h("code", {}, "sudo upkeep-agent lease release"), guideA("by-hand", "Working on a machine by hand"))
+      : note("", "It asks for the group's lease for ", run(a.lease.run), waits));
+  }
   if (a.state_unknown) out.push(note("warn", h("b", {}, "Its own state is unknown:"), " " + a.state_unknown));
   if (a.runs_unknown) out.push(note("warn", h("b", {}, "Its runs are unknown:"), " " + a.runs_unknown + "."));
   return out;
 }
 
 // The runs in which root takes the lease to work on the machine, and gives it back, are of a job that no config has.
-const byHand = (job) => job === "lease" && "work by hand: root took the lease, or gave it back";
+const byHand = (job) => job === "lease" && "work by hand: root asked for the lease, or for its end";
 // What such a run came to, by how its agent ends it (handVerdict in internal/jobs/hand.go), for Activity and for the lease's log.
 const LEASE_OVER = /^the lease is over/, HAND = [[/^the machine has the lease/, "took the lease, to work on the machine by hand"], [LEASE_OVER, "gave the lease back"], [/^the machine does not have the lease/, "did not get the lease", "did not get it"], [/The machine keeps the lease$/, "did not give the lease back", "did not give it back"]];
 const handEnd = (text) => HAND.find(([says]) => says.test(text || "")) || [];
@@ -1474,7 +1480,7 @@ function nowCard(g, going, mini) {
   const holder = M.find((m) => holds(m) && !m.said_at) || M.find(holds), stuck = holder && ["blocked", "lost", "quarantined"].includes(holder.status) ? holder : null;
   const alone = M.filter((m) => m.running && !N.some((x) => x.turns.some((t) => t.agent === m.name && t.run === m.running.run)));
   // Those that may have the lease without the server knowing it: not connected and silent since, or of a state it does not know.
-  const unsure = M.filter((m) => (!m.connected && !m.said_at) || m.state_unknown);
+  const asks = M.filter((m) => m.lease && !m.lease.held), unsure = M.filter((m) => (!m.connected && !m.said_at) || m.state_unknown || (m.said_at && asks.includes(m)));
   const next = M.flatMap((m) => (m.next || []).filter((n) => n.lease)).sort((a, b) => (a.at || Infinity) - (b.at || Infinity))[0];
   const skipping = next ? null : D.doc.find((sc) => skipsGroup(sc, g.name, M));
   const line = [
@@ -1488,7 +1494,7 @@ function nowCard(g, going, mini) {
   else if (quiet) line.push(h("span", {}, h("b", {}, "Nothing is running"), next?.off ? offH(next) : h("small", {}, next?.at ? ["next: ", h("a", { href: schedHref(next.schedule) }, `${next.job}, ${at(next.at)}`), next.frozen ? ", after a freeze" : ""] : skipping ? [schedA(skipping.name), " ", skipsH(skipping)] : "not scheduled")));
   const key = holder ? null
     : unsure.length ? h("span", { class: "s warn", title: unsure.map((m) => m.name).join(", ") }, `Whether ${unsure.map((m) => host(m.name)).join(" or ")} holds the lease is not known`)
-    : h("span", { class: "s idle" }, ic("key"), "Lease is free");
+    : h("span", { class: "s idle" }, ic("key"), asks.length ? `${and(asks.map((m) => host(m.name)))} ${asks.length > 1 ? "ask" : "asks"} for the lease` : "Lease is free");
   return h("section", { class: "now" + (stuck ? " bad" : quiet ? "" : " run") }, h("header", {}, mini ? h("h2", {}, groupA(g.name)) : null, h("div", { class: "nl" }, line), key), boardH(M, N, mini), mini ? null : schedulesH(g, M));
 }
 // A schedule for a group runs on each member that the server lists. If it cannot tell who is in the group, it runs on none, and their next starts do not have it.
@@ -1513,13 +1519,13 @@ function waitsT(a, j) {
 const skipsH = (sc) => h("a", { href: schedHref(sc.name) }, S("warn", "Skips this group", "as the server cannot tell who is in it"));
 function boardH(M, N, mini) {
   return h("div", { class: `brd ${mini ? "mini" : ""} ${M.length > 4 ? "many" : ""}`.trim() }, M.map((m) => {
-    const key = holds(m), hand = key && byHand(jobOf(m.lease.run)) ? " by hand" : "", turn = N.flatMap((x) => x.turns.map((t) => ({ ...t, r: x.r }))).find((t) => t.agent === m.name);
+    const key = holds(m), hand = m.lease && byHand(jobOf(m.lease.run)) ? " by hand" : "", asks = !key && m.lease && [" for the lease", hand || [" for ", runT(m.lease.run)]], turn = N.flatMap((x) => x.turns.map((t) => ({ ...t, r: x.r }))).find((t) => t.agent === m.name);
     let [c, word, more, why] = status(m);
     const own = c === "bad" || m.status === "down"; // its status says more than its turn
     if (m.status === "running") {
       const s = stepNow(m.running);
       word = [ic("run"), s ? s.name : "starting"];
-      more = key ? [`Holds the lease${hand}, `, forH(m.lease.since || m.running.started)] : m.lease ? ["Asks for the lease for ", runT(m.running.run)] : [runT(m.running.run), ", ", forH(m.running.started)];
+      more = key ? [`Holds the lease${hand}, `, forH(m.lease.since || m.running.started)] : asks ? ["Asks", asks] : [runT(m.running.run), ", ", forH(m.running.started)];
     } else if (!own && turn && over(turn)) {
       const [tc, tw, tm] = res(turn.state);
       word = S(tc, tc === "ok" ? "Done" : tw);
@@ -1528,7 +1534,7 @@ function boardH(M, N, mini) {
       word = waitsT(m, turn.r.settings.job);
       more = "in " + srunT(turn.r.schedule, turn.r.n);
     } else if (c === "on" && !key) {
-      more = m.last_out ? ["last had the lease ", agoH(m.last_out)] : null;
+      more = asks ? ["asks", asks] : m.last_out ? ["last had the lease ", agoH(m.last_out)] : null;
     }
     if (key && m.status !== "running") more = [more, more ? ", " : "", m.said_at ? `held the lease${hand} when it last said` : ["holds the lease" + hand, m.lease.since ? [" for ", forH(m.lease.since)] : null]];
     if (turn && !own) why = null; // the turn stands where the status would
@@ -1598,7 +1604,7 @@ function leaseLog(g, runs) {
     const say = (t, what, why) => all.push({ t, what: what + (byHand(r.job) ? ", by hand" : ""), why, r });
     if (byHand(r.job) && r.result && r.result !== "succeeded") {
       say(r.ended, handEnd(r.text)[2] || res(r.result)[1].toLowerCase(), stoppedH(r.agent, r.run, r.text));
-      continue; // it may have had the lease while it checked the others
+      if (r.lease_over) continue; // it had the lease only while it checked the others
     }
     if (r.lease_taken) say(r.lease_taken, "took");
     if (r.lease_over) say(r.lease_over, "was done");
@@ -1630,7 +1636,7 @@ PAGES.group = {
   },
   frame: (p) => [crumbs(h("a", { href: "#/groups" }, "Groups")), h("h1", {}, p.group), h("div", { id: "x-ban" }), h("div", { id: "x-now" }), h("h2", {}, "Past runs"), h("div", { id: "x-lg" }), h("div", { id: "x-rd" }), h("div", { id: "x-more" }),
     h("details", { id: "x-ck", open: true }, h("summary", {}, "What its members check on each other"), h("pre", { class: "y", id: "x-pc" })),
-    h("details", {}, h("summary", {}, "The lease's log"), h("p", { class: "mu", id: "x-kn" }), h("p", { class: "mu" }, "A member has the lease when every other one has said yes. It ends once that member's last step with the lease has passed, or once root gives back there what root took by hand. Nobody else can end it."), h("table", {}, th("When", "Member", "", "For"), h("tbody", { id: "x-kl" })))],
+    h("details", {}, h("summary", {}, "The lease's log"), h("p", { class: "mu", id: "x-kn" }), h("p", { class: "mu" }, "A member has the lease when every other one has said yes. It ends once that member's last step with the lease has passed, once its run ends before such a step has begun, or once root gives it back there. No other machine can end it."), h("table", {}, th("When", "Member", "", "For"), h("tbody", { id: "x-kl" })))],
   draw: (p, d) => {
     const g = D.groups.find((x) => x.name === p.group);
     if (!g) return;

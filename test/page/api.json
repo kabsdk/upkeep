@@ -131,6 +131,7 @@
       "text?": "string"
      },
      "lease?": {
+      "checks?": "string",
       "held": "bool",
       "run": "string",
       "since": "int",
