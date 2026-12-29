@@ -1480,8 +1480,8 @@ whether it still has it.
 - **The release** runs the shared checks first. If one fails, the machine keeps the
   lease, and the command ends with exit code 1. No job ran, so the agent has no check of its own for the machine.
 - **If the machine goes down while it takes or ends the lease,** it keeps it, and root
-  releases it later. Nothing is blocked. If the checks of the other members were cut off,
-  `upkeep-agent lease` says so: release it and take it again before you go on.
+  releases it later. Nothing is blocked. If the machine has no record that the checks of
+  the other members passed, `upkeep-agent lease` and the agent's page say so: release it and take it again before you go on.
 - **If the machine is rebuilt or restored meanwhile,** it hears of that lease from the
   others, and only `upkeep-agent lease release` ends it then too. No run's end does, also not
   that of a later `upkeep-agent lease take` with the same number.

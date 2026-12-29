@@ -317,7 +317,7 @@ func (e *Engine) leaseStatus() *Lease {
 	if v.Mine != nil && !v.Held {
 		l.Waits = e.whyNot(v)
 	}
-	if v.Held && v.Mine.ByHand() {
+	if v.Held && v.Mine.ByHand() && l.Group != "" {
 		l.Checks = e.handChecks(v.Mine.Run)
 	}
 	for _, m := range g.Members {

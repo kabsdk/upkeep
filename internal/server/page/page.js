@@ -819,7 +819,7 @@ const differsT = (group) => { const g = D.groups.find((x) => x.name === group); 
 // c is its config, if the page has it, said the last lines that the check printed which blocked it, and job the one that the page is about, if it is one.
 function notesOf(a, c, said = [], job = "") {
   const out = [], run = (r) => h("a", { href: runHref(a.name, r) }, h("u", {}, runT(r)));
-  const roots = a.lease?.held && byHand(jobOf(a.lease.run)) && a.lease.checks !== "running"; // while it still checks the others, it may not keep it
+  const roots = a.lease?.held && byHand(jobOf(a.lease.run)) && a.lease.checks !== "running" && a.running?.run !== a.lease.run; // while it still checks the others, it may not keep it
   if (a.quarantined) out.push(note("bad", h("b", {}, "The Upkeep server refuses it"), ` since ${at(a.quarantined.at)}, until an admin ends that. ${a.quarantined.by} quarantined it: ${a.quarantined.reason}`));
   if (a.paused) out.push(note("", h("b", {}, "Schedules skip it"), pausedT(a.paused)));
   for (const j of pausedJobs(a)) if (!job || j === job) out.push(note("", h("b", {}, "Schedules skip ", h("a", { href: jobHref(a.name, j) }, h("u", {}, j)), " on it"), pausedT(a.paused_jobs[j])));
@@ -842,11 +842,11 @@ function notesOf(a, c, said = [], job = "") {
   if (a.reboot) out.push(note("", h("b", {}, "Reboot pending", a.reboot.since ? " since " + at(a.reboot.since) : "", "."), " Step " + a.reboot.step + " of ", run(a.reboot.run), " asked for it.", does.some((j) => j.name === a.running?.job && j.steps?.some((s) => s.reboot && !past.includes(s.name))) ? [" ", run(a.running.run), `, which runs now, can do it${when}.`]
     : does.length ? ` The next run of ${and(does.map((j) => j.name), "or")} can do it${when}.` : when ? ` It may reboot only${when.slice(1)}.` : "", guideA("reboots", "Reboots")));
   if (roots) out.push(note("", h("b", {}, "Root has the lease", a.lease.since ? " since " + at(a.lease.since) : ""), ", to work on the machine by hand: ", run(a.lease.run), `. No ${a.blocked ? "other " : ""}job that needs the lease starts here${a.group && !a.outside ? ", and none gets it on another member," : ""} until ${a.blocked ? "the block has ended and " : ""}somebody runs on this machine: `, h("code", {}, "sudo upkeep-agent lease release"),
-    a.lease.checks ? [". The checks of the other members were cut off, so nobody knows whether they are well. Before you take this one down, run that, and then: ", h("code", {}, "sudo upkeep-agent lease take")] : a.last?.result === "failed" && byHand(jobOf(a.last.run)) ? [". The last run by hand failed: ", run(a.last.run)] : null, guideA("by-hand", "Working on a machine by hand")));
+    a.lease.checks ? [". This machine has no record that the checks of the other members passed, so nobody knows whether they are well. Before you take this one down, run that, and then: ", h("code", {}, "sudo upkeep-agent lease take")] : a.last?.result === "failed" && byHand(jobOf(a.last.run)) ? [". A run by hand failed: ", run(a.last.run)] : null, guideA("by-hand", "Working on a machine by hand")));
   if (a.lease && !a.lease.held && !a.said_at) {
     const waits = a.lease.waits ? ": " + a.lease.waits : "";
     out.push(byHand(jobOf(a.lease.run)) && a.running?.run !== a.lease.run
-      ? note("", h("b", {}, "It asks again for root's lease by hand,"), " as the machine has booted or its group has changed since: ", run(a.lease.run), waits, ". Do not take the machine down before it has the lease. Or give it up on this machine: ", h("code", {}, "sudo upkeep-agent lease release"), guideA("by-hand", "Working on a machine by hand"))
+      ? note("", h("b", {}, "It asks again for root's lease by hand,"), " as the machine has booted, its group has changed or it has lost its files since: ", run(a.lease.run), waits, `. Do not take the machine down before it has the lease. Or${a.blocked ? ", once the block has ended," : ""} give it up on this machine: `, h("code", {}, "sudo upkeep-agent lease release"), guideA("by-hand", "Working on a machine by hand"))
       : note("", "It asks for the group's lease for ", run(a.lease.run), waits));
   }
   if (a.state_unknown) out.push(note("warn", h("b", {}, "Its own state is unknown:"), " " + a.state_unknown));
@@ -1636,7 +1636,7 @@ PAGES.group = {
   },
   frame: (p) => [crumbs(h("a", { href: "#/groups" }, "Groups")), h("h1", {}, p.group), h("div", { id: "x-ban" }), h("div", { id: "x-now" }), h("h2", {}, "Past runs"), h("div", { id: "x-lg" }), h("div", { id: "x-rd" }), h("div", { id: "x-more" }),
     h("details", { id: "x-ck", open: true }, h("summary", {}, "What its members check on each other"), h("pre", { class: "y", id: "x-pc" })),
-    h("details", {}, h("summary", {}, "The lease's log"), h("p", { class: "mu", id: "x-kn" }), h("p", { class: "mu" }, "A member has the lease when every other one has said yes. It ends once that member's last step with the lease has passed, once its run ends before such a step has begun, or once root gives it back there. No other machine can end it."), h("table", {}, th("When", "Member", "", "For"), h("tbody", { id: "x-kl" })))],
+    h("details", {}, h("summary", {}, "The lease's log"), h("p", { class: "mu", id: "x-kn" }), h("p", { class: "mu" }, "A member has the lease when every other one has said yes. It ends once that member's last step with the lease has passed, once its run is deferred or aborted before such a step has begun, or, if root took it by hand, once root gives it back there. No other machine can end it."), h("table", {}, th("When", "Member", "", "For"), h("tbody", { id: "x-kl" })))],
   draw: (p, d) => {
     const g = D.groups.find((x) => x.name === p.group);
     if (!g) return;

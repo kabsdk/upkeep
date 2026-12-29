@@ -1042,18 +1042,20 @@ test("root's lease by hand is no job, and is not hidden while root has it", asyn
   assert.match(away.at(-2), /^As it said .* before its connection ended:$/);
   assert.match(away.at(-1), /^Root has the lease since /);
   assert.match(notes({ lease: mine, last: taken })[0], /lease release Guide: /, "all is well");
-  assert.match(notes({ lease: mine, last: kept })[0], /lease release\. The last run by hand failed: lease #4 Guide: /);
-  assert.match(notes({ lease: { ...mine, checks: "cut off" }, last: kept })[0], /lease release\. The checks of the other members were cut off, so nobody knows whether they are well\. Before you take this one down, run that, and then: sudo upkeep-agent lease take Guide: /);
+  assert.match(notes({ lease: mine, last: kept })[0], /lease release\. A run by hand failed: lease #4 Guide: /);
+  assert.match(notes({ lease: { ...mine, checks: "cut off" }, last: kept })[0], /lease release\. This machine has no record that the checks of the other members passed, so nobody knows whether they are well\. Before you take this one down, run that, and then: sudo upkeep-agent lease take Guide: /);
   assert.match(notes({ lease: mine, last: { ...kept, run: "patch-7", job: "patch" } })[0], /lease release Guide: /, "that was another job");
   assert.match(notes({ lease: mine, group: undefined })[0], / starts here until somebody runs on this machine: /);
   assert.match(notes({ lease: mine, outside: true, differs_in: "lb" }).at(-1), / starts here until somebody runs on this machine: /, "the group does not ask it");
   assert.match(notes({ lease: mine, status: "blocked", blocked: [{ run: "patch-7", why: "it failed" }] })[1], /\. No other job that needs the lease starts here, and none gets it on another member, until the block has ended and somebody runs on this machine: /);
   assert.deepEqual(notes({ lease: { ...mine, checks: "running" } }), [], "it still checks the other members");
+  assert.deepEqual(notes({ lease: mine, status: "running", running: { ...now, run: "lease-1" } }), [], "an older agent does not say that it checks them");
   assert.deepEqual(notes({ lease: { ...mine, run: "patch-7" } }), []);
   assert.deepEqual(notes({ lease: { ...mine, run: "patch-7" }, status: "lost", connected: false, said_at: t }).filter((x) => /As it said/.test(x)), [], "nothing would come after it");
   const asks = { run: "lease-1", waits: "b.example.com did not answer" };
   assert.deepEqual(notes({ lease: asks, running: { ...now, run: "lease-1" }, status: "running" }), ["It asks for the group's lease for lease #1: b.example.com did not answer"]);
-  assert.deepEqual(notes({ lease: asks }), ["It asks again for root's lease by hand, as the machine has booted or its group has changed since: lease #1: b.example.com did not answer. Do not take the machine down before it has the lease. Or give it up on this machine: sudo upkeep-agent lease release Guide: Working on a machine by hand"]);
+  assert.deepEqual(notes({ lease: asks }), ["It asks again for root's lease by hand, as the machine has booted, its group has changed or it has lost its files since: lease #1: b.example.com did not answer. Do not take the machine down before it has the lease. Or give it up on this machine: sudo upkeep-agent lease release Guide: Working on a machine by hand"]);
+  assert.match(notes({ lease: asks, status: "blocked", blocked: [{ run: "patch-7", why: "it failed" }] })[1], / Or, once the block has ended, give it up on this machine: /);
   assert.deepEqual(notes({ lease: { ...asks, run: "patch-7" } }), ["It asks for the group's lease for patch #7: b.example.com did not answer"]);
   const keyed = (more) => { agent(more); return P.statusH(P.D().agents[0]).flat(Infinity).filter((x) => x?.attrs?.title).map((x) => x.attrs.title); };
   assert.deepEqual([keyed({ lease: mine }), keyed({ lease: mine, group: undefined }), keyed({ lease: asks }), keyed({ lease: { ...mine, run: "patch-7" } }), keyed({ lease: { ...mine, run: "patch-7" }, group: undefined }), keyed({ lease: mine, status: "lost", connected: false, said_at: t })],
