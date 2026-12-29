@@ -4,6 +4,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+## 0.3.0, 2026-12-29
+
 - **Before the upgrade:** every step of a job has to say `lease: true` or `lease: false`. `check-config` refuses a step that says neither, and an agent with such a config does not start. Until now a forgotten key counted as `false`, so two members of a group could go down at once.
   0.2.0 accepts both, so change the configs first. Look at every step, as `check-config` of 0.2.0 does not notice one that you missed. `lease: false` keeps what a step without the key did. But [a step in which the machine may be down](https://kabsdk.github.io/upkeep/#steps) or half changed needs `lease: true`, and so does the check afterwards that decides whether it works again.
 - **Before the upgrade:** `reboot_limit.boot_timeout` is a day at most now, and `check-config` refuses more, so that a machine that does not come back from its reboot is called lost within a day.
