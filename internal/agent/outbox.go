@@ -639,22 +639,32 @@ func (o *outbox) flush() {
 					"error", err)
 			}
 			b.failing = err != nil
-			o.mu.Unlock()
 			if err != nil || len(msgs) == 0 {
+				o.mu.Unlock()
 				break
 			}
-			if !o.send(link.Msg{Runs: &link.Runs{Run: run, Began: began, Config: config, First: first, Msgs: msgs}}) {
-				return // not connected, or upkeep-connect is busy: later
+			if b.sent != first-1 || b.sentAt != from { // it was started again meanwhile
+				o.mu.Unlock()
+				continue
 			}
-			o.mu.Lock()
-			if b.sent == first-1 && b.sentAt == from { // nothing started it again meanwhile
-				b.sent, b.sentAt = first-1+uint64(len(msgs)), end
-				b.marks = append(b.marks, mark{b.sent, end})
-				if b.waiting.IsZero() {
-					b.waiting = o.now()
-				}
+			upto := first - 1 + uint64(len(msgs))
+			b.sent, b.sentAt = upto, end // before it is sent, as ack takes only what is marked, and the server may answer at once
+			b.marks = append(b.marks, mark{upto, end})
+			if b.waiting.IsZero() {
+				b.waiting = o.now()
 			}
 			o.mu.Unlock()
+			if !o.send(link.Msg{Runs: &link.Runs{Run: run, Began: began, Config: config, First: first, Msgs: msgs}}) {
+				o.mu.Lock()
+				if n := len(b.marks); n > 0 && b.marks[n-1].upto == upto { // neither started again nor acknowledged meanwhile, by a copy from before
+					b.sent, b.sentAt, b.marks = first-1, from, b.marks[:n-1]
+					if b.acked == b.sent {
+						b.waiting = time.Time{}
+					}
+				}
+				o.mu.Unlock()
+				return // not connected, or upkeep-connect is busy: later
+			}
 		}
 	}
 }
