@@ -452,7 +452,7 @@ func (o *outbox) acknowledged(a *link.Ack) {
 }
 
 // ack notes that the server has a run's messages up to upto: all that it has, which only grows. The agent takes it up to
-// the end of the last batch that it sent within it, where it knows the next message's place in the file. Fewer than
+// the end of the last batch that it sent, or is about to send, within it, where it knows the next message's place in the file. Fewer than
 // before means that the server lost what it had acknowledged, and the agent sends the rest again. o.mu is held.
 func (o *outbox) ack(run string, upto uint64) {
 	b := o.boxes[run]
@@ -656,7 +656,7 @@ func (o *outbox) flush() {
 			o.mu.Unlock()
 			if !o.send(link.Msg{Runs: &link.Runs{Run: run, Began: began, Config: config, First: first, Msgs: msgs}}) {
 				o.mu.Lock()
-				if n := len(b.marks); n > 0 && b.marks[n-1].upto == upto { // neither started again nor acknowledged meanwhile, by a copy from before
+				if n := len(b.marks); n > 0 { // still noted, as the last: not started again meanwhile, nor acknowledged, as a copy from before can be
 					b.sent, b.sentAt, b.marks = first-1, from, b.marks[:n-1]
 					if b.acked == b.sent {
 						b.waiting = time.Time{}
