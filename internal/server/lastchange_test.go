@@ -213,36 +213,45 @@ func TestLastChange(t *testing.T) {
 		cfg                   *AgentConfig
 		runs                  map[string][]*upkeepv1.RunMsg
 		last, change, nothing string
+		lease                 *LeaseInfo // that the machine has now
 	}{
 		{"others ran since", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "find-updates-1": ran(20, "succeeded", "")},
-			"find-updates-1", "patch-1", ""},
+			"find-updates-1", "patch-1", "", nil},
 		{"a check failed since", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"find-updates-1": ran(10, "failed", ""), "patch-1": ran(20, "reboot pending", "")},
-			"find-updates-1", "patch-1", ""},
+			"find-updates-1", "patch-1", "", nil},
 		{"and passed again", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"find-updates-1": ran(10, "failed", ""), "patch-1": ran(20, "succeeded", ""),
-			"find-updates-2": ran(30, "succeeded", "")}, "find-updates-2", "patch-1", ""},
+			"find-updates-2": ran(30, "succeeded", "")}, "find-updates-2", "patch-1", "", nil},
 		{"the patch failed", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"reboot-1": ran(10, "succeeded", ""), "patch-1": ran(20, "failed", "")},
-			"patch-1", "reboot-1", ""},
+			"patch-1", "reboot-1", "", nil},
 		{"nothing to do since", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "patch-2": ran(20, "nothing to do", ""),
-			"patch-3": ran(30, "nothing to do", "")}, "patch-3", "patch-1", "patch-3"},
+			"patch-3": ran(30, "nothing to do", "")}, "patch-3", "patch-1", "patch-3", nil},
 		{"nothing to do before", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "nothing to do", ""), "patch-2": ran(20, "succeeded", "")},
-			"patch-2", "patch-2", ""},
-		{"never but nothing to do", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "nothing to do", "")}, "patch-1", "", "patch-1"},
+			"patch-2", "patch-2", "", nil},
+		{"never but nothing to do", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "nothing to do", "")}, "patch-1", "", "patch-1", nil},
 		{"only unblocked", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "blocked", ""), "patch-2": ran(20, "succeeded", "patch-1")},
-			"patch-2", "patch-1", ""},
+			"patch-2", "patch-1", "", nil},
 		{"blocked and had nothing to do since", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "patch-2": ran(20, "blocked", ""),
-			"patch-3": ran(30, "succeeded", "patch-2"), "patch-4": ran(40, "nothing to do", "")}, "patch-4", "patch-2", "patch-4"},
+			"patch-3": ran(30, "succeeded", "patch-2"), "patch-4": ran(40, "nothing to do", "")}, "patch-4", "patch-2", "patch-4", nil},
 		{"nothing to do while a reboot waits", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": saying(10, "reboot pending", true),
-			"patch-2": saying(20, "reboot pending", false), "patch-3": saying(30, "reboot pending", false)}, "patch-3", "patch-1", "patch-3"},
+			"patch-2": saying(20, "reboot pending", false), "patch-3": saying(30, "reboot pending", false)}, "patch-3", "patch-1", "patch-3", nil},
 		{"failed once it had patched", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": saying(10, "succeeded", true),
-			"patch-2": saying(20, "failed", true), "patch-3": saying(30, "nothing to do", false)}, "patch-3", "patch-2", "patch-3"},
+			"patch-2": saying(20, "failed", true), "patch-3": saying(30, "nothing to do", false)}, "patch-3", "patch-2", "patch-3", nil},
 		{"deferred, and another job ran since", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "patch-2": ran(20, "deferred", ""),
-			"find-updates-1": ran(30, "succeeded", "")}, "find-updates-1", "patch-1", ""},
+			"find-updates-1": ran(30, "succeeded", "")}, "find-updates-1", "patch-1", "", nil},
 		{"deferred last", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "find-updates-1": ran(20, "succeeded", ""),
-			"patch-2": ran(30, "deferred", "")}, "patch-2", "patch-1", ""},
+			"patch-2": ran(30, "deferred", "")}, "patch-2", "patch-1", "", nil},
 		{"failed, and deferred since", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "failed", ""), "patch-2": ran(20, "deferred", ""),
-			"find-updates-1": ran(30, "succeeded", "")}, "patch-1", "", ""},
-		{"no job needs the lease", &AgentConfig{Jobs: jobs[2:]}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
-		{"the Upkeep server does not know its jobs", nil, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", ""},
+			"find-updates-1": ran(30, "succeeded", "")}, "patch-1", "", "", nil},
+		{"no job needs the lease", &AgentConfig{Jobs: jobs[2:]}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", "", nil},
+		{"the Upkeep server does not know its jobs", nil, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", "", nil},
+		{"root could not give the lease back", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "lease-1": ran(20, "succeeded", ""),
+			"lease-2": ran(30, "failed", ""), "find-updates-1": ran(40, "succeeded", "")}, "lease-2", "patch-1", "", &LeaseInfo{Run: "lease-1", Held: true}},
+		{"and is not sure of it since the machine booted", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"lease-2": ran(30, "failed", ""), "find-updates-1": ran(40, "succeeded", "")},
+			"lease-2", "", "", &LeaseInfo{Run: "lease-1"}},
+		{"and does not have it any more, as on a machine that was rebuilt", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "lease-2": ran(30, "failed", "")},
+			"patch-1", "patch-1", "", nil},
+		{"and a job has it now", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"lease-2": ran(30, "failed", ""), "find-updates-1": ran(40, "succeeded", "")},
+			"find-updates-1", "", "", &LeaseInfo{Run: "patch-1", Held: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			pp := newPeople(t, "a.example.com")
@@ -251,11 +260,12 @@ func TestLastChange(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			pp.srv.mu.Lock()
 			if c.cfg != nil {
-				pp.srv.mu.Lock()
 				pp.srv.configs["a.example.com"] = c.cfg
-				pp.srv.mu.Unlock()
 			}
+			pp.srv.statuses["a.example.com"] = &agentStatus{lease: c.lease}
+			pp.srv.mu.Unlock()
 			var got struct{ Agents []AgentInfo }
 			_, body := pp.get("GET", "/api/v1/agents", "op-token-of-at-least-32-characters")
 			if err := json.Unmarshal([]byte(body), &got); err != nil || len(got.Agents) != 1 {

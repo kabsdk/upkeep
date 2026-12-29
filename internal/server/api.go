@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/kabsdk/upkeep/internal/keys"
+	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
 	"github.com/kabsdk/upkeep/internal/setup"
 	"github.com/kabsdk/upkeep/internal/text"
@@ -727,10 +728,15 @@ var (
 )
 
 // last fills in the agent's last run: of each job's last run that passed or stays, the newest that stays; or else the newest that ended.
+// One in which root could not take the lease or give it back counts only while root has it: after that nobody has anything to do.
 func (s *Server) last(info *AgentInfo) error {
+	st := s.statusFor(info.Name)
+	past := func(r RunInfo) bool {
+		return jobOf(r.Run) == lease.JobByHand && stays[r.Result] && (st == nil || !byHand(st.lease))
+	}
 	decided, err := s.store.LastRuns(info.Name, append(slices.Collect(maps.Keys(stays)), passes...)...)
 	for _, r := range decided {
-		if l := info.Last; stays[r.Result] && (l == nil || r.Started > l.Started) {
+		if l := info.Last; stays[r.Result] && !past(r) && (l == nil || r.Started > l.Started) {
 			info.Last = &r
 		}
 	}
@@ -739,7 +745,7 @@ func (s *Server) last(info *AgentInfo) error {
 		lasts, err = s.store.LastRuns(info.Name)
 	}
 	for _, r := range lasts {
-		if l := info.Last; l == nil || r.Started > l.Started {
+		if l := info.Last; !past(r) && (l == nil || r.Started > l.Started) {
 			info.Last = &r
 		}
 	}
