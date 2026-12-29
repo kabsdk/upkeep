@@ -172,7 +172,7 @@ type AgentInfo struct {
 	Running *RunInfo `json:"running,omitempty"` // its latest run, while that has not ended
 	// Its last run: of its jobs' last runs that passed (succeeded, nothing to do, reboot pending), failed or were blocked, the
 	// newest that did not pass; or else its newest run that ended. An aborted or deferred run does not end a failure's place,
-	// and does not stay itself (decision 92).
+	// and does not stay itself, nor does one in which root could not take the lease or give it back, once root does not have it (decision 92).
 	//
 	// Where only the agents that have one job are asked for, that job's: the newest run that ended, and the newest that succeeded or had
 	// nothing to do. Neither is one of version 0.1.0 that only unblocked the agent. Then Next has only that job, and there is no LastChange or NothingToDo.
@@ -728,11 +728,12 @@ var (
 )
 
 // last fills in the agent's last run: of each job's last run that passed or stays, the newest that stays; or else the newest that ended.
-// One in which root could not take the lease or give it back counts only while root has it: after that nobody has anything to do.
+// One in which root could not take the lease or give it back does not count once the agent says that root does not have it: nobody has
+// anything to do then.
 func (s *Server) last(info *AgentInfo) error {
 	st := s.statusFor(info.Name)
 	past := func(r RunInfo) bool {
-		return jobOf(r.Run) == lease.JobByHand && stays[r.Result] && (st == nil || !byHand(st.lease))
+		return jobOf(r.Run) == lease.JobByHand && stays[r.Result] && st != nil && st.refused == "" && !byHand(st.lease)
 	}
 	decided, err := s.store.LastRuns(info.Name, append(slices.Collect(maps.Keys(stays)), passes...)...)
 	for _, r := range decided {

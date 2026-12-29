@@ -15,6 +15,7 @@ import (
 	"github.com/kabsdk/upkeep/internal/agentconfig"
 	"github.com/kabsdk/upkeep/internal/api/upkeepv1"
 	"github.com/kabsdk/upkeep/internal/keys"
+	"github.com/kabsdk/upkeep/internal/lease"
 	"github.com/kabsdk/upkeep/internal/link"
 )
 
@@ -172,6 +173,8 @@ func agentConfig(c *upkeepv1.AgentConfig, version string, now time.Time) (*Agent
 		switch {
 		case !jobName.MatchString(j.GetName()):
 			return nil, fmt.Errorf("a job whose name is not one: %q", short(j.GetName()))
+		case j.GetName() == lease.JobByHand: // no agent has such a config, unless somebody broke into it
+			return nil, fmt.Errorf("a job %s, which is the name of root's lease by hand", j.GetName())
 		case j.GetRemoteWindow() != "" && !timeWindow.MatchString(j.GetRemoteWindow()):
 			return nil, fmt.Errorf("job %s: a remote_limit.window that is not one", j.GetName())
 		case err != nil:

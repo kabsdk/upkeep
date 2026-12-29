@@ -829,6 +829,22 @@ test("each control does what it says", async () => {
       const { status, no_key, refused } = await d.agent("ldap02");
       assert.deepEqual([status, no_key, refused], ["online", undefined, undefined]);
     }),
+    on("hand", async (d, press) => {
+      const { to, was, is } = press(), db02 = long("db02"), log = async (n) => (await d.get(`/agents/${db02}/runs`)).runs.slice(0, n).map((r) => [r.run, r.result, r.by, !!r.lease_taken, !!r.lease_over]);
+      assert.deepEqual([to, was, is], ["#/agents/" + db02, "Take the lease on db02, to work on it by hand", "Give back the lease that root has on db02"]);
+      assert.match(await d.ends({ host: "db02", run: "lease-4" }), /^the machine has the lease, and no other member goes down for a job until it is over\. When/);
+      const { lease, last, jobs } = await d.agent("db02");
+      assert.deepEqual([lease.run, lease.held, last.run, jobs.includes("lease")], ["lease-4", true, "lease-4", false]);
+      assert.match(await d.ends(await d.patch("db01")), /needs the lease, and db02\S+ has it since .* UTC, to work on it by hand, asked for by alice as root$/);
+      assert.match((await d.patch("db02")).error, /patch needs the lease, and root has it since .* UTC, to work on it by hand, asked for by alice as root\. When the machine is well again: sudo upkeep-agent lease release$/);
+      const { agents: turns } = await d.get("/schedules/db/now");
+      assert.deepEqual(turns.map((x) => [x.turn, x.why, x.text]), [["no lease", "member", `no lease while ${db02} has it, for root to work there by hand`], ["refused", "by hand", "root has the lease, to work on the machine by hand"]]);
+      press();
+      assert.equal(await d.ends({ host: "db02", run: "lease-5" }), "the lease is over, and another member can have it");
+      assert.equal((await d.agent("db02")).lease, undefined);
+      assert.deepEqual(await log(2), [["lease-5", "succeeded", "alice as root", false, true], ["lease-4", "succeeded", "alice as root", true, false]]);
+      assert.match(await d.ends(await d.patch("db01")), /^(succeeded|reboot pending)/);
+    }),
     on("updates", async (d, press) => {
       press();
       assert.equal(d.controls.updates.off(), "They are out");

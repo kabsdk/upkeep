@@ -213,7 +213,7 @@ func TestLastChange(t *testing.T) {
 		cfg                   *AgentConfig
 		runs                  map[string][]*upkeepv1.RunMsg
 		last, change, nothing string
-		lease                 *LeaseInfo // that the machine has now
+		st                    *agentStatus // what the Upkeep server knows of its state
 	}{
 		{"others ran since", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "find-updates-1": ran(20, "succeeded", "")},
 			"find-updates-1", "patch-1", "", nil},
@@ -245,13 +245,19 @@ func TestLastChange(t *testing.T) {
 		{"no job needs the lease", &AgentConfig{Jobs: jobs[2:]}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", "", nil},
 		{"the Upkeep server does not know its jobs", nil, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", "")}, "patch-1", "", "", nil},
 		{"root could not give the lease back", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "lease-1": ran(20, "succeeded", ""),
-			"lease-2": ran(30, "failed", ""), "find-updates-1": ran(40, "succeeded", "")}, "lease-2", "patch-1", "", &LeaseInfo{Run: "lease-1", Held: true}},
+			"lease-2": ran(30, "failed", ""), "find-updates-1": ran(40, "succeeded", "")}, "lease-2", "patch-1", "", &agentStatus{lease: &LeaseInfo{Run: "lease-1", Held: true}}},
 		{"and is not sure of it since the machine booted", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"lease-2": ran(30, "failed", ""), "find-updates-1": ran(40, "succeeded", "")},
-			"lease-2", "", "", &LeaseInfo{Run: "lease-1"}},
+			"lease-2", "", "", &agentStatus{lease: &LeaseInfo{Run: "lease-1"}}},
 		{"and does not have it any more, as on a machine that was rebuilt", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "lease-2": ran(30, "failed", "")},
-			"patch-1", "patch-1", "", nil},
+			"patch-1", "patch-1", "", &agentStatus{}},
+		{"and is away since the Upkeep server started", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "lease-2": ran(30, "failed", "")},
+			"lease-2", "patch-1", "", nil},
+		{"and its last report could not be used", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "lease-2": ran(30, "failed", "")},
+			"lease-2", "patch-1", "", &agentStatus{refused: "a lease without its run"}},
 		{"and a job has it now", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"lease-2": ran(30, "failed", ""), "find-updates-1": ran(40, "succeeded", "")},
-			"find-updates-1", "", "", &LeaseInfo{Run: "patch-1", Held: true}},
+			"find-updates-1", "", "", &agentStatus{lease: &LeaseInfo{Run: "patch-1", Held: true}}},
+		{"root gave the lease back", &AgentConfig{Jobs: jobs}, map[string][]*upkeepv1.RunMsg{"patch-1": ran(10, "succeeded", ""), "lease-2": ran(30, "succeeded", "")},
+			"lease-2", "patch-1", "", &agentStatus{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			pp := newPeople(t, "a.example.com")
@@ -264,7 +270,9 @@ func TestLastChange(t *testing.T) {
 			if c.cfg != nil {
 				pp.srv.configs["a.example.com"] = c.cfg
 			}
-			pp.srv.statuses["a.example.com"] = &agentStatus{lease: c.lease}
+			if c.st != nil {
+				pp.srv.statuses["a.example.com"] = c.st
+			}
 			pp.srv.mu.Unlock()
 			var got struct{ Agents []AgentInfo }
 			_, body := pp.get("GET", "/api/v1/agents", "op-token-of-at-least-32-characters")

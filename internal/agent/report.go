@@ -113,8 +113,9 @@ func (r *reporter) build(st jobs.State) *link.Status {
 	if p := st.Reboot; p != nil {
 		s.Reboot = &link.Reboot{Run: p.Run.String(), Step: p.Step, Since: ms(p.Since)}
 	}
-	// A single has its lease at once, and holds nobody up: only a group's says anything.
-	if l := st.Lease; l != nil && l.Group != "" && l.Mine != nil {
+	// A single has its lease at once, and holds nobody up: only a group's says anything, and one that root took before the machine
+	// left its group: until root gives it back, no job that needs the lease runs here.
+	if l := st.Lease; l != nil && l.Mine != nil && (l.Group != "" || l.Mine.ByHand()) {
 		s.Lease = &link.LeaseState{Run: l.Mine.Run.String(), Held: l.Held, Since: ms(l.Mine.Since), Waits: brief(l.Waits)}
 	}
 	if b := r.rebooting; b != nil {

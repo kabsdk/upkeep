@@ -551,6 +551,7 @@ function ask(a, job, by) {
   if (b && needs(a, job)) {
     return { refused: `it is blocked since ${stamp(b.since)}, and ${job} needs the lease. The reason is ${title(b.run)}, ${b.why}. Look at the machine, then run upkeep-agent resume on it, as root` };
   }
+  if (byHand(a.lease) && needs(a, job)) return { refused: `${job} needs the lease, and root has it since ${stamp(a.lease.since)}, ${purpose(a.lease)}, asked for by ${a.lease.by}. When the machine is well again: sudo upkeep-agent lease release` };
   const leased = needs(a, job), began = startedOn(a, job), again = tooMany(a, job);
   if (again) {
     return { refused: `${job} is not started: the Upkeep server started ${leased ? `${began.length} runs of the jobs that need the lease` : `it ${began.length} times`} in the last hour, and the agent takes no more than ${MOST} an hour from it, `
@@ -558,6 +559,12 @@ function ask(a, job, by) {
   }
   return { run: starting(a, job, "the Upkeep server, for " + by) };
 }
+
+// Root takes the lease to work on a machine, and gives it back (internal/jobs/hand.go). Such a run is no job's: what is "take" or "release".
+const byHand = (lease) => !!lease && jobOf(lease.run) === "lease", purpose = (lease) => (byHand(lease) ? "to work on it by hand" : "for " + title(lease.run));
+const hand = (a, what, by) => starting(a, "lease", by, null, what);
+const handEnds = (what, as, why) => (what === "take" ? (why ? "the machine does not have the lease: " + why : "the machine has the lease, and no other member goes down for a job until it is over. When the machine is well again: sudo upkeep-agent lease release")
+  : why ? `${as === "aborted" ? "" : as + ": "}${why}. The machine keeps the lease` : "the lease is over, and another member can have it");
 
 // starting starts a run. resumes is what blocked the agent, for root's upkeep-agent resume, and from the step that it begins at.
 function starting(a, job, by, resumes, from) {
@@ -569,7 +576,7 @@ function starting(a, job, by, resumes, from) {
     RUNS.push(r);
   });
   a.running = r;
-  tell(r, { text: `started${resumes ? `, to go on with ${title(resumes.run)} from step ${from}${resumes.step === from ? ", where it had stopped" : ""}` : ""}, asked for by ${by}${resumes && !resumes.step ? ". Nobody knows where it had stopped" : ""}`, by });
+  tell(r, { text: `started${job === "lease" ? `, to ${from === "take" ? "take the lease to work on the machine by hand" : "end the lease that the machine has for work by hand"}` : resumes ? `, to go on with ${title(resumes.run)} from step ${from}${resumes.step === from ? ", where it had stopped" : ""}` : ""}, asked for by ${by}${resumes && !resumes.step ? ". Nobody knows where it had stopped" : ""}`, by });
   go(carryOut(a, r, resumes, from), r);
   return r;
 }
@@ -589,7 +596,7 @@ const factsBy = (facts) => [...new Set(facts.toReversed().map((f) => f.step))].r
 
 const ABORTED = Symbol(); // thrown to leave what an abort cuts short
 function* carryOut(a, r, resumes, from) {
-  const steps = a.jobs[r.job], g = GROUPS[a.group], { peer, shared } = groupOf(a) || {}, needs = steps.findIndex((s) => s.lease), final = steps.findLastIndex((s) => s.lease);
+  const what = r.job === "lease" && from, steps = a.jobs[r.job] || [], g = GROUPS[a.group], { peer, shared } = groupOf(a) || {}, needs = steps.findIndex((s) => s.lease), final = steps.findLastIndex((s) => s.lease);
   const begun = r.begun = new Set(), idle = new Set(), facts = []; // begun: the steps of which a command has started; idle: those that had nothing to do
   let asked = "", stays = "", warned = "", wants = null; // the step that asked for the reboot; what to say of the job's reboot step if one is still needed; the step that had a warning; the reboot that is pending once the run ends
   let step = resumes ? steps.find((s) => s.name === from) : steps[0], commands = 0, unsure = false; // unsure: nobody knows whether it still has the lease
@@ -649,8 +656,8 @@ function* carryOut(a, r, resumes, from) {
   }
 
   // The other members, and the service as its clients see it: why one of them is not well, or "".
-  function* checks(both) {
-    for (const [what, argv] of [...others(a).flatMap((o) => peer.map((c) => [`the peer check of ${o.name}`, c.map((x) => x.replace("{peer}", o.name))])),
+  function* checks(both, members = others(a)) {
+    for (const [what, argv] of [...members.flatMap((o) => peer.map((c) => [`the peer check of ${o.name}`, c.map((x) => x.replace("{peer}", o.name))])),
       ...(both ? shared.map((c) => ["the shared check", c]) : [])]) {
       const c = yield* command(argv, what);
       if (c.code) return `${what} did not pass: ${c.line}`;
@@ -666,16 +673,16 @@ function* carryOut(a, r, resumes, from) {
     for (const o of others(a).filter((x) => talks(a, x))) {
       const has = o.lease, [of] = Object.values(o.noted).filter((l) => l.agent !== a.name);
       if (o.edited !== a.edited) no.push(`the group block in the config of ${o.name}, or the key of a member in its list of machines, is not the same as here. \`upkeep-agent check-config\` shows one hash of both, to compare; an agent uses new ones once it has been restarted`);
-      else if (has?.held) no.push(`${o.name} has it since ${stamp(has.since)}, for ${title(has.run)}, asked for by ${has.by}`);
-      else if (has && place(o) < place(a)) no.push(`${o.name} asks for it too, for ${title(has.run)}, and comes first in the group's members`);
-      else if (!has && of) third.push(`${o.name} has not heard whether the lease that ${of.agent} got for ${title(of.run)} is over`);
+      else if (has?.held) no.push(`${o.name} has it since ${stamp(has.since)}, ${purpose(has)}, asked for by ${has.by}`);
+      else if (has && place(o) < place(a)) no.push(`${o.name} asks for it too, ${purpose(has)}, and comes first in the group's members`);
+      else if (!has && of) third.push(`${o.name} has not heard whether the lease that ${of.agent} got ${purpose(of)} is over`);
     }
     return { no: no[0], third };
   }
   // What it waits for, and what to do about that.
   function waits(names, third) {
     const noted = names.map((n) => a.noted[n]).filter(Boolean);
-    return [names.length && `${names.join(" and ")} did not answer`, ...noted.map((l) => `this machine noted that ${l.agent} has the lease since ${stamp(l.since)}, for ${title(l.run)}, asked for by ${l.by}, and has not heard that it is over`), ...third].filter(Boolean).join("; ")
+    return [names.length && `${names.join(" and ")} did not answer`, ...noted.map((l) => `this machine noted that ${l.agent} has the lease since ${stamp(l.since)}, ${purpose(l)}, asked for by ${l.by}, and has not heard that it is over`), ...third].filter(Boolean).join("; ")
       + (noted.length ? `${EVERY}. One that has the lease may be down in the middle of its run: bring it back, and see with upkeep-agent status on it whether its run goes on or it is blocked. Only if it will never come back, `
         + `run on this machine and on every other member that is left: ${noted.map((l) => "sudo upkeep-agent lease forget " + l.agent).join(", and ")}, and then take it out of the group's members`
         : names.length ? `${EVERY}: see whether each is up and its agent runs, and take one that is gone for good out of the group's members. One that is up may have an old key of this machine, or this machine an old one of its: sudo upkeep-agent lease there says which, and what to do. If it says nothing of that, both may have an old one: sudo upkeep-agent key on each prints its line for the other` : "");
@@ -683,15 +690,16 @@ function* carryOut(a, r, resumes, from) {
   // Why the run does not get the lease, or "".
   function* lease() {
     say("it asks the other members of the group for the lease");
+    const needing = what ? "" : "needs the lease, and ";
     const mine = { agent: a.name, run: r.run, by: r.by, since: now(), held: false };
     a.lease = { ...mine, waits: waits(others(a).map((o) => o.name), []) };
     yield* rest(between(0.3, 1.5));
     for (let waited = 0; ; waited++) {
       const { no, third } = answers(), names = mute();
-      if (no) return `needs the lease, and ${no}`;
+      if (no) return needing + no;
       if (!names.length && !third.length) break;
       a.lease = { ...mine, waits: waits(names, third) };
-      if (waited === 60) return `needs the lease, and ${a.lease.waits}`;
+      if (waited === 60) return needing + a.lease.waits;
       yield* rest(1);
     }
     a.lease = { ...mine, held: true };
@@ -700,10 +708,11 @@ function* carryOut(a, r, resumes, from) {
     hands(a, () => { r.leaseTaken = taken; });
     say("every other member says yes to the lease");
     const why = yield* checks(true);
-    return why && `is not started, because ${why}`;
+    return why && (what ? "" : "is not started, because ") + why;
   }
   function over() {
     const had = a.lease;
+    if (had && had.run !== r.run && !resumes && !what) return; // another run blocked the agent, or root has it
     a.lease = null;
     if (!had?.held) return;
     had.over = true;
@@ -711,7 +720,7 @@ function* carryOut(a, r, resumes, from) {
     if (unsure) return;
     const at = now();
     hands(a, () => { r.leaseOver = a.lastOut = at; });
-    say("the lease is over, and another member can have it");
+    if (what !== "release") say("the lease is over, and another member can have it"); // that run's last word is the same
   }
 
   const asks = () => { asked ||= step.name; wants ||= { run: r.run, step: step.name, since: now() }; };
@@ -808,9 +817,9 @@ function* carryOut(a, r, resumes, from) {
 
   let end = null; // {as, why}, once the run does not end well
   try {
-    const why = resumes && g && (yield* again());
-    if (why) end = { why };
-    else for (step of steps.slice(steps.indexOf(step))) {
+    const why = what ? yield* what === "take" ? lease() : checks(true, []) : resumes && g && (yield* again());
+    if (why) end = { as: what === "take" ? "deferred" : "failed", why };
+    else if (!what) for (step of steps.slice(steps.indexOf(step))) {
       const why = g && !resumes && step === steps[needs] && (yield* lease());
       end = why ? { as: "deferred", why: `step ${step.name} ${why}` } : (yield* step.reboot ? reboot() : carry(step)) || null;
       if (end) break;
@@ -825,7 +834,7 @@ function* carryOut(a, r, resumes, from) {
   const was = a.blocked.find((b) => b === resumes);
   a.blocked = a.blocked.filter((b) => b !== resumes);
   if (as === "blocked") a.blocked = [...a.blocked, { run: r.run, step: end.step, why, since: was?.since || now() }];
-  else over();
+  else if (!what || (what === "take") === !!end) over(); // a take keeps it, and so does a release that did not succeed
   // Run.changed in internal/jobs/run.go, and Run.finish.
   const changed = steps.some((s, i) => s.lease && begun.has(s) && !idle.has(s) && (i < final || i === needs));
   const well = ["succeeded", "nothing to do"].includes(as), its = steps.find((s) => s.reboot);
@@ -834,7 +843,8 @@ function* carryOut(a, r, resumes, from) {
       : stays || ", and the run ended before its reboot step"}`].filter(Boolean).join("; ");
     if (as === "succeeded" || (well && its)) as = "reboot pending";
   }
-  const text = `${as} after ${took(now() - r.started)}${warned && `, with a warning at step ${warned}`}${why && ": " + why}${as === "blocked" ? thenResume(end.step) : ""}`, ended = now();
+  const ended = now(), text = what ? handEnds(what, as, why)
+    : `${as} after ${took(ended - r.started)}${warned && `, with a warning at step ${warned}`}${why && ": " + why}${as === "blocked" ? thenResume(end.step) : ""}`;
   a.running = null;
   a.reboot ||= wants;
   hands(a, () => Object.assign(r, { ended, result: as, text, changed }));
@@ -1380,7 +1390,10 @@ ago(40, "23:00", () => away(agent("k3s02"), 3));
 ago(30, "17:00", () => runNow("k3s01", "reboot", "bob", "try the drain before the k3s schedule"));
 ago(28, "01:59", () => afterPatch("backup01", { lock: 2 }));
 ago(21, "01:59", () => wrong("db01", { behind: true }, 1));
+ago(21, "08:31", () => hand(agent("db02"), "take", "alice as root")); // db01 still has it, blocked
 ago(21, "08:52", () => goOn(agent("db01"), "alice as root"));
+ago(21, "09:14", () => hand(agent("db02"), "take", "alice as root"));
+ago(21, "09:47", () => hand(agent("db02"), "release", "alice as root"));
 ago(20, "13:00", () => runNow("game01", "reboot", "alice", "the game server is stuck"));
 ago(20, "01:59", () => wrong("ldap01", { replication: true }, 2));
 ago(19, "01:59", () => wrong("k3s02", { budget: true }, 3));
@@ -1497,11 +1510,12 @@ function turnNow(a, job) {
   if (a.running) return is("refused", "busy", `busy with ${title(a.running.run)} now`);
   if (!a.jobs[job]) return is("refused", "no job", `no job ${job} in the config`);
   if (needed && a.blocked.length) return is("refused", "blocked", "blocked by " + title(a.blocked[0].run));
+  if (needed && byHand(a.lease)) return is("refused", "by hand", "root has the lease, to work on the machine by hand");
   if (many) return is("refused", "many starts", "the Upkeep server has started as many runs in the last hour as an agent takes", many);
   if (!needed || !a.group) return is("runs");
   if (differ(a.group)) return is("no lease", "differs", `no lease: the members of group ${a.group} have different configs`);
   const o = others(a).find((x) => x.quarantined || !x.connected || x.lease?.held);
-  return o ? is("no lease", "member", `no lease while ${o.name} ${o.quarantined ? "is quarantined" : !o.connected ? "is not connected" : o.blocked.length ? "is blocked" : "has it for " + title(o.lease.run)}`) : is("runs");
+  return o ? is("no lease", "member", `no lease while ${o.name} ${o.quarantined ? "is quarantined" : !o.connected ? "is not connected" : o.blocked.length ? "is blocked" : byHand(o.lease) ? "has it, for root to work there by hand" : "has it for " + title(o.lease.run)}`) : is("runs");
 }
 // Which of the schedule's days or its window now is not in.
 function outside(sc) {
@@ -1542,7 +1556,8 @@ function agentInfo(a) {
   const said = a.connected ? a : a.said, latest = a.runs.at(-1), running = latest && !latest.result ? latest : undefined, decided = {}, ended = {}; // of each job, the last run that passed or stays, and the last that ended
   for (const r of a.runs) if (r.result) (STAYS.includes(r.result) || PASSED.includes(r.result) ? [decided, ended] : [ended]).forEach((of) => { of[r.job] = r; });
   const leased = Object.keys(a.jobs).filter((j) => needs(a, j)), done = a.runs.filter((r) => r.result && leased.includes(r.job)).reverse(), change = done.find((r) => r.changed ?? ["succeeded", "reboot pending", "blocked"].includes(r.result)), idle = done.find((r) => r === change || PASSED.includes(r.result));
-  const newest = (of) => Object.values(of).sort((x, y) => y.started - x.started), last = newest(decided).find((r) => STAYS.includes(r.result)) || newest(ended)[0];
+  const newest = (of) => Object.values(of).sort((x, y) => y.started - x.started), past = (r) => r.job === "lease" && STAYS.includes(r.result) && said && !byHand(said.lease); // as in (*Server).last
+  const last = newest(decided).find((r) => STAYS.includes(r.result) && !past(r)) || newest(ended).find((r) => !past(r));
   const { quarantined, paused } = a, away = !quarantined && !a.connected, down = downFor(a);
   const status = quarantined ? "quarantined" : down ? "down" : away ? "lost" : a.blocked.length ? "blocked" : differ(a.group) ? "config differs" : running ? "running" : a.reboot ? "reboot pending" : paused ? "paused" : "online";
   return {
@@ -2124,6 +2139,18 @@ const CONTROLS = { // slow: whether a run has to go on for minutes before what t
         if (a.keyless) drops(a, `disconnected: ${a.name}: ${NO_KEY}`);
         else tries(a);
         return pageOf("ldap02") + "?tab=connection";
+      } },
+    hand: { is: () => (byHand(agent("db02").lease) ? ["Give back the lease that root has on db02", "db01 and db02 can be patched again."]
+      : ["Take the lease on db02, to work on it by hand", `As root there, before a reboot or a repair: sudo upkeep-agent lease take. No job takes db01 down until root gives the lease back.${then("patch on db01")}.`]),
+      off() {
+        const a = agent("db02"), o = agent("db01");
+        return gone(a) || (a.running && `${a.host} runs ${title(a.running.run)}`) || (byHand(a.lease) ? "" : unfit(a, "lease").replace(/, and takes.*/, "") || gone(o) || (o.lease && `${o.host} has the lease`));
+      },
+      act() {
+        const a = agent("db02");
+        hand(a, byHand(a.lease) ? "release" : "take", "alice as root");
+        outOfDate("db01");
+        return pageOf("db02");
       } },
     updates: { is: () => ["Publish new updates, with a kernel", "No agent knows of them yet." + then("schedule find-updates") + "."], off: () => KERNELS.some(([n]) => n === 16) && "They are out",
       act() {

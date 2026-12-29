@@ -125,13 +125,15 @@ func TestReport(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 
-	// A single's lease says nothing.
-	mu.Lock()
-	st.Lease = &jobs.Lease{Mine: &lease.Lease{Run: runner.RunID{Job: lease.JobByHand, Number: 1}, Since: at}, Held: true}
-	mu.Unlock()
-	r.report()
-	if got = p.taken(); len(got) != 6 || got[5].Lease != nil {
-		t.Fatalf("got %+v", got)
+	// A single's lease says nothing, unless it is one that root took while the machine was in a group.
+	for i, job := range []string{"patch", lease.JobByHand} {
+		mu.Lock()
+		st.Lease = &jobs.Lease{Mine: &lease.Lease{Run: runner.RunID{Job: job, Number: 1}, Since: at}, Held: true}
+		mu.Unlock()
+		r.report()
+		if got = p.taken(); len(got) != 6+i || (got[5+i].Lease != nil) != (job == lease.JobByHand) {
+			t.Fatalf("%s: got %+v", job, got)
+		}
 	}
 }
 
