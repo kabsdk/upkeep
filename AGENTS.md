@@ -159,6 +159,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | When the Upkeep server may start a job, and which window is which | `#remote-limit` |
 | Starting a job yourself | `#start-a-job` |
 | Aborting a run | `#abort` |
+| A command that hangs, and a schedule that waits for it | `#stuck` |
 | Facts, and finding machines by them | `#facts`, `#find-by-fact` |
 | What a failure leaves behind on the machine, by where the run was | `#early` |
 | What each result does to the agent and to the schedule | `#results` |
@@ -178,7 +179,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | How a schedule goes, and what stops it | `#schedules` |
 | The document of all schedules | `#schedule-file` |
 | The time zone of the schedules | `#server-zone` |
-| Pauses, skips and freezes, and starting something all the same | `#pause-until`, `#despite` |
+| Pauses, skips and freezes, stopping a schedule's run, and starting something all the same | `#pause-until`, `#despite` |
 | Why a start was missed, or an agent skipped | `#coming-up` |
 | The pages of the web interface | `#page` |
 | Setting up upkeepctl, and root on the server's machine | `#upkeepctl` |

@@ -65,9 +65,8 @@
         Then the server refuses the machine, and nobody in its group gets the lease.</li>
       <li><b>If somebody used <code>upkeepctl</code> on it,</b> or a script did, their token or sign-in is stolen too. With an admin's, the intruder can end the quarantine.
         <ul>
-          <li>Take the lines of those <a href="access.html#token">tokens</a> out of <code>server.yaml</code>.</li>
-          <li>If step 1 said that the quarantine could not be written down, make room on the server's disk first, or the restart forgets it.</li>
-          <li><a href="running.html#apply-server">Restart the server</a>. That also ends every sign-in.</li>
+          <li>If step 1 said that the quarantine could not be written down, first make room on the server's disk, or a restart of the server forgets it.</li>
+          <li>Do the steps under <a href="#token-stolen">Somebody has a token or a laptop</a>, which end the token and the sign-in, and restart the server.</li>
           <li>See that <code>sudo upkeepctl agents</code> on the server's machine still calls the machine quarantined. If not, do step 1 again.</li>
         </ul></li>
       <li><b>In a group of three or more,</b> let the others go on without it. On each, run <code>sudo upkeep-agent lease forget NAME</code> with its name, take it out of <code>members</code>, and restart the agent. Leave a group of two as it is, because <code>app02</code> should not go down while <code>app01</code> is being rebuilt.</li>
@@ -135,7 +134,7 @@ app01$ sudo systemctl restart upkeep-agent</code></pre>
   <div class="sub" id="after-a-quarantine" data-find="unquarantine">
     <h3>Special cases of a quarantine</h3>
     <p><b>If it was a false alarm,</b> and nobody else can have the key, the machine can keep it. Tick the box for that when you end the quarantine, or add <code>--same-key</code>. If you have ended the quarantine without that, the Upkeep server refuses that key for good, and the machine needs <a href="keys.html#revoke">another one</a>.</p>
-    <p><b>If other members are blocked now,</b> the intruder may have told them that this machine had the lease when it did not. Look at each. If it is well, run <code>sudo upkeep-agent resume --from-step</code> there, with the job's last step with the lease, such as <code>post-check</code>. Do that for each job that <code>sudo upkeep-agent status</code> names. For a job that the config does not have, the status has <a href="trouble.html#unknown-lease">the command that ends the block</a>. In quarantine, the broken machine cannot say it again.</p>
+    <p><b>If other members are blocked now,</b> the intruder may have told them that this machine had the lease when it did not. Look at each. If it is well, run <code>sudo upkeep-agent resume --from-step</code> there, with the job's last step with the lease, such as <code>post-check</code>, <a href="trouble.html#without-the-others">if that step can run alone</a>. Do that for each job that <code>sudo upkeep-agent status</code> names. For a job that the config does not have, the status has <a href="trouble.html#unknown-lease">the command that ends the block</a>. In quarantine, the broken machine cannot say it again.</p>
     <ul>
       <li><b>If an old copy of the server's list comes back later,</b> the server still refuses the old key, and the web interface says what to do. See what wrote the old list.</li>
       <li id="one-key-twice"><b>If two machines had the same key in the list,</b> by a mistake, the server refuses that key for both, and names the other machine. After a false alarm, end the quarantine with <code>--same-key</code> before you change the list. Then put in the right line for the other machine, or <a href="keys.html#revoke">give it another key</a>.</li>

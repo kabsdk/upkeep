@@ -77,7 +77,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		coming-up commands concepts config contract copied deferred early ends-a-block example example-check example-job example-patch example-plan example-run
 		exit-codes facts failed-night failures find-by-fact first-agent first-agent-config first-ca first-need first-next first-packages first-run
 		first-script first-server first-server-config first-token first-upkeepctl fit freezes from-0-1-0 getting-started gone-for-good good-night
-		group-changes group-config groups hold-back how install introduction jobs journal keep-journal kept keys last-change lease-rules leaves machine
+		group-changes group-config group-work groups hold-back how install introduction jobs journal keep-journal kept keys last-change lease-rules leaves machine
 		machine-broken-into machine-exit-codes machine-keys machines meanwhile metrics metrics-missing move-server need new-schedule no-lease no-success normal-night not-connected older one-at-a-time
 		one-key-twice other-system packages page page-agents page-others page-runs parts patching pause-until pem port-443 reboot-trouble reboots
 		rebuilt recover reference refused remote-limit removing rename replace-ca restore restored results retire retry revoke roles
@@ -87,7 +87,7 @@ func TestGuideKeepsItsAddresses(t *testing.T) {
 		access back-to-0-1-0 break-in by-alert first-group first-lease first-schedule going-on lost not-working out-of-service pair second-machine server-commands three-windows
 		settings the-api unknown-lease upgrade using-commands using-schedules versions watching
 		abort-refused both-down changing-keys from-here history less-often more-jobs not-started stuck the-lease token-stolen whole-backup
-		keys-from-a-store despite add-up start-a-job without-key`)
+		keys-from-a-store despite add-up start-a-job without-key bad-update keys-by-tool more-access stop-waiting without-the-others`)
 	script, err := os.ReadFile("../../website/guide.js")
 	if err != nil {
 		t.Fatal(err)

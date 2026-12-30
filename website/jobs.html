@@ -80,7 +80,7 @@
       <li><b>End within the step's <code>timeout</code>.</b> If it does not, every process that it started gets SIGTERM, and 30 seconds later SIGKILL.</li>
       <li><b>Never reboot the machine.</b> It ends with <a href="#exit-codes">exit code 10</a>, and the agent does the <a href="#reboots">reboot</a>.</li>
       <li><b>Never ask a question.</b> Nobody is there to answer.</li>
-      <li><b>Never print a secret, and never write one into the config.</b> Everybody who can sign in reads both, also the older ones, and nobody can delete a single one. Let the script read the secret from a file. If one was printed all the same, replace it.</li>
+      <li><b>Never print a secret, report one as a fact, or write one into the config.</b> Everybody who can sign in reads all three, also the older ones, and nobody can delete a single one. Let the script read the secret from a file. If one was printed all the same, replace it.</li>
       <li><b>As a check, print one line of what it saw,</b> even when it passes, such as <code>http://localhost/ answers with 200</code>. Leave out times and durations, because the web interface puts tries that say the same into one line.</li>
     </ul>
   </div>
@@ -102,7 +102,7 @@
 
   <div class="sub" id="closing-check" data-find="health verify wrong check">
     <h3>The last step with the lease</h3>
-    <p>As soon as the last step with <code>lease: true</code> has passed, the next member of the group may go. So let that step be a check, such as <code>post-check</code>, which only looks, because it can run many times. Give it a <code>retry</code>, so that it goes on trying while the services start. Let it notice all that matters, such as whether the machine is back in its load balancer.</p>
+    <p>As soon as the last step with <code>lease: true</code> has passed, the next member of the group may go. So let that step be a check, such as <code>post-check</code>, which only looks, because it can run many times. Give it a <code>retry</code>, so that it goes on trying while the services start. Let it notice all that matters, such as whether the machine is back in its load balancer. In a group, it has to <a href="#stable">go on passing for a minute</a>, and the group's <a href="groups.html#around">shared checks</a> run as a part of it.</p>
     <p id="after-the-lease"><b>A check after that step comes too late.</b> The next member may go down before that check has run. If the check then fails, the agent is not blocked, and there is nothing to resume.</p>
     <p>A step after the lease is only for what does not matter to the other members, such as <a href="#facts">a report</a>. If it fails, so does the run, and its schedule is <a href="reference.html#states">blocked</a>, unless the run had changed nothing.</p>
   </div>
@@ -127,7 +127,7 @@
 
   <div class="sub" id="apply" data-find="edit edited changed agent.yaml no effect nothing happens reload syntax">
     <h3>Changing the agent's config</h3>
-    <p>The agent reads its config, its key and its list of machines only when it starts. Write the change into a copy, and put that in the file's place only if its check passes. Then restart the agent:</p>
+    <p>The agent reads its config, its key and its list of machines only when it starts. Until then it goes by the old ones, and <code>sudo upkeep-agent status</code> has a line <code>Changed:</code>. Write the change into a copy, and put that in the file's place only if its check passes. Then restart the agent:</p>
 <pre><code>app01$ sudo upkeep-agent check-config agent.yaml.new &amp;&amp; sudo install -m 0640 agent.yaml.new /etc/upkeep/agent.yaml
 app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-agent</code></pre>
     <p>The check lists the steps that run with the lease, so look whether one is missing there.</p>
@@ -152,12 +152,12 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
       <li><b>If a limit is the reason every night,</b> <code>window</code> does not fit the hours of the schedule. Root can ignore the limits for one run: <code>sudo upkeep-agent run patch --ignore-reboot-limit</code>.</li>
       <li><b>If no job has a reboot step</b> after the one that asked, nothing does the reboot, so add the step.</li>
     </ul>
-    <p><b>How long a reboot may take</b> is in a third key, <code>reboot_limit.boot_timeout</code>, 15 minutes by default. If the machine comes back later, a schedule counts that as a failure and stops, so give a slow machine more time. See also <a href="trouble.html#reboot-trouble">Trouble with a reboot</a>.</p>
+    <p><b>How long a reboot may take</b> is in a third key, <code>reboot_limit.boot_timeout</code>, 15 minutes by default. Give a slow machine more time, because after that its agent shows as <i>Lost</i>, a schedule counts it as a failure, and the agent <a href="trouble.html#reboot-trouble">may be blocked</a>.</p>
   </div>
 
   <div class="sub" id="remote-limit" data-find="restrict allowed">
     <h3>When the Upkeep server may start a job</h3>
-    <p>Without a limit, the Upkeep server can start each job at any time, and so can somebody who has broken into it. You can limit that beside the job's <code>steps</code>:</p>
+    <p>Without a limit, the Upkeep server can start each job at any time, at most ten times an hour, and so can somebody who has broken into it. You can limit that beside the job's <code>steps</code>:</p>
 <pre><code>jobs:
   patch:
     remote_limit: {window: "22:00-06:00", min_interval: 16h}

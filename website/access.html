@@ -30,7 +30,7 @@
     <li class="part">Look after it</li>
     <li><a href="running.html">Installing and upgrading</a></li>
     <li><a href="access.html" aria-current="page">Sign-in and access</a>
-      <ol><li class="ch"><a href="#access">Letting people and scripts in</a></li><li><a href="#roles">Who may do what</a></li><li><a href="#sign-in">Sign-in to the web interface</a></li><li><a href="#browser-certificate">A certificate for browsers</a></li><li><a href="#second-factor">A second factor for changes</a></li><li><a href="#token">API tokens</a></li><li><a href="#leaves">When somebody leaves</a></li><li><a href="#port-443">The web interface on port 443</a></li><li class="ch"><a href="#using-commands">The command line</a></li><li><a href="#upkeepctl">upkeepctl</a></li></ol></li>
+      <ol><li class="ch"><a href="#access">Letting people and scripts in</a></li><li><a href="#roles">Who may do what</a></li><li><a href="#sign-in">Sign-in to the web interface</a></li><li><a href="#browser-certificate">A certificate for browsers</a></li><li><a href="#second-factor">A second factor for changes</a></li><li><a href="#token">API tokens</a></li><li class="ch"><a href="#using-commands">The command line</a></li><li><a href="#upkeepctl">upkeepctl</a></li><li class="ch"><a href="#more-access">When you need it</a></li><li><a href="#leaves">When somebody leaves</a></li><li><a href="#port-443">The web interface on port 443</a></li></ol></li>
     <li><a href="alerts.html">Alerts, backup and recovery</a></li>
     <li><a href="keys.html">Keys and security</a></li>
     <li class="part">When something fails</li>
@@ -45,7 +45,7 @@
 
 <main>
 <h1>Sign-in and access</h1>
-<p>At first, only root can use Upkeep: on the Upkeep server's machine <a href="#root-on-the-server">with <code>upkeepctl</code></a>, and on each other machine <a href="reference.html#machine">with <code>upkeep-agent</code></a>, for that machine alone. Here you let people and scripts in. <a href="#upkeepctl">How to set up <code>upkeepctl</code> on your own computer</a> is at the end.</p>
+<p>At first, only root can use Upkeep: on the Upkeep server's machine <a href="#root-on-the-server">with <code>upkeepctl</code></a>, and on each other machine <a href="reference.html#machine">with <code>upkeep-agent</code></a>, for that machine alone. Here you let people and scripts in. To set up <code>upkeepctl</code> on your own computer, see <a href="#using-commands">The command line</a>.</p>
 
 <section class="chapter" id="access">
   <h2>Letting people and scripts in</h2>
@@ -60,6 +60,7 @@
       <tr><td>Quarantine an agent</td><td>no</td><td>no</td><td>yes</td></tr>
     </table></div>
     <p>Every change needs a reason. <em>Activity</em> and <a href="alerts.html#audit-log">the Upkeep server's log</a> keep it, with your name. In the web interface, the first change after a sign-in also needs <a href="#second-factor">a second factor</a>.</p>
+    <p><b>To give somebody another role,</b> change their groups at the provider, and their API tokens in <code>server.yaml</code>, because a token keeps its role. Then <a href="running.html#apply-server">restart the server</a>, or the new role counts only from their next sign-in.</p>
   </div>
 
   <div class="sub" id="sign-in" data-find="login log in cannot sign in LDAP SSO password account keycloak authelia">
@@ -108,10 +109,10 @@ upkeep01$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
 <pre><code>upkeep01$ sudo install -m 0644 people.pem /etc/upkeep/people.pem
 upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/people.key</code></pre></li>
       <li>Name both in <code>people.tls</code> in <a href="reference.html#server-config"><code>server.yaml</code></a>, as under <a href="#sign-in">Sign-in to the web interface</a>.</li>
-      <li>Change <a href="#first-upkeepctl">the file <code>server</code></a> of each <code>upkeepctl</code> too: it now has only the address of the web interface, without a hash. Then <code>upkeepctl</code> checks the certificate with the system's CAs.</li>
+      <li>If somebody uses <code>upkeepctl</code> already, change <a href="#first-upkeepctl">its file <code>server</code></a> too.</li>
     </ol>
     <p>After each renewal, copy both files into place again in the same way. The server reads them within a minute.</p>
-    <p><b>Or put a proxy with that certificate in front,</b> as under <a href="#port-443">The web interface on port 443</a>. The proxy must not send <code>upkeepctl</code> on to a sign-in of its own, because <code>upkeepctl</code> follows no redirect.</p>
+    <p><b>Or put a proxy with that certificate in front,</b> as under <a href="#port-443">The web interface on port 443</a>.</p>
   </div>
 
   <div class="sub" id="second-factor" data-find="2FA TOTP passkey">
@@ -157,6 +158,36 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
     <p><b>Replace it before its day.</b> No alert warns you of that. Make a new token with another name and another file for <code>--out</code>, and add its lines beside the old ones. Restart the server, and give the script the new file. Then take the old lines out.</p>
     <p><b>To end a token before its day,</b> take its lines out, restart the server, and delete the token's file. If somebody else may have had the token, <a href="break-in.html#token-stolen">do more than that</a>.</p>
   </div>
+</section>
+
+<section class="chapter" id="using-commands">
+  <h2>The command line</h2>
+
+  <div class="sub" id="upkeepctl" data-find="CLI laptop login shell my own computer remote command">
+    <h3>upkeepctl</h3>
+    <p>The commands that you need most are <code>upkeepctl agents</code>, <code>runs AGENT</code>, <code>run AGENT JOB --reason TEXT</code> and <code>watch AGENT RUN</code>. <code>run</code> starts a job and shows its output, and <code>watch</code> shows that of a run that goes on. <code>upkeepctl --help</code> has all commands.</p>
+    <p id="root-on-the-server"><b>On the Upkeep server's machine,</b> root needs no sign-in: <code>sudo upkeepctl agents</code> just works, as an admin. It even works when nobody can sign in, and when <code>server.yaml</code> has no <code>people</code>.</p>
+    <p><b>On your own computer,</b> it works as soon as the server has <a href="#sign-in">sign-in</a> or <a href="#token">a token</a> for you:</p>
+    <ol>
+      <li>Install the package <code>upkeepctl</code>.</li>
+      <li id="first-upkeepctl">Make the directory <code>~/.config/upkeep</code>, and in it the file <code>server</code> with one line:
+        <ul>
+          <li><b>With <a href="#browser-certificate">a certificate for browsers</a>,</b> in <code>people.tls</code> or on a proxy in front, the line is the address of the web interface, such as <code>https://upkeep.example.com:9443</code>. Then <code>upkeepctl</code> checks the certificate with the system's CAs.</li>
+          <li><b>Without one,</b> the line has the server's own name with the port, and the hash of the server's key, which <code>sudo upkeep-server key</code> prints on the server's machine. Then <code>upkeepctl</code> sends nothing to a server with another key:
+            <code>https://upkeep01.infra.example.com:9443 sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=</code></li>
+        </ul></li>
+      <li>Run <code>upkeepctl sign-in</code>, and type the code that the web interface shows under <b>Command line</b>:</li>
+    </ol>
+<pre><code>$ upkeepctl sign-in
+On https://upkeep.example.com:9443 choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
+Signed in as ann, operator, until 2027-01-14 22:10 or until you sign out of the web interface.
+$ upkeepctl run app01.infra.example.com patch --reason "new kernel"</code></pre>
+    <p>Without the web interface, or for a script, use an <a href="#token">API token</a>, and do not sign in.</p>
+  </div>
+</section>
+
+<section class="chapter" id="more-access">
+  <h2>When you need it</h2>
 
   <div class="sub" id="leaves" data-find="offboarding revoke lockout employee administrator colleague left leaves fired">
     <h3>When somebody leaves</h3>
@@ -169,7 +200,6 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
       <li>See what they asked for that is still to come, because it starts all the same: <code>upkeepctl schedules</code> shows it as <code>runs once on</code>, with their name. To take that start back, run <code>upkeepctl schedule run NAME --undo --reason TEXT</code>.</li>
     </ol>
     <p><b>If they may have kept a key,</b> replace it. If they were root on a machine, make <a href="keys.html#revoke">another one</a> there. If they were root on the server's machine, or could read a copy of the server's key or of <a href="keys.html#spare-key">the spare key</a>, make <a href="keys.html#replace-ca">another key for the server</a>, and another spare key. The server's other secrets are under <a href="break-in.html#server-broken-into">Somebody has broken into the Upkeep server</a>.</p>
-    <p><b>If somebody only gets another role,</b> change their groups at the provider, and their API tokens in <code>server.yaml</code>, because a token keeps its role. Then restart the server, or the new role counts only from their next sign-in.</p>
   </div>
 
   <div class="sub" id="port-443" data-find="reverse standard">
@@ -206,30 +236,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
         Another proxy needs the same: the file as the only CA, and the server's name to check. In HAProxy that is <code>verify required</code> with <code>ca-file</code>, <code>verifyhost</code> and <code>sni</code>, in Traefik <code>rootCAs</code> and <code>serverName</code> of a <code>serversTransport</code>. The server speaks only TLS 1.3 and HTTP/1.1. The proxy has to pass output on as it comes, or <code>upkeepctl</code> gives up on a run after a minute.</li>
       <li>With SELinux, nginx may connect to the server only after <code>sudo setsebool -P httpd_can_network_connect on</code>. That lets it connect to every port of every machine.</li>
     </ol>
-    <p>With a proxy, <code>upkeepctl</code> checks the proxy's certificate, <a href="#browser-certificate">as with <code>people.tls</code></a>, and the server's log has the proxy's address in the place of the browser's. After <a href="keys.html#replace-ca">another key for the server</a>, write the file again, and reload nginx.</p>
-  </div>
-</section>
-
-<section class="chapter" id="using-commands">
-  <h2>The command line</h2>
-
-  <div class="sub" id="upkeepctl" data-find="CLI laptop login shell my own computer remote command">
-    <h3>upkeepctl</h3>
-    <p>The commands that you need most are <code>upkeepctl agents</code>, <code>runs AGENT</code>, <code>run AGENT JOB --reason TEXT</code> and <code>watch AGENT RUN</code>. <code>run</code> starts a job and shows its output, and <code>watch</code> shows that of a run that goes on. <code>upkeepctl --help</code> has all commands.</p>
-    <p id="root-on-the-server"><b>On the Upkeep server's machine,</b> root needs no sign-in: <code>sudo upkeepctl agents</code> just works, as an admin. It even works when nobody can sign in, and when <code>server.yaml</code> has no <code>people</code>.</p>
-    <p><b>On your own computer,</b> it works as soon as the server has <a href="#sign-in">sign-in</a> or <a href="#token">a token</a> for you:</p>
-    <ol>
-      <li>Install the package <code>upkeepctl</code>.</li>
-      <li id="first-upkeepctl">Make the directory <code>~/.config/upkeep</code>, and in it the file <code>server</code> with one line. The line has the server's own name with the port, and the hash of the server's key, which <code>sudo upkeep-server key</code> prints on the server's machine. Then <code>upkeepctl</code> sends nothing to a server with another key:
-        <code>https://upkeep01.infra.example.com:9443 sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=</code><br>
-        If the web interface has <a href="#browser-certificate">a certificate of its own</a>, or a web server in front, write only the address of the web interface, such as <code>https://upkeep.example.com:9443</code>.</li>
-      <li>Run <code>upkeepctl sign-in</code>, and type the code that the web interface shows under <b>Command line</b>:</li>
-    </ol>
-<pre><code>$ upkeepctl sign-in
-On https://upkeep.example.com:9443 choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
-Signed in as ann, operator, until 2027-01-14 22:10 or until you sign out of the web interface.
-$ upkeepctl run app01.infra.example.com patch --reason "new kernel"</code></pre>
-    <p>Without the web interface, or for a script, use an <a href="#token">API token</a>, and do not sign in.</p>
+    <p>The proxy must not send <code>upkeepctl</code> on to a sign-in of its own, because <code>upkeepctl</code> follows no redirect. The server's log has the proxy's address in the place of the browser's. After <a href="keys.html#replace-ca">another key for the server</a>, write the file again, and reload nginx.</p>
   </div>
 </section>
 

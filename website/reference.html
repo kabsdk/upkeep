@@ -97,9 +97,9 @@
       <tr><td><b>Down</b></td><td>It reboots, and its <code>boot_timeout</code> has not passed yet</td><td>Nothing yet</td></tr>
       <tr><td><b>Lost</b></td><td>It is not connected. It says <i>never connected</i> if it never was</td><td><a href="trouble.html#not-connected">An agent is not connected</a></td></tr>
       <tr><td><b>Blocked</b></td><td>Its last run with the lease may have left it down or half changed. It takes no job that needs the lease</td><td><a href="trouble.html#recover">When an agent is blocked</a></td></tr>
-      <tr><td><b>Config differs</b></td><td>The members of its group do not all have the same block <code>group</code> and the same keys, so none of them gets the lease</td><td>Give all of them <a href="groups.html#group-config">the same block</a> and <a href="keys.html#machines">the same lines</a>, and restart the agents</td></tr>
+      <tr><td><b>Config differs</b></td><td>The members of its group do not all have the same block <code>group</code> and the same keys, so none of them gets the lease</td><td><a href="groups.html#lease-rules">How the lease works</a> says what to compare</td></tr>
       <tr><td><b>Running</b></td><td>A job runs on it</td><td>Nothing</td></tr>
-      <tr><td><b>Reboot pending</b></td><td>A step asked for a reboot that has not happened</td><td>Its last run says why: see <a href="jobs.html#reboots">Reboots</a></td></tr>
+      <tr><td><b>Reboot pending</b></td><td>A step asked for a reboot that has not happened</td><td><a href="jobs.html#reboots">Reboots</a> has why, and what to do</td></tr>
       <tr><td><b>Paused</b></td><td>Every schedule skips it</td><td>Resume it, unless its pause has an end</td></tr>
       <tr><td><b>State unknown</b></td><td>The server does not know the agent's state, for example because the agent is older than the server. It may be blocked</td><td>Run <code>sudo upkeep-agent status</code> on it, and upgrade an older agent</td></tr>
       <tr><td><b>Runs unknown</b></td><td>The server cannot read the agent's runs, and the server's journal says why</td><td>If the database is damaged, <a href="alerts.html#restore">put the last copy back</a>. If the disk is full or cannot be read, repair
@@ -203,7 +203,7 @@
       <tr><th>Key</th><th>What it says</th></tr>
       <tr><td><code>name</code></td><td>A small letter, then up to 31 small letters, digits and hyphens. No two steps of a job have the same name</td></tr>
       <tr><td><code>run</code></td><td>The command: a program and its arguments. Or a list of commands, which run in their order</td></tr>
-      <tr><td><code>reboot</code></td><td>A reboot, in place of <code>run</code>. <code>always</code>, or <code>if_requested</code>: only if an earlier step ended with exit code 10</td></tr>
+      <tr><td><code>reboot</code></td><td>A reboot, in place of <code>run</code>. <code>always</code>, or <code>if_requested</code>: only if a <a href="jobs.html#reboots">reboot was asked for</a>, as with exit code 10</td></tr>
       <tr><td><code>lease</code></td><td>Every step has it. <code>true</code>: the machine can be down or half changed in this step, or the step checks whether it works again. If the step fails, the agent is <a href="jobs.html#early">blocked</a>, even on a machine without a group. <code>false</code>: none of that, as in a check before the change, a download or a report</td></tr>
       <tr><td><code>timeout</code></td><td>How long one try of the step may take, with all its commands. After that the agent stops it. <b>Without it, an hour.</b> So give a longer step more time, such as <code>4h</code></td></tr>
       <tr><td><code>retry</code></td><td><a href="jobs.html#retry">Try again</a> if the step fails. Without it, a failure is final</td></tr>

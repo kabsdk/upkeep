@@ -26,7 +26,7 @@
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
     <li><a href="groups.html" aria-current="page">Groups and the lease</a>
-      <ol><li class="ch"><a href="#groups">Setting up</a></li><li><a href="#group-config">Setting up a group</a></li><li><a href="#group-changes">Changing a group</a></li><li class="ch"><a href="#the-lease">The lease</a></li><li><a href="#normal-night">A normal night</a></li><li><a href="#lease-rules">How the lease works</a></li><li><a href="#after-a-boot">The lease after a reboot</a></li><li><a href="#by-hand">Working on a machine by hand</a></li></ol></li>
+      <ol><li class="ch"><a href="#groups">Setting up</a></li><li><a href="#group-config">Setting up a group</a></li><li class="ch"><a href="#the-lease">The lease</a></li><li><a href="#normal-night">A normal night</a></li><li><a href="#lease-rules">How the lease works</a></li><li><a href="#after-a-boot">The lease after a reboot</a></li><li class="ch"><a href="#group-work">Working on a group</a></li><li><a href="#by-hand">Working on a machine by hand</a></li><li><a href="#group-changes">Changing a group</a></li></ol></li>
     <li><a href="schedules.html">Running and scheduling</a></li>
     <li class="part">Look after it</li>
     <li><a href="running.html">Installing and upgrading</a></li>
@@ -62,31 +62,16 @@
     - [/usr/libexec/upkeep/checks/web-answers, "http://{peer}/"]
   shared_check:                  <span class="c"># so does the address that clients use</span>
     - [/usr/libexec/upkeep/checks/web-answers, "http://app.infra.example.com/"]</code></pre>
-    <p><b><code>peer_check</code></b> asks whether the other member works, right before this one goes down. Without it nobody asks, because a member that says yes to the lease does not look at its own service. The check runs for each other member, with that member's name in the place of <code>{peer}</code>. For another service, ask what its clients need: for a database a query, and whether that member's copy of the data is up to date.</p>
+    <p><b><code>peer_check</code></b> asks whether the other member works, right before this one goes down. Without it nobody asks, because a member that says yes to the lease does not look at its own service. The check runs for each other member, with that member's name in the place of <code>{peer}</code>. It asks that machine directly, so the port of the service has to be open between the members. For another service, ask what its clients need: for a database a query, and whether that member's copy of the data is up to date.</p>
     <p><b><code>shared_check</code></b> asks for the service at the address that its clients use. If clients use each member by its own name, leave it out.</p>
     <p id="around"><b>Both run as soon as the machine has the lease,</b> before the first step that needs it. If one fails, the run ends as Deferred, and nothing was changed. The peer checks run again before a reboot, which is <a href="jobs.html#reboots">left out</a> if one fails. The shared checks run again as a part of the <a href="jobs.html#closing-check">last step with the lease</a>.</p>
+    <p><b>The group needs two more things.</b> Each step that can take the machine down has <a href="jobs.html#steps"><code>lease: true</code></a>, because the group holds back no other step. And the members know each other's keys: <code>sudo upkeep-agent key</code> on each prints the command for the others.</p>
+    <p><code>check-config</code> prints a hash at the end of the row <code>group</code>, here <code>hash 8adee508b4e7</code>. It stands for the group, its checks and the members' keys, and has to be the same on every member.</p>
+    <p class="warn"><b>Then restart the agent on every member.</b> Until its restart, an agent uses the config without the group, and patches without asking anybody.</p>
     <ul>
-      <li><b>The members ask each other directly,</b> so the port of the service has to be open between them.</li>
       <li><b>With https,</b> each certificate has to have the name that the check asks for, so let the machine's own check ask for its full name, and not for <code>localhost</code>. The machines have to trust the CA. Never let <code>curl</code> skip that with <code>--insecure</code>, or anybody on the way could answer for a member that is down.</li>
       <li><b>Each command</b> may take 2 minutes, or as long as <a href="reference.html#config"><code>check_timeout</code></a> says.</li>
     </ul>
-    <p><b>The group needs two more things.</b> Each step that can take the machine down has <a href="jobs.html#steps"><code>lease: true</code></a>, because the group holds back no other step. And the members know each other's keys: <code>sudo upkeep-agent key</code> on each prints the command for the others.</p>
-    <p><code>check-config</code> prints a hash at the end of the row <code>group</code>, here <code>hash 8adee508b4e7</code>, which has to be the same on every member.</p>
-    <p class="warn"><b>Then restart the agent on every member.</b> Until its restart, an agent uses the config without the group, and patches without asking anybody.</p>
-  </div>
-
-  <div class="sub" id="group-changes" data-find="remove delete join third web server three servers third machine another member">
-    <h3>Changing a group</h3>
-    <p>A change has to be made on every member, in one go:</p>
-    <ol>
-      <li>Pause the group's schedules.</li>
-      <li>See that no member has the lease, or its agent <a href="trouble.html#blocked-otherwise">may be blocked</a> by the change. <code>sudo upkeep-agent lease</code> says it on each, and so does the group's page. Only the checks can be changed while a blocked member has it.</li>
-      <li>Write the new block <code>group</code> on every member.</li>
-      <li>Check the config and <a href="jobs.html#apply">restart the agent</a>, on every member.</li>
-      <li>Resume the schedules.</li>
-    </ol>
-    <p><b>To add a member,</b> <a href="running.html#install">install its agent</a> in step 3, with the new block in its config. Before step 4, run <code>sudo upkeep-agent key</code> on each member: it prints the command with which the others get to <a href="keys.html#keys">know its key</a>. If the new machine has an agent already, change its config while no job runs on it.</p>
-    <p><b>To take out a member,</b> also one that is broken or gone, see <a href="running.html#retire">Taking a machine out for good</a>. <b>If a member gets another name,</b> see <a href="keys.html#rename">Renaming a machine</a>.</p>
   </div>
 </section>
 
@@ -170,9 +155,9 @@
       <li><b>Every other member has to say yes.</b> The agent asks them before the first step with <code>lease: true</code>. A member says no if it has the lease itself, or if it has said yes to another member and has not heard yet that this lease is over. If two ask at once, the one that comes first in <code>members</code> goes on. No answer counts as a no, because that member may be down.</li>
       <li><b>Without a yes from each,</b> the run ends as <a href="trouble.html#deferred">Deferred</a>: nothing was changed, and the job can run another time. The members ask each other through the Upkeep server, so while the server is down, nobody gets the lease.</li>
       <li><b>Only the machine that has the lease can end it,</b> after its last step with the lease has passed, or when root on it gives the lease back. No other machine can do it, nor the Upkeep server, nor a timer. So a machine that is down, or whose agent is blocked, holds up its group until somebody has looked at it. Only if it is <a href="running.html#retire">gone for good</a>, root on the others has them forget its lease.</li>
-      <li><b>The block <code>group</code> has to be the same on every member,</b> and so do the <a href="keys.html#keys">keys</a> of the members in their lists of machines. If they differ, nobody gets the lease, and <code>upkeepctl agents</code> and the group's page say so. Compare <a href="#group-config">the hash</a>, and restart each agent whose <code>upkeep-agent status</code> has a line <code>Changed:</code>.</li>
+      <li><b>The block <code>group</code> has to be the same on every member,</b> and so do the <a href="keys.html#keys">keys</a> of the members in their lists of machines. If they differ, nobody gets the lease, and <code>upkeepctl agents</code> and the group's page say so. Compare <a href="#group-config">the hash</a>, give all of them the same block and <a href="keys.html#machines">the same lines</a>, and restart each agent whose <code>upkeep-agent status</code> has a line <code>Changed:</code>.</li>
     </ul>
-    <p id="one-at-a-time"><b>Only the steps with the lease run on one member at a time,</b> and no setting changes that. The steps before and after them can run on two members at once. So can a whole job without <code>lease: true</code>, such as a backup. On one machine, only one job runs at a time, and the agent refuses another meanwhile.</p>
+    <p id="one-at-a-time"><b>Only the steps with the lease run on one member at a time,</b> and no setting changes that. The steps before and after them can run on two members at once. So can a whole job without <code>lease: true</code>, such as a backup.</p>
   </div>
 
   <div class="sub" id="after-a-boot" data-find="snapshot">
@@ -180,6 +165,10 @@
     <p>After a boot, the agent asks every other member whether this machine still has the lease, because its files may be from an old backup. Nearly always, every member agrees, and the run goes on at once. If another member has the lease, the agent is <a href="trouble.html#blocked-otherwise">blocked</a>.</p>
     <p>If a member does not answer, the run says for how long it waits. If the machine was back within <code>boot_timeout</code>, the run goes on after a minute, with a warning. If it was away for longer, and no answer comes by then, the agent is blocked.</p>
   </div>
+</section>
+
+<section class="chapter" id="group-work">
+  <h2>Working on a group</h2>
 
   <div class="sub" id="by-hand" data-find="manually maintenance shutdown restart machine restart server by hand forgot to give the lease back release the lock">
     <h3>Working on a machine by hand</h3>
@@ -187,7 +176,7 @@
 <pre><code>app01$ sudo upkeep-agent lease take
 …</code></pre>
     <p>As before a job, every other member has to say yes, and the <a href="#group-config">checks of the group</a> have to pass. If the command says that the machine did not get the lease, leave the machine as it is, because another member may be down, and see <a href="trouble.html#no-lease">The machine does not get the lease</a>.</p>
-    <p>Until you give the lease back, each job that needs it is refused on this machine, and ends as Deferred on another member. A colleague who works on <code>app02</code> by hand is not held back, and has to take the lease too. In the web interface, the agent's page says that you have the lease. The group's page has <em>The lease's log</em>, with who took it by hand and when, and why somebody did not get it or could not give it back.</p>
+    <p>Until you give the lease back, each job that needs it is refused on this machine, and ends as Deferred on another member. A colleague who works on <code>app02</code> by hand is not held back, and has to take the lease too.</p>
     <p><b>You can reboot the machine meanwhile,</b> or switch it off for as long as you need. After the boot, wait until <code>sudo upkeep-agent lease</code> says that it has the lease again.</p>
     <p><b>Before you give it back, run the checks of the job yourself.</b> The release only runs the shared checks. They may pass because <code>app02</code> works, and not this machine:</p>
 <pre><code>app01$ /usr/libexec/upkeep/checks/web-answers http://localhost/
@@ -197,6 +186,21 @@ app01$ sudo upkeep-agent lease release
 10:30:08 the shared check: command 01, /usr/libexec/upkeep/checks/web-answers http://app.infra.example.com/
   http://app.infra.example.com/ answers with 200
 lease #4 the lease is over, and another member can have it</code></pre>
+    <p>In the web interface, the agent's page says that you have the lease. The group's page has <em>The lease's log</em>, with who took it by hand and when, and why somebody did not get it or could not give it back.</p>
+  </div>
+
+  <div class="sub" id="group-changes" data-find="remove delete join third web server three servers third machine another member">
+    <h3>Changing a group</h3>
+    <p>A change has to be made on every member, in one go:</p>
+    <ol>
+      <li>Pause the group's schedules.</li>
+      <li>See that no member has the lease, or its agent <a href="trouble.html#blocked-otherwise">may be blocked</a> by the change. <code>sudo upkeep-agent lease</code> says it on each, and so does the group's page. Only the checks can be changed while a blocked member has it.</li>
+      <li>Write the new block <code>group</code> on every member.</li>
+      <li>Check the config and <a href="jobs.html#apply">restart the agent</a>, on every member.</li>
+      <li>Resume the schedules.</li>
+    </ol>
+    <p><b>To add a member,</b> <a href="running.html#install">install its agent</a> in step 3, with the new block in its config. Before step 4, run <code>sudo upkeep-agent key</code> on each member: it prints the command with which the others get to <a href="keys.html#keys">know its key</a>. If the new machine has an agent already, change its config while no job runs on it.</p>
+    <p><b>To take out a member,</b> also one that is broken or gone, see <a href="running.html#retire">Taking a machine out for good</a>. <b>If a member gets another name,</b> see <a href="keys.html#rename">Renaming a machine</a>.</p>
   </div>
 </section>
 
