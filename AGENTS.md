@@ -168,6 +168,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | What an agent's status means | `#agent-status` |
 | Why an agent is not connected | `#not-connected` |
 | Why an agent is blocked although no step failed | `#blocked-otherwise` |
+| A machine that does not come back from a reboot, or does not go down for it | `#reboot-trouble` |
 | Why a run was refused or Deferred | `#deferred` |
 | Setting up a group with its checks, and changing it | `#group-config`, `#group-changes` |
 | Who gets the lease, and who can end it | `#lease-rules` |
