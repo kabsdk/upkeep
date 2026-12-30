@@ -105,8 +105,7 @@
     <p>If the Upkeep server is down for more than a minute after an exact time, that start is <a href="#coming-up">missed</a>. With a window the schedule still starts, if the server is back before the window closes.</p>
     <p><b>A schedule starts at most once a day.</b> It knows days of the week, and not "the second Tuesday" or "once a month". For twice a day, make two schedules of the same job, and ignore the warning that the agents are in both. For every hour, let a timer of systemd on the machine run <code>upkeep-agent run JOB</code> as root.</p>
     <p id="good-night"><b>If the job fails on an agent, the schedule stops.</b> The other agents are skipped, and the schedule is <b id="bad-night">blocked</b>: it starts nothing more until the job has <a href="trouble.html#ends-a-block">succeeded on that agent</a>, or somebody resumes the schedule anyway. After that it starts at its next time, and not at once. What to do in the morning is under <a href="trouble.html#recover">When an agent is blocked</a>.</p>
-    <p>A run can fail without having changed the machine, for example at its <code>pre-check</code>. The other agents are skipped then too, but the schedule is not blocked, and its next run tries again.</p>
-    <p>A machine that is not back from its reboot in time counts as a failure too. All other cases are under <a href="reference.html#results">Results</a>.</p>
+    <p>If the run had changed nothing, as after a failed <code>pre-check</code>, the schedule is <a href="trouble.html#failed-unblocked">not blocked</a>, and its next run tries all of them again. <a href="reference.html#results">Results</a> has every case.</p>
     <p><b>Each schedule has a switch for stopping after a failure.</b> It is on by default if a step of the job has <code>lease: true</code>, and off for other jobs, such as a backup.</p>
   </div>
 

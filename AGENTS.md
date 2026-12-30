@@ -162,6 +162,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | What a failure leaves behind on the machine, by where the run was | `#early` |
 | What each result does to the agent and to the schedule | `#results` |
 | Repairing a blocked machine, and resuming its job | `#recover` |
+| What to do after a failure that has not blocked the agent | `#failed-unblocked` |
 | What ends the block of an agent, and that of a schedule | `#ends-a-block` |
 | What an agent's status means | `#agent-status` |
 | Why an agent is not connected | `#not-connected` |
