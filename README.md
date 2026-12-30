@@ -1,54 +1,96 @@
 # Upkeep
 
-Upkeep runs maintenance on Linux machines with systemd. You write scripts for the work, for example one that installs
-the updates. Upkeep starts them on each machine at the right time, reboots the machine if it has to, and checks that
-everything works afterwards.
+Upkeep runs maintenance on Linux machines, such as package updates and reboots, and takes down only one machine of a
+group at a time. The next one starts only after the last one has passed your checks.
 
-Of machines that do the same work, such as two web servers for one website, Upkeep takes down only one at a time.
+**[Try the demo](https://kabsdk.github.io/upkeep/demo/)** ·
+[Getting started](https://kabsdk.github.io/upkeep/#getting-started) ·
+[The guide](https://kabsdk.github.io/upkeep/) ·
+[Packages](https://github.com/kabsdk/upkeep/releases/latest)
 
-## A night with Upkeep
+> **Upkeep is early.** Nobody outside the project has reviewed its security yet, the packages are not signed, and
+> settings may change until version 1.
 
-`app01` and `app02` serve the same website, and both need updates:
+## What it does
 
-1. `app01` installs its updates and reboots. `app02` serves the website meanwhile.
-2. `app01` checks that its web server answers again.
-3. Only then does `app02` do the same.
+`app01` and `app02` serve the same website, and both need updates. Upkeep takes them one after the other:
 
-If the check on `app01` fails, `app02` is not touched. The website stays up, and `app01` waits until somebody has looked
-at it.
+```text
+app01   [ update, reboot, check ]   serves the website
+app02   serves the website          [ update, reboot, check ]
+```
+
+If the check on `app01` fails, `app02` is not touched. The website stays up, and `app01` waits for you:
+
+```text
+app01   [ update, reboot, check fails ]   waits until you have repaired it
+app02   serves the website all the time
+```
 
 ## How it works
 
-- **An agent runs on each machine,** and does the work there. Its config on that machine has the jobs. A job is a list
-  of steps, such as a check, your script and a reboot.
-- **One Upkeep server says when.** It has the schedules, the output of every run, and a web interface in which people see
-  what goes on and start jobs by hand.
-- **The server can only name a job.** What the job does is in the agent's config, which only root on that machine can
-  change. So somebody who breaks into the server cannot run anything else.
-- **The agents connect to the server,** so they need no open port.
-  The server listens, on 8443 for the agents and on 9443 for people.
+You write the scripts, and list them as the steps of a job in a config file on each machine. This is the job of the
+guide's example, a little shortened:
 
-The guide explains [the parts](https://kabsdk.github.io/upkeep/#concepts) first. [Getting started](https://kabsdk.github.io/upkeep/#getting-started)
-then goes from empty machines to two web servers that are patched every night.
+```yaml
+jobs:
+  patch:
+    steps:
+      - name: pre-check
+        lease: false         # changes nothing, so it can run at any time
+        run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
+      - name: patch
+        lease: true          # only one machine of the group at a time gets past here
+        run: [/usr/libexec/upkeep/jobs/dnf-patch]
+      - name: reboot
+        lease: true
+        reboot: if_requested
+      - name: post-check
+        lease: true          # after this has passed, the next machine may go
+        run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
+        retry: {every: 30s, for: 10m}
+```
+
+- **An agent on each machine runs the steps.** It looks only at the exit code of each script, so a job can do any kind
+  of maintenance.
+- **One Upkeep server says when.** It has the schedules, the output of every run, a web interface and an API.
+- **The machines of a group decide who may go down.** Before a machine goes down, its agent needs a yes from every other
+  member. That permission is the *lease*.
+- **The server can only name a job.** What the job does is in the config on the machine, which only root there can
+  change. So somebody who breaks into the server cannot run anything else on your machines.
 
 ## Is it for you?
 
-Upkeep is for pairs and small groups of machines that must not be down together, such as load balancers, LDAP servers and
-databases. For a machine on its own, `dnf-automatic` or a systemd timer does almost as well. For Kubernetes nodes there
-is [kured](https://kured.dev), and for whoever patches by hand an Ansible playbook with `serial: 1`.
-
-**Status:** early. Nobody outside the project has reviewed its security yet, and settings may change until version 1.
-The releases are in [CHANGELOG.md](CHANGELOG.md), and what comes next is in [docs/roadmap.md](docs/roadmap.md).
-
-## Where to find what
-
-| | |
+| You have | What fits |
 | --- | --- |
-| The guide | [kabsdk.github.io/upkeep](https://kabsdk.github.io/upkeep/). That of a checkout: `make docs`, then http://127.0.0.1:8088/ |
-| The web interface, as a demo | [kabsdk.github.io/upkeep/demo](https://kabsdk.github.io/upkeep/demo/) |
-| The packages | Of [the latest release](https://github.com/kabsdk/upkeep/releases/latest), `.rpm` and `.deb`. From a checkout: `make packages`, with Go 1.27, puts them in `bin/packages/` |
-| Design and decisions | [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md) |
-| Reporting a vulnerability | [SECURITY.md](SECURITY.md) |
-| The agent's config | [docs/agent.yaml](docs/agent.yaml) |
-| Building and the review process | [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGE_REVIEW.md](CHANGE_REVIEW.md) |
-| Licence | Apache-2.0: [LICENSE](LICENSE) |
+| Pairs or small groups that must not be down together, such as web servers, load balancers, databases or LDAP servers | Upkeep |
+| A machine on its own | `dnf-automatic` or a systemd timer does almost as well |
+| Kubernetes nodes | [kured](https://kured.dev) |
+| Machines that you patch by hand | An Ansible playbook with `serial: 1` |
+
+## What you need
+
+- **Linux with systemd 240 or later.** Upkeep is tested on AlmaLinux 9 and 10, Ubuntu 24.04 and Debian 13. The packages
+  are for x86-64, and for another processor you can [make them yourself](https://kabsdk.github.io/upkeep/#packages).
+- **One machine for the Upkeep server,** which can be small, and should not be a member of a group. The server
+  listens, on 8443 for the agents and on 9443 for people. The agents connect to it, so they need no open port for that.
+- **A sign-in provider with OpenID Connect,** such as Authelia or Keycloak, if you want the web interface. The command
+  line works without one.
+
+## Install it
+
+Download the `.rpm` or `.deb` packages from [the latest release](https://github.com/kabsdk/upkeep/releases/latest).
+Put `upkeep-server` and `upkeepctl` on the Upkeep server's machine, and `upkeep-agent` on each machine that needs
+maintenance. That starts nothing yet: the server and each agent first need a config and a key, and then you start them.
+
+[Getting started](https://kabsdk.github.io/upkeep/#getting-started) has every command, from empty machines to two web
+servers that are patched every night, one at a time.
+
+## More
+
+- **Using it:** [the guide](https://kabsdk.github.io/upkeep/), [an agent's config with every key](docs/agent.yaml),
+  [the changelog](CHANGELOG.md)
+- **Working on it:** [building and testing](CONTRIBUTING.md), [the design](docs/architecture.md),
+  [the decisions](docs/decisions.md), [what comes next](docs/roadmap.md)
+- **Reporting a vulnerability:** [SECURITY.md](SECURITY.md)
+- **Licence:** [Apache-2.0](LICENSE)

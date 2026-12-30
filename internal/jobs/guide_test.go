@@ -219,18 +219,31 @@ func TestGuideExampleConfig(t *testing.T) {
 		explained = append(explained, regexp.MustCompile(`^\d+\. `).ReplaceAllString(row[0], ""))
 	}
 	if !slices.Equal(names, explained) {
-		t.Errorf("How it works explains the steps %q, and the example has %q", explained, names)
+		t.Errorf("the first page explains the steps %q, and the example has %q", explained, names)
 	}
 }
 
-// How it works shows the beginning of that job.
-func TestGuideFirstLook(t *testing.T) {
-	look, whole := parsed(t, "app01.infra.example.com", "", theJob(t, "a-job")).Jobs["patch"].Steps, parsed(t, "app01.infra.example.com", "", exampleJob(t)).Jobs["patch"].Steps
-	if len(look) != 3 {
-		t.Fatalf("it has %d steps", len(look))
+// The README shows that job without its download, and without how long a try may take.
+func TestReadmeExample(t *testing.T) {
+	b, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i, s := range look {
-		if w := whole[i]; s.Name != w.Name || s.NeedsLease() != w.NeedsLease() || !reflect.DeepEqual(s.Run, w.Run) {
+	m := regexp.MustCompile("(?s)```yaml\njobs:\n(.*?)```").FindSubmatch(b)
+	if m == nil {
+		t.Fatal("the README has no job")
+	}
+	steps := func(job string) []*agentconfig.Step {
+		return parsed(t, "app01.infra.example.com", "", job).Jobs["patch"].Steps
+	}
+	shown, whole := steps(string(m[1])), slices.DeleteFunc(steps(exampleJob(t)), func(s *agentconfig.Step) bool { return s.Name == "download" })
+	if len(shown) != len(whole) {
+		t.Fatalf("it has %d steps, and the example %d beside its download", len(shown), len(whole))
+	}
+	for i, s := range shown {
+		w := whole[i]
+		w.Timeout = s.Timeout
+		if !reflect.DeepEqual(s, w) {
 			t.Errorf("it has the step\n%+v\nand the example\n%+v", s, w)
 		}
 	}

@@ -21,7 +21,7 @@
   <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li class="part">Start here</li>
-    <li><a href="index.html">What Upkeep is</a></li>
+    <li><a href="index.html">What Upkeep is and how it works</a></li>
     <li><a href="getting-started.html">Getting started</a></li>
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
@@ -59,9 +59,9 @@
       <tr><td>Blocked</td><td>Of an agent: a job failed in a step with the lease, so it takes no more jobs that need the lease until root has <a href="trouble.html#recover">resumed that job</a>. Of a schedule: its job failed, so it <a href="trouble.html#ends-a-block">starts no more runs</a>.</td></tr>
       <tr><td>Fact</td><td>A line <code>key=value</code> that a script <a href="jobs.html#facts">reports</a>, such as <code>updates.pending=12</code>.</td></tr>
       <tr><td>Freeze</td><td>Whole days on which <a href="schedules.html#pause-until">no schedule starts anything by itself</a>.</td></tr>
-      <tr><td>Group</td><td>Machines that must <a href="index.html#a-group">never be down at the same time</a>. Each of them is a member.</td></tr>
+      <tr><td>Group</td><td>Machines that must <a href="groups.html">never be down at the same time</a>. Each of them is a member.</td></tr>
       <tr><td>Hash</td><td>A long word that stands for a key, and begins with <code>sha256//</code>. It is no secret.</td></tr>
-      <tr><td>Job</td><td>A named list of <a href="index.html#a-job">steps</a> in the agent's config, such as <code>patch</code>.</td></tr>
+      <tr><td>Job</td><td>A named list of <a href="jobs.html#steps">steps</a> in the agent's config, such as <code>patch</code>.</td></tr>
       <tr><td>Key</td><td>The secret with which a machine <a href="keys.html#keys">proves its name</a> to the others.</td></tr>
       <tr><td>Lease</td><td>The permission to take a member of a group down. Every other member <a href="groups.html#lease-rules">has to agree</a>, and only one member has the lease at a time.</td></tr>
       <tr><td>Line</td><td>A machine's name with the hash of its key.</td></tr>

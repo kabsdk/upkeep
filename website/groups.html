@@ -21,7 +21,7 @@
   <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li class="part">Start here</li>
-    <li><a href="index.html">What Upkeep is</a></li>
+    <li><a href="index.html">What Upkeep is and how it works</a></li>
     <li><a href="getting-started.html">Getting started</a></li>
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
@@ -46,7 +46,7 @@
 
 <main>
 <h1>Groups and the lease</h1>
-<p>Machines that must not be down together belong in one group, whatever runs on them. Two web servers and their two databases can be two groups: then one web server and one database may be down at the same time. A machine is in one group at most. <a href="index.html#a-group">How it works</a> explains a group and its lease.</p>
+<p>Machines that must not be down together belong in one <b>group</b>, whatever runs on them. They are its members, and only one of them at a time has the group's <a href="#lease-rules">lease</a>, the permission to go down. Two web servers and their two databases can be two groups: then one web server and one database may be down at the same time. A machine is in one group at most.</p>
 
 <section class="chapter" id="groups">
   <h2>Setting up</h2>
@@ -167,6 +167,7 @@
   <div class="sub" id="lease-rules" data-find="lock quorum simultaneously parallel concurrent two machines at the same time">
     <h3>How the lease works</h3>
     <ul>
+      <li><b>Every other member has to say yes.</b> The agent asks them before the first step with <code>lease: true</code>. A member says no if it has the lease itself, or has already said yes to another member. No answer counts as a no, because that member may be down. They ask each other through the Upkeep server, so while the server is down, nobody gets the lease.</li>
       <li><b>Only the machine that has the lease can end it,</b> after its last step with the lease has passed, or when root on it gives the lease back. No other machine can do it, nor the Upkeep server, nor a timer. So a machine that is down, or whose agent is blocked, holds up its group until somebody has looked at it. Only if it is <a href="running.html#retire">gone for good</a>, root on the others has them forget its lease.</li>
       <li><b>The block <code>group</code> has to be the same on every member,</b> and so do the <a href="keys.html#keys">keys</a> of the members in their lists of machines. If they differ, nobody gets the lease, and <code>upkeepctl agents</code> and the group's page say so. Compare <a href="#group-config">the hash</a>, and restart each agent whose <code>upkeep-agent status</code> has a line <code>Changed:</code>.</li>
     </ul>

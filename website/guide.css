@@ -50,7 +50,7 @@ tr:last-child td{border-bottom:0}
 td:first-child{font-weight:700;white-space:nowrap}
 .wrap td:first-child{white-space:normal;min-width:11em}
 .keep code{white-space:nowrap}
-#parts,#a-group,#a-failure,#normal-night{container-type:inline-size}.swipe{display:none}@container (max-width:857px){.swipe{display:block}}
+#why,#a-failure,#concepts,#normal-night{container-type:inline-size}.swipe{display:none}@container (max-width:857px){.swipe{display:block}}
 .seq{display:block;font-size:14px}
 .seq text{fill:var(--ink)}.seq .b{font-weight:800}
 .seq .n,.seq .x{fill:var(--bg);stroke:var(--bd)}.seq .n{fill:var(--pn)}
