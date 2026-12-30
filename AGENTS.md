@@ -119,7 +119,7 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## The guide
 
-- **It is static pages in `website/`,** without a generator, one for each kind of question (decision 87). `guide.js` leads an address such as `/#recover` to the page that has it now, so an `id` can move to another page: put it into the list there. Never remove or rename one.
+- **It is static pages in `website/`,** without a generator, one for each topic (decision 96). `guide.js` leads an address such as `/#recover` to the page that has it now, so an `id` can move to another page: put it into the list there. Never remove or rename one. `404.html` does the same for a page that is gone.
 - **People come by the search and by the contents.** A heading says what one looks for, in its reader's words. If people call the thing something else, put that into `data-find` on the section.
 - **Each topic has one home,** the section that the table below names. A page is not longer than its reader needs: before you add a paragraph, look for one that says it already. Leave out what a program says itself when it matters, on the screen, in its log, in `check-config` or in `--help`, unless somebody has to know it before.
 - **What it shows is real.** A complete config passes `check-config`. An output is what a program printed in a run, and never the demo's. Names, addresses and people in it are always changed, a key or token is never shown, and nothing else is changed. When a change makes one wrong, the same change puts it right.

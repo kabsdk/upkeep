@@ -11,7 +11,8 @@ const held = new Set(); // the connections of /held?…, which get no answer
 const server = http.createServer((q, r) => {
   if (q.url.startsWith("/held")) { held.add(r); return void r.on("close", () => held.delete(r)); }
   const file = path.join(site, new URL(q.url, "http://x").pathname.replace(/^\/upkeep/, "").replace(/\/$/, "/index.html"));
-  fs.readFile(file, (e, data) => r.writeHead(e ? 404 : 200, { "Content-Type": TYPES[path.extname(file)] || "text/plain" }).end(data));
+  const page = path.extname(file) === ".html"; // GitHub Pages answers with 404.html for a page that is not there
+  fs.readFile(file, (e, data) => r.writeHead(e ? 404 : 200, { "Content-Type": TYPES[path.extname(file)] || "text/plain" }).end(e && page ? fs.readFileSync(path.join(site, "404.html")) : data));
 });
 before(async () => {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -3432,7 +3433,7 @@ test("each page of the guide fits, an old address leads to the page that has the
   pg.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   for (const width of [1280, 390]) {
     await pg.setViewportSize({ width, height: 900 });
-    for (const p of [...PAGES, "all.html"]) {
+    for (const p of [...PAGES, "all.html", "404.html"]) {
       await pg.goto(site + p);
       if (p === "all.html") await pg.locator("#api").waitFor();
       assert.deepEqual(await pg.evaluate(() => [document.documentElement.scrollWidth > innerWidth, [...document.querySelectorAll("main *")].filter((e) => !e.closest("pre, .tw, svg") && e.getBoundingClientRect().right > innerWidth).map((e) => e.textContent)]), [false, []], `${p}, ${width}`);
@@ -3455,6 +3456,19 @@ test("each page of the guide fits, an old address leads to the page that has the
   await pg.route("**/access.html", (r) => r.fulfill({ status: 404, contentType: "text/html", body: "<main><h1>Not found</h1></main>" }));
   await pg.goto(site + "all.html");
   await pg.getByText("The pages could not be read: access.html: 404. Each of them is in the list of contents.").waitFor();
+  await c.close();
+});
+
+test("an address of a page that the guide had once leads to its section, or to the contents", async () => {
+  const c = await browser.newContext(), pg = await c.newPage(), site = new URL("..", at).href;
+  for (const [old, now] of [["using.html#upkeepctl", "access.html#upkeepctl"], ["using.html#page", "schedules.html#page"]]) {
+    await pg.goto(site + old);
+    await pg.waitForURL(site + now);
+  }
+  assert.equal((await pg.goto(site + "using.html")).status(), 404);
+  assert.equal(await pg.innerText("h1"), "There is no such page");
+  await pg.locator(".toc nav").getByRole("link", { name: "Running and scheduling" }).click();
+  await pg.waitForURL(site + "schedules.html");
   await c.close();
 });
 
@@ -3542,27 +3556,27 @@ test("the guide's search finds what people look for, with the keyboard alone, an
   const c = await browser.newContext({ viewport: { width: 1280, height: 900 } }), pg = await c.newPage(), site = new URL("..", at).href;
   const box = pg.getByRole("combobox", { name: "Search the guide" }), found = pg.locator("#found a"), says = pg.locator(".found [role=status]");
   const look = async (q) => { await box.fill(q); await pg.waitForFunction((q) => document.querySelector("#find").value === q && !document.querySelector(".found").hidden, q); await pg.waitForTimeout(80); return found.evaluateAll((L) => L.map((a) => a.getAttribute("href"))); };
-  await pg.goto(site + "using.html");
+  await pg.goto(site + "schedules.html");
   await pg.keyboard.press("/");
   assert.ok(await box.evaluate((e) => e === document.activeElement));
   const lacks = [];
   // Words of the text, words that the text does not use, and commands. What is named has to be among the first three.
   for (const [q, to] of [["lease", "reference.html#words"], ["rename", "keys.html#rename"], ["boot_timeout", "jobs.html#reboots"], ["read-only", "access.html#roles"], ["cron", "schedules.html#schedules"], ["rollback", "running.html#older"], ["uninstall", "running.html#removing"],
-    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#pause-until"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"], ["vault", "running.html#keys-from-a-store"], ["same key after a rebuild", "running.html#keys-from-a-store"],
+    ["exit code 12", "jobs.html#exit-codes"], ["resume --from-step", "trouble.html#recover"], ["stolen", "break-in.html"], ["christmas", "schedules.html#pause-until"], ["ubuntu", "jobs.html#other-system"], ["prometheus", "alerts.html#metrics"], ["ansible", "running.html#by-program"], ["vault", "keys.html#keys-from-a-store"], ["same key after a rebuild", "keys.html#keys-from-a-store"],
     // As people type it: in words of their own, some of which no page has.
     ["what happens when a maintenance window ends", "schedules.html#schedules"], ["databases before web servers", "schedules.html#schedules"], ["alert when patching fails", "alerts.html#metrics"], ["laptop stolen", "break-in.html#token-stolen"], ["colleague left", "access.html#leaves"],
-    ["job stuck", "trouble.html#stuck"], ["nothing ran last night", "trouble.html#not-started"], ["always deferred", "trouble.html#deferred"], ["both servers down", "trouble.html#both-down"], ["bad update broke the website", "trouble.html#recover"], ["restore vm", "trouble.html#restored"],
-    ["password in output", "alerts.html#kept"], ["third web server", "groups.html#group-changes"], ["output of an old run", "using.html#page-runs"], ["config change has no effect", "jobs.html#apply"], ["UpkeepAgentNotConnected", "trouble.html#alerts"],
+    ["job stuck", "trouble.html#stuck"], ["nothing ran last night", "trouble.html#not-started"], ["always deferred", "trouble.html#deferred"], ["both servers down", "trouble.html#both-down"], ["bad update broke the website", "trouble.html#recover"], ["restore vm", "alerts.html#restored"],
+    ["password in output", "alerts.html#kept"], ["third web server", "groups.html#group-changes"], ["output of an old run", "schedules.html#page-runs"], ["config change has no effect", "jobs.html#apply"], ["UpkeepAgentNotConnected", "alerts.html#alerts"],
     ["firewall", "running.html#need"], ["agent blocked", "trouble.html#recover"], ["group is blocked", "trouble.html#recover"], ["unblock", "trouble.html#recover"], ["agent offline", "trouble.html#not-connected"], ["add a server", "running.html#install"], ["once a month", "schedules.html#schedules"],
     ["site is down after update", "trouble.html#recover"], ["both nodes down", "trouble.html#both-down"], ["machine did not come back after reboot", "trouble.html#reboot-trouble"], ["ui is down", "trouble.html#server-down"], ["agent will not start", "trouble.html#agent-trouble"], ["unfreeze", "schedules.html#pause-until"], ["release the lock", "groups.html#by-hand"],
-    ["move server", "running.html#move-server"], ["make a schedule", "schedules.html#new-schedule"], ["lost, never connected", "trouble.html#not-connected"], ['"boot_timeout"', "jobs.html#reboots"]]) {
+    ["move server", "alerts.html#move-server"], ["make a schedule", "schedules.html#new-schedule"], ["lost, never connected", "trouble.html#not-connected"], ['"boot_timeout"', "jobs.html#reboots"]]) {
     const L = await look(q);
     if (!L.slice(0, 3).some((x) => x.startsWith(to))) lacks.push(`${q}: ${L.slice(0, 5).join(" ")}`);
   }
   assert.deepEqual(lacks, []);
   assert.equal((await look("three servers"))[0], "groups.html#group-changes"); // a rare word counts for more than a common one
   // A plain question leads to the key that a machine makes, and not to the keys from a store.
-  for (const [q, to] of [["key", "keys.html#keys"], ["rebuild", "trouble.html#restored"]]) assert.equal((await look(q))[0], to, q);
+  for (const [q, to] of [["key", "keys.html#keys"], ["rebuild", "alerts.html#restored"]]) assert.equal((await look(q))[0], to, q);
   await look("when is the lease free");
   for (const m of await found.first().locator("mark").allInnerTexts()) assert.match(m, /^(lease|free)/i); // and small ones for nothing
   const first = await look("renaming");
