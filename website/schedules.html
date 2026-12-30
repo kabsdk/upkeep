@@ -2,8 +2,8 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Schedules – Upkeep</title>
-<meta name="description" content="When jobs start by themselves, and what stops them: windows, pauses, freezes and missed starts.">
+<title>Running and scheduling – Upkeep</title>
+<meta name="description" content="The pages of the web interface, how to run and abort jobs, and the schedules that start them: windows, pauses, freezes and missed starts.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="guide.css">
 <script src="guide.js" defer></script>
@@ -26,14 +26,13 @@
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
     <li><a href="groups.html">Groups and the lease</a></li>
-    <li><a href="schedules.html" aria-current="page">Schedules</a>
-      <ol><li class="ch"><a href="#using-schedules">Making them</a></li><li><a href="#schedules">How a schedule goes</a></li><li><a href="#new-schedule">Making a schedule</a></li><li><a href="#schedule-file">Schedules in a file</a></li><li><a href="#server-zone">The time zone of schedules</a></li><li class="ch"><a href="#less-often">When a schedule should not start, or did not</a></li><li><a href="#pause-until">Pausing, skipping and freezing</a></li><li><a href="#despite">Starting something yourself in a pause or a freeze</a></li><li><a href="#coming-up">Why a schedule did not start, or skipped an agent</a></li></ol></li>
-    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li><a href="schedules.html" aria-current="page">Running and scheduling</a>
+      <ol><li class="ch"><a href="#using">Agents and runs</a></li><li><a href="#page">The pages of the web interface</a></li><li><a href="#page-agents">Agents</a></li><li><a href="#page-runs">Jobs and runs</a></li><li><a href="#last-change">The last change</a></li><li><a href="#abort">Aborting a run</a></li><li class="ch"><a href="#using-schedules">Schedules</a></li><li><a href="#schedules">How a schedule goes</a></li><li><a href="#new-schedule">Making a schedule</a></li><li><a href="#schedule-file">Schedules in a file</a></li><li><a href="#server-zone">The time zone of schedules</a></li><li class="ch"><a href="#less-often">When a schedule should not start, or did not</a></li><li><a href="#pause-until">Pausing, skipping and freezing</a></li><li><a href="#despite">Starting something yourself in a pause or a freeze</a></li><li><a href="#coming-up">Why a schedule did not start, or skipped an agent</a></li></ol></li>
     <li class="part">Look after it</li>
     <li><a href="running.html">Installing and upgrading</a></li>
-    <li><a href="access.html">People and security</a></li>
-    <li><a href="alerts.html">Alerts, backup and history</a></li>
-    <li><a href="keys.html">Keys</a></li>
+    <li><a href="access.html">Sign-in and access</a></li>
+    <li><a href="alerts.html">Alerts, backup and recovery</a></li>
+    <li><a href="keys.html">Keys and security</a></li>
     <li class="part">When something fails</li>
     <li><a href="trouble.html">When something fails</a></li>
     <li><a href="break-in.html">After a break-in</a></li>
@@ -45,11 +44,54 @@
 </aside>
 
 <main>
-<h1>Schedules</h1>
+<h1>Running and scheduling</h1>
+<p>You can use Upkeep in <a href="#page">the web interface</a>, or with <a href="access.html#upkeepctl"><code>upkeepctl</code></a> in a terminal or a script. Root on a machine also has <a href="reference.html#machine"><code>upkeep-agent</code></a>, which works even while the Upkeep server is down.</p>
 <p>A schedule starts a job by itself, on one machine after the other. You make it with <a href="#schedule-file"><code>upkeepctl</code></a>, or in <a href="#new-schedule">the web interface</a> if that has <a href="access.html#sign-in">sign-in</a>.</p>
 
+<section class="chapter" id="using">
+  <h2>Agents and runs</h2>
+
+  <div class="sub" id="page" data-find="dashboard navigation overview">
+    <h3>The pages of the web interface</h3>
+    <p>The <a href="demo/">demo</a> is the web interface with made-up machines, and each link here opens it at what the text is about. These pages are at the left:</p>
+<div class="tw wrap"><table>
+      <tr><th>Page</th><th>What you find there</th></tr>
+      <tr><td><a href="demo/#/agents">Agents</a></td><td>Each machine with its <a href="reference.html#agent-status">status</a>, its <a href="#last-change">last change</a>, and when the next job starts that can take it down</td></tr>
+      <tr><td><a href="demo/#/groups" id="page-others">Groups</a></td><td>Which member of each group has the lease, for what, and who waits</td></tr>
+      <tr><td><a href="demo/#/schedules">Schedules</a></td><td>How each schedule ended last, when it starts next, what is <a href="#coming-up"><em>Coming up</em></a>, and who changed what</td></tr>
+      <tr><td><a href="demo/#/activity">Activity</a></td><td>What happened on all agents, and what people did, with their reasons</td></tr>
+      <tr><td><a href="demo/#/server">Server up</a>, at the bottom</td><td>The page of the <em>Upkeep server</em>: its time zone, all versions, whom it refused, and what is wrong with it</td></tr>
+    </table></div>
+    <p><b>To find something,</b> press <code>/</code> on any page. The search also finds agents by a <a href="jobs.html#find-by-fact">fact</a>, and <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?find=lock.exclusive">what a script printed</a>.</p>
+  </div>
+
+  <div class="sub" id="page-agents" data-find="outdated unpatched">
+    <h3>Agents</h3>
+    <p><b>To see which machines nobody has patched for long,</b> choose the job above the list: <a href="demo/#/agents?job=patch&amp;sort=-success"><code>patch</code> on all agents</a>. The column <em>Last success</em> sorts by age, and filters by <em>more than 30 days ago</em> and <em>never</em>.</p>
+  </div>
+
+  <div class="sub" id="page-runs" data-find="diff logs old run earlier output last week printed">
+    <h3>Jobs and runs</h3>
+    <p><b>To find an old run,</b> choose <em>All runs</em> on <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?step=post-check">the page of a run</a>, or open the job on the agent's page.</p>
+    <p><b>To see whether somebody changed the config,</b> open the tab <a href="demo/#/agents/backup01.infra.example.com/runs/patch-10?view=config"><em>Config</em></a> of a run. It has the config that the run began with, and what has changed since. For a run that did not pass, it also has what had changed since the last one that passed.</p>
+  </div>
+
+  <div class="sub" id="last-change">
+    <h3>The last change</h3>
+    <p>The column <em>Last change</em> in the list of agents has the last run that may have changed the machine. Upkeep only knows which steps ran, and with which <a href="jobs.html#exit-codes">exit codes</a>. So a run counts if a step with <code>lease: true</code> started a command and did not end with 11, "nothing to do". The last of these steps does not count, because it is the check, unless the job has only that one.</p>
+  </div>
+
+  <div class="sub" id="abort" data-find="cancel kill">
+    <h3>Aborting a run</h3>
+    <p><b>A person can abort a run,</b> on the run's page, with <code>upkeepctl abort</code>, or on the machine with <code>sudo upkeep-agent abort</code>. That stops the step at once, and the run ends as Aborted, which is no failure. It works until the first step with the lease has begun. In a job without the lease, such as a backup, it works in every step.</p>
+    <p id="abort-refused"><b>If a command hangs and the abort is refused,</b> wait for the step's <a href="reference.html#step-keys"><code>timeout</code></a>. Or stop the command yourself, as root on the machine, unless it is a package manager that still works. Its number is in the run's output, and <code>systemctl status upkeep.slice</code> shows its processes. This stops the fourth command of <code>patch #15</code>:</p>
+<pre><code>app01$ sudo systemctl stop upkeep-patch-15-04.service</code></pre>
+    <p>The command may have done half of its work, so look at the machine before you run <code>sudo upkeep-agent resume</code>.</p>
+  </div>
+</section>
+
 <section class="chapter" id="using-schedules">
-  <h2>Making them</h2>
+  <h2>Schedules</h2>
 
   <div class="sub" id="schedules" data-find="cron hourly every hour interval weekly monthly once a month maintenance window ends order first after before databases web servers">
     <h3>How a schedule goes</h3>
@@ -76,7 +118,7 @@
 
   <div class="sub" id="schedule-file" data-find="export import git mon-fri weekdays weekend monday friday">
     <h3>Schedules in a file</h3>
-    <p>For <code>upkeepctl</code>, all schedules are one document. Get it, change it, and send it back, on <a href="using.html#upkeepctl">your own computer</a>, or with <code>sudo upkeepctl</code> on the Upkeep server's machine:</p>
+    <p>For <code>upkeepctl</code>, all schedules are one document. Get it, change it, and send it back, on <a href="access.html#upkeepctl">your own computer</a>, or with <code>sudo upkeepctl</code> on the Upkeep server's machine:</p>
 <pre><code>$ upkeepctl schedules get &gt; schedules.json
 $ vi schedules.json
 $ upkeepctl schedules put schedules.json --reason "patch app every night"
