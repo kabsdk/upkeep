@@ -1,7 +1,7 @@
 # Upkeep
 
 Upkeep runs maintenance on Linux machines, such as package updates and reboots, and takes down only one machine of a
-group at a time. The next one starts only after the last one has passed your checks.
+group at a time. The next one starts only after the one before has passed your checks.
 
 **[Try the demo](https://kabsdk.github.io/upkeep/demo/)** ·
 [Getting started](https://kabsdk.github.io/upkeep/#getting-started) ·
@@ -23,16 +23,24 @@ app02   serves the website          [ update, reboot, check ]
 If the check on `app01` fails, `app02` is not touched. The website stays up, and `app01` waits for you:
 
 ```text
-app01   [ update, reboot, check fails ]   waits until you have repaired it
+app01   [ update, reboot, check fails ]   waits until you repair it and resume the job
 app02   serves the website all the time
 ```
 
 ## How it works
 
-You write the scripts, and list them as the steps of a job in a config file on each machine. This is the job of the
-guide's example, a little shortened:
+You write the scripts, and list them as the steps of a job in a config file on each machine. The file also names the
+machines that must not be down together, as a group. This is the guide's example, without its timeouts and without the
+step that first tries whether the updates can be downloaded:
 
 ```yaml
+group:
+  name: app
+  members:
+    - app01.infra.example.com
+    - app02.infra.example.com
+  peer_check:                # before one goes down: does the other one work?
+    - [/usr/libexec/upkeep/checks/web-answers, "http://{peer}/"]
 jobs:
   patch:
     steps:
@@ -40,7 +48,7 @@ jobs:
         lease: false         # changes nothing, so it can run at any time
         run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
       - name: patch
-        lease: true          # only one machine of the group at a time gets past here
+        lease: true          # needs the permission to go down, which only one of the group has at a time
         run: [/usr/libexec/upkeep/jobs/dnf-patch]
       - name: reboot
         lease: true
@@ -55,9 +63,10 @@ jobs:
   of maintenance.
 - **One Upkeep server says when.** It has the schedules, the output of every run, a web interface and an API.
 - **The machines of a group decide who may go down.** Before a machine goes down, its agent needs a yes from every other
-  member. That permission is the *lease*.
+  member. That permission is the *lease*. A yes does not say that the other one works, so your `peer_check` asks that.
 - **The server can only name a job.** What the job does is in the config on the machine, which only root there can
-  change. So somebody who breaks into the server cannot run anything else on your machines.
+  change. So somebody who breaks into the server cannot run anything else on your machines. They can start these jobs at
+  a bad moment, unless the config limits that: see [What keeps it safe](https://kabsdk.github.io/upkeep/#safe).
 
 ## Is it for you?
 
@@ -77,9 +86,12 @@ jobs:
 - **A sign-in provider with OpenID Connect,** such as Authelia or Keycloak, if you want the web interface. The command
   line works without one.
 
+[What you need](https://kabsdk.github.io/upkeep/#need) has the details, such as names and ports.
+
 ## Install it
 
-Download the `.rpm` or `.deb` packages from [the latest release](https://github.com/kabsdk/upkeep/releases/latest).
+Download the `.rpm` or `.deb` packages from [the latest release](https://github.com/kabsdk/upkeep/releases/latest), and
+`SHA256SUMS`, with which you can [check them](https://kabsdk.github.io/upkeep/#packages).
 Put `upkeep-server` and `upkeepctl` on the Upkeep server's machine, and `upkeep-agent` on each machine that needs
 maintenance. That starts nothing yet: the server and each agent first need a config and a key, and then you start them.
 

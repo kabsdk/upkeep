@@ -46,7 +46,7 @@
 
 <main>
 <h1>Getting started</h1>
-<p>Here you set up Upkeep from nothing: first a server and one agent with a job that prints a greeting, then a job that patches a web server. In the end, two web servers are patched every night, one at a time. The words are explained under <a href="index.html#concepts">The words that you need</a>.</p>
+<p>Here you set up Upkeep from nothing: first a server and one agent with a job that prints a greeting, then a job that patches a web server. In the end, two web servers are patched every night, one at a time. The words are explained under <a href="index.html#concepts">The parts of Upkeep, and its words</a>.</p>
 <p>Do the steps in their order. If you see something else than here, stop and read what was printed, because it says what is wrong.</p>
 
 <section class="chapter" id="getting-started" data-find="tutorial quick start">
@@ -181,7 +181,7 @@ upkeep01$ sudo upkeepctl watch app01.infra.example.com hello-1</code></pre>
 
   <div class="sub" id="example-plan">
     <h3>What the job has to do</h3>
-    <p>The job has <a href="index.html#a-job">the five steps of the first page</a>: pre-check, download, patch, reboot and post-check. You write three scripts, and then the job.</p>
+    <p>The job has the five steps from <a href="index.html#a-job">What Upkeep is and how it works</a>: pre-check, download, patch, reboot and post-check. You write three scripts, and then the job.</p>
     <p>If <code>app01</code> has no web server yet, install one to try this with:</p>
 <pre><code>app01$ sudo dnf install nginx
 app01$ sudo systemctl enable --now nginx</code></pre>

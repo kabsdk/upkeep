@@ -22,7 +22,7 @@
   <nav aria-label="Contents"><ol>
     <li class="part">Start here</li>
     <li><a href="index.html" aria-current="page">What Upkeep is and how it works</a>
-      <ol><li><a href="#why">A night when all goes well</a></li><li><a href="#a-failure">A night when a check fails</a></li><li><a href="#concepts">The words that you need</a></li><li><a href="#fit">Is it for you?</a></li><li><a href="#wont">What Upkeep does not do</a></li><li><a href="#status">Status</a></li></ol></li>
+      <ol><li><a href="#why">A night when all goes well</a></li><li><a href="#a-failure">A night when a check fails</a></li><li><a href="#concepts">The parts of Upkeep, and its words</a></li><li><a href="#fit">Is it for you?</a></li><li><a href="#wont">What Upkeep does not do</a></li><li><a href="#status">Status</a></li></ol></li>
     <li><a href="getting-started.html">Getting started</a></li>
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
@@ -84,7 +84,7 @@
 </svg>
 </div>
     <p>In the yellow part, the machine has the <b>lease</b>. That is the permission to go down, and only one of the two can have it at a time. A machine gets the lease before <code>patch</code>, and gives it back only after its <code>post-check</code> has passed. So the second machine goes down only when the first one works again.</p>
-    <p>What runs on each machine is a <b>job</b>, a list of steps. This one has five:</p>
+    <p>What runs on each machine is a <b>job</b>, a list of steps. This one is called <code>patch</code>, like its third step, and has five:</p>
 <div class="tw" id="a-job"><table>
       <tr><th>Step</th><th>What it does</th></tr>
       <tr><td>1. pre-check</td><td>Opens the website on this machine. If that fails already, the job ends here, and nothing was changed.</td></tr>
@@ -97,7 +97,7 @@
 
   <div class="sub" id="a-failure" data-find="rollback undo revert an update">
     <h3>A night when a check fails</h3>
-    <p>Say that an update breaks the web server on <code>app01</code>. The post-check tries again for some minutes, and then it has failed. Now <code>app01</code> is <b>blocked</b>: it keeps the lease until somebody has repaired it.</p>
+    <p>Say that an update breaks the web server on <code>app01</code>. The post-check tries again for some minutes, and then it has failed. Now <code>app01</code> is <b>blocked</b>: it keeps the lease until somebody has repaired it and resumed the job.</p>
     <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="A failed check, in short, as a picture">
 <svg class="seq" role="img" width="856" height="176" viewBox="0 0 856 176">
@@ -116,13 +116,13 @@
 </svg>
 </div>
     <p>So no job can take <code>app02</code> down, and the broken update does not get there. The website stays up. Upkeep's web interface shows that <code>app01</code> is blocked, and if you have Prometheus, <a href="alerts.html#metrics">an alert</a> tells you.</p>
-    <p>In the morning you log in to <code>app01</code>, repair the web server, and run <code>sudo upkeep-agent resume</code>. The job goes on with the step that failed, here the post-check, and then runs every step after it. If all of them pass, the lease is free, and <code>app02</code> gets its updates the next night. <a href="trouble.html#recover">When an agent is blocked</a> has every command for such a morning.</p>
-    <p>If the pre-check fails, nothing was changed, so nothing is blocked. <code>app02</code> is left out that night too, and the next night tries both again.</p>
+    <p>In the morning you log in to <code>app01</code>, repair the web server, and run <code>sudo upkeep-agent resume</code>. The job goes on with the step that failed, here the post-check, and then runs every step after it. If all of them pass, the lease is free. The next night <code>app02</code> gets its updates, also the one that broke <code>app01</code>. So decide before you resume <a href="trouble.html#hold-back">whether <code>app02</code> should have it</a>. <a href="trouble.html#recover">When an agent is blocked</a> has every command for such a morning.</p>
+    <p>If the pre-check on <code>app01</code> fails, nothing was changed, so nothing is blocked. But Upkeep does not go on to <code>app02</code> after a failure, so that one is left out too. The next night tries both again, and neither gets updates until somebody has <a href="trouble.html#failed-unblocked">repaired what the check found</a>.</p>
     <p>Upkeep does not put anything back by itself, because it does not know what your scripts have changed.</p>
   </div>
 
-  <div class="sub" id="concepts" data-find="remote shell">
-    <h3>The words that you need</h3>
+  <div class="sub" id="concepts" data-find="remote shell architecture components">
+    <h3>The parts of Upkeep, and its words</h3>
     <p id="how">An agent on each machine does the work, and one Upkeep server says when. Each agent connects to the server, and never the other way round, so at first only the server needs an open port:</p>
     <p class="muted swipe">The picture is wider than your screen: scroll it sideways.</p>
 <div class="tw" tabindex="0" role="region" aria-label="The parts of Upkeep, as a picture">
@@ -173,9 +173,9 @@
 </div>
     <ul id="parts">
       <li><b>Agent:</b> the program on each machine that needs maintenance. It runs the jobs there, as root. Whoever is root on that machine can also start and stop them there, with the command <code>upkeep-agent</code>.</li>
-      <li id="who"><b>Upkeep server:</b> the program that has the schedules, and keeps every run with its output. In its <b>web interface</b>, or with the command <code>upkeepctl</code>, people see what goes on, and start and stop jobs. The server can only name a job. It cannot send a command or an argument, or change a config: see <a href="access.html#safe">What keeps it safe</a>. While it is down, no schedule starts a job, but a job that runs goes on, even over a reboot. The computer that it runs on is called the <b>server's machine</b>.</li>
-      <li id="setup"><b>Job:</b> a list of steps, which you write into the <b>agent's config</b>, a file on that machine. Most steps run a script of yours, and Upkeep looks only at its exit code: 0 means that the step has passed, and most others that it has failed. When a step fails, the steps after it do not run. Each time that a job runs is a <b>run</b>, with a number: <i>patch #7</i>, or <code>patch-7</code> in a command. <a href="getting-started.html#example-job">The job with the five steps</a> is in <i>Getting started</i>, as you would write it.</li>
-      <li id="a-group"><b>Lease:</b> the permission to go down. Machines that must not be down together are a <b>group</b>, which you also write into their agents' configs. Each group has one lease. Before a machine goes down, its agent needs a yes from every other member. If one does not answer, that counts as a no, because it may be down. Your own checks can also ask whether the others work: see <a href="groups.html">Groups and the lease</a>.</li>
+      <li id="who"><b>Upkeep server:</b> the program that has the schedules, and keeps every run with its output. In its <b>web interface</b>, or with the command <code>upkeepctl</code>, people see what goes on, and start and stop jobs. The server can only name a job. It cannot send a command or an argument, or change a config: see <a href="access.html#safe">What keeps it safe</a>. While it is down, no schedule starts a job, and no machine of a group gets the lease. A job that runs goes on, even over a reboot, unless it still needs the lease. The computer that it runs on is called the <b>server's machine</b>.</li>
+      <li id="setup"><b>Job:</b> a list of steps, which you write into the <b>agent's config</b>, a file on that machine. Most steps run a script of yours, and Upkeep looks only at its exit code: 0 means that the step has passed, and most others that it has failed. When a step fails, the steps after it do not run. Each time that a job runs is a <b>run</b>, with a number: the seventh run of <code>patch</code> is <i>patch #7</i>, or <code>patch-7</code> in a command. <a href="getting-started.html#example-job">The job with the five steps</a> is in <i>Getting started</i>, as you would write it.</li>
+      <li id="a-group"><b>Lease:</b> the permission to go down. Machines that must not be down together are a <b>group</b>, which you also write into their agents' configs. They are its members, and each group has one lease. Before a machine goes down, its agent needs a yes from every other member. If one does not answer, that counts as a no, because it may be down. <b>A yes does not say that the other member works.</b> For that, give the group <a href="groups.html#group-config">checks of its own</a>: before <code>app01</code> goes down, it opens the website on <code>app02</code>. More is under <a href="groups.html">Groups and the lease</a>.</li>
       <li id="a-schedule"><b>Schedule:</b> starts a job by itself, on one machine after the other. It begins at an exact time, such as every night at 01:00, or in a time window, such as 01:00 to 05:00. You make it in the web interface or with <code>upkeepctl</code>: see <a href="schedules.html">Schedules</a>.</li>
     </ul>
     <p>All other words are in the <a href="reference.html#words">List of terms</a>.</p>
