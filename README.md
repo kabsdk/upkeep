@@ -35,7 +35,7 @@ the lease until you have repaired it and resumed the job:
 
 You write the scripts, and list them as the steps of a job in a config file on each machine. The file also names the
 machines that must not be down together, as a group. These are the group and the job of the guide's example, without the
-timeouts and without the step that first tries whether the updates can be downloaded:
+timeouts:
 
 ```yaml
 group:
@@ -51,6 +51,9 @@ jobs:
       - name: pre-check
         lease: false         # changes nothing, so it can run at any time
         run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
+      - name: download
+        lease: false         # installs nothing yet, so a failure here does not block the machine
+        run: [/usr/libexec/upkeep/jobs/dnf-download]
       - name: patch
         lease: true          # installs the updates, so it needs the lease
         run: [/usr/libexec/upkeep/jobs/dnf-patch]

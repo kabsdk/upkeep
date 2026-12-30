@@ -223,7 +223,7 @@ func TestGuideExampleConfig(t *testing.T) {
 	}
 }
 
-// The README shows that job and its group, without the download and without how long a try may take.
+// The README shows that job and its group, without how long a try may take.
 func TestReadmeExample(t *testing.T) {
 	b, err := os.ReadFile("../../README.md")
 	if err != nil {
@@ -238,9 +238,9 @@ func TestReadmeExample(t *testing.T) {
 	if !reflect.DeepEqual(shown.Group, guide.Group) {
 		t.Errorf("it has the group\n%+v\nand the guide\n%+v", shown.Group, guide.Group)
 	}
-	steps, whole := shown.Jobs["patch"].Steps, slices.DeleteFunc(guide.Jobs["patch"].Steps, func(s *agentconfig.Step) bool { return s.Name == "download" })
+	steps, whole := shown.Jobs["patch"].Steps, guide.Jobs["patch"].Steps
 	if len(steps) != len(whole) {
-		t.Fatalf("it has %d steps, and the example %d beside its download", len(steps), len(whole))
+		t.Fatalf("it has %d steps, and the example %d", len(steps), len(whole))
 	}
 	for i, s := range steps {
 		w := whole[i]
