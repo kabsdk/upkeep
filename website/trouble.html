@@ -182,6 +182,8 @@ patch #8 succeeded after 1m1s</code></pre>
     <ul>
       <li><b>Another member has the lease.</b> While its job runs, wait. If it is blocked, waiting does not help, because it keeps the lease until somebody has <a href="#recover">resumed its job</a>. <code>sudo upkeep-agent status</code> there says which it is. If somebody worked there by hand and forgot the lease, run <code>sudo upkeep-agent lease release</code> there.</li>
       <li><b>A member does not answer.</b> It may be down in the middle of its run, so nobody else goes down. Bring it back, and look at it. Only if it will never come back, <a href="running.html#retire">take it out for good</a>.</li>
+      <li><b>The members do not agree about the group.</b> Their blocks <code>group</code>, or the keys that they have for each other, are not the same. <a href="groups.html#lease-rules">How the lease works</a> says what to compare.</li>
+      <li><b>The Upkeep server is down.</b> The members ask each other through it, so nobody gets the lease <a href="#server-down">until it is back</a>.</li>
     </ul>
   </div>
 
