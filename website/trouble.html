@@ -229,7 +229,7 @@ patch #8 succeeded after 1m1s</code></pre>
   <div class="sub" id="server-down" data-find="cannot open the web interface does not load unreachable ui is down">
     <h3>The Upkeep server is down</h3>
     <p>Until the Upkeep server is back, no schedule starts a job, and no member of a group gets the lease, so nothing in a group is patched. A job that runs goes on to its end, even over a reboot, unless it still needs the lease: then it ends as Deferred. Root can start jobs on a machine with <code>sudo upkeep-agent run JOB</code>, except those that need a group's lease.</p>
-    <p>On the server's machine, <code>systemctl status upkeep-server</code> and <code>sudo journalctl -u upkeep-server</code> say why it does not run. If the log says that the database is broken, see <a href="alerts.html#restore">Putting the server's database back</a>. If the machine is lost, follow <a href="alerts.html#move-server">Moving the server</a>, with your copies in place of the old machine.</p>
+    <p>On the server's machine, <code>systemctl status upkeep-server</code> and <code>sudo journalctl -u upkeep-server</code> say why it does not run. If the log names the database, first look whether the server may read the file and the disk has room. Only if the database itself is broken, see <a href="alerts.html#restore">Putting the server's database back</a>. If the machine is lost, follow <a href="alerts.html#move-server">Moving the server</a>, with your copies in place of the old machine.</p>
   </div>
 </section>
 
