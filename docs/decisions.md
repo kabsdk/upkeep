@@ -2888,7 +2888,8 @@ upgrading*, from there to *Alerts*, and back.
 
 - **Thirteen pages, each for one topic.** Fourteen of 122 sections have moved. How one uses the web interface is with the schedules, under *Running and scheduling*. `upkeepctl` is under *Sign-in and access*. What the alerts say, the restore, the move of the server
   and the audit log are with the backup, and what keeps Upkeep safe is with the keys. The states of an agent and the keys of a step are in the *Reference*, beside the results and the other settings.
-- **Each topic has one home.** The table in [AGENTS.md](../AGENTS.md) names the section. Every other place has one sentence at most, and a link, or the explanations grow apart again.
+- **Each topic has one home.** The table in [AGENTS.md](../AGENTS.md) names the section. Every other place has one sentence at most, and a link, or the explanations grow apart again. A warning that a reader needs
+  where they are is repeated, and steps stay whole, as AGENTS.md says.
 - **A break-in keeps a page of its own,** though its steps end in the keys. Whoever needs it is in a hurry, and looks for those words in the contents. The order of its steps matters, and most of them are not about keys.
 - **Every old address still works,** also that of a page that is gone: GitHub Pages shows `404.html`, which has the same `guide.js`, and leads `using.html#upkeepctl` to where that is now. Without JavaScript it has the list of all pages.
 - **Rejected:**
