@@ -110,7 +110,7 @@ ALERTS{alertname="UpkeepAgentStopped", …, instance="app01.infra.example.com:91
       <tr><td><code>UpkeepBlocked</code>, <code>UpkeepScheduleBlocked</code></td><td><a href="trouble.html#recover">When an agent is blocked</a>, or, if only the schedule is, <a href="trouble.html#failed-unblocked">A job failed, but its agent is not blocked</a></td></tr>
       <tr><td><code>UpkeepNoSuccess</code></td><td><code>sudo upkeep-agent status</code> says how its last run ended. If the job fails each time before it changes anything, no schedule is blocked, and only this alert tells: see <a href="trouble.html#failed-unblocked">A job failed, but its agent is not blocked</a>. If its last run went well long ago, look at the schedule's last runs: another agent may have failed there, and this one was skipped. If it was Deferred, see <a href="trouble.html#deferred">Refused or Deferred</a>. If the job is meant to run rarely, see <a href="#no-success">Alerts for jobs that run rarely</a></td></tr>
       <tr><td><code>UpkeepRebootPendingLong</code></td><td>The run that asked for the reboot says why it has not come: see <a href="jobs.html#reboots">Reboots</a>. If the job that reboots runs less often than every week, see <a href="#no-success">Alerts for jobs that run rarely</a></td></tr>
-      <tr><td><code>UpkeepMembersDisagree</code></td><td><a href="groups.html#lease-rules">How the lease works</a></td></tr>
+      <tr><td><code>UpkeepMembersDisagree</code></td><td><a href="groups.html#members-differ">How the lease works</a></td></tr>
       <tr><td><code>UpkeepLeaseHeldLong</code>, <code>UpkeepLeaseNotedLong</code></td><td><a href="trouble.html#no-lease">The machine does not get the lease</a></td></tr>
       <tr><td><code>UpkeepCertificateExpires</code></td><td><a href="access.html#browser-certificate">A certificate for browsers</a></td></tr>
     </table></div>
@@ -193,6 +193,7 @@ upkeep01$ sudo rm -r /var/lib/upkeep-server</code></pre>
 
   <div class="sub" id="restored" data-find="reinstalled snapshot vm virtual machine backup">
     <h3>After a restore or a rebuild</h3>
+    <p class="warn">If somebody may have broken into the machine, or read its key, go by <a href="break-in.html#machine-broken-into">Somebody has broken into a machine</a> instead, because a backup or a secret store would bring the old key back.</p>
     <p><b>Before a member of a group boots again,</b> two things matter:</p>
     <ul>
       <li><b>Its clock has to be right when it boots.</b> With a clock that is behind, the agent may go on with an old run, and then two members may be down at once.</li>

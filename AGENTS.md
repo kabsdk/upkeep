@@ -157,7 +157,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | Trying a step again | `#retry` |
 | Reboots, and the limits on them | `#reboots` |
 | When the Upkeep server may start a job, and which window is which | `#remote-limit` |
-| Starting a job yourself | `#start-a-job` |
+| Starting a job yourself, and a schedule once at another time | `#start-a-job` |
 | Aborting a run | `#abort` |
 | A command that hangs, and a schedule that waits for it | `#stuck` |
 | Facts, and finding machines by them | `#facts`, `#find-by-fact` |
@@ -176,6 +176,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | The lease after a reboot | `#after-a-boot` |
 | The lease for work by hand | `#by-hand` |
 | Why a machine does not get the lease | `#no-lease` |
+| What to do when the members of a group do not agree | `#members-differ` |
 | How a schedule goes, and what stops it | `#schedules` |
 | The document of all schedules | `#schedule-file` |
 | The time zone of the schedules | `#server-zone` |
@@ -192,7 +193,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | When a key has to change | `#keys` |
 | Another key for a machine, and for the Upkeep server | `#revoke`, `#replace-ca`, `#spare-key` |
 | The list of machines | `#machines` |
-| Keys from a secret store | `#keys-from-a-store` |
+| Keys from a secret store, and replacing one | `#keys-from-a-store`, `#replace-in-store` |
 | Who did what, and why | `#audit-log` |
 | The agent's log, and keeping the journal on disk | `#journal` |
 | How long runs and their output are kept | `#kept` |

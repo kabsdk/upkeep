@@ -9,7 +9,7 @@ const PLACES = {
     "getting-started pair patching second-machine",
   "jobs.html": "after-the-lease apply closing-check contract early exit-codes facts find-by-fact first-script jobs meanwhile more-jobs " +
     "other-system out-of-service reboots remote-limit retry stable steps three-windows units",
-  "groups.html": "after-a-boot around by-hand group-changes group-config group-work groups lease-rules normal-night one-at-a-time the-lease",
+  "groups.html": "after-a-boot around by-hand group-changes group-config group-work groups lease-rules members-differ normal-night one-at-a-time the-lease",
   "schedules.html": "abort add-up bad-night coming-up despite freezes good-night last-change less-often new-schedule page " +
     "page-agents page-others page-runs pause-until schedule-file schedules server-zone start-a-job using using-schedules",
   "running.html": "agent apply-server by-program install need older packages removing retire running server server-agent three-steps " +
@@ -18,7 +18,7 @@ const PLACES = {
     "token upkeepctl using-commands",
   "alerts.html": "alerts audit-log backup by-alert gone-for-good history journal keep-journal kept lost metrics metrics-missing move-server " +
     "no-success rebuilt restore restored watching whole-backup without-key",
-  "keys.html": "certificates changing-keys copied keys keys-by-tool keys-from-a-store machine-keys machines pem rename replace-ca revoke safe security " +
+  "keys.html": "certificates changing-keys copied keys keys-by-tool keys-from-a-store machine-keys machines pem rename replace-ca replace-in-store revoke safe security " +
     "server-crl spare-key waysin",
   "trouble.html": "abort-refused agent-trouble bad-update blocked-otherwise both-down deferred ends-a-block failed-night failed-unblocked " +
     "failures going-on hold-back no-lease not-connected not-started not-working reboot-trouble recover server-down stop-waiting stuck " +

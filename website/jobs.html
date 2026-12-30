@@ -141,13 +141,13 @@ app01$ sudo upkeep-agent check-config &amp;&amp; sudo systemctl restart upkeep-a
 
   <div class="sub" id="reboots" data-find="restart kernel only if needed did not reboot reboot pending for days every time">
     <h3>Reboots</h3>
-    <p>Only the agent reboots the machine, in the job's step with <code>reboot</code>: with <code>if_requested</code> only if an earlier step ended with <a href="#exit-codes">exit code 10</a>, with <code>always</code> every time. After the boot, the run goes on with the next step.</p>
+    <p>Only the agent reboots the machine, in the job's step with <code>reboot</code>. With <code>always</code> it does so every time. With <code>if_requested</code> it does so only if an earlier step ended with <a href="#exit-codes">exit code 10</a>, or if a reboot is still pending from an earlier run. After the boot, the run goes on with the next step.</p>
     <p><b>Two limits are for all jobs of a machine.</b> They stand beside <code>jobs</code> in the config:</p>
 <pre><code>reboot_limit:
   min_uptime: 2h                <span class="c"># the default; 0 for none</span>
   window: "02:00-05:00"         <span class="c"># by the machine's clock; left out, at any time</span></code></pre>
     <p><code>min_uptime</code> is how long the machine has to be up before a job may reboot it, so that a broken job cannot do that again and again.</p>
-    <p><b>If the machine cannot reboot now,</b> only the reboot is left out. The other steps run, and the run ends as <i>reboot pending</i>. It says why, and <code>sudo upkeep-agent status</code> says how to reboot now. Otherwise the next run that gets to its reboot step does it, within the limits, even if its own steps did not ask for one.</p>
+    <p><b>If the machine cannot reboot now,</b> only the reboot is left out. The other steps run, and the run ends as <i>reboot pending</i>. It says why, and <code>sudo upkeep-agent status</code> says how to reboot now. Otherwise the next run that gets to its reboot step does it, within the limits.</p>
     <ul>
       <li><b>If a limit is the reason every night,</b> <code>window</code> does not fit the hours of the schedule. Root can ignore the limits for one run: <code>sudo upkeep-agent run patch --ignore-reboot-limit</code>.</li>
       <li><b>If no job has a reboot step</b> after the one that asked, nothing does the reboot, so add the step.</li>
