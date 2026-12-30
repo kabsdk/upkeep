@@ -138,7 +138,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 - **Look here before you write.** If the topic has a home, the new fact goes there. If it has none, and other pages will mention it, add a row.
 - **Everywhere else: one sentence at most, and a link.** The first page, *Getting started* and the README say as much of a topic as their story needs, and link to its home.
 - **Repeat a warning only where missing it could cause downtime, data loss, an unsafe step, or a key, a secret or access in the wrong hands.** There it stands in full.
-- **Steps stay whole.** Whoever follows them finds each command and each warning there, and only the explanation is behind the link.
+- **Steps stay whole.** Whoever follows them finds each command and each warning there, or a link that names the action and leads to steps that are whole. Only the explanation is elsewhere.
 
 | Topic | Its home |
 | --- | --- |
@@ -148,6 +148,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | What a machine needs, and which ports have to be open | `#need` |
 | The packages, and what can be checked before they are installed | `#packages` |
 | Adding a machine, many machines at once, and with a tool | `#install`, `#three-steps`, `#by-program` |
+| An agent on the Upkeep server's machine | `#server-agent` |
 | What makes a good job, and which steps need the lease | `#steps` |
 | The keys of a step | `#step-keys` |
 | What a script gets, and what it must never do | `#contract` |
@@ -158,11 +159,12 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | When the Upkeep server may start a job, and which window is which | `#remote-limit` |
 | Aborting a run | `#abort` |
 | Facts, and finding machines by them | `#facts`, `#find-by-fact` |
-| What a failure leaves behind, by where the run was | `#early` |
+| What a failure leaves behind on the machine, by where the run was | `#early` |
 | What each result does to the agent and to the schedule | `#results` |
 | Repairing a blocked machine, and resuming its job | `#recover` |
 | What ends the block of an agent, and that of a schedule | `#ends-a-block` |
 | What an agent's status means | `#agent-status` |
+| Why an agent is not connected | `#not-connected` |
 | Why an agent is blocked although no step failed | `#blocked-otherwise` |
 | Why a run was refused or Deferred | `#deferred` |
 | Setting up a group with its checks, and changing it | `#group-config`, `#group-changes` |
@@ -178,6 +180,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | The pages of the web interface | `#page` |
 | Setting up upkeepctl, and root on the server's machine | `#upkeepctl` |
 | Roles, sign-in, second factor and API tokens | `#roles`, `#sign-in`, `#second-factor`, `#token` |
+| The certificate for curl or a proxy | `#pem` |
 | The certificate for browsers, and port 443 | `#browser-certificate`, `#port-443` |
 | Somebody leaves | `#leaves` |
 | What somebody who has broken in can do, and what not | `#safe` |
@@ -197,6 +200,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | A machine that is gone for good, or gets another name | `#retire`, `#rename` |
 | Upgrading, and going back | `#upgrades`, `#older` |
 | Changing a config, and what the restart does: the agent's, the Upkeep server's | `#apply`, `#apply-server` |
+| What check-config refuses | `#check-config` |
 | Every setting: the agent's, the Upkeep server's | `#config`, `#server-config` |
 | The commands of each program | `#commands`, `#machine`, `#server-commands` |
 | The API | `#api` |
