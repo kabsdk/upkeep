@@ -116,7 +116,7 @@
 </div>
     <p>So no job can take <code>app02</code> down, and the broken update does not get there. The website stays up. Upkeep's web interface shows that <code>app01</code> is blocked, and if you have Prometheus, <a href="alerts.html#metrics">an alert</a> tells you.</p>
     <p>In the morning you log in to <code>app01</code>, repair the web server, and run <code>sudo upkeep-agent resume</code>. The job goes on with the step that failed, here the post-check, and then runs every step after it. If all of them pass, the lease is free. The next night <code>app02</code> gets its updates, also the one that broke <code>app01</code>. So decide before you resume <a href="trouble.html#hold-back">whether <code>app02</code> should have it</a>. <a href="trouble.html#recover">When an agent is blocked</a> has every command for such a morning.</p>
-    <p>If the pre-check on <code>app01</code> fails, nothing was changed, so nothing is blocked. But Upkeep does not go on to <code>app02</code> after a failure, so that one is left out too. The next night tries both again, and neither gets updates until somebody has <a href="trouble.html#failed-unblocked">repaired what the check found</a>.</p>
+    <p>If the pre-check on <code>app01</code> fails, nothing was changed, so nothing is blocked. But <code>app02</code> is left out that night too, and neither gets updates until somebody has <a href="trouble.html#failed-unblocked">repaired what the check found</a>.</p>
     <p>Upkeep does not put anything back by itself, because it does not know what your scripts have changed.</p>
   </div>
 

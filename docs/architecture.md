@@ -115,7 +115,7 @@ after it, and a machine with nothing to drain has no step for it.
 |---|---|
 | `name` | A lower-case letter, then up to 31 lower-case letters, digits and hyphens; its own within the job. Shown everywhere |
 | `run` | One command, or a list of commands that run in order. The step fails at the first that fails |
-| `reboot` | Instead of `run`: `always`, or `if_requested`, when an earlier step exited 10. At most one in a job |
+| `reboot` | Instead of `run`: `always`, or `if_requested`, when an earlier step exited 10 or a reboot of an earlier run is still pending. At most one in a job |
 | `lease` | Every step has it. `true`: the machine may be down or half changed in this step, or the step checks that it is healthy again. `false`: none of that |
 | `timeout` | For one try of the step, all its commands together. 1 hour. With `retry`, give it a much shorter one, such as `2m` for a check: a try that hangs takes all of it, and `check-config` warns if that leaves no time for another |
 | `retry` | Try the step again when it fails, from its first command, such as `{every: 30s, for: 1h}`: 30 seconds after the last try ended, and no new try later than an hour after the step began. Left out, a failure is final. It also says that the step may run more than once. The first step after a reboot needs it: services may still be starting. With `stable: 5m` beside them, the step also has to go on passing for that long: see below |

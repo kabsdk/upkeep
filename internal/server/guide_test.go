@@ -136,7 +136,7 @@ func TestGuideTimes(t *testing.T) {
 			t.Errorf("the guide does not say %q", p)
 		}
 	}
-	guidetest.Says(t, "schedules", "If the Upkeep server is down for more than a minute after an exact time, that start is missed. With a window the schedule still starts, if the server is back before the window closes.")
+	guidetest.Says(t, "coming-up", "Or the Upkeep server was down for more than a minute after an exact time. With a window the schedule still starts, if the server is back before the window closes.")
 	for _, at := range []Schedule{{At: "01:00"}, {Window: "01:00-05:00"}} {
 		at.Name, at.Job, at.Targets = "app", "patch", []string{"group:lb"}
 		synctest.Test(t, func(t *testing.T) { // the server is down from midnight to half past one, and restarts at two
