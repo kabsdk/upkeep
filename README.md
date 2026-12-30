@@ -30,8 +30,8 @@ app02   serves the website all the time
 ## How it works
 
 You write the scripts, and list them as the steps of a job in a config file on each machine. The file also names the
-machines that must not be down together, as a group. This is the guide's example, without its timeouts and without the
-step that first tries whether the updates can be downloaded:
+machines that must not be down together, as a group. These are the group and the job of the guide's example, without the
+timeouts and without the step that first tries whether the updates can be downloaded:
 
 ```yaml
 group:
@@ -58,6 +58,8 @@ jobs:
         run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
         retry: {every: 30s, for: 10m}
 ```
+
+[Getting started](https://kabsdk.github.io/upkeep/#example-job) has the whole file, and later adds the group to it.
 
 - **An agent on each machine runs the steps.** It looks only at the exit code of each script, so a job can do any kind
   of maintenance.

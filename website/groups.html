@@ -63,7 +63,7 @@
     - [/usr/libexec/upkeep/checks/web-answers, "http://{peer}/"]
   shared_check:                  <span class="c"># so does the address that clients use</span>
     - [/usr/libexec/upkeep/checks/web-answers, "http://app.infra.example.com/"]</code></pre>
-    <p><b><code>peer_check</code></b> asks whether the other member works, right before this one goes down. Without it nobody asks, because a member that says yes to the lease does not look at its own service. It runs for each other member, with that member's name in the place of <code>{peer}</code>. For another service, ask what its clients need: for a database a query, and whether that member's copy of the data is up to date.</p>
+    <p><b><code>peer_check</code></b> asks whether the other member works, right before this one goes down. Without it nobody asks, because a member that says yes to the lease does not look at its own service. The check runs for each other member, with that member's name in the place of <code>{peer}</code>. For another service, ask what its clients need: for a database a query, and whether that member's copy of the data is up to date.</p>
     <p><b><code>shared_check</code></b> asks for the service at the address that its clients use. If clients use each member by its own name, leave it out.</p>
     <p id="around"><b>Both run as soon as the machine has the lease,</b> before the first step that needs it. If one fails, the run ends as Deferred, and nothing was changed. The peer checks run again before a reboot, which is <a href="jobs.html#reboots">left out</a> if one fails. The shared checks run again as a part of the <a href="jobs.html#closing-check">last step with the lease</a>.</p>
     <ul>
