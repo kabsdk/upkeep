@@ -21,7 +21,7 @@
   <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li class="part">Start here</li>
-    <li><a href="index.html">What Upkeep is</a></li>
+    <li><a href="index.html">What Upkeep is and how it works</a></li>
     <li><a href="getting-started.html">Getting started</a></li>
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
@@ -218,7 +218,7 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
     <p><b>If somebody breaks into the Upkeep server,</b> they can read all that the server has: each agent's config, the output of every run, and the secrets in its own files. They can start your agents' jobs at a bad moment, or keep them from starting. But they cannot run anything else on your machines, and cannot have two members of a group in a step with <code>lease: true</code> at once. This is why:</p>
     <ul>
       <li><b>The server can only name a job.</b> The agent has the job in its own config, and takes no command and no argument from the server. A <a href="jobs.html#remote-limit">limit in the job</a> says when and how often the server may start it. Without one, that is at any time, but at most ten times an hour.</li>
-      <li><b>The server cannot change a group.</b> The config of each member says who is in the group.</li>
+      <li><b>The server cannot change an agent's config, and so no group either.</b> The config of each member says who is in the group.</li>
       <li><b>The server cannot give the lease.</b> Each other member has to agree, and signs its answer with a key that only root on that member can read. If you keep the keys in <a href="running.html#keys-from-a-store">a secret store</a>, whoever can read the store can sign too. The server passes the answers on, but cannot make one up.</li>
       <li><b>The server cannot say that a member works.</b> The agent asks the other members directly, with your checks.</li>
       <li><b>The server cannot make up a machine.</b> Each machine has a key of its own, and only root on the other machines says which key they accept for it.</li>

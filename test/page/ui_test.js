@@ -3416,7 +3416,7 @@ test("the guide begins with what Upkeep is, the warning in view", async () => {
   for (const width of [1440, 1221, 1100]) {
     const c = await browser.newContext({ viewport: { width, height: 800 } }), pg = await c.newPage();
     await pg.goto(new URL("..", at).href);
-    assert.deepEqual((await pg.getByRole("heading").allInnerTexts()).slice(0, 2), ["What Upkeep is", "The problem it solves"]);
+    assert.deepEqual((await pg.getByRole("heading").allInnerTexts()).slice(0, 2), ["What Upkeep is and how it works", "A night when all goes well"]);
     const early = pg.locator("#what .warn");
     assert.match(await early.innerText(), /^Upkeep is early\. Nobody outside the project has reviewed its security yet/);
     const { y, height } = await early.boundingBox();

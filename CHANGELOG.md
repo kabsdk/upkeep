@@ -4,6 +4,8 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **The README and the guide's first page are new.** The README begins with the demo and an example, and says what you need. The first page tells one good night and one bad one, and then explains the words. How a member says yes to the lease is under [How the lease works](https://kabsdk.github.io/upkeep/#lease-rules) now.
+
 ## 0.3.1, 2026-12-29
 
 - **The agent takes the server's acknowledgement of a run's messages however soon it comes.** If it came at once, the agent threw it away, and sent those messages again after 30 seconds. Nothing was lost or shown twice.

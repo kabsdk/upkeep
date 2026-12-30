@@ -219,18 +219,35 @@ func TestGuideExampleConfig(t *testing.T) {
 		explained = append(explained, regexp.MustCompile(`^\d+\. `).ReplaceAllString(row[0], ""))
 	}
 	if !slices.Equal(names, explained) {
-		t.Errorf("How it works explains the steps %q, and the example has %q", explained, names)
+		t.Errorf("the first page explains the steps %q, and the example has %q", explained, names)
 	}
 }
 
-// How it works shows the beginning of that job.
-func TestGuideFirstLook(t *testing.T) {
-	look, whole := parsed(t, "app01.infra.example.com", "", theJob(t, "a-job")).Jobs["patch"].Steps, parsed(t, "app01.infra.example.com", "", exampleJob(t)).Jobs["patch"].Steps
-	if len(look) != 3 {
-		t.Fatalf("it has %d steps", len(look))
+// The README shows that job and its group, without how long a try may take.
+func TestReadmeExample(t *testing.T) {
+	b, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for i, s := range look {
-		if w := whole[i]; s.Name != w.Name || s.NeedsLease() != w.NeedsLease() || !reflect.DeepEqual(s.Run, w.Run) {
+	m := regexp.MustCompile("(?s)```yaml\n(group:\n.*?)jobs:\n(.*?)```").FindSubmatch(b)
+	group := regexp.MustCompile(`(?s)<pre><code>(group:\n.*?)</code></pre>`).FindStringSubmatch(guidetest.Section(t, "first-group"))
+	if m == nil || group == nil {
+		t.Fatal("the README or the guide has no group with a job")
+	}
+	shown, guide := parsed(t, "app01.infra.example.com", string(m[1]), string(m[2])), parsed(t, "app01.infra.example.com", guidetest.Shown(group[1])+"\n", exampleJob(t))
+	if !reflect.DeepEqual(shown.Group, guide.Group) {
+		t.Errorf("it has the group\n%+v\nand the guide\n%+v", shown.Group, guide.Group)
+	}
+	steps, whole := shown.Jobs["patch"].Steps, guide.Jobs["patch"].Steps
+	if len(steps) != len(whole) {
+		t.Fatalf("it has %d steps, and the example %d", len(steps), len(whole))
+	}
+	for i, s := range steps {
+		w := whole[i]
+		if s.Reboot == "" && s.Timeout.Duration == time.Hour { // what a step has that names none
+			w.Timeout = s.Timeout
+		}
+		if !reflect.DeepEqual(s, w) {
 			t.Errorf("it has the step\n%+v\nand the example\n%+v", s, w)
 		}
 	}

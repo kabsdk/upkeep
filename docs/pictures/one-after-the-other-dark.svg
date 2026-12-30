@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="seq" role="img" width="856" height="176" viewBox="0 0 856 176">
+<style>
+:root{--bg:#101418;--ink:#e8ecf0;--sl:#9ca9b6;
+  --ln:#2a333c;--pn:#182028;--bd:#3a4652;--hd:#101418;--y:#ffd84a;
+  --ok:#5fd08a;--warn:#f0bf55;--bad:#ff8a80;--info:#7db7ff;--mk:#ffd84a;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.seq{display:block;font-size:14px}
+.seq text{fill:var(--ink)}.seq .b{font-weight:800}
+.seq .n,.seq .x{fill:var(--bg);stroke:var(--bd)}.seq .n{fill:var(--pn)}
+.seq .bad{stroke:var(--bad);stroke-width:2}.seq .ok{stroke:var(--ok);stroke-width:2}.seq .who{stroke:var(--info);stroke-width:2}
+.seq .l{fill:var(--y);fill-opacity:.22;stroke:var(--y)}
+.seq .c{stroke:var(--sl)}.seq .m{stroke:var(--ink);stroke-width:1.5}.seq .d{stroke-dasharray:5 4}.seq .h{fill:var(--ink)}
+svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}
+</style>
+<title>app01 and app02 patch one after the other</title>
+<desc>From left to right in time. app01 runs its pre-check and its download. Then it has the lease, and patches, reboots and runs its post-check. app02 serves the website all that time. After app01 has passed, app02 runs its pre-check and its download, has the lease, patches, reboots and runs its post-check, while app01 serves the website.</desc>
+<rect class="n" x="8" y="44" width="84" height="32" rx="5"/><text class="b" x="50" y="64.5" text-anchor="middle">app01</text>
+<rect class="n" x="8" y="126" width="84" height="32" rx="5"/><text class="b" x="50" y="146.5" text-anchor="middle">app02</text>
+<rect class="l" x="202" y="14" width="254" height="70" rx="6"/><text class="b" x="212" y="33">has the lease</text>
+<rect class="l" x="564" y="96" width="254" height="70" rx="6"/><text class="b" x="574" y="115">has the lease</text>
+<rect class="x" x="112" y="25" width="84" height="51" rx="5"/><text x="154" y="45.5" text-anchor="middle">pre-check,</text><text x="154" y="64.5" text-anchor="middle">download</text>
+<rect class="x" x="210" y="44" width="64" height="32" rx="5"/><text x="242" y="64.5" text-anchor="middle">patch</text>
+<rect class="x" x="280" y="44" width="70" height="32" rx="5"/><text x="315" y="64.5" text-anchor="middle">reboot</text>
+<rect class="x" x="356" y="44" width="92" height="32" rx="5"/><text x="402" y="64.5" text-anchor="middle">post-check</text>
+<rect class="x ok" x="474" y="44" width="344" height="32" rx="5"/><text x="646" y="64.5" text-anchor="middle">serves the website</text>
+<rect class="x ok" x="112" y="126" width="336" height="32" rx="5"/><text x="280" y="146.5" text-anchor="middle">serves the website</text>
+<rect class="x" x="474" y="107" width="84" height="51" rx="5"/><text x="516" y="127.5" text-anchor="middle">pre-check,</text><text x="516" y="146.5" text-anchor="middle">download</text>
+<rect class="x" x="572" y="126" width="64" height="32" rx="5"/><text x="604" y="146.5" text-anchor="middle">patch</text>
+<rect class="x" x="642" y="126" width="70" height="32" rx="5"/><text x="677" y="146.5" text-anchor="middle">reboot</text>
+<rect class="x" x="718" y="126" width="92" height="32" rx="5"/><text x="764" y="146.5" text-anchor="middle">post-check</text>
+</svg>
