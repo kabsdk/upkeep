@@ -123,6 +123,8 @@ Read the spec, and the decisions it points to, before changing anything.
 - **People come by the search and by the contents.** A heading says what one looks for, in its reader's words. If people call the thing something else, put that into `data-find` on the section.
 - **Each fact has one home,** and other places link to it. A page is not longer than its reader needs: before you add a paragraph, look for one that says it already. Leave out what a program says itself when it matters, on the screen, in its log, in `check-config` or in `--help`, unless somebody has to know it before.
 - **What it shows is real.** A complete config passes `check-config`. An output is what a program printed in a run, and never the demo's. Names, addresses and people in it are always changed, a key or token is never shown, and nothing else is changed. When a change makes one wrong, the same change puts it right.
+- **The README shows the first page's pictures.** After a change of one, or of its colours in `guide.css`, run `make pictures`, and never edit the copies in `docs/pictures/`:
+  `make check` fails when one is not the guide's.
 - **It has one example:** the job `patch` with `dnf-patch` and the check `web-answers`, on `app01`, and in a group with `app02`, under `infra.example.com`. Only *Getting started* has another job, `hello`, of one step that needs no script. No second distribution's commands, and none for a firewall:
   it names the ports, and who has to reach them.
 - **It explains before it asks.** A word of Upkeep's is explained before it is used, and a reader knows what a command is for before typing it. Patching is an example, and never what Upkeep is.

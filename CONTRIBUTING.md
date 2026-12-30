@@ -21,6 +21,7 @@ make alerts-test    # the alerts in monitoring/ with promtool, in a container, a
 make page-test      # what the web interface's script shows when it does not know something, and the demo against the API, with Node in a container
 make ui-test        # the web interface in a browser, on the demo: nothing is cut off, no page fails, and its main links lead where they should; one to two minutes, after a download of 1 GB
 make demo           # the demo in website/demo/, from the server's web interface: after every change of internal/server/page/
+make pictures       # the README's pictures in docs/pictures/, from the guide's first page: after every change of a picture there, or of its colours
 make docs           # the documentation site on http://127.0.0.1:8088/
 ```
 

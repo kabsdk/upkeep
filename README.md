@@ -15,17 +15,21 @@ group at a time. The next one starts only after the one before has passed your c
 
 `app01` and `app02` serve the same website, and both need updates. Upkeep takes them one after the other:
 
-```text
-app01   [ update, reboot, check ]   serves the website
-app02   serves the website          [ update, reboot, check ]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/one-after-the-other-dark.svg">
+  <img src="docs/pictures/one-after-the-other-light.svg" alt="app01 is patched, rebooted and checked while app02 serves the website. Only then is app02 patched, rebooted and checked, while app01 serves the website.">
+</picture>
 
-If the check on `app01` fails, `app02` is not touched. The website stays up, and `app01` waits for you:
+In the yellow part a machine has the *lease*. That is the permission to go down, and only one machine of a group can have
+it at a time.
 
-```text
-app01   [ update, reboot, check fails ]   waits until you repair it and resume the job
-app02   serves the website all the time
-```
+If the check on `app01` fails, `app02` is not touched, and the website stays up. `app01` is then *blocked*: it keeps the
+lease until you have repaired it and resumed the job:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/a-check-fails-dark.svg">
+  <img src="docs/pictures/a-check-fails-light.svg" alt="app01 is patched and rebooted, and its check fails. It keeps the lease and is blocked until you repair it and resume the job. app02 serves the website all the time.">
+</picture>
 
 ## How it works
 
@@ -64,8 +68,8 @@ jobs:
 - **An agent on each machine runs the steps.** It looks only at the exit code of each script, so a job can do any kind
   of maintenance.
 - **One Upkeep server says when.** It has the schedules, the output of every run, a web interface and an API.
-- **The machines of a group decide who may go down.** Before a machine goes down, its agent needs a yes from every other
-  member. That permission is the *lease*. A yes does not say that the other one works, so your `peer_check` asks that.
+- **The machines of a group decide who may go down.** Before a machine gets the lease, its agent needs a yes from every other
+  member. A yes does not say that the other one works, so your `peer_check` asks that.
 - **The server can only name a job.** What the job does is in the config on the machine, which only root there can
   change. So somebody who breaks into the server cannot run anything else on your machines. They can start these jobs at
   a bad moment, unless the config limits that: see [What keeps it safe](https://kabsdk.github.io/upkeep/#safe).
