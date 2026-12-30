@@ -260,14 +260,14 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
 
   <div class="sub" id="find-by-fact" data-find="which machines old kernel version filter query">
     <h3>Finding machines by a fact</h3>
-    <p>A <a href="#facts">fact</a> is something that a script of yours reports about its machine. Type these into the filter on <em>Agents</em>, or into the search:</p>
+    <p>Upkeep knows only the <a href="#facts">facts</a> that your scripts report, so the names here are examples. Type one of these into the filter on <em>Agents</em>, or into the search:</p>
 <div class="tw"><table>
       <tr><th>You type</th><th>What it finds</th></tr>
       <tr><td><code>reboot.required=1</code></td><td>The agents with this value</td></tr>
       <tr><td><code>updates.pending&gt;0</code></td><td>The agents with a higher number. There are <code>&gt;=</code>, <code>&lt;</code> and <code>&lt;=</code> too</td></tr>
       <tr><td><code>kernel.running=5.14*</code></td><td>The agents whose value begins with <code>5.14</code>. <code>*</code> stands for any text</td></tr>
       <tr><td><code>updates.pending</code></td><td>All agents that report the fact, with its value. Without a sign such as <code>=</code>, a text is found anywhere in a key or a value: <code>Alma</code> finds <code>os=AlmaLinux 9.5</code></td></tr>
-      <tr><td><code>updates.pending!=0</code></td><td>The agents that report any other value</td></tr>
+      <tr><td><code>updates.pending!=0</code></td><td>The agents that report any other value. <code>*</code> works here too, as in <code>kernel.running!=5.14*</code></td></tr>
       <tr><td><code>!updates.pending</code></td><td>The agents that do not report the fact, or do not any more</td></tr>
       <tr><td><code>patch:updates.pending=0</code></td><td>Only what the job <code>patch</code> reported. All forms above can have a job in front. A <code>!</code> stands before the job: <code>!patch:updates.pending</code></td></tr>
     </table></div>
@@ -275,7 +275,7 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
       <li><b>After a <code>=</code>, only whole words count.</b> So <code>updates.pending=1</code> does not find 10 or 12. For a part of a word, or a text with a space in it, write a <code>*</code>, such as <code>os=AlmaLinux*10.*</code>.</li>
       <li><b><code>&gt;</code> and <code>&lt;</code> compare numbers, not versions.</b> So 9.10 is less than 9.9.</li>
     </ul>
-    <p>In a terminal, <code>upkeepctl facts</code> lists all facts.</p>
+    <p>For the kernel that runs, a script in a step after the reboot, such as <code>facts-after</code>, needs the line <code>echo "kernel.running=$(uname -r)" &gt;&gt;"$UPKEEP_FACTS"</code>. In a terminal, <code>upkeepctl facts</code> lists all facts.</p>
   </div>
 
   <div class="sub" id="other-system" data-find="dpkg apt-get debian ubuntu suse zypper no internet">

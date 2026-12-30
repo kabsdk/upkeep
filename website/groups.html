@@ -70,6 +70,7 @@
       <li><b>With https,</b> each certificate has to have the name that the check asks for, so let the machine's own check ask for its full name, and not for <code>localhost</code>. The machines have to trust the CA. Never let <code>curl</code> skip that with <code>--insecure</code>, or anybody on the way could answer for a member that is down.</li>
       <li><b>Each command</b> may take 2 minutes, or as long as <a href="reference.html#config"><code>check_timeout</code></a> says.</li>
     </ul>
+    <p><b>The group needs two more things.</b> Each step that can take the machine down has <a href="jobs.html#steps"><code>lease: true</code></a>, because the group holds back no other step. And the members know each other's keys: <code>sudo upkeep-agent key</code> on each prints the command for the others.</p>
     <p><code>check-config</code> prints a hash at the end of the row <code>group</code>, here <code>hash 8adee508b4e7</code>, which has to be the same on every member.</p>
     <p class="warn"><b>Then restart the agent on every member.</b> Until its restart, an agent uses the config without the group, and patches without asking anybody.</p>
   </div>
@@ -185,6 +186,7 @@
     <p>Before you reboot or repair a member of a group by hand, or stop something on it, take the lease. Then no job takes another member down meanwhile:</p>
 <pre><code>app01$ sudo upkeep-agent lease take
 …</code></pre>
+    <p>As before a job, every other member has to say yes, and the <a href="#group-config">checks of the group</a> have to pass. If the command says that the machine did not get the lease, leave the machine as it is, because another member may be down, and see <a href="trouble.html#no-lease">The machine does not get the lease</a>.</p>
     <p>Until you give the lease back, each job that needs it is refused on this machine, and ends as Deferred on another member. A colleague who works on <code>app02</code> by hand is not held back, and has to take the lease too. In the web interface, the agent's page says that you have the lease. The group's page has <em>The lease's log</em>, with who took it by hand and when, and why somebody did not get it or could not give it back.</p>
     <p><b>You can reboot the machine meanwhile,</b> or switch it off for as long as you need. After the boot, wait until <code>sudo upkeep-agent lease</code> says that it has the lease again.</p>
     <p><b>Before you give it back, run the checks of the job yourself.</b> The release only runs the shared checks. They may pass because <code>app02</code> works, and not this machine:</p>

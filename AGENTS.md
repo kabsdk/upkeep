@@ -157,15 +157,18 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | Trying a step again | `#retry` |
 | Reboots, and the limits on them | `#reboots` |
 | When the Upkeep server may start a job, and which window is which | `#remote-limit` |
+| Starting a job yourself | `#start-a-job` |
 | Aborting a run | `#abort` |
 | Facts, and finding machines by them | `#facts`, `#find-by-fact` |
 | What a failure leaves behind on the machine, by where the run was | `#early` |
 | What each result does to the agent and to the schedule | `#results` |
 | Repairing a blocked machine, and resuming its job | `#recover` |
+| What to do after a failure that has not blocked the agent | `#failed-unblocked` |
 | What ends the block of an agent, and that of a schedule | `#ends-a-block` |
 | What an agent's status means | `#agent-status` |
 | Why an agent is not connected | `#not-connected` |
 | Why an agent is blocked although no step failed | `#blocked-otherwise` |
+| A machine that does not come back from a reboot, or does not go down for it | `#reboot-trouble` |
 | Why a run was refused or Deferred | `#deferred` |
 | Setting up a group with its checks, and changing it | `#group-config`, `#group-changes` |
 | Who gets the lease, and who can end it | `#lease-rules` |
