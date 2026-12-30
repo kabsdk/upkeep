@@ -137,8 +137,8 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 
 - **Look here before you write.** If the topic has a home, the new fact goes there. If it has none, and other pages will mention it, add a row.
 - **Everywhere else: one sentence at most, and a link.** The first page, *Getting started* and the README say as much of a topic as their story needs, and link to its home.
-- **Repeat a warning only where missing it could cause downtime, data loss or an unsafe step.** There it stands in full.
-- **Steps stay whole.** Whoever follows them finds each command there, and only the explanation is behind the link.
+- **Repeat a warning only where missing it could cause downtime, data loss, an unsafe step, or a key, a secret or access in the wrong hands.** There it stands in full.
+- **Steps stay whole.** Whoever follows them finds each command and each warning there, and only the explanation is behind the link.
 
 | Topic | Its home |
 | --- | --- |
@@ -163,6 +163,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | Repairing a blocked machine, and resuming its job | `#recover` |
 | What ends the block of an agent, and that of a schedule | `#ends-a-block` |
 | What an agent's status means | `#agent-status` |
+| Why an agent is blocked although no step failed | `#blocked-otherwise` |
 | Why a run was refused or Deferred | `#deferred` |
 | Setting up a group with its checks, and changing it | `#group-config`, `#group-changes` |
 | Who gets the lease, and who can end it | `#lease-rules` |
@@ -192,6 +193,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | Backing up the Upkeep server, and putting its database back | `#backup`, `#restore` |
 | The Upkeep server is down, or moves to another machine | `#server-down`, `#move-server` |
 | A machine that was restored or rebuilt | `#restored` |
+| A machine that is a copy of another | `#copied` |
 | A machine that is gone for good, or gets another name | `#retire`, `#rename` |
 | Upgrading, and going back | `#upgrades`, `#older` |
 | Changing a config, and what the restart does: the agent's, the Upkeep server's | `#apply`, `#apply-server` |
