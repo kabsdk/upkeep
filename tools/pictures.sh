@@ -6,10 +6,11 @@ cd "$(dirname "$0")/.."
 page=website/index.html css=website/guide.css to=docs/pictures
 font='svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}'
 mkdir -p "$to"
+style=$(sed -n '/^:root{/,/}$/p; /^\.seq/p' "$css")
+case $style in ':root{'*'}'*'.seq{'*) ;; *) echo "tools/pictures.sh: $css has no colours in :root{, or no lines that begin with .seq" >&2; exit 1 ;; esac
 picture() { # the id of its section, the name of its files
-  local svg style
-  svg=$(sed -n "/id=\"$1\"/,/<\/svg>/{/<svg /,/<\/svg>/p}" "$page")
-  style=$(sed -n '/^:root{/,/}$/p; /^\.seq/p' "$css")
+  local svg
+  svg=$(sed -n "/<div class=\"sub\" id=\"$1\"/,/^  <\/div>/{/^<svg /,/^<\/svg>/p}" "$page")
   case $svg in '<svg '*'</svg>') ;; *) echo "tools/pictures.sh: $page has no picture under #$1" >&2; exit 1 ;; esac
   for scheme in light:1 dark:2; do
     {

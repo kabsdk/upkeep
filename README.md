@@ -17,14 +17,14 @@ group at a time. The next one starts only after the one before has passed your c
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/one-after-the-other-dark.svg">
-  <img src="docs/pictures/one-after-the-other-light.svg" alt="app01 is patched, rebooted and checked while app02 serves the website. Only then is app02 patched, rebooted and checked, while app01 serves the website.">
+  <img src="docs/pictures/one-after-the-other-light.svg" alt="app01 has the lease while it is patched, rebooted and checked, and app02 serves the website. Only then does app02 get the lease, and is patched, rebooted and checked, while app01 serves the website.">
 </picture>
 
-In the yellow part a machine has the *lease*. That is the permission to go down, and only one machine of a group can have
-it at a time.
+Each machine first runs a check and downloads the updates, which does not take it down. In the yellow part it has the
+*lease*. That is the permission to go down, and only one machine of a group can have it at a time.
 
-If the check on `app01` fails, `app02` is not touched, and the website stays up. `app01` is then *blocked*: it keeps the
-lease until you have repaired it and resumed the job:
+If the `post-check` on `app01` fails, `app02` is not touched, and the website stays up. `app01` is then *blocked*: it keeps
+the lease until you have repaired it and resumed the job:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/a-check-fails-dark.svg">
@@ -52,7 +52,7 @@ jobs:
         lease: false         # changes nothing, so it can run at any time
         run: [/usr/libexec/upkeep/checks/web-answers, "http://localhost/"]
       - name: patch
-        lease: true          # needs the permission to go down, which only one of the group has at a time
+        lease: true          # installs the updates, so it needs the lease
         run: [/usr/libexec/upkeep/jobs/dnf-patch]
       - name: reboot
         lease: true

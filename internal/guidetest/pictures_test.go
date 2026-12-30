@@ -1,6 +1,7 @@
 package guidetest
 
 import (
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,12 +19,18 @@ func TestReadmePictures(t *testing.T) {
 		return string(b)
 	}
 	readme, css := read("README.md"), read("website/guide.css")
-	root := regexp.MustCompile(`(?s):root\{.*?\}`).FindString(css)
-	colours := regexp.MustCompile(`(--\w+):light-dark\((#\w+),(#\w+)\)`).FindAllStringSubmatch(root, -1)
+	root := regexp.MustCompile(`(?ms)^:root\{.*?\}$`).FindString(css)
 	rules := regexp.MustCompile(`(?m)^\.seq.*$`).FindAllString(css, -1)
-	if len(colours) < 8 || len(rules) < 5 {
-		t.Fatalf("guide.css has %d colours and %d lines for the pictures", len(colours), len(rules))
+	if root == "" || len(rules) < 5 {
+		t.Fatalf("guide.css has %d lines for the pictures, and the colours %q", len(rules), root)
 	}
+	for _, line := range strings.Split(css, "\n") {
+		if strings.Contains(line, ".seq") && !strings.HasPrefix(line, ".seq") {
+			t.Errorf("make pictures takes only lines that begin with .seq, and guide.css has %q", line)
+		}
+	}
+	const font = `svg{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif}`
+	either := regexp.MustCompile(`light-dark\((#\w+),(#\w+)\)`)
 	names := map[string]string{"why": "one-after-the-other", "a-failure": "a-check-fails"}
 	for id, name := range names {
 		_, guide, _ := strings.Cut(Section(t, id), "<svg ")
@@ -32,24 +39,18 @@ func TestReadmePictures(t *testing.T) {
 		if !ok || !both {
 			t.Fatalf("the guide has no picture under #%s", id)
 		}
-		for i, scheme := range []string{"light", "dark"} {
+		for scheme, colour := range map[string]string{"light": "$1", "dark": "$2"} {
 			file := "docs/pictures/" + name + "-" + scheme + ".svg"
+			style := either.ReplaceAllString(strings.Replace(root, "color-scheme:light dark;", "", 1), colour)
+			if strings.Contains(style, "light-dark(") || strings.Contains(style, "color-scheme") {
+				t.Errorf("guide.css has a colour that is not light-dark(#light,#dark): %s", style)
+			}
 			got := read(file)
-			if !strings.HasPrefix(got, `<svg xmlns="http://www.w3.org/2000/svg" `+size+"\n<style>\n") || !strings.HasSuffix(got, "\n</style>\n"+drawn+"</svg>\n") {
+			if got != `<svg xmlns="http://www.w3.org/2000/svg" `+size+"\n<style>\n"+style+"\n"+strings.Join(rules, "\n")+"\n"+font+"\n</style>\n"+drawn+"</svg>\n" {
 				t.Errorf("%s is not the picture under #%s of the guide: run make pictures", file, id)
 			}
-			for _, c := range colours {
-				if want := c[1] + ":" + c[2+i] + ";"; !strings.Contains(got, want) {
-					t.Errorf("%s does not have the guide's %s: run make pictures", file, want)
-				}
-			}
-			for _, rule := range rules {
-				if !strings.Contains(got, rule+"\n") {
-					t.Errorf("%s does not have the guide's %s: run make pictures", file, rule)
-				}
-			}
-			if strings.Contains(got, "light-dark(") || strings.Contains(got, "url(") || strings.Contains(got, "href") {
-				t.Errorf("%s has something that an image on GitHub does not show", file)
+			if err := xml.Unmarshal([]byte(got), new(struct{})); err != nil { // the guide is HTML, which forgives more
+				t.Errorf("%s cannot be shown as an image: %v", file, err)
 			}
 			if strings.Count(readme, `"`+file+`"`) != 1 {
 				t.Errorf("the README does not show %s once", file)
