@@ -63,11 +63,11 @@
       <li><b>Quarantine it,</b> as an admin in the web interface or with <code>upkeepctl</code>. As <a href="access.html#root-on-the-server">root on the Upkeep server's machine</a> it also works when nobody can sign in:
 <pre><code>upkeep01$ sudo upkeepctl agent quarantine app01.infra.example.com --reason "somebody broke in"</code></pre>
         Then the server refuses the machine, and nobody in its group gets the lease.</li>
-      <li><b>If somebody used <code>upkeepctl</code> on it,</b> or a script did, their token or sign-in is stolen too. With an admin's, the intruder can end the quarantine.
+      <li><b>If somebody used <code>upkeepctl</code> or the web interface on it,</b> or a script did, their token or sign-in is stolen too. With an admin's, the intruder can end the quarantine.
         <ul>
           <li>Take the lines of those <a href="access.html#token">tokens</a> out of <code>server.yaml</code>.</li>
           <li>If step 1 said that the quarantine could not be written down, make room on the server's disk first, or the restart forgets it.</li>
-          <li>If the person was signed in to the web interface in a browser on this machine, end their sessions at your sign-in provider, or the intruder can sign in again after the restart. If you cannot do that at once, restart the server now, and once more after you have done it.</li>
+          <li>If the person was signed in to the web interface in a browser on this machine, end their sessions at your sign-in provider, and have them choose another password. Otherwise the intruder can sign in again after the restart. If you cannot do that at once, restart the server now. Once you have done it, restart the server again, and look at the quarantine again.</li>
           <li><a href="running.html#apply-server">Restart the server</a>. That also ends every sign-in.</li>
           <li>See that <code>sudo upkeepctl agents</code> on the server's machine still calls the machine quarantined. If not, quarantine it again.</li>
           <li>Then see under <a href="#token-stolen">Somebody has a token or a laptop</a>, from step 4 on, what else the intruder may have done or asked for.</li>
