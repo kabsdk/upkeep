@@ -201,7 +201,7 @@ app01$ sudo systemctl restart upkeep-agent</code></pre>
       <li><b>The server cannot make up a machine.</b> Each machine has a key of its own, and only root on the other machines says which key they accept for it.</li>
     </ul>
     <p><b>If somebody breaks into <code>upkeep-connect</code>,</b> the program that keeps an agent's connection, they can start this machine's jobs, as the server can. They can also tell the server wrong things about the machine. They cannot do more, because <code>upkeep-connect</code> is not root and never has the machine's key.</p>
-    <p id="waysin"><b>If somebody steals an agent's key,</b> they can pose as that agent, and tell the others in its group that they may go down. But they cannot use the API, or pose as the server. If you keep the keys in <a href="#keys-from-a-store">a secret store</a>, whoever can read the store has all of them, and can sign for every member.</p>
+    <p id="waysin"><b>If somebody steals an agent's key,</b> they can pose as that agent, and tell the others in its group that they may go down. But they cannot use the API, or pose as the server. If you keep the keys in <a href="#keys-from-a-store">a secret store</a>, whoever can read the store can sign for every member, and pose as the server if its key is there too.</p>
     <p class="warn"><b>Upkeep does not protect against whoever writes your files.</b> The agents' configs and scripts run as root. So whoever can change them, or the tool that puts them on your machines, has every machine.</p>
   </div>
 </section>
