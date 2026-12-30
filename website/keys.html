@@ -90,7 +90,8 @@ agent app02.infra.example.com sha256//Q4KgAvWlrnld/LtHTD1G4920VFfEemsY1pdnAusvnZ
   <div class="sub" id="revoke">
     <h3>Replacing a machine's key</h3>
     <p class="warn">If somebody else may have read the old key, first <a href="break-in.html#machine-broken-into">quarantine the machine</a>, and then go on here. If they may still get into it, rebuild it first, or they have the new key too.</p>
-    <p>For a machine that was rebuilt for another reason, see <a href="alerts.html#restored">After a restore or a rebuild</a>. If its key comes <a href="#replace-in-store">from a secret store</a>, do not use <code>key --new</code>, because the tool's next run puts the store's key back.</p>
+    <p>For a machine that was rebuilt for another reason, see <a href="alerts.html#restored">After a restore or a rebuild</a>.</p>
+    <p>If the machine's key comes from a secret store, <a href="#replace-in-store">replace it in the store</a> instead of doing the steps here, because the tool's next run would undo <code>key --new</code>.</p>
     <p>Do this while no job runs on the machine and, in a group, no member has the lease. Stop the agent, and make the new key:</p>
 <pre><code>app01$ sudo systemctl stop upkeep-agent
 app01$ sudo upkeep-agent key --new</code></pre>
@@ -136,6 +137,7 @@ app01$ sudo upkeep-agent key --new</code></pre>
 
   <div class="sub" id="replace-ca">
     <h3>Replacing the server's key</h3>
+    <p>If the Upkeep server's key comes from <a href="#keys-from-a-store">a secret store</a>, do not use <code>key --new</code>, because the tool's next run puts the store's key back. Make the new key with <code>upkeepctl key server</code>. Put its file into the store, and its line into the list, in the place of the old ones. Then run the tool on the server's machine and on every agent's, and go on with step 3. For any other key:</p>
     <ol>
       <li>Run <code>sudo upkeep-server key --new</code> on the Upkeep server's machine. It prints a command, <code>sudo upkeep-agent register --new …</code>.</li>
       <li>Run that on every agent's machine. If you have <a href="#spare-key">a spare key</a>, this takes its line out too. Write it in again by hand before the next step, or make another spare key if somebody else may have this one.</li>
@@ -205,12 +207,14 @@ agent app01.infra.example.com sha256//ZeBdPgvLr+TunYR1yY2zdeaMKvRNyG3PZd222/zMAG
 <pre><code>app01$ sudo upkeep-agent check-key agent.key.new sha256//ZeBdPgvLr+TunYR1yY2zdeaMKvRNyG3PZd222/zMAGg=
 agent.key.new: ok, the key of the agent app01.infra.example.com with that hash</code></pre>
     <p>On the server's machine, <code>upkeep-server check-key</code> does the same. See that the tool does not show a key's file in its own output or log, and that it <a href="jobs.html#apply">restarts the agent</a>, or <a href="running.html#server">the Upkeep server</a>, after it has put a key in place.</p>
-    <p id="replace-in-store"><b>To give a machine another key,</b> do not use <code>key --new</code>, because the tool's next run puts the store's key back. If somebody else may have read the old key, on its machine or in the store, first <a href="break-in.html#machine-broken-into">quarantine the machine</a>. Then:</p>
+    <p id="replace-in-store"><b>To give a machine another key,</b> follow these steps, and do not use <code>key --new</code>, because the tool's next run puts the store's key back.</p>
+    <p class="warn">If somebody else may have read the old key, first <a href="break-in.html#machine-broken-into">quarantine the machine</a>. Before you make the new key, see that they can no longer read the store or get into the machine, which may mean that you have to rebuild it. Otherwise they have the new key too. If they could read the store, replace every key that was in it.</p>
     <ol>
       <li>Wait until no job runs on the machine and no member of its group has the lease, and stop its agent. The tool does not look whether a key is in use, as <code>key --new</code> does.</li>
       <li>Make the new key with <code>upkeepctl key</code>. Put its file into the store, and its line into the list, in the place of the old ones.</li>
       <li>Run the tool on every machine that has the line: this one, the Upkeep server's, and the other members of the group.</li>
       <li>Restart the agents of the other members, and then start this one.</li>
+      <li>If you began with a quarantine, compare the hashes and end it, as under <a href="break-in.html#machine-broken-into">Somebody has broken into a machine</a>.</li>
     </ol>
   </div>
 </section>

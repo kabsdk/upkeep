@@ -157,7 +157,7 @@ An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` l
 | Trying a step again | `#retry` |
 | Reboots, and the limits on them | `#reboots` |
 | When the Upkeep server may start a job, and which window is which | `#remote-limit` |
-| Starting a job yourself, and a schedule once at another time | `#start-a-job` |
+| Starting a job yourself, and a schedule once at another time | `#start-a-job`, `#start-once` |
 | Aborting a run | `#abort` |
 | A command that hangs, and a schedule that waits for it | `#stuck` |
 | Facts, and finding machines by them | `#facts`, `#find-by-fact` |

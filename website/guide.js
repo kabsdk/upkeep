@@ -11,7 +11,7 @@ const PLACES = {
     "other-system out-of-service reboots remote-limit retry stable steps three-windows units",
   "groups.html": "after-a-boot around by-hand group-changes group-config group-work groups lease-rules members-differ normal-night one-at-a-time the-lease",
   "schedules.html": "abort add-up bad-night coming-up despite freezes good-night last-change less-often new-schedule page " +
-    "page-agents page-others page-runs pause-until schedule-file schedules server-zone start-a-job using using-schedules",
+    "page-agents page-others page-runs pause-until schedule-file schedules server-zone start-a-job start-once using using-schedules",
   "running.html": "agent apply-server by-program install need older packages removing retire running server server-agent three-steps " +
     "upgrades versions",
   "access.html": "access browser-certificate first-token first-upkeepctl leaves more-access port-443 roles root-on-the-server second-factor sign-in " +

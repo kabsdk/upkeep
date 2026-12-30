@@ -67,9 +67,10 @@
         <ul>
           <li>Take the lines of those <a href="access.html#token">tokens</a> out of <code>server.yaml</code>.</li>
           <li>If step 1 said that the quarantine could not be written down, make room on the server's disk first, or the restart forgets it.</li>
+          <li>If the person was signed in to the web interface in a browser on this machine, end their sessions at your sign-in provider, or the intruder can sign in again after the restart. If you cannot do that at once, restart the server now, and once more after you have done it.</li>
           <li><a href="running.html#apply-server">Restart the server</a>. That also ends every sign-in.</li>
-          <li>See that <code>sudo upkeepctl agents</code> on the server's machine still calls the machine quarantined. If not, do step 1 again.</li>
-          <li>Then see under <a href="#token-stolen">Somebody has a token or a laptop</a> what else the intruder may have done or asked for. If the person was signed in to the web interface in a browser on this machine, begin there with step 1.</li>
+          <li>See that <code>sudo upkeepctl agents</code> on the server's machine still calls the machine quarantined. If not, quarantine it again.</li>
+          <li>Then see under <a href="#token-stolen">Somebody has a token or a laptop</a>, from step 4 on, what else the intruder may have done or asked for.</li>
         </ul></li>
       <li><b>In a group of three or more,</b> let the others go on without it. On each, run <code>sudo upkeep-agent lease forget NAME</code> with its name, take it out of <code>members</code>, and restart the agent. Leave a group of two as it is, because <code>app02</code> should not go down while <code>app01</code> is being rebuilt.</li>
       <li><b>Rebuild it,</b> and <a href="running.html#install">install the agent as on a new machine</a>. Never put the old key's file back: the server refuses every key that the machine has had until now. With <a href="keys.html#keys-from-a-store">keys from a secret store</a>, make the new key with <code>upkeepctl key</code> and put it into the store before the tool that sets up your machines runs again, because its next run puts the store's key back.</li>
