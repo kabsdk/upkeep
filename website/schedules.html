@@ -27,7 +27,7 @@
     <li><a href="jobs.html">Jobs</a></li>
     <li><a href="groups.html">Groups and the lease</a></li>
     <li><a href="schedules.html" aria-current="page">Running and scheduling</a>
-      <ol><li class="ch"><a href="#using">Agents and runs</a></li><li><a href="#page">The pages of the web interface</a></li><li><a href="#page-agents">Agents</a></li><li><a href="#page-runs">Jobs and runs</a></li><li><a href="#last-change">The last change</a></li><li><a href="#abort">Aborting a run</a></li><li class="ch"><a href="#using-schedules">Schedules</a></li><li><a href="#schedules">How a schedule goes</a></li><li><a href="#new-schedule">Making a schedule</a></li><li><a href="#schedule-file">Schedules in a file</a></li><li><a href="#server-zone">The time zone of schedules</a></li><li class="ch"><a href="#less-often">When a schedule should not start, or did not</a></li><li><a href="#pause-until">Pausing, skipping and freezing</a></li><li><a href="#despite">Starting something yourself in a pause or a freeze</a></li><li><a href="#coming-up">Why a schedule did not start, or skipped an agent</a></li></ol></li>
+      <ol><li class="ch"><a href="#using">Agents and runs</a></li><li><a href="#page">The pages of the web interface</a></li><li><a href="#page-agents">Agents</a></li><li><a href="#page-runs">Jobs and runs</a></li><li><a href="#last-change">The last change</a></li><li><a href="#start-a-job">Starting a job yourself</a></li><li><a href="#abort">Aborting a run</a></li><li class="ch"><a href="#using-schedules">Schedules</a></li><li><a href="#schedules">How a schedule goes</a></li><li><a href="#new-schedule">Making a schedule</a></li><li><a href="#schedule-file">Schedules in a file</a></li><li><a href="#server-zone">The time zone of schedules</a></li><li class="ch"><a href="#less-often">When a schedule should not start, or did not</a></li><li><a href="#pause-until">Pausing, skipping and freezing</a></li><li><a href="#despite">Starting something yourself in a pause or a freeze</a></li><li><a href="#coming-up">Why a schedule did not start, or skipped an agent</a></li></ol></li>
     <li class="part">Look after it</li>
     <li><a href="running.html">Installing and upgrading</a></li>
     <li><a href="access.html">Sign-in and access</a></li>
@@ -79,6 +79,17 @@
   <div class="sub" id="last-change">
     <h3>The last change</h3>
     <p>The column <em>Last change</em> in the list of agents has the last run that may have changed the machine. Upkeep only knows which steps ran, and with which <a href="jobs.html#exit-codes">exit codes</a>. So a run counts if a step with <code>lease: true</code> started a command and did not end with 11, "nothing to do". The last of these steps does not count, because it is the check, unless the job has only that one.</p>
+  </div>
+
+  <div class="sub" id="start-a-job" data-find="run now by hand manually trigger patch now one machine">
+    <h3>Starting a job yourself</h3>
+    <p>The job starts at once, with all its steps, so a patch may reboot the machine in the middle of the day. In a group it still needs <a href="groups.html#lease-rules">the lease</a>, and ends as Deferred if it does not get that. There are three ways:</p>
+    <ul>
+      <li><b>In the web interface,</b> choose <em>Run…</em> beside the job on the agent's page. You need the <a href="access.html#roles">role</a> operator and a <a href="access.html#second-factor">second factor</a>.</li>
+      <li><b>With <a href="access.html#upkeepctl"><code>upkeepctl</code></a>,</b> run <code>upkeepctl run app01.infra.example.com patch --reason TEXT</code>. It shows the output until the run ends. Ctrl+C only stops the watching, and the job goes on.</li>
+      <li><b>As root on the machine,</b> run <code>sudo upkeep-agent run patch</code>. A <a href="jobs.html#remote-limit">limit in the job</a> does not hold for root. This also works while the Upkeep server is down, but not for a job that needs a group's lease.</li>
+    </ul>
+    <p>To start it on one machine after the other, choose <em>Run now…</em> on the page of its schedule. While something is paused or frozen, see <a href="#despite">Starting something yourself in a pause or a freeze</a>.</p>
   </div>
 
   <div class="sub" id="abort" data-find="cancel kill">
