@@ -45,7 +45,13 @@
 
 <main>
 <h1>When something fails</h1>
-<p>Begin with <code>sudo upkeep-agent status</code> on the machine. It says what is wrong, and in most cases what to do. If the agent is blocked, see <a href="#recover">When an agent is blocked</a>. If you came from an alert, find its name under <a href="alerts.html#alerts">The alerts, and what to do</a>. If a machine or the Upkeep server was lost, or put back from a backup, see <a href="alerts.html#lost">Backup and recovery</a>.</p>
+<p>Begin with <code>sudo upkeep-agent status</code> on the machine. It says what is wrong, and in most cases what to do. Otherwise, go by what you have:</p>
+<ul>
+  <li><b>A status in the web interface:</b> <a href="reference.html#agent-status">An agent's status</a> has what each one means, and what to do.</li>
+  <li><b>A blocked agent:</b> see <a href="#recover">When an agent is blocked</a>.</li>
+  <li><b>An alert:</b> find its name under <a href="alerts.html#alerts">The alerts, and what to do</a>.</li>
+  <li><b>A machine or an Upkeep server that was lost, or put back from a backup:</b> see <a href="alerts.html#lost">Backup and recovery</a>.</li>
+</ul>
 <p>The commands with <code>upkeepctl</code> are for <a href="access.html#upkeepctl">your own computer</a>. <a href="access.html#root-on-the-server">On the Upkeep server's machine</a>, write <code>sudo upkeepctl</code>.</p>
 
 <section class="chapter" id="failures">
@@ -223,7 +229,7 @@ patch #8 succeeded after 1m1s</code></pre>
   <div class="sub" id="server-down" data-find="cannot open the web interface does not load unreachable ui is down">
     <h3>The Upkeep server is down</h3>
     <p>Until the Upkeep server is back, no schedule starts a job, and no member of a group gets the lease, so nothing in a group is patched. A job that runs goes on to its end, even over a reboot, unless it still needs the lease: then it ends as Deferred. Root can start jobs on a machine with <code>sudo upkeep-agent run JOB</code>, except those that need a group's lease.</p>
-    <p>On the server's machine, <code>systemctl status upkeep-server</code> and <code>sudo journalctl -u upkeep-server</code> say why it does not run. If the machine is lost, follow <a href="alerts.html#move-server">Moving the server</a>, with your copies in place of the old machine.</p>
+    <p>On the server's machine, <code>systemctl status upkeep-server</code> and <code>sudo journalctl -u upkeep-server</code> say why it does not run. If the log says that the database is broken, see <a href="alerts.html#restore">Putting the server's database back</a>. If the machine is lost, follow <a href="alerts.html#move-server">Moving the server</a>, with your copies in place of the old machine.</p>
   </div>
 </section>
 

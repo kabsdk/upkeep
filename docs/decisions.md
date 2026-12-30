@@ -2713,7 +2713,7 @@ Decided by the owner, 26 December 2026.
 
 ### 87. The guide is several pages, with a search
 
-How the pages are divided is replaced by [decision 96](#96-the-guide-has-a-page-for-each-topic). The search, the old addresses, `all.html` and what it says about a generator stay.
+How the pages are divided is replaced by [decision 96](#96-the-guide-has-a-page-for-each-topic). Everything else in it stays.
 
 Made by Claude, 26 December 2026, after two reviews that the owner had asked for. On the same day the owner missed a search and a table of contents, and asked for more reviews: six agents
 read the guide, and three looked for the answers to 28 questions. After the changes one read it afresh, three looked for the answers to 42 questions, and one looked for facts that had got lost.
@@ -2891,7 +2891,8 @@ upgrading*, from there to *Alerts*, and back.
 - **Each topic has one home.** The table in [AGENTS.md](../AGENTS.md) names the section. Every other place has one sentence at most, and a link, or the explanations grow apart again. A warning that a reader needs
   where they are is repeated, and steps stay whole, as AGENTS.md says.
 - **A break-in keeps a page of its own,** though its steps end in the keys. Whoever needs it is in a hurry, and looks for those words in the contents. The order of its steps matters, and most of them are not about keys.
-- **Every old address still works,** also that of a page that is gone: GitHub Pages shows `404.html`, which has the same `guide.js`, and leads `using.html#upkeepctl` to where that is now. Without JavaScript it has the list of all pages.
+- ***When something fails* stays too,** for whoever sees that something is wrong, and does not know yet which topic it belongs to. What is about one topic, such as an alert or a restore, is with that topic, and this page leads there.
+- **Every old address of a section still works,** also on a page that is gone: GitHub Pages shows `404.html`, which has the same `guide.js`, and leads `using.html#upkeepctl` to where that is now. Without an `id`, or without JavaScript, it says where the sections of that page are, and has the list of all pages.
 - **Rejected:**
   - A page with the old name that leads on. It would stand in no contents and be kept for ever, and one page does it for all.
   - The home of each topic by the page, in the table. Sections move, and their `id` stays.

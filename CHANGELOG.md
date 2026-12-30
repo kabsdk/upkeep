@@ -5,7 +5,7 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 ## Unreleased
 
 - **The README and the guide's first page are new.** The README begins with the demo and an example, and says what you need. The first page tells one good night and one bad one, and then explains the words. How a member says yes to the lease is under [How the lease works](https://kabsdk.github.io/upkeep/#lease-rules) now.
-- **The guide has a page for each topic.** The page *The web interface and upkeepctl* is gone: its sections are under *Running and scheduling* and *Sign-in and access*. The alerts, the restore, the move of the server and the audit log are with the backup. Every old address leads to the section's new page.
+- **The guide has a page for each topic.** The page *The web interface and upkeepctl* is gone: its sections are under *Running and scheduling* and *Sign-in and access*. The alerts, the restore, the move of the server and the audit log are with the backup. Every old address of a section leads to its new page.
 
 ## 0.3.1, 2026-12-29
 
