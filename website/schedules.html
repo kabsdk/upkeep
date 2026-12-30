@@ -83,11 +83,11 @@
 
   <div class="sub" id="start-a-job" data-find="run now by hand manually trigger patch now one machine">
     <h3>Starting a job yourself</h3>
-    <p>The job starts at once, with all its steps, so a patch may reboot the machine in the middle of the day. In a group it still needs <a href="groups.html#lease-rules">the lease</a>, and ends as Deferred if it does not get that. There are three ways:</p>
+    <p>The job starts at once, with all its steps, so a patch may reboot the machine in the middle of the day. In a group it still needs <a href="groups.html#lease-rules">the lease</a>. There are three ways:</p>
     <ul>
       <li><b>In the web interface,</b> choose <em>Run…</em> beside the job on the agent's page. You need the <a href="access.html#roles">role</a> operator and a <a href="access.html#second-factor">second factor</a>.</li>
       <li><b>With <a href="access.html#upkeepctl"><code>upkeepctl</code></a>,</b> run <code>upkeepctl run app01.infra.example.com patch --reason TEXT</code>. It shows the output until the run ends. Ctrl+C only stops the watching, and the job goes on.</li>
-      <li><b>As root on the machine,</b> run <code>sudo upkeep-agent run patch</code>. A <a href="jobs.html#remote-limit">limit in the job</a> does not hold for root. This also works while the Upkeep server is down, but not for a job that needs a group's lease.</li>
+      <li><b>As root on the machine,</b> run <code>sudo upkeep-agent run patch</code>. A <a href="jobs.html#remote-limit">limit in the job</a> is only for the Upkeep server, and not for root. This also works <a href="trouble.html#server-down">while the server is down</a>, though not for a job that needs a group's lease then.</li>
     </ul>
     <p>To start it on one machine after the other, choose <em>Run now…</em> on the page of its schedule. While something is paused or frozen, see <a href="#despite">Starting something yourself in a pause or a freeze</a>.</p>
   </div>

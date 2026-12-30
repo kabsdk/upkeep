@@ -3569,7 +3569,8 @@ test("the guide's search finds what people look for, with the keyboard alone, an
     ["password in output", "alerts.html#kept"], ["third web server", "groups.html#group-changes"], ["output of an old run", "schedules.html#page-runs"], ["config change has no effect", "jobs.html#apply"], ["UpkeepAgentNotConnected", "alerts.html#alerts"],
     ["firewall", "running.html#need"], ["agent blocked", "trouble.html#recover"], ["group is blocked", "trouble.html#recover"], ["unblock", "trouble.html#recover"], ["agent offline", "trouble.html#not-connected"], ["add a server", "running.html#install"], ["once a month", "schedules.html#schedules"],
     ["site is down after update", "trouble.html#recover"], ["both nodes down", "trouble.html#both-down"], ["machine did not come back after reboot", "trouble.html#reboot-trouble"], ["ui is down", "trouble.html#server-down"], ["agent will not start", "trouble.html#agent-trouble"], ["unfreeze", "schedules.html#pause-until"], ["release the lock", "groups.html#by-hand"],
-    ["move server", "alerts.html#move-server"], ["make a schedule", "schedules.html#new-schedule"], ["lost, never connected", "trouble.html#not-connected"], ['"boot_timeout"', "jobs.html#reboots"]]) {
+    ["move server", "alerts.html#move-server"], ["make a schedule", "schedules.html#new-schedule"], ["lost, never connected", "trouble.html#not-connected"], ["run a job now", "schedules.html#start-a-job"], ["start a job by hand", "schedules.html#start-a-job"], ["patch one machine now", "schedules.html#start-a-job"],
+    ["pre-check failed", "trouble.html#failed-unblocked"], ["schedule blocked but agent is not", "trouble.html#failed-unblocked"], ["nothing to resume", "trouble.html#failed-unblocked"], ['"boot_timeout"', "jobs.html#reboots"]]) {
     const L = await look(q);
     if (!L.slice(0, 3).some((x) => x.startsWith(to))) lacks.push(`${q}: ${L.slice(0, 5).join(" ")}`);
   }
