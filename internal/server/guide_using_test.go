@@ -146,8 +146,9 @@ func TestGuideAPIExamples(t *testing.T) {
 // Two nights of the guide's schedule, in a window and with a wait of ten minutes: one on which the job fails, with the morning and the night after it, and a good one.
 func TestGuideNights(t *testing.T) {
 	const window, wait = "01:00-05:00", "10"
-	guidetest.Says(t, "schedules", "If the job fails on an agent, the schedule stops. The other agents are skipped, and the schedule is blocked: it starts nothing more until the job has succeeded on that agent,",
-		"After that it starts at its next time, and not at once.")
+	guidetest.Says(t, "schedules", "If the job fails on an agent, the schedule stops, and the agents that still wait are skipped.",
+		"the schedule is blocked, and starts nothing more until the job has succeeded on that agent,")
+	guidetest.Says(t, "ends-a-block", "the schedule then starts at its next time, and not at once")
 	bad := [][]string{{"Time", "app01", "app02", "The schedule"},
 		{"01:00", "patch starts", "Waits for its turn", "Running"},
 		{"01:10", "Blocked: its post-check failed", "Skipped", "Failed, and blocked"},

@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Reference – Upkeep</title>
-<meta name="description" content="Upkeep's words, results, commands, settings and API.">
+<meta name="description" content="Upkeep's words, states and results, its commands, settings and API.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="guide.css">
 <script src="guide.js" defer></script>
@@ -21,24 +21,23 @@
   <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li class="part">Start here</li>
-    <li><a href="index.html">What Upkeep is</a></li>
+    <li><a href="index.html">What Upkeep is and how it works</a></li>
     <li><a href="getting-started.html">Getting started</a></li>
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
     <li><a href="groups.html">Groups and the lease</a></li>
-    <li><a href="schedules.html">Schedules</a></li>
-    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li><a href="schedules.html">Running and scheduling</a></li>
     <li class="part">Look after it</li>
     <li><a href="running.html">Installing and upgrading</a></li>
-    <li><a href="access.html">People and security</a></li>
-    <li><a href="alerts.html">Alerts, backup and history</a></li>
-    <li><a href="keys.html">Keys</a></li>
+    <li><a href="access.html">Sign-in and access</a></li>
+    <li><a href="alerts.html">Alerts, backup and recovery</a></li>
+    <li><a href="keys.html">Keys and security</a></li>
     <li class="part">When something fails</li>
     <li><a href="trouble.html">When something fails</a></li>
     <li><a href="break-in.html">After a break-in</a></li>
     <li class="part">Look up</li>
     <li><a href="reference.html" aria-current="page">Reference</a>
-      <ol><li class="ch"><a href="#reference">Words and results</a></li><li><a href="#words">List of terms</a></li><li><a href="#results">Results</a></li><li class="ch"><a href="#settings">Commands and configs</a></li><li><a href="#commands">All commands of upkeepctl</a></li><li><a href="#machine">upkeep-agent</a></li><li><a href="#server-commands">upkeep-server</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server-config">The Upkeep server's config</a></li><li class="ch"><a href="#the-api">The API</a></li><li><a href="#api">Requests</a></li><li><a href="#api-examples">Examples</a></li></ol></li>
+      <ol><li class="ch"><a href="#reference">Words and results</a></li><li><a href="#words">List of terms</a></li><li><a href="#agent-status">An agent's status</a></li><li><a href="#results">Results</a></li><li class="ch"><a href="#settings">Commands and configs</a></li><li><a href="#commands">All commands of upkeepctl</a></li><li><a href="#machine">upkeep-agent</a></li><li><a href="#server-commands">upkeep-server</a></li><li><a href="#config">The agent's config</a></li><li><a href="#check-config">check-config</a></li><li><a href="#server-config">The Upkeep server's config</a></li><li class="ch"><a href="#the-api">The API</a></li><li><a href="#api">Requests</a></li><li><a href="#api-examples">Examples</a></li></ol></li>
     <li><a href="from-0.1.0.html">Upgrading from 0.1.0</a></li>
   </ol></nav>
   </details>
@@ -52,16 +51,16 @@
 
   <div class="sub" id="words" data-find="glossary definition vocabulary">
     <h3>List of terms</h3>
-    <p>See also <a href="#results">Results</a>, and <a href="trouble.html#agent-status">An agent's status</a>.</p>
+    <p>See also <a href="#results">Results</a>, and <a href="#agent-status">An agent's status</a>.</p>
 <div class="tw wrap"><table>
       <tr><th>Word</th><th>What it means</th></tr>
       <tr><td>Agent</td><td>The program <code>upkeep-agent</code> on a machine, which runs the jobs there. It has the machine's full name.</td></tr>
       <tr><td>Blocked</td><td>Of an agent: a job failed in a step with the lease, so it takes no more jobs that need the lease until root has <a href="trouble.html#recover">resumed that job</a>. Of a schedule: its job failed, so it <a href="trouble.html#ends-a-block">starts no more runs</a>.</td></tr>
       <tr><td>Fact</td><td>A line <code>key=value</code> that a script <a href="jobs.html#facts">reports</a>, such as <code>updates.pending=12</code>.</td></tr>
       <tr><td>Freeze</td><td>Whole days on which <a href="schedules.html#pause-until">no schedule starts anything by itself</a>.</td></tr>
-      <tr><td>Group</td><td>Machines that must <a href="index.html#a-group">never be down at the same time</a>. Each of them is a member.</td></tr>
+      <tr><td>Group</td><td>Machines that must <a href="groups.html">never be down at the same time</a>. Each of them is a member.</td></tr>
       <tr><td>Hash</td><td>A long word that stands for a key, and begins with <code>sha256//</code>. It is no secret.</td></tr>
-      <tr><td>Job</td><td>A named list of <a href="index.html#a-job">steps</a> in the agent's config, such as <code>patch</code>.</td></tr>
+      <tr><td>Job</td><td>A named list of <a href="jobs.html#steps">steps</a> in the agent's config, such as <code>patch</code>.</td></tr>
       <tr><td>Key</td><td>The secret with which a machine <a href="keys.html#keys">proves its name</a> to the others.</td></tr>
       <tr><td>Lease</td><td>The permission to take a member of a group down. Every other member <a href="groups.html#lease-rules">has to agree</a>, and only one member has the lease at a time.</td></tr>
       <tr><td>Line</td><td>A machine's name with the hash of its key.</td></tr>
@@ -75,7 +74,7 @@
       <tr><td>Quarantine</td><td>The Upkeep server refuses an agent, such as after <a href="break-in.html#machine-broken-into">a break-in</a>, until an admin ends that.</td></tr>
       <tr><td>Resume</td><td>Of a job: to <a href="trouble.html#recover">go on with it</a> after it has blocked its agent. Of a schedule, an agent or a job on it: to end its pause.</td></tr>
       <tr><td>Role</td><td>What somebody may do in the web interface and with <code>upkeepctl</code>: <a href="access.html#roles">viewer, operator or admin</a>.</td></tr>
-      <tr><td>Run</td><td>One job on one agent, with a number, such as <code>app02.infra.example.com › patch #15</code>.</td></tr>
+      <tr><td>Run</td><td>One job on one agent, with a number: <code>app02.infra.example.com › patch #15</code> is the 15th run of <code>patch</code> on that agent. In a command, <code>patch #15</code> is <code>patch-15</code>.</td></tr>
       <tr><td>Schedule</td><td>What <a href="schedules.html#schedules">starts a job by itself</a> on a list of groups and agents. It has runs of its own, such as <code>schedule apps #10</code>.</td></tr>
       <tr><td>Server's machine</td><td>The computer that the Upkeep server runs on, such as <code>upkeep01</code>.</td></tr>
       <tr><td>Single</td><td>An agent in no group.</td></tr>
@@ -83,10 +82,31 @@
       <tr><td>Token</td><td>What a script <a href="access.html#token">shows to the Upkeep server</a> in place of a sign-in. It is a secret.</td></tr>
       <tr><td>Turn</td><td>An agent's place in a schedule's run.</td></tr>
       <tr><td>Upkeep server</td><td>The program <code>upkeep-server</code>, or "the server" for short. There is one for all machines.</td></tr>
-      <tr><td>Web interface</td><td><a href="using.html#page">Everything that the Upkeep server shows</a> in a browser.</td></tr>
+      <tr><td>Web interface</td><td><a href="schedules.html#page">Everything that the Upkeep server shows</a> in a browser.</td></tr>
       <tr><td>Web server, website</td><td>Only in the examples: nginx on <code>app01</code>, and what it serves. They are no part of Upkeep.</td></tr>
       <tr><td>Window</td><td>The time of day in which something may start, such as 01:00 to 05:00. A schedule, a job and the reboots of a machine <a href="jobs.html#three-windows">can each have one</a>.</td></tr>
     </table></div>
+  </div>
+
+  <div class="sub" id="agent-status">
+    <h3>An agent's status</h3>
+    <p>If more than one of these is true, you see the first:</p>
+<div class="tw wrap"><table>
+      <tr><th>Status</th><th>It means</th><th>What to do</th></tr>
+      <tr><td><b>Quarantined</b></td><td>An admin has the Upkeep server refuse it</td><td>Only an admin can end it: see <a href="break-in.html#machine-broken-into">Somebody has broken into a machine</a></td></tr>
+      <tr><td><b>Down</b></td><td>It reboots, and its <code>boot_timeout</code> has not passed yet</td><td>Nothing yet</td></tr>
+      <tr><td><b>Lost</b></td><td>It is not connected. It says <i>never connected</i> if it never was</td><td><a href="trouble.html#not-connected">An agent is not connected</a></td></tr>
+      <tr><td><b>Blocked</b></td><td>Its last run with the lease may have left it down or half changed. It takes no job that needs the lease</td><td><a href="trouble.html#recover">When an agent is blocked</a></td></tr>
+      <tr><td><b>Config differs</b></td><td>The members of its group do not all have the same block <code>group</code> and the same keys, so none of them gets the lease</td><td>Compare what they have: see <a href="groups.html#members-differ">How the lease works</a></td></tr>
+      <tr><td><b>Running</b></td><td>A job runs on it</td><td>Nothing</td></tr>
+      <tr><td><b>Reboot pending</b></td><td>A step asked for a reboot that has not happened</td><td><a href="jobs.html#reboots">Reboots</a> has why, and what to do</td></tr>
+      <tr><td><b>Paused</b></td><td>Every schedule skips it</td><td>Resume it, unless its pause has an end</td></tr>
+      <tr><td><b>State unknown</b></td><td>The server does not know the agent's state, for example because the agent is older than the server. It may be blocked</td><td>Run <code>sudo upkeep-agent status</code> on it, and upgrade an older agent</td></tr>
+      <tr><td><b>Runs unknown</b></td><td>The server cannot read the agent's runs, and the server's journal says why</td><td>If the database is damaged, <a href="alerts.html#restore">put the last copy back</a>. If the disk is full or cannot be read, repair
+        that and <a href="running.html#apply-server">restart the server</a></td></tr>
+      <tr><td><b>Online</b></td><td>None of the others</td><td>Nothing</td></tr>
+    </table></div>
+    <p><em>Needs attention</em>, above the list of agents, counts those that wait for a person: Quarantined, Lost, Blocked, Config differs, State unknown and Runs unknown. A last run that failed stands in its row in red, and does not count: it is over. Neither a machine that is Down for its reboot nor a reboot that is pending counts. <a href="alerts.html#alerts">An alert</a> tells of a reboot that has been pending for more than 8 days.</p>
   </div>
 
   <div class="sub" id="results" data-find="outcome">
@@ -98,8 +118,8 @@
       <tr><td>Succeeded, reboot pending</td><td>Everything passed, but the machine still needs a reboot, for this run or an earlier one: see <a href="jobs.html#reboots">Reboots</a></td><td>Is <b>reboot pending</b> until the machine has booted</td><td>Goes on with the next agent</td></tr>
       <tr><td>Nothing to do</td><td>A script ended the run with exit code 11</td><td>Stays as it was</td><td>Goes on with the next agent</td></tr>
       <tr><td>Deferred, Refused</td><td>The run could not go on now, or the job did not start: see <a href="trouble.html#deferred">Refused or Deferred</a></td><td>Stays as it was</td><td>Goes on with the next agent, and does not ask this one again in the same run</td></tr>
-      <tr><td>Aborted</td><td>A person <a href="jobs.html#abort">stopped it</a></td><td>Stays as it was</td><td>As after Deferred</td></tr>
-      <tr><td>Failed</td><td>A step without the lease failed, or the first step with the lease could not be started, for example because its script is missing</td><td>Stays as it was, and takes other jobs</td><td>Starts no more agents in that run. If the run did not change the machine, as after a failed <code>pre-check</code>, the next run tries again. If it did, or the job has no step with the lease, the schedule is blocked. A schedule that is set to continue goes on with the next agent, and is not blocked</td></tr>
+      <tr><td>Aborted</td><td>A person <a href="schedules.html#abort">stopped it</a></td><td>Stays as it was</td><td>As after Deferred</td></tr>
+      <tr><td>Failed</td><td>A step without the lease failed, or the first step with the lease could not be started, for example because its script is missing</td><td>Stays as it was, and takes other jobs</td><td>Starts no more agents in that run. If the run did not change the machine, as after a failed <code>pre-check</code>, <a href="trouble.html#failed-unblocked">the next run tries again</a>. If it did, or the job has no step with the lease, the schedule is blocked. A schedule that is set to continue goes on with the next agent, and is not blocked</td></tr>
       <tr><td>Blocked</td><td>A step with the lease failed, so the machine may be down or half changed. <a href="groups.html#group-changes">A change of the group</a> during the run can cause it too</td><td>Is <b>blocked</b>: it keeps the lease, and takes no more jobs that need it until root has <a href="trouble.html#recover">resumed the job</a></td><td>Starts no more agents and is <a href="trouble.html#ends-a-block"><b>blocked</b></a>, unless it is set to continue if an agent fails</td></tr>
       <tr><td>Lost</td><td>The Upkeep server never heard how the run ended, and nobody can know it any more: the machine was rebuilt or restored, or the agent's files of the run are gone or damaged</td><td>Stays as it was, but a rebuilt or restored machine that had its group's lease is <b>blocked</b></td><td>As after Blocked</td></tr>
     </table></div>
@@ -112,13 +132,13 @@
 
   <div class="sub" id="commands" data-find="CLI cheat sheet">
     <h3>All commands of upkeepctl</h3>
-    <p>For people and scripts, after it is <a href="using.html#upkeepctl">set up</a>, and for root on the Upkeep server's machine. <code>upkeepctl --help</code> has every command with its options, and the exit codes for scripts. Each command that changes something needs <code>--reason TEXT</code>.</p>
+    <p>For people and scripts, after it is <a href="access.html#upkeepctl">set up</a>, and for root on the Upkeep server's machine. <code>upkeepctl --help</code> has every command with its options, and the exit codes for scripts. Each command that changes something needs <code>--reason TEXT</code>.</p>
 <div class="tw"><table>
       <tr><th>About</th><th>Commands</th></tr>
-      <tr><td>Agents and runs</td><td><code>agents</code>, <code>run</code>, <code>watch</code>, <a href="jobs.html#abort"><code>abort</code></a>, <code>runs</code>, <a href="using.html#find-by-fact"><code>facts</code></a>, <code>config</code>, <a href="schedules.html#pause-until"><code>agent pause</code>, <code>agent resume</code></a>, <a href="break-in.html#machine-broken-into"><code>agent quarantine</code></a></td></tr>
-      <tr><td><span id="schedule-commands"><a href="schedules.html#using-schedules">Schedules</a></span></td><td><code>schedules</code>, <a href="schedules.html#coming-up"><code>schedules coming</code></a>, <a href="schedules.html#schedule-file"><code>schedules get</code>, <code>schedules check</code>, <code>schedules put</code></a>, <code>schedules changes</code>, <code>schedule runs</code>, <code>schedule now</code>, <a href="schedules.html#pause-until"><code>schedule run</code>, <code>schedule skip</code>, <code>schedule pause</code>, <code>schedule resume</code></a>, <a href="schedules.html#coming-up"><code>schedule stop</code>, <code>schedule stop-waiting</code></a></td></tr>
-      <tr><td>Signing in</td><td><a href="using.html#first-upkeepctl"><code>sign-in</code>, <code>sign-out</code></a>, <a href="access.html#token"><code>token</code></a></td></tr>
-      <tr><td>Keys that you keep</td><td><a href="running.html#keys-from-a-store"><code>key agent</code>, <code>key server</code></a>, which ask no server</td></tr>
+      <tr><td>Agents and runs</td><td><code>agents</code>, <code>run</code>, <code>watch</code>, <a href="schedules.html#abort"><code>abort</code></a>, <code>runs</code>, <a href="jobs.html#find-by-fact"><code>facts</code></a>, <code>config</code>, <a href="schedules.html#pause-until"><code>agent pause</code>, <code>agent resume</code></a>, <a href="break-in.html#machine-broken-into"><code>agent quarantine</code></a></td></tr>
+      <tr><td><span id="schedule-commands"><a href="schedules.html#using-schedules">Schedules</a></span></td><td><code>schedules</code>, <a href="schedules.html#coming-up"><code>schedules coming</code></a>, <a href="schedules.html#schedule-file"><code>schedules get</code>, <code>schedules check</code>, <code>schedules put</code></a>, <code>schedules changes</code>, <code>schedule runs</code>, <code>schedule now</code>, <a href="schedules.html#start-a-job"><code>schedule run</code></a>, <a href="schedules.html#pause-until"><code>schedule skip</code>, <code>schedule pause</code>, <code>schedule resume</code>, <code>schedule stop</code></a>, <a href="trouble.html#stop-waiting"><code>schedule stop-waiting</code></a></td></tr>
+      <tr><td>Signing in</td><td><a href="access.html#first-upkeepctl"><code>sign-in</code>, <code>sign-out</code></a>, <a href="access.html#token"><code>token</code></a></td></tr>
+      <tr><td>Keys that you keep</td><td><a href="keys.html#keys-from-a-store"><code>key agent</code>, <code>key server</code></a>, which ask no server</td></tr>
     </table></div>
   </div>
 
@@ -128,12 +148,12 @@
 <div class="tw"><table>
       <tr><th>Command</th><th>What it is for</th></tr>
       <tr><td><code>status</code></td><td>What runs, what is wrong, and what to do. Begin here</td></tr>
-      <tr><td><code>run</code>, <code>watch</code>, <a href="jobs.html#abort"><code>abort</code></a></td><td>Start a job, look at it, or stop it</td></tr>
+      <tr><td><code>run</code>, <code>watch</code>, <a href="schedules.html#abort"><code>abort</code></a></td><td>Start a job, look at it, or stop it</td></tr>
       <tr><td><a href="trouble.html#recover"><code>resume</code></a></td><td>Go on with the job that has blocked the agent</td></tr>
       <tr><td><code>lease</code>, <a href="groups.html#by-hand"><code>lease take</code>, <code>lease release</code></a>, <a href="running.html#retire"><code>lease forget</code></a></td><td>See who has the group's lease, take it to work by hand, or forget that of a machine that is gone for good, or <a href="trouble.html#unknown-lease">one that nobody here knows</a></td></tr>
       <tr><td><a href="#check-config"><code>check-config</code></a></td><td>Check the config</td></tr>
       <tr><td><a href="keys.html#changing-keys"><code>key</code>, <code>register</code>, <code>add</code></a></td><td>This machine's key, and whose keys it accepts</td></tr>
-      <tr><td><a href="running.html#keys-from-a-store"><code>check-key</code></a></td><td>Check a key that was made elsewhere, before it is put in place</td></tr>
+      <tr><td><a href="keys.html#keys-from-a-store"><code>check-key</code></a></td><td>Check a key that was made elsewhere, before it is put in place</td></tr>
     </table></div>
     <p><b>Ctrl+C only stops the watching,</b> and so does a lost connection. The job goes on.</p>
     <p id="machine-exit-codes"><b>Exit codes for a script:</b> 0 is also for a run that waits for a reboot or had nothing to do. <code>run</code> also ends with 1 if the run was deferred or aborted, and <code>abort</code> if the run did not end as Aborted. After Ctrl+C the code is 130. <code>--help</code> has the others.</p>
@@ -147,8 +167,8 @@
       <tr><td><a href="running.html#server"><code>check-config</code></a></td><td>Check the config, the key and the list of machines</td></tr>
       <tr><td><code>key</code>, <a href="keys.html#replace-ca"><code>key --new</code></a>, <a href="keys.html#pem"><code>key --pem</code></a></td><td>The server's line, another key, or what other programs need</td></tr>
       <tr><td><a href="keys.html#machines"><code>add</code></a></td><td>Let an agent in</td></tr>
-      <tr><td><a href="running.html#keys-from-a-store"><code>check-key</code></a></td><td>Check a key that was made elsewhere, before it is put in place</td></tr>
-      <tr><td><a href="alerts.html#backup"><code>backup</code></a>, <a href="trouble.html#restore"><code>restore</code></a></td><td>Copy the database, or put a copy back</td></tr>
+      <tr><td><a href="keys.html#keys-from-a-store"><code>check-key</code></a></td><td>Check a key that was made elsewhere, before it is put in place</td></tr>
+      <tr><td><a href="alerts.html#backup"><code>backup</code></a>, <a href="alerts.html#restore"><code>restore</code></a></td><td>Copy the database, or put a copy back</td></tr>
     </table></div>
     <p>They exit with 0 if all is well, with 1 if not, and with 2 if they were called wrongly or cannot read their input or config.</p>
   </div>
@@ -165,7 +185,7 @@
       <tr><td><code>group</code></td><td>none</td><td>The group and its checks: see <a href="groups.html#group-config">Setting up a group</a></td></tr>
       <tr><td><code>check_timeout</code></td><td>2m</td><td>How long each of the group's peer and shared checks may take</td></tr>
       <tr><td><code>jobs.&lt;name&gt;</code></td><td></td><td>A job, by its name. A name has lower-case letters, digits and hyphens, begins with a letter, and is at most 63 long. <code>lease</code> cannot be one</td></tr>
-      <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's steps, in order: see <a href="jobs.html#step-keys">all the keys of a step</a></td></tr>
+      <tr><td><code>jobs.&lt;name&gt;.steps</code></td><td></td><td>The job's steps, in order: see <a href="#step-keys">all the keys of a step</a></td></tr>
       <tr><td><code>jobs.&lt;name&gt;.remote</code></td><td>true</td><td>false: only root on the machine can start the job, and not the Upkeep server</td></tr>
       <tr><td><code>jobs.&lt;name&gt;.remote_limit</code></td><td>none</td><td><a href="jobs.html#remote-limit">When the Upkeep server may start the job</a>, by <code>window</code>, in the machine's local time, and <code>min_interval</code></td></tr>
       <tr><td><code>reboot_limit.min_uptime</code></td><td>2h</td><td>No <a href="jobs.html#reboots">reboot</a> sooner after the last boot. 0 for no such limit</td></tr>
@@ -177,6 +197,16 @@
       <tr><td><code>connection.reconnect_min</code></td><td>1s</td><td>The least that it waits before it connects again</td></tr>
       <tr><td><code>connection.reconnect_max</code></td><td>60s</td><td>The most that it waits before it connects again</td></tr>
       <tr><td><code>checks</code></td><td>none</td><td>A place for commands that several steps share, by a YAML anchor. The agent ignores it</td></tr>
+    </table></div>
+    <p id="step-keys">A step can have these keys:</p>
+<div class="tw"><table>
+      <tr><th>Key</th><th>What it says</th></tr>
+      <tr><td><code>name</code></td><td>A small letter, then up to 31 small letters, digits and hyphens. No two steps of a job have the same name</td></tr>
+      <tr><td><code>run</code></td><td>The command: a program and its arguments. Or a list of commands, which run in their order</td></tr>
+      <tr><td><code>reboot</code></td><td>A reboot, in place of <code>run</code>. <code>always</code>, or <code>if_requested</code>: only if a <a href="jobs.html#reboots">reboot was asked for</a>, as with exit code 10</td></tr>
+      <tr><td><code>lease</code></td><td>Every step has it. <code>true</code>: the machine can be down or half changed in this step, or the step checks whether it works again. If the step fails, the agent is <a href="jobs.html#early">blocked</a>, even on a machine without a group. <code>false</code>: none of that, as in a check before the change, a download or a report</td></tr>
+      <tr><td><code>timeout</code></td><td>How long one try of the step may take, with all its commands. After that the agent stops it. <b>Without it, an hour.</b> So give a longer step more time, such as <code>4h</code></td></tr>
+      <tr><td><code>retry</code></td><td><a href="jobs.html#retry">Try again</a> if the step fails. Without it, a failure is final</td></tr>
     </table></div>
     <ul>
       <li><b>A length of time</b> is written 30s, 15m, 2h or 30d, and <b>a size</b> 512KB, 5MB or 1GB.</li>
@@ -204,7 +234,7 @@
       <tr><td><code>version</code></td><td></td><td>1</td></tr>
       <tr><td><code>name</code></td><td></td><td>The server's full name, as in its line in the agents' lists of machines</td></tr>
       <tr><td><code>listen</code></td><td>:8443</td><td>Where agents connect: a port, on all addresses of the machine. For one address only, write it before the port</td></tr>
-      <tr><td><code>people</code></td><td>none</td><td>What people and scripts use. Without it there is no web interface and no API, and only <a href="using.html#root-on-the-server">root on the server's machine</a> can use <code>upkeepctl</code>. With it, give at least one of the next two, or nobody gets in</td></tr>
+      <tr><td><code>people</code></td><td>none</td><td>What people and scripts use. Without it there is no web interface and no API, and only <a href="access.html#root-on-the-server">root on the server's machine</a> can use <code>upkeepctl</code>. With it, give at least one of the next two, or nobody gets in</td></tr>
       <tr><td><code>people.tokens</code></td><td>none</td><td>API tokens: <code>name</code>, <code>role</code>, <code>sha256</code> and <code>expires</code>. <code>upkeepctl token</code> <a href="access.html#token">prints the lines</a></td></tr>
       <tr><td><code>people.sign_in</code></td><td>none</td><td>See <a href="access.html#sign-in">Sign-in to the web interface</a>, and <a href="access.html#second-factor">A second factor for changes</a></td></tr>
       <tr><td><code>people.listen</code></td><td>:9443</td><td>Where people connect. For 443 the service needs <a href="access.html#port-443">a right of its own</a></td></tr>

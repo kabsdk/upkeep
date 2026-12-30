@@ -92,8 +92,9 @@ checks: &checks
 #
 # A job is a list of steps, run in this order. Each has a name and either
 #   run      one command, or a list of commands that run in order; or
-#   reboot   always, or if_requested: when an earlier step exited 10. The agent
-#            reboots by itself, within reboot_limit, and carries on afterwards.
+#   reboot   always, or if_requested: when an earlier step exited 10, or a
+#            reboot of an earlier run is still pending. The agent reboots by
+#            itself, within reboot_limit, and carries on afterwards.
 #            If it cannot reboot now, only the reboot is skipped.
 #
 # Each step also says whether it needs the lease. ONLY YOU KNOW that, so

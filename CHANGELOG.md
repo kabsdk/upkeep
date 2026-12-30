@@ -4,6 +4,11 @@ What each release of Upkeep changed. Each increment adds its lines under *Unrele
 
 ## Unreleased
 
+- **The README and the guide's first page are new.** The README begins with the demo and an example, and says what you need. The first page tells one good night and one bad one, and then explains the words. How a member says yes to the lease is under [How the lease works](https://kabsdk.github.io/upkeep/#lease-rules) now.
+- **The guide has a page for each topic.** The page *The web interface and upkeepctl* is gone: its sections are under *Running and scheduling*, *Sign-in and access* and *Jobs*. The alerts, the restore, the move of the server and the audit log are with the backup. Every old address of a section leads to its new page.
+- **The guide says how to [start a job yourself](https://kabsdk.github.io/upkeep/#start-a-job),** and what to do when [a job failed, but its agent is not blocked](https://kabsdk.github.io/upkeep/#failed-unblocked). Both were spread over other sections.
+- **The guide is right where two of its places disagreed.** After a break-in, a machine that is [restored or rebuilt](https://kabsdk.github.io/upkeep/#restored) must not get its old key back from a backup or a secret store. While the Upkeep server is down, a reboot that takes longer than `boot_timeout` can block the agent. And a run that failed and changed nothing does not block its schedule, unless its job has no step with the lease and somebody has set the schedule to stop after a failure. When the server [moves or is replaced](https://kabsdk.github.io/upkeep/#move-server), look at what `restore` says about quarantined agents before you start it.
+
 ## 0.3.1, 2026-12-29
 
 - **The agent takes the server's acknowledgement of a run's messages however soon it comes.** If it came at once, the agent threw it away, and sent those messages again after 30 seconds. Nothing was lost or shown twice.

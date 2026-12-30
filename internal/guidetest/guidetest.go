@@ -15,7 +15,7 @@ import (
 // Page is one page of the guide.
 type Page struct{ Name, Text string }
 
-// Pages are the pages of the guide, in the order of its contents. all.html has none of its own.
+// Pages are the pages of the guide, in the order of its contents. all.html and 404.html have nothing of their own.
 func Pages(t testing.TB) (all []Page) {
 	t.Helper()
 	const dir = "../../website/"
@@ -32,8 +32,8 @@ func Pages(t testing.TB) (all []Page) {
 		all = append(all, Page{m[1], read(m[1])})
 	}
 	files, err := filepath.Glob(dir + "*.html")
-	if err != nil || len(all) < 9 || len(files) != len(all)+1 {
-		t.Fatalf("the contents have %d pages, and website/ has %d beside all.html (%v)", len(all), len(files)-1, err)
+	if err != nil || len(all) < 9 || len(files) != len(all)+2 {
+		t.Fatalf("the contents have %d pages, and website/ has %d beside all.html and 404.html (%v)", len(all), len(files)-2, err)
 	}
 	return all
 }

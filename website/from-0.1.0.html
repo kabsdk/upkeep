@@ -21,18 +21,17 @@
   <details open><summary>Contents</summary>
   <nav aria-label="Contents"><ol>
     <li class="part">Start here</li>
-    <li><a href="index.html">What Upkeep is</a></li>
+    <li><a href="index.html">What Upkeep is and how it works</a></li>
     <li><a href="getting-started.html">Getting started</a></li>
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
     <li><a href="groups.html">Groups and the lease</a></li>
-    <li><a href="schedules.html">Schedules</a></li>
-    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li><a href="schedules.html">Running and scheduling</a></li>
     <li class="part">Look after it</li>
     <li><a href="running.html">Installing and upgrading</a></li>
-    <li><a href="access.html">People and security</a></li>
-    <li><a href="alerts.html">Alerts, backup and history</a></li>
-    <li><a href="keys.html">Keys</a></li>
+    <li><a href="access.html">Sign-in and access</a></li>
+    <li><a href="alerts.html">Alerts, backup and recovery</a></li>
+    <li><a href="keys.html">Keys and security</a></li>
     <li class="part">When something fails</li>
     <li><a href="trouble.html">When something fails</a></li>
     <li><a href="break-in.html">After a break-in</a></li>
@@ -78,7 +77,7 @@
       <li>Install <a href="running.html#packages">the new packages</a> everywhere, on the server's machine <code>upkeepctl</code> with <code>upkeep-server</code>. Then <code>check-config</code> names what is still wrong. The server starts only after the next step.</li>
       <li>Give every machine <a href="running.html#three-steps">its key and the list</a>, and restart the server and the agents. With a very large database, the first start of the server can take minutes.</li>
       <li>An agent that was quarantined under 0.1.0 still is. Leave it so as long as the reason lasts, and after a break-in <a href="break-in.html#machine-broken-into">rebuild the machine</a> first. To end the quarantine, first give the agent another key with <code>sudo upkeep-agent key --new</code>, because the server refuses the one that it has now. If nobody else can have that key, end the quarantine with <a href="break-in.html#after-a-quarantine"><code>--same-key</code></a>.</li>
-      <li>Wherever you use <code>upkeepctl</code>, also on your own computer, install its new package, and write <a href="using.html#upkeepctl">the new address</a> into <code>~/.config/upkeep/server</code>. Remove <code>ca.pem</code> beside it, and <code>UPKEEP_CA</code>. A script that sets <code>UPKEEP_SERVER</code> has to set <code>UPKEEP_TOKEN_FILE</code> too, unless that file has the same address. A proxy or <code>curl</code> that uses the CA's <code>ca.pem</code> now needs <a href="keys.html#pem">what <code>upkeep-server key --pem</code> prints</a>.</li>
+      <li>Wherever you use <code>upkeepctl</code>, also on your own computer, install its new package, and write <a href="access.html#upkeepctl">the new address</a> into <code>~/.config/upkeep/server</code>. Remove <code>ca.pem</code> beside it, and <code>UPKEEP_CA</code>. A script that sets <code>UPKEEP_SERVER</code> has to set <code>UPKEEP_TOKEN_FILE</code> too, unless that file has the same address. A proxy or <code>curl</code> that uses the CA's <code>ca.pem</code> now needs <a href="keys.html#pem">what <code>upkeep-server key --pem</code> prints</a>.</li>
       <li>Check that <code>upkeepctl agents</code> shows every agent as online. Then resume the schedules.</li>
       <li>When you are sure not to <a href="#back-to-0-1-0">go back</a>, remove the package <code>upkeep-ca</code>, its key and its folder. On every machine, also remove <code>/etc/upkeep/tls</code>, unless <code>people.tls</code> has its files there.</li>
     </ol>

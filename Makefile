@@ -16,7 +16,7 @@ DOCS_PORT   ?= 8088
 VERSION     ?= $(or $(PACKAGE_VERSION),$(shell bash tools/version.sh))
 GO_FILES     = $(shell find . -name '*.go' -not -path './.cache/*')
 
-.PHONY: build packages test vet fmt-check lint vulns check systemd-test packages-test trial alerts-test page-test ui-test demo docs proto
+.PHONY: build packages test vet fmt-check lint vulns check systemd-test packages-test trial alerts-test page-test ui-test demo pictures docs proto
 
 build:
 	$(GO) build -trimpath -buildvcs=false -ldflags "-X github.com/kabsdk/upkeep/internal/version.Version=$(VERSION)" -o bin/ ./cmd/...
@@ -94,6 +94,10 @@ ui-test: demo
 # The demo, website/demo/, from the server's web interface. After every change of internal/server/page/.
 demo:
 	bash tools/demo.sh
+
+# The README's pictures in docs/pictures/, from the guide's first page: run it after every change of a picture there.
+pictures:
+	bash tools/pictures.sh
 
 # The documentation site, on loopback only.
 docs:

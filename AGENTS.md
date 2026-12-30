@@ -119,15 +119,96 @@ Read the spec, and the decisions it points to, before changing anything.
 
 ## The guide
 
-- **It is static pages in `website/`,** without a generator, one for each kind of question (decision 87). `guide.js` leads an address such as `/#recover` to the page that has it now, so an `id` can move to another page: put it into the list there. Never remove or rename one.
+- **It is static pages in `website/`,** without a generator, one for each topic (decision 96). `guide.js` leads an address such as `/#recover` to the page that has it now, so an `id` can move to another page: put it into the list there. Never remove or rename one. `404.html` does the same for a page that is gone.
 - **People come by the search and by the contents.** A heading says what one looks for, in its reader's words. If people call the thing something else, put that into `data-find` on the section.
-- **Each fact has one home,** and other places link to it. A page is not longer than its reader needs: before you add a paragraph, look for one that says it already. Leave out what a program says itself when it matters, on the screen, in its log, in `check-config` or in `--help`, unless somebody has to know it before.
+- **Each topic has one home,** the section that the table below names. A page is not longer than its reader needs: before you add a paragraph, look for one that says it already. Leave out what a program says itself when it matters, on the screen, in its log, in `check-config` or in `--help`, unless somebody has to know it before.
 - **What it shows is real.** A complete config passes `check-config`. An output is what a program printed in a run, and never the demo's. Names, addresses and people in it are always changed, a key or token is never shown, and nothing else is changed. When a change makes one wrong, the same change puts it right.
+- **The README shows the first page's pictures.** After a change of one, or of its colours in `guide.css`, run `make pictures`, and never edit the copies in `docs/pictures/`:
+  `make check` fails when one is not the guide's.
 - **It has one example:** the job `patch` with `dnf-patch` and the check `web-answers`, on `app01`, and in a group with `app02`, under `infra.example.com`. Only *Getting started* has another job, `hello`, of one step that needs no script. No second distribution's commands, and none for a firewall:
   it names the ports, and who has to reach them.
 - **It explains before it asks.** A word of Upkeep's is explained before it is used, and a reader knows what a command is for before typing it. Patching is an example, and never what Upkeep is.
 - **The rule first, its reason in the same sentence, then the exception.** What a reader has to decide stands before the command. One thought in a sentence, up to about 25 words. Three sentences under ten words in a row read like a telegram: join them with "because", "so that" or "although".
-- **The subject is named.** "It", "one" and "the other" only where they can mean one thing. A list is for steps, or for items of which a reader needs one. Repeat a warning only where missing it could cause downtime, data loss or an unsafe step.
+- **The subject is named.** "It", "one" and "the other" only where they can mean one thing. A list is for steps, or for items of which a reader needs one.
+
+### Where each topic is explained
+
+An `id` leads to its section, on whichever page that is. `TestTopicsHaveAHome` looks whether each is there.
+
+- **Look here before you write.** If the topic has a home, the new fact goes there. If it has none, and other pages will mention it, add a row.
+- **Everywhere else: one sentence at most, and a link.** The first page, *Getting started* and the README say as much of a topic as their story needs, and link to its home.
+- **Repeat a warning only where missing it could cause downtime, data loss, an unsafe step, or a key, a secret or access in the wrong hands.** There it stands in full.
+- **Steps stay whole.** Whoever follows them finds each command and each warning there, or a link that names the action and leads to steps that are whole. Only the explanation is elsewhere.
+
+| Topic | Its home |
+| --- | --- |
+| What Upkeep does, on a good night and on a bad one | `#why`, `#a-failure` |
+| The parts of Upkeep, in a few sentences each | `#concepts` |
+| What a word means | `#words` |
+| What a machine needs, and which ports have to be open | `#need` |
+| The packages, and what can be checked before they are installed | `#packages` |
+| Adding a machine, many machines at once, and with a tool | `#install`, `#three-steps`, `#by-program` |
+| An agent on the Upkeep server's machine | `#server-agent` |
+| What makes a good job, and which steps need the lease | `#steps` |
+| The keys of a step | `#step-keys` |
+| What a script gets, and what it must never do | `#contract` |
+| The exit codes of a script | `#exit-codes` |
+| The check that ends the lease | `#closing-check` |
+| Trying a step again | `#retry` |
+| Reboots, and the limits on them | `#reboots` |
+| When the Upkeep server may start a job, and which window is which | `#remote-limit` |
+| Starting a job yourself, and a schedule once at another time | `#start-a-job`, `#start-once` |
+| Aborting a run | `#abort` |
+| A command that hangs, and a schedule that waits for it | `#stuck` |
+| Facts, and finding machines by them | `#facts`, `#find-by-fact` |
+| What a failure leaves behind on the machine, by where the run was | `#early` |
+| What each result does to the agent and to the schedule | `#results` |
+| Repairing a blocked machine, and resuming its job | `#recover` |
+| What to do after a failure that has not blocked the agent | `#failed-unblocked` |
+| What ends the block of an agent, and that of a schedule | `#ends-a-block` |
+| What an agent's status means | `#agent-status` |
+| Why an agent is not connected | `#not-connected` |
+| Why an agent is blocked although no step failed | `#blocked-otherwise` |
+| A machine that does not come back from a reboot, or does not go down for it | `#reboot-trouble` |
+| Why a run was refused or Deferred | `#deferred` |
+| Setting up a group with its checks, and changing it | `#group-config`, `#group-changes` |
+| Who gets the lease, and who can end it | `#lease-rules` |
+| The lease after a reboot | `#after-a-boot` |
+| The lease for work by hand | `#by-hand` |
+| Why a machine does not get the lease | `#no-lease` |
+| What to do when the members of a group do not agree | `#members-differ` |
+| How a schedule goes, and what stops it | `#schedules` |
+| The document of all schedules | `#schedule-file` |
+| The time zone of the schedules | `#server-zone` |
+| Pauses, skips and freezes, stopping a schedule's run, and starting something all the same | `#pause-until`, `#despite` |
+| Why a start was missed, or an agent skipped | `#coming-up` |
+| The pages of the web interface | `#page` |
+| Setting up upkeepctl, and root on the server's machine | `#upkeepctl` |
+| Roles, sign-in, second factor and API tokens | `#roles`, `#sign-in`, `#second-factor`, `#token` |
+| The certificate for curl or a proxy | `#pem` |
+| The certificate for browsers, and port 443 | `#browser-certificate`, `#port-443` |
+| Somebody leaves | `#leaves` |
+| What somebody who has broken in can do, and what not | `#safe` |
+| What to do after a break-in, and how a quarantine ends | `#machine-broken-into`, `#server-broken-into`, `#token-stolen`, `#after-a-quarantine` |
+| When a key has to change | `#keys` |
+| Another key for a machine, and for the Upkeep server | `#revoke`, `#replace-ca`, `#spare-key` |
+| The list of machines | `#machines` |
+| Keys from a secret store, and replacing one | `#keys-from-a-store`, `#replace-in-store` |
+| Who did what, and why | `#audit-log` |
+| The agent's log, and keeping the journal on disk | `#journal` |
+| How long runs and their output are kept | `#kept` |
+| Setting up the alerts, and what to do at each | `#metrics`, `#alerts` |
+| Backing up the Upkeep server, and putting its database back | `#backup`, `#restore` |
+| The Upkeep server is down, or moves to another machine | `#server-down`, `#move-server` |
+| A machine that was restored or rebuilt | `#restored` |
+| A machine that is a copy of another | `#copied` |
+| A machine that is gone for good, or gets another name | `#retire`, `#rename` |
+| Upgrading, and going back | `#upgrades`, `#older` |
+| Changing a config, and what the restart does: the agent's, the Upkeep server's | `#apply`, `#apply-server` |
+| What check-config refuses | `#check-config` |
+| Every setting: the agent's, the Upkeep server's | `#config`, `#server-config` |
+| The commands of each program | `#commands`, `#machine`, `#server-commands` |
+| The API | `#api` |
 
 ## Every text
 
