@@ -197,7 +197,7 @@ upkeep01$ sudo rm -r /var/lib/upkeep-server</code></pre>
       <li>If the machine has got another key since, the others refuse the old one. <a href="keys.html#revoke">Make another one</a>.</li>
       <li>If another machine has got another key since, put the new line into this machine's list.</li>
     </ul>
-    <p><b>A machine that was rebuilt</b> makes a new key. Until the Upkeep server and every other member of its group have <a href="keys.html#revoke">its new line</a>, it is not connected, and nobody in the group gets the lease. With <a href="keys.html#keys-from-a-store">keys from a secret store</a> it has the key that it had, and there is nothing to do.</p>
+    <p><b>A machine that was rebuilt</b> makes a new key, unless it gets the one that it had <a href="keys.html#keys-from-a-store">from a secret store</a>. Until the Upkeep server and every other member of its group have <a href="keys.html#revoke">its new line</a>, it is not connected, and nobody in the group gets the lease.</p>
     <p id="rebuilt"><b>In a group,</b> three things matter in both cases:</p>
     <ul>
       <li><b>If it had the lease before, it has forgotten that.</b> The others have not, so nobody else gets the lease. The agent hears of it within minutes, and is blocked. Look at the machine, and say from which step the job is to go on: <code>sudo upkeep-agent resume --from-step STEP</code>. If root had taken that lease by hand, the agent is not blocked, and the machine keeps the lease until <code>sudo upkeep-agent lease release</code>.</li>

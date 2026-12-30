@@ -196,12 +196,12 @@ app01$ sudo systemctl restart upkeep-agent</code></pre>
     <ul>
       <li><b>The server can only name a job.</b> The agent has the job in its own config, and takes no command and no argument from the server. A <a href="jobs.html#remote-limit">limit in the job</a> says when and how often the server may start it. Without one, that is at any time, but at most ten times an hour.</li>
       <li><b>The server cannot change an agent's config, and so no group either.</b> The config of each member says who is in the group.</li>
-      <li><b>The server cannot give the lease.</b> Each other member has to agree, and signs its answer with a key that only root on that member can read. If you keep the keys in <a href="#keys-from-a-store">a secret store</a>, whoever can read the store can sign too. The server passes the answers on, but cannot make one up.</li>
+      <li><b>The server cannot give the lease.</b> Each other member has to agree, and signs its answer with its own key, which the server never gets. The server passes the answers on, but cannot make one up.</li>
       <li><b>The server cannot say that a member works.</b> The agent asks the other members directly, with your checks.</li>
       <li><b>The server cannot make up a machine.</b> Each machine has a key of its own, and only root on the other machines says which key they accept for it.</li>
     </ul>
     <p><b>If somebody breaks into <code>upkeep-connect</code>,</b> the program that keeps an agent's connection, they can start this machine's jobs, as the server can. They can also tell the server wrong things about the machine. They cannot do more, because <code>upkeep-connect</code> is not root and never has the machine's key.</p>
-    <p id="waysin"><b>If somebody steals an agent's key,</b> they can pose as that agent, and tell the others in its group that they may go down. But they cannot use the API, or pose as the server. If you keep the keys in <a href="#keys-from-a-store">a secret store</a>, whoever can read the store has all of them.</p>
+    <p id="waysin"><b>If somebody steals an agent's key,</b> they can pose as that agent, and tell the others in its group that they may go down. But they cannot use the API, or pose as the server. If you keep the keys in <a href="#keys-from-a-store">a secret store</a>, whoever can read the store has all of them, and can sign for every member.</p>
     <p class="warn"><b>Upkeep does not protect against whoever writes your files.</b> The agents' configs and scripts run as root. So whoever can change them, or the tool that puts them on your machines, has every machine.</p>
   </div>
 </section>
