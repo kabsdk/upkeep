@@ -275,7 +275,7 @@ echo "summary=$pending updates pending" &gt;&gt;"$UPKEEP_FACTS"</code></pre>
       <li><b>After a <code>=</code>, only whole words count.</b> So <code>updates.pending=1</code> does not find 10 or 12. For a part of a word, or a text with a space in it, write a <code>*</code>, such as <code>os=AlmaLinux*10.*</code>.</li>
       <li><b><code>&gt;</code> and <code>&lt;</code> compare numbers, not versions.</b> So 9.10 is less than 9.9.</li>
     </ul>
-    <p>For the kernel that runs, a script needs the line <code>echo "kernel.running=$(uname -r)" &gt;&gt;"$UPKEEP_FACTS"</code>. In a terminal, <code>upkeepctl facts</code> lists all facts.</p>
+    <p>For the kernel that runs, a script in a step after the reboot, such as <code>facts-after</code>, needs the line <code>echo "kernel.running=$(uname -r)" &gt;&gt;"$UPKEEP_FACTS"</code>. In a terminal, <code>upkeepctl facts</code> lists all facts.</p>
   </div>
 
   <div class="sub" id="other-system" data-find="dpkg apt-get debian ubuntu suse zypper no internet">

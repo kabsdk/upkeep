@@ -17,7 +17,7 @@ const PLACES = {
   "access.html": "access browser-certificate first-token first-upkeepctl leaves port-443 roles root-on-the-server second-factor sign-in " +
     "token upkeepctl using-commands",
   "alerts.html": "alerts audit-log backup by-alert gone-for-good history journal keep-journal kept lost metrics metrics-missing move-server " +
-    "no-success rebuilt restore restored watching whole-backup",
+    "no-success rebuilt restore restored watching whole-backup without-key",
   "keys.html": "certificates changing-keys copied keys keys-from-a-store machine-keys machines pem rename replace-ca revoke safe security " +
     "server-crl spare-key waysin",
   "trouble.html": "agent-trouble blocked-otherwise both-down deferred ends-a-block failed-night failed-unblocked failures going-on hold-back " +
