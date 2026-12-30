@@ -27,13 +27,12 @@
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
     <li><a href="groups.html">Groups and the lease</a></li>
-    <li><a href="schedules.html">Schedules</a></li>
-    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li><a href="schedules.html">Running and scheduling</a></li>
     <li class="part">Look after it</li>
     <li><a href="running.html">Installing and upgrading</a></li>
-    <li><a href="access.html">People and security</a></li>
-    <li><a href="alerts.html">Alerts, backup and history</a></li>
-    <li><a href="keys.html">Keys</a></li>
+    <li><a href="access.html">Sign-in and access</a></li>
+    <li><a href="alerts.html">Alerts, backup and recovery</a></li>
+    <li><a href="keys.html">Keys and security</a></li>
     <li class="part">When something fails</li>
     <li><a href="trouble.html">When something fails</a></li>
     <li><a href="break-in.html">After a break-in</a></li>
@@ -173,7 +172,7 @@
 </div>
     <ul id="parts">
       <li><b>Agent:</b> the program on each machine that needs maintenance. It runs the jobs there, as root. Whoever is root on that machine can also start and stop them there, with the command <code>upkeep-agent</code>.</li>
-      <li id="who"><b>Upkeep server:</b> the program that has the schedules, and keeps every run with its output. In its <b>web interface</b>, or with the command <code>upkeepctl</code>, people see what goes on, and start and stop jobs. The server can only name a job, and <a href="access.html#safe">cannot send a command or change an agent's config</a>. <a href="trouble.html#server-down">While the server is down</a>, no schedule starts a job, and nobody gets the lease.</li>
+      <li id="who"><b>Upkeep server:</b> the program that has the schedules, and keeps every run with its output. In its <b>web interface</b>, or with the command <code>upkeepctl</code>, people see what goes on, and start and stop jobs. The server can only name a job, and <a href="keys.html#safe">cannot send a command or change an agent's config</a>. <a href="trouble.html#server-down">While the server is down</a>, no schedule starts a job, and nobody gets the lease.</li>
       <li id="setup"><b>Job:</b> you write its steps into the <b>agent's config</b>, a file on the agent's machine. Most steps run a script of yours, and Upkeep looks only at its <a href="jobs.html#exit-codes">exit code</a>: 0 means that the step has passed, and most others that it has failed. When a step fails, the steps after it do not run. Each time that a job runs is a <b>run</b>, with a number, such as <i>patch #7</i>. <a href="getting-started.html#example-job">The job with the five steps</a> is in <i>Getting started</i>, as you would write it.</li>
       <li id="a-group"><b>Group:</b> machines that must not be down together, such as <code>app01</code> and <code>app02</code>. They are its <b>members</b>, and each has the group in its agent's config. <a href="groups.html">Groups and the lease</a> has more.</li>
       <li><b>Lease:</b> each group has one. Before a member goes down, its agent needs <a href="groups.html#lease-rules">a yes from every other member</a>. If one does not answer, that counts as a no, because it may be down. <b>A yes does not say that the other member works.</b> For that, give the group <a href="groups.html#group-config">checks of its own</a>: before <code>app01</code> goes down, it opens the website on <code>app02</code>.</li>

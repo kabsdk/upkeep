@@ -2713,6 +2713,8 @@ Decided by the owner, 26 December 2026.
 
 ### 87. The guide is several pages, with a search
 
+How the pages are divided is replaced by [decision 96](#96-the-guide-has-a-page-for-each-topic). Everything else in it stays.
+
 Made by Claude, 26 December 2026, after two reviews that the owner had asked for. On the same day the owner missed a search and a table of contents, and asked for more reviews: six agents
 read the guide, and three looked for the answers to 28 questions. After the changes one read it afresh, three looked for the answers to 42 questions, and one looked for facts that had got lost.
 On 27 December the owner asked whether it could be shorter without losing information. Three readers said yes, each with a list, and three others compared the old text with the new one.
@@ -2876,3 +2878,21 @@ Somebody who did not want tonight's update on app01 had to pause all its jobs, a
 - **It is no status of the agent,** and nothing that needs attention: its other jobs go on. It is on the agent's page and the job's, in the place of the next start, and in what a schedule would do now.
 - **Rejected:** the pause as an exception in the schedule. There can be several schedules with the same job, and a change of a schedule is a new revision that somebody has to undo.
 - **Rejected:** a button in each row of the agent's jobs. The two did not fit beside each other in a narrow window, and an agent and a schedule have theirs on top of their own page too.
+
+### 96. The guide has a page for each topic
+
+30 December 2026. The owner found the guide hard to use, had it read by somebody from outside, and asked for this. It replaces how [decision 87](#87-the-guide-is-several-pages-with-a-search) divided the pages.
+
+The pages were divided by the reader's situation, such as "something fails" or "I look after Upkeep". So one topic was on several pages, and each of them explained it again. Whoever had lost the server went from *When something fails* to *Installing and
+upgrading*, from there to *Alerts*, and back.
+
+- **Thirteen pages, each for one topic.** Fourteen of 122 sections have moved. How one uses the web interface is with the schedules, under *Running and scheduling*. `upkeepctl` is under *Sign-in and access*. What the alerts say, the restore, the move of the server
+  and the audit log are with the backup, and what keeps Upkeep safe is with the keys. The states of an agent and the keys of a step are in the *Reference*, beside the results and the other settings.
+- **Each topic has one home.** The table in [AGENTS.md](../AGENTS.md) names the section. Every other place has one sentence at most, and a link, or the explanations grow apart again. A warning that a reader needs
+  where they are is repeated, and steps stay whole, as AGENTS.md says.
+- **A break-in keeps a page of its own,** though its steps end in the keys. Whoever needs it is in a hurry, and looks for those words in the contents. The order of its steps matters, and most of them are not about keys.
+- ***When something fails* stays too,** for whoever sees that something is wrong, and does not know yet which topic it belongs to. What is about one topic, such as an alert or a restore, is with that topic, and this page leads there.
+- **Every old address of a section still works,** also on a page that is gone: GitHub Pages shows `404.html`, which has the same `guide.js`, and leads `using.html#upkeepctl` to where that is now. Without an `id`, or without JavaScript, it says where the sections of that page are, and has the list of all pages.
+- **Rejected:**
+  - A page with the old name that leads on. It would stand in no contents and be kept for ever, and one page does it for all.
+  - The home of each topic by the page, in the table. Sections move, and their `id` stays.

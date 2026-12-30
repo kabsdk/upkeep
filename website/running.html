@@ -26,14 +26,13 @@
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
     <li><a href="groups.html">Groups and the lease</a></li>
-    <li><a href="schedules.html">Schedules</a></li>
-    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li><a href="schedules.html">Running and scheduling</a></li>
     <li class="part">Look after it</li>
     <li><a href="running.html" aria-current="page">Installing and upgrading</a>
-      <ol><li class="ch"><a href="#running">Installing</a></li><li><a href="#need">What you need</a></li><li><a href="#packages">The packages</a></li><li><a href="#install">Installing an agent</a></li><li><a href="#three-steps">Many machines at once</a></li><li><a href="#by-program">With a configuration management tool</a></li><li><a href="#keys-from-a-store">Keys from a secret store</a></li><li><a href="#server-agent">An agent on the server's machine</a></li><li><a href="#server">Changing the server's config</a></li><li class="ch"><a href="#versions">Upgrading, moving and removing</a></li><li><a href="#upgrades">Upgrading</a></li><li><a href="#older">Going back to an older version</a></li><li><a href="#move-server">Moving the server</a></li><li><a href="#retire">Taking a machine out for good</a></li><li><a href="#removing">Removing Upkeep</a></li></ol></li>
-    <li><a href="access.html">People and security</a></li>
-    <li><a href="alerts.html">Alerts, backup and history</a></li>
-    <li><a href="keys.html">Keys</a></li>
+      <ol><li class="ch"><a href="#running">Installing</a></li><li><a href="#need">What you need</a></li><li><a href="#packages">The packages</a></li><li><a href="#install">Installing an agent</a></li><li><a href="#three-steps">Many machines at once</a></li><li><a href="#by-program">With a configuration management tool</a></li><li><a href="#server-agent">An agent on the server's machine</a></li><li><a href="#server">Changing the server's config</a></li><li class="ch"><a href="#versions">Upgrading and removing</a></li><li><a href="#upgrades">Upgrading</a></li><li><a href="#older">Going back to an older version</a></li><li><a href="#retire">Taking a machine out for good</a></li><li><a href="#removing">Removing Upkeep</a></li></ol></li>
+    <li><a href="access.html">Sign-in and access</a></li>
+    <li><a href="alerts.html">Alerts, backup and recovery</a></li>
+    <li><a href="keys.html">Keys and security</a></li>
     <li class="part">When something fails</li>
     <li><a href="trouble.html">When something fails</a></li>
     <li><a href="break-in.html">After a break-in</a></li>
@@ -114,7 +113,7 @@ $ for name in "${agents[@]}"; do ssh $name sudo upkeep-agent add &lt;machines; d
 
   <div class="sub" id="by-program" data-find="ansible puppet salt chef playbook">
     <h3>With a configuration management tool</h3>
-    <p>A tool that sets up your machines can install the packages, and write the configs, the scripts and the list of machines, the same list for every machine. It writes a key only if you keep the keys in <a href="#keys-from-a-store">a secret store</a>. These rules are for the list:</p>
+    <p>A tool that sets up your machines can install the packages, and write the configs, the scripts and the list of machines, the same list for every machine. It writes a key only if you keep the keys in <a href="keys.html#keys-from-a-store">a secret store</a>. These rules are for the list:</p>
     <ul>
       <li><b>Collect the hashes,</b> exactly one from each machine and nothing else, as <a href="#three-steps">the commands for many machines</a> do. <code>upkeep-agent key</code> needs the config, makes the key the first time, and prints the same line every time. On the Upkeep server's machine, run <code>upkeep-server key</code> before the list has any agent, because after that it makes no key.</li>
       <li><b>Keep the line of a machine that does not answer,</b> or that this run leaves out. Without its line it is refused, and its group gets no lease.</li>
@@ -122,23 +121,6 @@ $ for name in "${agents[@]}"; do ssh $name sudo upkeep-agent add &lt;machines; d
       <li><b>Read what <code>check-config</code> says,</b> even when it ends with 0, because a line that it cannot use is only a warning.</li>
       <li><b>Restart an agent</b> where <code>sudo upkeep-agent status</code> has a line <code>Changed</code>.</li>
     </ul>
-  </div>
-
-  <div class="sub" id="keys-from-a-store" data-find="vault secrets encrypted host_vars inventory pre-generated before the machine exists">
-    <h3>Keys from a secret store</h3>
-    <p>A machine makes its own key when you <a href="#install">register it</a>, and that is the simplest way. If a tool sets up your machines, you can also make each key yourself, before its machine exists, and keep it in the secret store that the tool reads. The tool then sets a machine up, or sets it up again after a rebuild, with the same key, so that nobody has to carry a line to the others. The price is that whoever can read the store has every key in it.</p>
-    <p>Each key then has two values, so the Upkeep server's machine has four if it has an agent too. The <b>key's file</b> is secret: it goes into the store, and the tool puts it on its machine. The <b>line</b>, which has the machine's name and the hash of its key, is not secret: it goes into <a href="keys.html#machines">the list of machines</a>. The tool writes that list from the lines that you keep, so it has no hashes to collect.</p>
-    <p><code>upkeepctl key</code> makes both, on the computer where you work. It asks no Upkeep server, and never writes over a file. This is an example, for <code>app01</code>:</p>
-<pre><code>$ upkeepctl key agent app01.infra.example.com --out app01.key
-app01.key is made, for app01.infra.example.com. On that machine it is /etc/upkeep/agent.key, root's, with mode 0600.
-agent app01.infra.example.com sha256//ZeBdPgvLr+TunYR1yY2zdeaMKvRNyG3PZd222/zMAGg=</code></pre>
-    <p>Put <code>app01.key</code> into the store, and delete the file. <code>upkeepctl key server</code> does the same for the Upkeep server, and with <code>--pem FILE</code> it also writes <a href="keys.html#pem">the certificate for curl or a proxy</a>.</p>
-    <p><b>A machine that has a key already keeps it.</b> Put its <code>/etc/upkeep/agent.key</code> into the store as it is. Its line, which <code>sudo upkeep-agent key</code> prints, stays.</p>
-    <p><b>Let the machine check a key before the tool puts it in place.</b> <code>check-key</code> takes the file and the key's hash, which is the last word of the line, and changes nothing. It exits with 0 if the file is this machine's key and has that hash. If not, it exits with 1 and says why. The machine's name comes from its config, so write the config first:</p>
-<pre><code>app01$ sudo upkeep-agent check-key agent.key.new sha256//ZeBdPgvLr+TunYR1yY2zdeaMKvRNyG3PZd222/zMAGg=
-agent.key.new: ok, the key of the agent app01.infra.example.com with that hash</code></pre>
-    <p>On the server's machine, <code>upkeep-server check-key</code> does the same. See that the tool does not show a key's file in its own output or log, and that it <a href="jobs.html#apply">restarts the agent</a>, or <a href="#server">the Upkeep server</a>, after it has put a key in place.</p>
-    <p><b>The tool can replace a key that is in use,</b> which <code>key --new</code> refuses. So give a machine another key only while its agent is stopped, no job runs on it, and no member of its group has the lease. The others then need its new line, as under <a href="keys.html#revoke">Replacing a machine's key</a>. If somebody else may have read a key, on its machine or in the store, make another one with <code>upkeepctl key</code> and put it into the store before the tool runs again, because the tool's next run puts the store's key back: see <a href="keys.html#keys">When a key has to change</a>.</p>
   </div>
 
   <div class="sub" id="server-agent" data-find="patch the upkeep server itself">
@@ -161,7 +143,7 @@ agent.key.new: ok, the key of the agent app01.infra.example.com with that hash</
 </section>
 
 <section class="chapter" id="versions">
-  <h2>Upgrading, moving and removing</h2>
+  <h2>Upgrading and removing</h2>
 
   <div class="sub" id="upgrades" data-find="update upkeep itself new version">
     <h3>Upgrading</h3>
@@ -180,7 +162,7 @@ agent.key.new: ok, the key of the agent app01.infra.example.com with that hash</
 
   <div class="sub" id="older" data-find="rollback downgrade revert">
     <h3>Going back to an older version</h3>
-    <p><b>The Upkeep server:</b> install the older version, and <a href="trouble.html#restore">put back</a> a copy of its database from before the upgrade.</p>
+    <p><b>The Upkeep server:</b> install the older version, and <a href="alerts.html#restore">put back</a> a copy of its database from before the upgrade.</p>
     <p><b>An agent:</b> do this only while no job runs, the agent is not blocked, and nobody in its group has the lease. <code>sudo upkeep-agent status</code> and <code>sudo upkeep-agent lease</code> say so. Then:</p>
     <ol>
       <li>Stop the agent.</li>
@@ -188,25 +170,6 @@ agent.key.new: ok, the key of the agent app01.infra.example.com with that hash</
       <li>Install the older version, and start it. It finds out the rest from its runs.</li>
     </ol>
     <p>For 0.1.0 there is <a href="from-0.1.0.html#back-to-0-1-0">more to do</a>.</p>
-  </div>
-
-  <div class="sub" id="move-server" data-find="migrate dead lost disk broken new ip address">
-    <h3>Moving the server</h3>
-    <ol>
-      <li><b>On the old machine,</b> run <code>sudo systemctl disable --now upkeep-server</code>, so that it does not start again at the next boot. Then <a href="alerts.html#backup">back it up</a>. If that machine is broken, use your copies. If you have only <a href="#whole-backup">a backup of the whole machine</a>, take the files from there.</li>
-      <li><b>Look at the copy of <code>machines</code>,</b> and put its lines right. An older one lets in machines that you have taken out since, and keys that you have replaced.</li>
-      <li><b>On the new machine,</b> install the packages. Put <code>machines</code>, <code>server.key</code>, <code>server.yaml</code>, the files that this one names and the client secrets in <code>/etc/upkeep</code>, and the copy of the database in a directory that only root can write, such as <code>/root</code>. Each key and each secret has to belong to the user <code>upkeep-server</code>, with the mode 0600, as in <code>sudo install -m 0600 -o upkeep-server -g upkeep-server server.key /etc/upkeep/</code>. Also copy what you have changed at the service, such as <a href="access.html#port-443"><code>port.conf</code></a>: it is in <code>/etc/systemd/system/upkeep-server.service.d</code>. Then run <code>sudo systemctl daemon-reload</code>, and <code>sudo upkeep-server check-config</code>.</li>
-      <li><b><a href="trouble.html#restore">Put the database back</a></b> there, and start the Upkeep server with <code>sudo systemctl enable --now upkeep-server</code>. Do not resume the schedules yet.</li>
-      <li><b>Point the server's name</b> at the new machine. The agents connect by themselves. If one has <code>upkeep_server.address</code>, change that too, and restart that agent. Then look at each schedule, and resume it.</li>
-      <li><b>When every agent is back,</b> clear the old machine, which still has the server's key and secrets. Delete <code>server.key</code>, <code>server.yaml</code>, the files that this one names, <code>sign-in.secret</code> and <code>second-factor.secret</code> from <code>/etc/upkeep</code>. The other files there belong to the machine's agent. Also delete <code>/var/lib/upkeep-server</code> and the copy of the database, such as <code>/var/backups/upkeep.db</code>.</li>
-    </ol>
-    <p id="whole-backup"><b>A backup of the whole machine</b> has the database in two files, <code>upkeep.db</code> and <code>upkeep.db-wal</code>. The last changes, such as a quarantine, are only in the second one. These commands make one copy of both, for step 4. The last command deletes the two files, or <code>restore</code> takes them for the newest database, and does not warn you:</p>
-<pre><code>upkeep01$ sudo install -d -o upkeep-server -g upkeep-server -m 0700 /var/lib/upkeep-server
-upkeep01$ sudo install -o upkeep-server -g upkeep-server -m 0600 upkeep.db upkeep.db-wal /var/lib/upkeep-server/
-upkeep01$ sudo upkeep-server backup /root/upkeep.db
-upkeep01$ sudo rm -r /var/lib/upkeep-server</code></pre>
-    <p>Do this only with a snapshot, which has the whole disk as it was at one moment. Any other backup may miss changes: then use the last copy that <code>upkeep-server backup</code> made. If there is no <code>upkeep.db-wal</code>, the server was stopped then, and <code>upkeep.db</code> has everything.</p>
-    <p><b>If only the server's address changes,</b> change it in DNS. If an agent has <code>upkeep_server.address</code>, change that too, and restart the agent.</p>
   </div>
 
   <div class="sub" id="retire" data-find="decommission dead gone burned retire unregister remove agent">

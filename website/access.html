@@ -2,8 +2,8 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>People and security – Upkeep</title>
-<meta name="description" content="How people and scripts sign in to Upkeep, and what keeps it safe.">
+<title>Sign-in and access – Upkeep</title>
+<meta name="description" content="How people and scripts sign in to Upkeep, what each of them may do, and how to set up upkeepctl.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101418'/%3E%3Cpath d='M9 9v8a7 7 0 0 0 14 0V9' stroke='%23ffd84a' stroke-width='3.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="guide.css">
 <script src="guide.js" defer></script>
@@ -26,14 +26,13 @@
     <li class="part">Use it</li>
     <li><a href="jobs.html">Jobs</a></li>
     <li><a href="groups.html">Groups and the lease</a></li>
-    <li><a href="schedules.html">Schedules</a></li>
-    <li><a href="using.html">The web interface and upkeepctl</a></li>
+    <li><a href="schedules.html">Running and scheduling</a></li>
     <li class="part">Look after it</li>
     <li><a href="running.html">Installing and upgrading</a></li>
-    <li><a href="access.html" aria-current="page">People and security</a>
-      <ol><li class="ch"><a href="#access">Letting people and scripts in</a></li><li><a href="#roles">Who may do what</a></li><li><a href="#sign-in">Sign-in to the web interface</a></li><li><a href="#browser-certificate">A certificate for browsers</a></li><li><a href="#second-factor">A second factor for changes</a></li><li><a href="#token">API tokens</a></li><li><a href="#leaves">When somebody leaves</a></li><li><a href="#port-443">The web interface on port 443</a></li><li class="ch"><a href="#security">Security</a></li><li><a href="#safe">What keeps it safe</a></li><li><a href="#audit-log">The audit log</a></li></ol></li>
-    <li><a href="alerts.html">Alerts, backup and history</a></li>
-    <li><a href="keys.html">Keys</a></li>
+    <li><a href="access.html" aria-current="page">Sign-in and access</a>
+      <ol><li class="ch"><a href="#access">Letting people and scripts in</a></li><li><a href="#roles">Who may do what</a></li><li><a href="#sign-in">Sign-in to the web interface</a></li><li><a href="#browser-certificate">A certificate for browsers</a></li><li><a href="#second-factor">A second factor for changes</a></li><li><a href="#token">API tokens</a></li><li><a href="#leaves">When somebody leaves</a></li><li><a href="#port-443">The web interface on port 443</a></li><li class="ch"><a href="#using-commands">The command line</a></li><li><a href="#upkeepctl">upkeepctl</a></li></ol></li>
+    <li><a href="alerts.html">Alerts, backup and recovery</a></li>
+    <li><a href="keys.html">Keys and security</a></li>
     <li class="part">When something fails</li>
     <li><a href="trouble.html">When something fails</a></li>
     <li><a href="break-in.html">After a break-in</a></li>
@@ -45,8 +44,8 @@
 </aside>
 
 <main>
-<h1>People and security</h1>
-<p>At first, only root can use Upkeep: on the Upkeep server's machine <a href="using.html#root-on-the-server">with <code>upkeepctl</code></a>, and on each other machine <a href="reference.html#machine">with <code>upkeep-agent</code></a>, for that machine alone. Here you let people and scripts in, and see who did what.</p>
+<h1>Sign-in and access</h1>
+<p>At first, only root can use Upkeep: on the Upkeep server's machine <a href="#root-on-the-server">with <code>upkeepctl</code></a>, and on each other machine <a href="reference.html#machine">with <code>upkeep-agent</code></a>, for that machine alone. Here you let people and scripts in. <a href="#upkeepctl">How to set up <code>upkeepctl</code> on your own computer</a> is at the end.</p>
 
 <section class="chapter" id="access">
   <h2>Letting people and scripts in</h2>
@@ -60,7 +59,7 @@
       <tr><td>Run and abort jobs, pause agents, change and run schedules</td><td>no</td><td>yes</td><td>yes</td></tr>
       <tr><td>Quarantine an agent</td><td>no</td><td>no</td><td>yes</td></tr>
     </table></div>
-    <p>Every change needs a reason. <em>Activity</em> and <a href="#audit-log">the Upkeep server's log</a> keep it, with your name. In the web interface, the first change after a sign-in also needs <a href="#second-factor">a second factor</a>.</p>
+    <p>Every change needs a reason. <em>Activity</em> and <a href="alerts.html#audit-log">the Upkeep server's log</a> keep it, with your name. In the web interface, the first change after a sign-in also needs <a href="#second-factor">a second factor</a>.</p>
   </div>
 
   <div class="sub" id="sign-in" data-find="login log in cannot sign in LDAP SSO password account keycloak authelia">
@@ -109,7 +108,7 @@ upkeep01$ sudo tee /etc/upkeep/sign-in.secret &gt;/dev/null</code></pre>
 <pre><code>upkeep01$ sudo install -m 0644 people.pem /etc/upkeep/people.pem
 upkeep01$ sudo install -m 0600 -o upkeep-server -g upkeep-server people.key /etc/upkeep/people.key</code></pre></li>
       <li>Name both in <code>people.tls</code> in <a href="reference.html#server-config"><code>server.yaml</code></a>, as under <a href="#sign-in">Sign-in to the web interface</a>.</li>
-      <li>Change <a href="using.html#first-upkeepctl">the file <code>server</code></a> of each <code>upkeepctl</code> too: it now has only the address of the web interface, without a hash. Then <code>upkeepctl</code> checks the certificate with the system's CAs.</li>
+      <li>Change <a href="#first-upkeepctl">the file <code>server</code></a> of each <code>upkeepctl</code> too: it now has only the address of the web interface, without a hash. Then <code>upkeepctl</code> checks the certificate with the system's CAs.</li>
     </ol>
     <p>After each renewal, copy both files into place again in the same way. The server reads them within a minute.</p>
     <p><b>Or put a proxy with that certificate in front,</b> as under <a href="#port-443">The web interface on port 443</a>. The proxy must not send <code>upkeepctl</code> on to a sign-in of its own, because <code>upkeepctl</code> follows no redirect.</p>
@@ -154,7 +153,7 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
   tokens:
     <span class="c"># the lines from step 1</span></code></pre>
     <p><b>3. <a href="running.html#apply-server">Check the config and restart the Upkeep server</a>.</b> Port 9443 listens on every address, so open it only to those who use <code>upkeepctl</code> or the API.</p>
-    <p><b>4. Tell <code>upkeepctl</code></b> <a href="using.html#first-upkeepctl">where the server is</a>. It finds the token in <code>~/.config/upkeep/token</code> by itself, but a sign-in on the same account comes first. For another file, or in a script, set <code>UPKEEP_TOKEN_FILE</code>.</p>
+    <p><b>4. Tell <code>upkeepctl</code></b> <a href="#first-upkeepctl">where the server is</a>. It finds the token in <code>~/.config/upkeep/token</code> by itself, but a sign-in on the same account comes first. For another file, or in a script, set <code>UPKEEP_TOKEN_FILE</code>.</p>
     <p><b>Replace it before its day.</b> No alert warns you of that. Make a new token with another name and another file for <code>--out</code>, and add its lines beside the old ones. Restart the server, and give the script the new file. Then take the old lines out.</p>
     <p><b>To end a token before its day,</b> take its lines out, restart the server, and delete the token's file. If somebody else may have had the token, <a href="break-in.html#token-stolen">do more than that</a>.</p>
   </div>
@@ -172,6 +171,7 @@ The token is in /home/ann/.config/upkeep/token. Add this to people.tokens in the
     <p><b>If they may have kept a key,</b> replace it. If they were root on a machine, make <a href="keys.html#revoke">another one</a> there. If they were root on the server's machine, or could read a copy of the server's key or of <a href="keys.html#spare-key">the spare key</a>, make <a href="keys.html#replace-ca">another key for the server</a>, and another spare key. The server's other secrets are under <a href="break-in.html#server-broken-into">Somebody has broken into the Upkeep server</a>.</p>
     <p><b>If somebody only gets another role,</b> change their groups at the provider, and their API tokens in <code>server.yaml</code>, because a token keeps its role. Then restart the server, or the new role counts only from their next sign-in.</p>
   </div>
+
   <div class="sub" id="port-443" data-find="reverse standard">
     <h3>The web interface on port 443</h3>
     <p>There are two ways to an address without the number 9443:</p>
@@ -210,38 +210,26 @@ upkeep01$ sudo systemctl daemon-reload</code></pre>
   </div>
 </section>
 
-<section class="chapter" id="security">
-  <h2>Security</h2>
+<section class="chapter" id="using-commands">
+  <h2>The command line</h2>
 
-  <div class="sub" id="safe" data-find="threat hacked compromised trust attack surface authentication">
-    <h3>What keeps it safe</h3>
-    <p><b>If somebody breaks into the Upkeep server,</b> they can read all that the server has: each agent's config, the output of every run, and the secrets in its own files. They can start your agents' jobs at a bad moment, or keep them from starting. But they cannot run anything else on your machines, and cannot have two members of a group in a step with <code>lease: true</code> at once. This is why:</p>
-    <ul>
-      <li><b>The server can only name a job.</b> The agent has the job in its own config, and takes no command and no argument from the server. A <a href="jobs.html#remote-limit">limit in the job</a> says when and how often the server may start it. Without one, that is at any time, but at most ten times an hour.</li>
-      <li><b>The server cannot change an agent's config, and so no group either.</b> The config of each member says who is in the group.</li>
-      <li><b>The server cannot give the lease.</b> Each other member has to agree, and signs its answer with a key that only root on that member can read. If you keep the keys in <a href="running.html#keys-from-a-store">a secret store</a>, whoever can read the store can sign too. The server passes the answers on, but cannot make one up.</li>
-      <li><b>The server cannot say that a member works.</b> The agent asks the other members directly, with your checks.</li>
-      <li><b>The server cannot make up a machine.</b> Each machine has a key of its own, and only root on the other machines says which key they accept for it.</li>
-    </ul>
-    <p><b>If somebody breaks into <code>upkeep-connect</code>,</b> the program that keeps an agent's connection, they can start this machine's jobs, as the server can. They can also tell the server wrong things about the machine. They cannot do more, because <code>upkeep-connect</code> is not root and never has the machine's key.</p>
-    <p id="waysin"><b>If somebody steals an agent's key,</b> they can pose as that agent, and tell the others in its group that they may go down. But they cannot use the API, or pose as the server. If you keep the keys in <a href="running.html#keys-from-a-store">a secret store</a>, whoever can read the store has all of them.</p>
-    <p class="warn"><b>Upkeep does not protect against whoever writes your files.</b> The agents' configs and scripts run as root. So whoever can change them, or the tool that puts them on your machines, has every machine.</p>
-  </div>
-
-  <div class="sub" id="audit-log" data-find="history accountability compliance syslog who started a job who changed the schedule reason who patched this machine">
-    <h3>The audit log</h3>
-    <p>The Upkeep server's journal is the audit log: who asked for what, and why. To see it, run <code>sudo journalctl -u upkeep-server</code> on its machine. <a href="alerts.html#keep-journal">Keep the journal on disk</a>, or a reboot may empty it. Send it to another machine too, so that it is not lost with this one.</p>
-    <p>The log and <em>Activity</em> have the name of the person or of the API token. Some names need an explanation:</p>
-<div class="tw wrap"><table>
-      <tr><th>It says</th><th>That is</th></tr>
-      <tr><td>ann (2222aaaa)</td><td>Another person with the name <code>ann</code>. Or a name that could be taken for another one: it looks like it, mixes two scripts, such as Latin and Cyrillic, or has a symbol. In the brackets is the beginning of their ID at the provider</td></tr>
-      <tr><td>root (signed in)</td><td>A person whose name at the provider is <code>root</code>, reads like it or like a token's, or has brackets</td></tr>
-      <tr><td>ann as root on the server's machine</td><td><a href="using.html#root-on-the-server">Root on the Upkeep server's machine</a>. <code>ann</code> is the user who logged in there, before <code>sudo</code></td></tr>
-      <tr><td>ann as root</td><td>In the same way, root on an agent's machine</td></tr>
-      <tr><td>the agent, which says: …</td><td>The server does not know that it asked for that run. For example, you put back <a href="trouble.html#restore">a copy of the database</a> that is older than the run. Look in the server's journal. A login name with other letters than a to z, as in <code>jørgen as root</code>, also stands here, and then nothing is wrong</td></tr>
-    </table></div>
-    <p>If a name has a character that nobody can see, the person's email address stands there, or their ID.</p>
-    <p><b>Of refused requests, only ten a minute are written,</b> and the others are counted. Such a count is worth a look: a script has the wrong role, or somebody is trying things.</p>
+  <div class="sub" id="upkeepctl" data-find="CLI laptop login shell my own computer remote command">
+    <h3>upkeepctl</h3>
+    <p>The commands that you need most are <code>upkeepctl agents</code>, <code>runs AGENT</code>, <code>run AGENT JOB --reason TEXT</code> and <code>watch AGENT RUN</code>. <code>run</code> starts a job and shows its output, and <code>watch</code> shows that of a run that goes on. <code>upkeepctl --help</code> has all commands.</p>
+    <p id="root-on-the-server"><b>On the Upkeep server's machine,</b> root needs no sign-in: <code>sudo upkeepctl agents</code> just works, as an admin. It even works when nobody can sign in, and when <code>server.yaml</code> has no <code>people</code>.</p>
+    <p><b>On your own computer,</b> it works as soon as the server has <a href="#sign-in">sign-in</a> or <a href="#token">a token</a> for you:</p>
+    <ol>
+      <li>Install the package <code>upkeepctl</code>.</li>
+      <li id="first-upkeepctl">Make the directory <code>~/.config/upkeep</code>, and in it the file <code>server</code> with one line. The line has the server's own name with the port, and the hash of the server's key, which <code>sudo upkeep-server key</code> prints on the server's machine. Then <code>upkeepctl</code> sends nothing to a server with another key:
+        <code>https://upkeep01.infra.example.com:9443 sha256//OntlG2zIHgB7mZB9IfRmA+jtPNDNMM2HX13Oqm7jY90=</code><br>
+        If the web interface has <a href="#browser-certificate">a certificate of its own</a>, or a web server in front, write only the address of the web interface, such as <code>https://upkeep.example.com:9443</code>.</li>
+      <li>Run <code>upkeepctl sign-in</code>, and type the code that the web interface shows under <b>Command line</b>:</li>
+    </ol>
+<pre><code>$ upkeepctl sign-in
+On https://upkeep.example.com:9443 choose Command line, and type the code that it shows: 7K2M-0QXR-V9TD
+Signed in as ann, operator, until 2027-01-14 22:10 or until you sign out of the web interface.
+$ upkeepctl run app01.infra.example.com patch --reason "new kernel"</code></pre>
+    <p>Without the web interface, or for a script, use an <a href="#token">API token</a>, and do not sign in.</p>
   </div>
 </section>
 

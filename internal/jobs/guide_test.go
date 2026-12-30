@@ -425,7 +425,7 @@ func TestGuideEndsEarly(t *testing.T) {
 		code11 = "the run ends: Nothing to do"
 		code12 = "the run ends: Deferred"
 	)
-	text := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, "early")+guidetest.Section(t, "exit-codes"))), " ")
+	text := strings.Join(strings.Fields(guidetest.Shown(guidetest.Section(t, "early")+guidetest.Section(t, "abort")+guidetest.Section(t, "exit-codes"))), " ")
 	const next, all = " drained patch" + back + closes, back + closes
 	abort := func(after time.Duration, refused string) func(*testing.T, *member, *member) {
 		return func(t *testing.T, one, _ *member) {
@@ -868,7 +868,7 @@ func TestGuideResumesAlone(t *testing.T) {
 
 // Which runs a person can abort once a step with the lease could have begun, as the guide says it.
 func TestGuideAborts(t *testing.T) {
-	guidetest.Says(t, "early", "In a job without the lease, such as a backup, it works in every step.")
+	guidetest.Says(t, "abort", "In a job without the lease, such as a backup, it works in every step.")
 	synctest.Test(t, func(t *testing.T) {
 		m := newMachine(t)
 		m.cfg = parsed(t, "app01.infra.example.com", "", "  backup: {steps: [{name: dump, lease: false, run: [/dump]}, {name: copy, lease: false, run: [/copy]}]}\n"+exampleJob(t))

@@ -240,6 +240,12 @@ func TestGuideContents(t *testing.T) {
 		t.Fatal(err)
 	}
 	header, contents := alike(guidetest.Page{Name: "all.html", Text: string(b)})
+	if b, err = os.ReadFile("../../website/404.html"); err != nil {
+		t.Fatal(err)
+	}
+	if h, c := alike(guidetest.Page{Name: "404.html", Text: string(b)}); h != header || c != contents {
+		t.Error("404.html has another header or another list of pages than all.html")
+	}
 	headings, n := map[string]string{}, 0
 	for _, p := range pages {
 		h, c := alike(p)
@@ -281,7 +287,7 @@ func TestGuideContents(t *testing.T) {
 // nothing from elsewhere, has every file and place that it links to, and links to none from the root of its host.
 func TestSiteStandsAlone(t *testing.T) {
 	const dir = "../../website/"
-	ids, names := map[string]map[string]bool{}, []string{"all.html"}
+	ids, names := map[string]map[string]bool{}, []string{"all.html", "404.html"}
 	for _, p := range guidetest.Pages(t) {
 		names, ids[p.Name] = append(names, p.Name), map[string]bool{}
 		for _, m := range regexp.MustCompile(`\bid="([^"]*)"`).FindAllStringSubmatch(p.Text, -1) {
